@@ -69,7 +69,7 @@
 #
 # ## Fork changes (DeckardGer/openanalytics, `main`)
 #
-# Two edits for a 7.6 GB host that also runs other production apps. Nothing
+# Three edits for a 7.6 GB host that also runs other production apps. Nothing
 # else in this file differs from upstream, so a fork sync only conflicts on
 # the lines marked `fork:`.
 #
@@ -91,6 +91,19 @@
 # 2. **Memory caps on the two stores upstream leaves unbounded.** Uncapped,
 #    ClickHouse sizes itself to 90% of the host's RAM and can push the
 #    neighbouring apps into the OOM killer during a merge.
+#
+# 3. **ClickHouse without its own diagnostics.** `clickhouse` runs
+#    `ghcr.io/deckardger/openanalytics/clickhouse`, built by
+#    `.github/workflows/fork-clickhouse-image.yml`: upstream's image of the
+#    same tag plus `infra/selfhost/clickhouse/config.d/fork-small-host.xml`,
+#    which turns off the server-wide profiler, removes the system logs nothing
+#    reads and keeps query_log and text_log for seven days. Stock, an install
+#    with no traffic grew 7.8 GB of system logs in six weeks and spent up to
+#    half a core merging them. Its healthcheck is `/ping` every 30 s instead
+#    of a `clickhouse-client` process every 10 s. Upgrading an existing
+#    install leaves the old log tables on disk; the header of
+#    `fork-small-host.xml` lists the drops. To undo it, restore the upstream
+#    `image:` and healthcheck lines.
 
 # Every service's log is capped at 3 × 100 MB. Docker's default json-file
 # driver never rotates, and a full disk stops the databases, not only the
@@ -180,7 +193,8 @@ services:
   # directory and the container dies with "oa-entrypoint.sh: Is a directory".
   clickhouse:
     logging: *logging
-    image: ${OA_IMAGE_REPO:-ghcr.io/openlabs-so/openanalytics}/clickhouse:${OA_IMAGE_TAG:-v0.8.0}
+    # fork: upstream's image plus the small-host server policy; see the header.
+    image: ${OA_CLICKHOUSE_IMAGE:-ghcr.io/deckardger/openanalytics/clickhouse}:${OA_IMAGE_TAG:-v0.8.0}
     restart: unless-stopped
     environment:
       CLICKHOUSE_INGEST_PASSWORD: ${SERVICE_PASSWORD_CHINGEST}
@@ -193,12 +207,17 @@ services:
       nofile:
         soft: 262144
         hard: 262144
+    # fork: /ping over HTTP instead of starting the full clickhouse-client
+    # binary every 10 s; it answers once the server accepts connections, runs
+    # no query and writes nothing to query_log. start_interval keeps the boot
+    # fast for the services that wait on this one (Docker Engine 25+).
     healthcheck:
-      test: ['CMD', 'clickhouse-client', '--query', 'SELECT 1']
-      interval: 10s
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8123/ping']
+      interval: 30s
       timeout: 5s
-      retries: 20
-      start_period: 20s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
     # fork: ClickHouse reads its cgroup limit and sets max_server_memory_usage
     # to 90% of it (~1.8 GB here), so it refuses an oversized query or merge
     # instead of being OOM-killed. Raise this if queries start failing with

@@ -1,0 +1,58 @@
+<clickhouse>
+  <!--
+    fork: server policy for a small host. Baked into
+    ghcr.io/deckardger/openanalytics/clickhouse by
+    `.github/workflows/fork-clickhouse-image.yml`, on top of upstream's image of
+    the same release; installed as `zz-fork-small-host.xml` so it merges after
+    `openanalytics.xml`.
+
+    Why: ClickHouse's stock config writes its own diagnostics into a dozen
+    `system.*_log` tables with no TTL, and runs a server-wide sampling profiler
+    on every thread. Measured on a v0.8.0 install with no analytics traffic at
+    all, six weeks in: 7.8 GB of system logs (trace_log alone 5.67 GiB, 262M
+    rows, ~1.6M profiler samples a day, 99.6% of them outside any query), and
+    8-51% of a core spent writing and merging them. OpenAnalytics reads only
+    system.mutations, system.backups and system.tables, none of which is a log.
+
+    Removing a section stops the server writing that log; it does NOT drop a
+    table that already exists. On an existing install the old tables stay on
+    disk until dropped by hand (`DROP TABLE IF EXISTS system.trace_log SYNC`,
+    and so on for each removed section). The TTL added to query_log and
+    text_log changes their schema, so the server renames the old tables to
+    `query_log_0` / `text_log_0` on the first start, and those need the same
+    drop.
+  -->
+
+  <!-- The server-wide profiler. Its default samples every thread every 10 s
+       (real and CPU time), which is what filled trace_log on an idle server. -->
+  <global_profiler_real_time_period_ns>0</global_profiler_real_time_period_ns>
+  <global_profiler_cpu_time_period_ns>0</global_profiler_cpu_time_period_ns>
+
+  <!-- Logs nothing reads. Each one is a flush every 7.5 s and a merge stream
+       behind it, forever. -->
+  <trace_log remove="1"/>
+  <metric_log remove="1"/>
+  <asynchronous_metric_log remove="1"/>
+  <part_log remove="1"/>
+  <processors_profile_log remove="1"/>
+  <query_metric_log remove="1"/>
+  <query_thread_log remove="1"/>
+  <query_views_log remove="1"/>
+  <background_schedule_pool_log remove="1"/>
+
+  <!-- Kept, because they are what you read when a query or the server
+       misbehaves, but kept for a week instead of forever. -->
+  <query_log>
+    <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+  </query_log>
+  <text_log>
+    <level>warning</level>
+    <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+  </text_log>
+
+  <!-- The stock mark cache is sized for a large server (5 GiB). It is a
+       ceiling, not an allocation, but on a box with a 2 GB cgroup it should
+       never be allowed to compete with queries and merges for the same
+       memory. -->
+  <mark_cache_size>268435456</mark_cache_size>
+</clickhouse>
