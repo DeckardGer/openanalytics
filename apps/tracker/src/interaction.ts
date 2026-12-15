@@ -60,15 +60,17 @@ export function bearsUserInput(element: Element): boolean {
  * An element's visible text as the tracker may store it: never a form field's,
  * whitespace collapsed, redacted, bounded — `undefined` when nothing is left.
  *
- * Shared with the rule runtime for the same reason `bearsUserInput` is. The
- * heatmap passes the site's `redact_query_keys` (ADR-0057 D7); a rule's `text`
- * property passes none and gets `redactText` alone, as it always has.
+ * Shared with the rule runtime for the same reason `bearsUserInput` is, and
+ * with the same redaction for both callers: the built-in PII patterns and the
+ * site's `redact_query_keys` (ADR-0057 D7). A rule's `text` property is the
+ * same visible text the heatmap stores, so one quoting `?token=` must not be
+ * the door the token leaves by.
  */
-export function elementText(element: Element, extraKeys?: readonly string[]): string | undefined {
+export function elementText(element: Element, extraKeys: readonly string[]): string | undefined {
   if (bearsUserInput(element)) return undefined
   const raw = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
   const text = truncate(
-    redactText(extraKeys ? redactQueryKeyValues(raw, extraKeys) : raw),
+    redactText(redactQueryKeyValues(raw, extraKeys)),
     LIMITS.elementTextMaxLength,
   )
   return text === '' ? undefined : text

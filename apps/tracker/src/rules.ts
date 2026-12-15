@@ -121,6 +121,8 @@ export interface ExtractContext {
   readonly url: string
   readonly title: string
   readonly search: URLSearchParams | null
+  /** The site's `redact_query_keys`, for element text (ADR-0057 D7). */
+  readonly keys: readonly string[]
 }
 
 /**
@@ -139,7 +141,7 @@ function extract(
 ): string | undefined {
   switch (rule.source) {
     case 'text':
-      return element ? elementText(element) : undefined
+      return element ? elementText(element, context.keys) : undefined
     case 'element_tag':
       return element ? element.tagName.toLowerCase() : undefined
     case 'page_path':
@@ -193,7 +195,7 @@ export interface RulesDeps {
   }
   readonly location: () => { href: string; pathname: string; search: string }
   readonly rules: () => readonly NoCodeRule[]
-  /** The site's own extra redaction keys, applied to attribute properties. */
+  /** The site's own extra redaction keys, for attribute properties and element text. */
   readonly redactQueryKeys: () => readonly string[]
   readonly now: () => number
   /** Called with the match and the id correlating it to the same browser action. */
@@ -230,6 +232,7 @@ export function createRules(deps: RulesDeps) {
       url: location.href,
       title: deps.document.title ?? '',
       search,
+      keys: deps.redactQueryKeys(),
     }
   }
 

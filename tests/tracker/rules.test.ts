@@ -191,6 +191,31 @@ describe('no-code rules in the browser', () => {
     h.stop()
   })
 
+  it('redacts the site’s query keys in a rule’s text, exactly as the heatmap does', async () => {
+    // Button text that quotes a link: `token` is a built-in key, `ref` is this
+    // site's own. The heatmap's copy of the same text has redacted both since
+    // ADR-0057 D7; a rule's `text` is the same element text and must not be
+    // the door they leave by.
+    html(
+      '<section class="pricing"><button class="cta">Open https://x.test/?token=abc123&ref=partner-7&plan=pro</button></section>',
+    )
+    const h = withRules([RULE], { redactQueryKeys: ['ref'] })
+
+    document.querySelector('button')?.click()
+    await settle()
+    h.tracker.flush()
+    await settle()
+
+    const rule = h.eventsOfType('custom_event')[0]?.['properties'] as Record<string, string>
+    const heatmap = h.eventsOfType('interaction')[0]?.['interaction'] as Record<string, string>
+    expect(rule['button_label']).toBe(
+      'Open https://x.test/?token=[redacted]&ref=[redacted]&plan=pro',
+    )
+    expect(rule['button_label']).toBe(heatmap['text'])
+
+    h.stop()
+  })
+
   it('fires a submit rule on the form, not on the button inside it', async () => {
     html('<form class="signup"><button type="submit">Go</button></form>')
     const h = withRules([
