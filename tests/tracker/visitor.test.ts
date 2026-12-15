@@ -176,3 +176,61 @@ it('discards a pending landing page when collection is denied before config arri
   expect(h.sent).toHaveLength(0)
   h.stop()
 })
+
+it('uses a host-only cookie without Domain= on IPv4, IPv6 and localhost, and respects PSL hosts', async () => {
+  const { visitorToken } = await import('../../apps/tracker/src/visitor.ts')
+  const { safeStorage } = await import('../../apps/tracker/src/storage.ts')
+
+  for (const hostname of ['127.0.0.1', 'localhost', '[::1]']) {
+    const writes: string[] = []
+    let value = ''
+    const doc = {
+      get cookie() {
+        return value
+      },
+      set cookie(raw: string) {
+        writes.push(raw)
+        if (!raw.includes('Domain=')) value = raw.split(';')[0]!
+      },
+    }
+    const host = {
+      crypto: window.crypto,
+      document: doc,
+      location: { protocol: 'http:', hostname },
+    } as unknown as Window & typeof globalThis
+    const token = visitorToken(host, safeStorage(window.localStorage), TRACKING_KEY, Date.now())
+    expect(token).toMatch(/^[a-f0-9]{32}$/)
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).not.toMatch(/Domain=/i)
+  }
+
+  for (const [hostname, accepted] of [
+    ['my-app.vercel.app', 'my-app.vercel.app'],
+    ['site.github.io', 'site.github.io'],
+  ] as const) {
+    let value = ''
+    const doc = {
+      get cookie() {
+        return value
+      },
+      set cookie(raw: string) {
+        if (raw.includes(`Domain=${accepted};`)) value = raw.split(';')[0]!
+      },
+    }
+    const host = {
+      crypto: window.crypto,
+      document: doc,
+      location: { protocol: 'https:', hostname },
+    } as unknown as Window & typeof globalThis
+    const token = visitorToken(host, safeStorage(window.localStorage), TRACKING_KEY, Date.now())
+    expect(value).toBe(name + '=' + token)
+  }
+})
+
+it('clears a leftover visitor cookie when a returning page receives cookieless config', () => {
+  document.cookie = name + '=' + 'a'.repeat(32) + ';Domain=example.com;Path=/;Max-Age=31536000'
+  const h = createHarness()
+  h.tracker.applyConfig({ cookie: false })
+  expect(document.cookie).toBe('')
+  h.stop()
+})

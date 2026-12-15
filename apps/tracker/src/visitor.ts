@@ -26,7 +26,8 @@ export function visitorToken(
     if (clear && !current) return
     if (!clear && valid(current)) return current
     const id = clear ? '' : mint()
-    const labels = win.location.hostname.split('.')
+    const host = win.location.hostname
+    const labels = /\.\d+$/.test(host) ? [host] : host.split('.')
     for (let i = 2; i <= labels.length + 1; i++) {
       const domain = i > labels.length ? '' : ';Domain=' + labels.slice(-i).join('.')
       doc.cookie =

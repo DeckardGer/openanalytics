@@ -594,7 +594,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     visitorConsent,
 
     applyConfig(next) {
-      if (next.cookie === false && (config.cookie || granted)) token(true)
+      if (next.cookie === false) token(true)
       const previousInterval = config.heartbeatIntervalSeconds
       config = {
         ...config,
