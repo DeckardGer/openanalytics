@@ -122,7 +122,7 @@ export interface ExtractContext {
   readonly title: string
   readonly search: URLSearchParams | null
   /** The site's `redact_query_keys`, for element text (ADR-0057 D7). */
-  readonly keys: readonly string[]
+  readonly queryKeys: readonly string[]
 }
 
 /**
@@ -141,7 +141,7 @@ function extract(
 ): string | undefined {
   switch (rule.source) {
     case 'text':
-      return element ? elementText(element, context.keys) : undefined
+      return element ? elementText(element, context.queryKeys) : undefined
     case 'element_tag':
       return element ? element.tagName.toLowerCase() : undefined
     case 'page_path':
@@ -232,7 +232,7 @@ export function createRules(deps: RulesDeps) {
       url: location.href,
       title: deps.document.title ?? '',
       search,
-      keys: deps.redactQueryKeys(),
+      queryKeys: deps.redactQueryKeys(),
     }
   }
 

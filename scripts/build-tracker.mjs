@@ -90,7 +90,7 @@ const result = await build({
   // them are internal: `new Set().size` or `xhr.send` in a future module would
   // break silently, and nothing would catch it before a customer did.
   mangleProps:
-    /^(?:(?:eventName|propertyKey|propertyValue|url|referrer|pageTitle|selector|elementText|externalUserId|clientSessionId|actionId)MaxLength|maxPropertiesPerEvent|maxEventsPerBatch|maxBatchBytes|trackingKey|collectorUrl|setIntervalImpl|clearIntervalImpl|fetchImpl|beaconImpl|intervalSeconds|onRouteChange|mayCollect|setConsent|privacyPolicy|respectGpc|respectDnt|requireConsent|newActionId|sendHeartbeat|visitorId|onPageView|onError|ruleId|randomBytes|waiting|blocked|transient|signals|enqueue|storage|emit|tracker|namespace|outcome|ignored|changed|sampling|report|collect|ping|restart|take|setPolicy|policy|immediate|beacon|gpc|dnt|schedule|rules|rule|element|config)$/,
+    /^(?:(?:eventName|propertyKey|propertyValue|url|referrer|pageTitle|selector|elementText|externalUserId|clientSessionId|actionId)MaxLength|maxPropertiesPerEvent|maxEventsPerBatch|maxBatchBytes|trackingKey|collectorUrl|setIntervalImpl|clearIntervalImpl|fetchImpl|beaconImpl|intervalSeconds|onRouteChange|mayCollect|setConsent|privacyPolicy|respectGpc|respectDnt|requireConsent|newActionId|sendHeartbeat|visitorId|onPageView|onError|ruleId|randomBytes|waiting|blocked|transient|signals|enqueue|storage|emit|tracker|namespace|outcome|ignored|changed|sampling|report|collect|ping|restart|take|setPolicy|policy|immediate|beacon|gpc|dnt|schedule|rules|rule|element|config|pageHost|outboundLinks|scrollDepth|queryKeys)$/,
 
   format: 'iife',
   // Wide enough for the browsers a customer's visitors actually use, without

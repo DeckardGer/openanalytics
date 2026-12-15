@@ -387,7 +387,7 @@ export function createTracker(options: TrackerOptions): Tracker {
   })
   const scroll = createScroll({
     window: win,
-    depth: options.scrollDepth,
+    scrollDepth: options.scrollDepth,
     redactQueryKeys: () => config.redactQueryKeys,
     emit: (name, properties) =>
       emit('custom_event', { name, ...(properties ? { properties } : {}) }),

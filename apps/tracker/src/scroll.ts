@@ -46,7 +46,7 @@ const ATTRIBUTE = 'data-oa-scroll'
 export interface ScrollDeps {
   readonly window: Window & typeof globalThis
   /** The site opted into scroll depth with `data-scroll-depth`. */
-  readonly depth?: boolean | undefined
+  readonly scrollDepth?: boolean | undefined
   readonly redactQueryKeys: () => readonly string[]
   readonly emit: (name: string, properties?: Record<string, PropertyValue>) => void
 }
@@ -132,7 +132,7 @@ export function createScroll(deps: ScrollDeps) {
 
   return {
     start(): void {
-      if (deps.depth) win.addEventListener('scroll', onScroll, { passive: true })
+      if (deps.scrollDepth) win.addEventListener('scroll', onScroll, { passive: true })
       const Observer = win.IntersectionObserver
       if (Observer) {
         // Tenths: a threshold is met within 10% of itself, and a long scroll
@@ -158,7 +158,7 @@ export function createScroll(deps: ScrollDeps) {
     onPageView(): void {
       reset()
       state = new Map()
-      depths = deps.depth ? [25, 50, 75, 100] : []
+      depths = deps.scrollDepth ? [25, 50, 75, 100] : []
       // Disconnect and observe again, so an element already in view is
       // reported afresh for the new pageview.
       if (observer) observer.disconnect()
