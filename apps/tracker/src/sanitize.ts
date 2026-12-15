@@ -172,12 +172,21 @@ export function sanitizeProperties(
   return count === 0 ? undefined : out
 }
 
-/** Event names must match the contract's pattern; an invalid name is not sent. */
+/**
+ * Event names must match the contract's pattern; an invalid name is not sent.
+ *
+ * `oa:` is the tracker's own namespace (`oa:outbound_link`, `oa:scroll_50`), in
+ * any case, and a name in it is refused from every site-facing door — `track`,
+ * `conversion`, `data-oa-event`, `data-oa-scroll` — so a site's event can never
+ * be counted as one of ours. The tracker emits its own past this check, and
+ * the collector refuses an `oa:` name it does not know.
+ */
 export function isValidEventName(name: unknown): name is string {
   return (
     typeof name === 'string' &&
     name.length > 0 &&
     name.length <= LIMITS.eventNameMaxLength &&
-    /^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(name)
+    /^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(name) &&
+    !/^oa:/i.test(name)
   )
 }

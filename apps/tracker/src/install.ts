@@ -108,7 +108,10 @@ export function installTracker(
 export function optionsFromScript(
   script: Element | null,
   fallbackOrigin: string,
-): Pick<TrackerOptions, 'trackingKey' | 'collectorUrl' | 'debug' | 'storage'> & {
+): Pick<
+  TrackerOptions,
+  'trackingKey' | 'collectorUrl' | 'debug' | 'storage' | 'outboundLinks' | 'scrollDepth'
+> & {
   privacyPolicy: Partial<PrivacyPolicy>
 } {
   const attribute = (name: string): string | null => script?.getAttribute(name) ?? null
@@ -134,12 +137,19 @@ export function optionsFromScript(
   // the interesting half — this one names a mode, and a typo must fall back to
   // the ordinary behaviour rather than to an unintended strictness.
   const storage = attribute('data-storage') === 'none' ? ('none' as const) : undefined
+  // Outbound links are on unless switched off; scroll depth is off unless
+  // switched on. Both are ordinary flags, so `data-scroll-depth` with no value
+  // reads as on.
+  const outboundLinks = flag('data-outbound-links')
+  const scrollDepth = flag('data-scroll-depth')
 
   return {
     trackingKey: attribute('data-key') ?? '',
     collectorUrl: attribute('data-collector') ?? fallbackOrigin,
     ...(debug === undefined ? {} : { debug }),
     ...(storage === undefined ? {} : { storage }),
+    ...(outboundLinks === undefined ? {} : { outboundLinks }),
+    ...(scrollDepth === undefined ? {} : { scrollDepth }),
     privacyPolicy,
   }
 }

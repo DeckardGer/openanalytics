@@ -38,6 +38,19 @@ invalid name. Rename the event if you use one.
   its own pass because the generic property rule stores any long value that
   mixes letters and digits as `[redacted]` whole, which is most URLs; every
   other event keeps that rule. The read redacts again on the way out.
+- **The tracker records outbound-link clicks** — any way of following a link
+  to another site, middle clicks and new tabs included — and sends each one
+  at once so navigation cannot lose it. Only host and path leave the browser.
+  `data-outbound-links="false"` on the script tag turns it off.
+- **Scroll goals.** `data-oa-scroll="pricing_seen"` on an element sends that
+  custom event once per pageview when the element is in view, with
+  `data-oa-scroll-threshold` (default `0.5`), `data-oa-scroll-delay` (ms,
+  default none) and `data-oa-prop-*` properties.
+- **Scroll depth**, opt-in with `data-scroll-depth` on the script tag:
+  `oa:scroll_25`, `oa:scroll_50`, `oa:scroll_75` and `oa:scroll_100`, once
+  each per pageview.
+- The tracker refuses `oa:` names from `oa.track()`, `oa.conversion()` and
+  `data-oa-event`, so a site's events cannot collide with its own.
 - The Custom events card names the tracker's own events in words
   ("Outbound link click", "Scrolled 50%").
 

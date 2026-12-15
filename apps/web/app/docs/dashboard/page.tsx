@@ -152,7 +152,12 @@ export default function DashboardDocsPage() {
         <p>
           Where visitors went when they left by a link: one row per site they
           clicked through to, ranked by visitors. See all opens each host onto
-          the pages visitors went to on it. A click is the custom event{" "}
+          the pages visitors went to on it. The tracker counts every way of
+          following a link to another site, new-tab and middle clicks
+          included; links to your own host, its subdomains and the domains on
+          your site&apos;s allowlist are not outbound. Turn it off with a{" "}
+          <DocLink slug="script">script attribute</DocLink>. A click is the
+          custom event{" "}
           <Code>oa:outbound_link</Code>, stored as its host and path only: no
           query string, no fragment, and anything in the path shaped like a
           token or an email address reads <Code>[redacted]</Code>. Being a

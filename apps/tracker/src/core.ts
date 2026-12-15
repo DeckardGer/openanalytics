@@ -2,6 +2,7 @@ import { HEARTBEAT_INTERVAL_SECONDS, LIMITS, TRACKER_SDK, TRACKER_VERSION } from
 import { createEngagement } from './engagement.ts'
 import { createHeartbeat } from './heartbeat.ts'
 import { createInteractions } from './interaction.ts'
+import { OUTBOUND_EVENT, createOutbound } from './outbound.ts'
 import {
   DEFAULT_PRIVACY_POLICY,
   createPrivacyGate,
@@ -16,6 +17,7 @@ import {
   sanitizeUrl,
   truncate,
 } from './sanitize.ts'
+import { createScroll } from './scroll.ts'
 import { createRetryQueue, createSessionTracker, memoryStorage, safeStorage } from './storage.ts'
 import { createTransport } from './transport.ts'
 import type {
@@ -157,6 +159,10 @@ export interface TrackerOptions {
    * returns from cache without touching the network inside the TTL.
    */
   readonly onRouteChange?: () => void
+  /** `false` turns off outbound-link clicks (`data-outbound-links="false"`). */
+  readonly outboundLinks?: boolean
+  /** Opts into the `oa:scroll_*` depth milestones (`data-scroll-depth`). */
+  readonly scrollDepth?: boolean
 }
 
 export interface Tracker {
@@ -303,6 +309,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     // After the pageview, so a `url_pattern` rule and the pageview it
     // accompanies describe the same URL in the same order every time.
     rules.onPageView()
+    scroll.onPageView()
   }
 
   const engagement = createEngagement({ document: doc, window: win, now })
@@ -352,6 +359,24 @@ export function createTracker(options: TrackerOptions): Tracker {
         ...(match.properties ? { properties: match.properties } : {}),
       })
     },
+  })
+
+  // Outbound links and scroll goals (outbound.ts, scroll.ts). Both produce
+  // ordinary custom events through `emit`, so consent, a disabled site and the
+  // attributed-revenue switch apply to them as to everything else.
+  const outbound = createOutbound({
+    document: doc,
+    pageHost: () => win.location?.hostname ?? '',
+    allowedDomains: () => config.allowedDomains,
+    emit: (properties) =>
+      emit('custom_event', { name: OUTBOUND_EVENT, properties }, { immediate: true }),
+  })
+  const scroll = createScroll({
+    window: win,
+    depth: options.scrollDepth,
+    redactQueryKeys: () => config.redactQueryKeys,
+    emit: (name, properties) =>
+      emit('custom_event', { name, ...(properties ? { properties } : {}) }),
   })
 
   const heartbeat = createHeartbeat({
@@ -477,6 +502,8 @@ export function createTracker(options: TrackerOptions): Tracker {
     if (config.features.web_vitals) vitals.start()
     if (config.features.interactions) interactions.start()
     rules.start()
+    if (options.outboundLinks !== false) outbound.start()
+    scroll.start()
 
     patchHistory()
     win.addEventListener('popstate', onPopState)
@@ -563,6 +590,8 @@ export function createTracker(options: TrackerOptions): Tracker {
       vitals.stop()
       interactions.stop()
       rules.stop()
+      outbound.stop()
+      scroll.stop()
       heartbeat.stop()
       restoreHistory()
       win.removeEventListener('popstate', onPopState)
