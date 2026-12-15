@@ -144,6 +144,9 @@ function FilterForm({ onAdded }: { onAdded: () => void }) {
   const [draft, setDraft] = React.useState("");
   const [propertyKey, setPropertyKey] = React.useState("");
   const [propertyValue, setPropertyValue] = React.useState("");
+  // The one empty value worth asking for: no source at all, which the
+  // report calls Direct. It has its own checkbox, because nobody types "".
+  const [direct, setDirect] = React.useState(false);
 
   const pickDimension = (next: FilterDimension) => {
     setDimension(next);
@@ -152,6 +155,7 @@ function FilterForm({ onAdded }: { onAdded: () => void }) {
     if (!operatorsFor(next).includes(operator)) setOperator("is");
     setValues([]);
     setDraft("");
+    setDirect(false);
     setPropertyKey("");
     setPropertyValue("");
   };
@@ -162,9 +166,6 @@ function FilterForm({ onAdded }: { onAdded: () => void }) {
   const pending = [
     ...new Set([...values, ...(typed === "" ? [] : [typed])]),
   ].filter((value) => isValueAllowed(dimension, operator, value));
-  // The one empty value worth asking for: no source at all, which the
-  // report calls Direct. It has its own checkbox, because nobody types "".
-  const [direct, setDirect] = React.useState(false);
   const offersEmpty =
     !isSubstring(operator) && !isEventDimension(dimension) && dimension !== "channel";
   const clauseValues = [...(direct && offersEmpty ? [""] : []), ...pending].slice(

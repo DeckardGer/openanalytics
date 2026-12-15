@@ -700,6 +700,27 @@ describeIfClickHouse('rich filters on the gateway', () => {
     expect(all.sessionsStarted).toHaveLength(SESSIONS.filter((s) => inRange(s.start)).length)
   })
 
+  it('carries a channel that resolved to the cap of source tuples in one request', async () => {
+    // The bound values travel to ClickHouse in the query string, and a channel
+    // over a busy range is the one clause that can be a thousand of them. The
+    // api refuses past `MAX_SOURCE_TUPLES`, so the cap is the largest request
+    // there is, and it has to be one ClickHouse accepts.
+    const real = 'google.com\u001f\u001f'
+    const filler = Array.from(
+      { length: MAX_SOURCE_TUPLES - 1 },
+      (_, index) =>
+        `a-rather-long-referring-host-${index}.example.com\u001fsome_source_${index}\u001fsome_medium`,
+    )
+    const rows = await run('analytics.filtered_overview_hour', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+      filters: [{ dimension: 'source_tuple', operator: 'is', values: [...filler, real] }],
+    })
+    // Only the organic session has that exact entry tuple.
+    expect(Number(rows[0]?.['events'])).toBe(3)
+  })
+
   it('answers the other filtered reads from the same selection', async () => {
     const filters = await resolve([{ dimension: 'page', operator: 'is', values: ['/pricing'] }])
     const params = { site_id: site, from: FROM, to: TO, filters }
