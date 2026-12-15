@@ -76,6 +76,8 @@ async function drain(h: Harness): Promise<void> {
   await settle()
 }
 
+const EVENT_BASE = ['event_id', 'type', 'occurred_at', 'client_session_id', 'page']
+
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 describe('scroll goals (data-oa-scroll)', () => {
@@ -112,6 +114,21 @@ describe('scroll goals (data-oa-scroll)', () => {
     const events = h.eventsOfType('custom_event')
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ name: 'pricing_seen', properties: { plan: 'pro' } })
+    h.stop()
+  })
+
+  it('sends a goal with no properties as a name and nothing optional', async () => {
+    // Pinned on the wire: an absent property bag is no `properties` key at
+    // all, as for a bare `oa.track()` (tests/tracker/wire-shape.test.ts).
+    html('<section id="faq" data-oa-scroll="faq_seen"></section>')
+    const h = createHarness()
+
+    show(document.getElementById('faq'), 0.6)
+    await sleep(5)
+    await drain(h)
+
+    const [event] = h.eventsOfType('custom_event')
+    expect(Object.keys(event ?? {})).toEqual([...EVENT_BASE, 'name'])
     h.stop()
   })
 
@@ -256,6 +273,16 @@ describe('scroll depth (data-scroll-depth)', () => {
     scrollTo(3000)
     await drain(h)
     expect(names(h)).toEqual(['oa:scroll_25', 'oa:scroll_50', 'oa:scroll_75', 'oa:scroll_100'])
+    h.stop()
+  })
+
+  it('sends a milestone as a name and nothing optional', async () => {
+    const h = createHarness({ scrollDepth: true })
+    scrollTo(0)
+    await drain(h)
+
+    const [event] = h.eventsOfType('custom_event')
+    expect(Object.keys(event ?? {})).toEqual([...EVENT_BASE, 'name'])
     h.stop()
   })
 

@@ -115,12 +115,9 @@ export function createScroll(deps: ScrollDeps) {
   const scan = (): void => {
     // `observe` on an element already observed is a no-op by specification,
     // so a rescan only adds what is new.
-    const live = observer
-    if (live) {
-      doc.querySelectorAll(`[${ATTRIBUTE}]`).forEach((element) => {
-        if (state.get(element) !== true) live.observe(element)
-      })
-    }
+    doc.querySelectorAll(`[${ATTRIBUTE}]`).forEach((element) => {
+      if (state.get(element) !== true) observer?.observe(element)
+    })
   }
 
   const onScroll = (): void => {
@@ -161,14 +158,14 @@ export function createScroll(deps: ScrollDeps) {
       depths = deps.scrollDepth ? [25, 50, 75, 100] : []
       // Disconnect and observe again, so an element already in view is
       // reported afresh for the new pageview.
-      if (observer) observer.disconnect()
+      observer?.disconnect()
       scan()
     },
 
     stop(): void {
       win.removeEventListener('scroll', onScroll)
-      if (observer) observer.disconnect()
-      if (mutations) mutations.disconnect()
+      observer?.disconnect()
+      mutations?.disconnect()
       reset()
     },
   }
