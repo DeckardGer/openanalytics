@@ -32,8 +32,8 @@ export default function InstallOverviewPage() {
             </span>,
             <span key="async">
               <Code>async</Code> is deliberate. The tracker records the
-              first pageview immediately and folds in your site&apos;s
-              configuration afterwards, so it never costs you a fast bounce.
+              first pageview immediately by default. With advance visitor
+              consent it waits briefly for site configuration.
             </span>,
             <span key="spa">
               Single-page apps need the tag once: the tracker follows
@@ -42,6 +42,23 @@ export default function InstallOverviewPage() {
             </span>,
           ]}
         />
+      </DocSection>
+
+      <DocSection title="Recognise consenting browsers across days">
+        <p>
+          Enable First-party cookie in Settings → General → Visitor identity.
+          Keep the standard snippet until the visitor agrees. After the tracker
+          loads, your banner can call <Code>oa.visitorConsent(true)</Code> or
+          revoke with <Code>oa.visitorConsent(false)</Code>.
+        </p>
+        <p>
+          When your consent manager already has permission, add this attribute
+          on each page for that visitor only. Keep personalised HTML out of
+          shared caches. See <DocLink slug="privacy">Privacy and consent</DocLink>.
+        </p>
+        <DocCode caption="Only with prior permission">{DOCS_SNIPPET.replace(
+          "<script", '<script data-visitor-consent="granted"'
+        )}</DocCode>
       </DocSection>
 
       <DocSection title="The CLI installer">

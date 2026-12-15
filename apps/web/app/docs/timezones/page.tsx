@@ -65,10 +65,10 @@ export default function TimezonesDocsPage() {
 
       <DocSection title="One clock that never moves">
         <DocNote>
-          The anonymous visitor identifier rotates at UTC midnight
+          The cookieless visitor identifier rotates at UTC midnight
           everywhere, deliberately: letting a site pick the rotation clock
           would split visitors at local midnight and make sites comparable
-          by their timezone choice. Reporting clocks change how numbers are
+          by their timezone choice. Consented cookie IDs can span days. Reporting clocks change how numbers are
           bucketed, never how people are counted. Details under{" "}
           <DocLink slug="privacy">Privacy and consent</DocLink>.
         </DocNote>

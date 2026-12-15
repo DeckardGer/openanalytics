@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/squircle-card";
 import { getAnalyticsCustomEvents } from "@/lib/api";
 import { MOCK_CUSTOM_EVENTS } from "@/lib/mock";
+import { trackerEventLabel } from "@/lib/outbound-links";
 import { trafficBars } from "@/lib/row-bars";
 
 /**
@@ -130,8 +131,15 @@ export function CustomEventsCard() {
                   >
                     <div className="flex items-center justify-between gap-4 px-5 py-1.5">
                       <span className="flex min-w-0 flex-1 items-center gap-2">
+                        {/* The definition's label when one exists, then the
+                            tracker's own `oa:` events in words ("Scrolled
+                            50%"); the filter always takes the tracked name. */}
                         <EventName
-                          label={row.display_name ?? row.event_name}
+                          label={
+                            row.display_name ??
+                            trackerEventLabel(row.event_name) ??
+                            row.event_name
+                          }
                           name={row.event_name}
                           onSelect={rowFilter("event", row.event_name)}
                         />

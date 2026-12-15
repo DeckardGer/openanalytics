@@ -44,6 +44,10 @@ export default function QuickStartPage() {
           Per-framework file locations are in the{" "}
           <DocLink slug="install">installation guides</DocLink>.
         </p>
+        <p>
+          This snippet is cookieless. For cross-day recognition, follow the{" "}
+          <DocLink slug="install">consented installation guide</DocLink>.
+        </p>
       </DocSection>
 
       <DocSection title="3. Watch the first visit arrive">

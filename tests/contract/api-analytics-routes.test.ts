@@ -128,6 +128,31 @@ function buildApp(hasSession: boolean) {
             visitors: '4',
           },
         ]
+      } else if (operation.startsWith('analytics.outbound_links_')) {
+        rows =
+          gatewayParams[operation]?.['host'] === ''
+            ? [
+                { destination: 'github.com', clicks: '7', visitors: '5' },
+                { destination: 'docs.stripe.com', clicks: '3', visitors: '3' },
+              ]
+            : [
+                { destination: 'github.com/openlabs', clicks: '4', visitors: '3' },
+                // Stored before the per-segment rule, or by another producer:
+                // the read redacts again and merges what becomes the same.
+                {
+                  destination: 'github.com/reset/9f8e7d6c5b4a39281706f5e4d3c2b1a0',
+                  clicks: '2',
+                  visitors: '1',
+                },
+                {
+                  destination: 'github.com/reset/0a1b2c3d4e5f60718293a4b5c6d7e8f9',
+                  clicks: '1',
+                  visitors: '1',
+                },
+                { destination: 'github.com', clicks: '1', visitors: '1' },
+              ]
+      } else if (operation === 'analytics.filtered_outbound_links') {
+        rows = [{ destination: 'github.com', clicks: '2', visitors: '2' }]
       } else if (operation === 'analytics.referrer_paths') {
         rows = [
           { referrer_domain: 'lobste.rs', ref_path: '/s/abc123/story', views: '5', visitors: '4' },
@@ -427,6 +452,75 @@ describe('analytics read authorization', () => {
     )
     expect(res.status).toBe(404)
     expect(gatewayCalls).toHaveLength(0)
+  })
+
+  describe('outbound links', () => {
+    const outboundUrl = (query = '') =>
+      `http://api.test/v1/sites/${SITE}/analytics/outbound-links?from=2026-07-16T00:00:00.000Z&to=2026-07-23T00:00:00.000Z&timezone=UTC${query}`
+    const authorized = () => {
+      const app = buildApp(true)
+      membership.value = { role: 'viewer', isBillingOwner: false }
+      siteBasics.value = { siteId: SITE, slug: 's', name: 'S', status: 'active' }
+      return app
+    }
+
+    it('lists destination hosts from the property rollup', async () => {
+      const res = await authorized().fetch(new Request(outboundUrl()))
+
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { host: unknown; items: unknown[] }
+      expect(body.host).toBeNull()
+      expect(body.items).toEqual([
+        { host: 'github.com', url: null, clicks: 7, visitors: 5 },
+        { host: 'docs.stripe.com', url: null, clicks: 3, visitors: 3 },
+      ])
+      const op = gatewayCalls.find((call) => call.startsWith('analytics.outbound_links_'))!
+      expect(gatewayParams[op]).toMatchObject({ host: '', limit: 10 })
+    })
+
+    it('drills into one host, redacting and merging on the way out', async () => {
+      const res = await authorized().fetch(new Request(outboundUrl('&host=github.com&limit=50')))
+
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { host: unknown; items: unknown[] }
+      expect(body.host).toBe('github.com')
+      expect(body.items).toEqual([
+        { host: 'github.com', url: 'github.com/openlabs', clicks: 4, visitors: 3 },
+        { host: 'github.com', url: 'github.com/reset/[redacted]', clicks: 3, visitors: 2 },
+        { host: 'github.com', url: 'github.com', clicks: 1, visitors: 1 },
+      ])
+      const op = gatewayCalls.find((call) => call.startsWith('analytics.outbound_links_'))!
+      expect(gatewayParams[op]).toMatchObject({ host: 'github.com', limit: 50 })
+    })
+
+    it('routes a filter set to the raw-event read', async () => {
+      const filters = encodeURIComponent(
+        JSON.stringify([{ dimension: 'country', operator: 'eq', values: ['DE'] }]),
+      )
+      const res = await authorized().fetch(new Request(outboundUrl(`&filters=${filters}`)))
+
+      expect(res.status).toBe(200)
+      expect(gatewayCalls).toContain('analytics.filtered_outbound_links')
+      // `eq` is still read, as `is`: the gateway gets the normalized clause.
+      expect(gatewayParams['analytics.filtered_outbound_links']).toMatchObject({
+        host: '',
+        filters: [{ dimension: 'country', operator: 'is', values: ['DE'] }],
+      })
+    })
+
+    it('refuses a bad limit or host before any query, and stays behind membership', async () => {
+      const app = authorized()
+      expect((await app.fetch(new Request(outboundUrl('&limit=101')))).status).toBe(400)
+      // A host is held to the filter value cap (256 since the filter rework).
+      expect((await app.fetch(new Request(outboundUrl(`&host=${'a'.repeat(257)}`)))).status).toBe(
+        400,
+      )
+      expect(gatewayCalls.filter((op) => op.includes('outbound'))).toEqual([])
+
+      membership.value = null
+      expect((await buildApp(true).fetch(new Request(outboundUrl()))).status).toBe(404)
+      expect(gatewayCalls.filter((op) => op.includes('outbound'))).toEqual([])
+    })
   })
 
   it('serves one event’s property breakdown, busiest key first, to any member', async () => {

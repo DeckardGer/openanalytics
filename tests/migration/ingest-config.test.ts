@@ -97,6 +97,25 @@ describeIfPostgres('site ingest config resolution', () => {
     }
   })
 
+  it('keeps cookie identity opt-in across partial settings changes and enforces the modes in SQL', async () => {
+    const { siteId, trackingKey } = await newSiteWithKey()
+    expect((await resolveIngestConfig(db, trackingKey))?.settings.visitorIdentity).toBe(
+      'cookieless',
+    )
+    await upsertSiteIngestSettings(db, { siteId, timezone: 'UTC' })
+    expect((await readSiteIngestSettings(db, siteId))?.settings.visitorIdentity).toBe('cookieless')
+    await upsertSiteIngestSettings(db, { siteId, visitorIdentity: 'cookie' })
+    await upsertSiteIngestSettings(db, { siteId, interactionSampling: 0 })
+    expect((await resolveIngestConfig(db, trackingKey))?.settings.visitorIdentity).toBe('cookie')
+    await expect(
+      pool.query("UPDATE site_ingest_settings SET visitor_identity='invalid' WHERE site_id=$1", [
+        siteId,
+      ]),
+    ).rejects.toMatchObject({ code: '23514' })
+    await upsertSiteIngestSettings(db, { siteId, visitorIdentity: 'cookieless' })
+    expect((await readSiteIngestSettings(db, siteId))?.settings.visitorIdentity).toBe('cookieless')
+  })
+
   it('resolves a live public key to a versioned ingest config', async () => {
     const { siteId, userId, trackingKey } = await newSiteWithKey()
 

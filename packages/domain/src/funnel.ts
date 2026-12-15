@@ -45,9 +45,9 @@ import { z } from 'zod'
  *     `client_session_id`) approximates a browser session; pairing it with the
  *     identity stops two visitors who reused a hint value from being merged.
  *
- * **Visitor scope folds the identify hash in where one exists.** The anonymous id
- * rotates at UTC midnight, so a funnel keyed on it alone splits every multi-day
- * journey into one unit per day. An `identify` event pairs the day's anonymous id
+ * **Visitor scope folds the identify hash in where one exists.** Cookieless
+ * ids rotate at UTC midnight. A stable anonymous id already groups a browser's
+ * visits across days. An `identify` event pairs either kind of anonymous id
  * with the stable `identify()` HMAC (`events_raw.user_id`, set on identify rows
  * only), and the operation maps every anonymous id that has such a pairing to
  * that hash: a signed-in person's days become one unit, an anonymous visitor's

@@ -1,6 +1,11 @@
-import { BATCH_DELAY_MS, LIMITS, TRACKER_SCHEMA_VERSION } from './constants.ts'
+import {
+  BATCH_DELAY_MS,
+  MAX_BATCH_BYTES,
+  MAX_EVENTS_PER_BATCH,
+  TRACKER_SCHEMA_VERSION,
+} from './constants.ts'
 import type { RetryQueue } from './storage.ts'
-import type { EventBatchBody, HeartbeatBody, TrackerContext, TrackerEvent } from './types.ts'
+import type { HeartbeatBody, TrackerContext, TrackerEvent } from './types.ts'
 
 /**
  * Batching and delivery.
@@ -23,19 +28,22 @@ import type { EventBatchBody, HeartbeatBody, TrackerContext, TrackerEvent } from
 export const INGEST_CONTENT_TYPE = 'text/plain;charset=UTF-8'
 
 export interface TransportDeps {
+  readonly visitorId?: () => string | undefined
+  readonly blocked?: () => boolean
+  readonly waiting?: () => boolean
   readonly collectorUrl: string
   readonly trackingKey: string
   readonly context: TrackerContext
   readonly queue: RetryQueue
   readonly now: () => number
-  readonly fetchImpl?: (url: string, init: RequestInit) => Promise<Response>
-  readonly beaconImpl?: (url: string, body: string) => boolean
-  readonly schedule?: (task: () => void, delayMs: number) => void
+  readonly fetchImpl?: ((url: string, init: RequestInit) => Promise<Response>) | undefined
+  readonly beaconImpl?: ((url: string, body: string) => boolean) | undefined
+  readonly schedule?: ((task: () => void, delayMs: number) => void) | undefined
   readonly onError?: (reason: string) => void
 }
 
-function endpoint(base: string, path: string): string {
-  return `${base.replace(/\/+$/, '')}${path}`
+export function endpoint(base: string, path: string): string {
+  return base.replace(/\/+$/, '') + path
 }
 
 /** Split a run of events into batches inside both contract limits. */
@@ -45,7 +53,7 @@ function chunk(events: readonly TrackerEvent[], serialize: (batch: TrackerEvent[
 
   for (const event of events) {
     current.push(event)
-    if (current.length >= LIMITS.maxEventsPerBatch) {
+    if (current.length >= MAX_EVENTS_PER_BATCH) {
       batches.push(current)
       current = []
     }
@@ -59,7 +67,7 @@ function chunk(events: readonly TrackerEvent[], serialize: (batch: TrackerEvent[
   while (stack.length > 0) {
     const batch = stack.pop()
     if (!batch || batch.length === 0) continue
-    if (batch.length === 1 || serialize(batch).length <= LIMITS.maxBatchBytes) {
+    if (batch.length === 1 || serialize(batch).length <= MAX_BATCH_BYTES) {
       sized.push(batch)
       continue
     }
@@ -83,23 +91,31 @@ export function createTransport(deps: TransportDeps) {
   let buffer: TrackerEvent[] = []
   let flushScheduled = false
 
-  const body = (events: readonly TrackerEvent[]): string => {
-    const batch: EventBatchBody = {
+  const envelope = (fields: Record<string, unknown>, visitorId?: string): string =>
+    JSON.stringify({
       schema_version: TRACKER_SCHEMA_VERSION,
       tracking_key: deps.trackingKey,
       sent_at: new Date(deps.now()).toISOString(),
-      context: deps.context,
-      events,
-    }
-    return JSON.stringify(batch)
-  }
+      client_visitor_id: visitorId,
+      ...fields,
+    })
 
-  const serialize = (batch: TrackerEvent[]): string => body(batch)
+  const body = (events: readonly TrackerEvent[], visitorId?: string): string =>
+    envelope({ context: deps.context, events }, visitorId)
 
   const requeue = (events: readonly TrackerEvent[], reason: string): void => {
     deps.queue.push(events, deps.now())
     deps.onError?.(reason)
   }
+
+  const request = (body: string): RequestInit => ({
+    method: 'POST',
+    body,
+    keepalive: true,
+    credentials: 'omit',
+    mode: 'cors',
+    headers: { 'Content-Type': INGEST_CONTENT_TYPE },
+  })
 
   const post = async (payload: string, events: readonly TrackerEvent[]): Promise<void> => {
     const fetchImpl = deps.fetchImpl
@@ -109,14 +125,7 @@ export function createTransport(deps: TransportDeps) {
     }
 
     try {
-      const response = await fetchImpl(eventsUrl, {
-        method: 'POST',
-        body: payload,
-        keepalive: true,
-        credentials: 'omit',
-        mode: 'cors',
-        headers: { 'Content-Type': INGEST_CONTENT_TYPE },
-      })
+      const response = await fetchImpl(eventsUrl, request(payload))
 
       if (response.ok) return
 
@@ -153,17 +162,29 @@ export function createTransport(deps: TransportDeps) {
   const flush = (options: { beacon?: boolean } = {}): void => {
     flushScheduled = false
 
-    // Queued events first: they are older, and the collector orders on
-    // `occurred_at` anyway.
-    const pending = deps.queue.take(deps.now()).concat(buffer)
-    buffer = []
-    if (pending.length === 0) return
-
-    for (const batch of chunk(pending, serialize)) {
-      const payload = body(batch)
-      if (options.beacon === true) sendBeacon(payload, batch)
-      else void post(payload, batch)
+    // Consent can be withdrawn while a pageview waits for configuration.
+    if (deps.blocked?.()) {
+      buffer = []
+      return
     }
+    if (!options.beacon && deps.waiting?.()) return
+    // Retry records deliberately carry no visitor token or permission.
+    // Send them separately so a subsequent grant cannot identify them.
+    const send = (pending: TrackerEvent[], id?: string) => {
+      const serialize = (events: TrackerEvent[]) => body(events, id)
+      for (const batch of chunk(pending, serialize)) {
+        const payload = serialize(batch)
+        if (options.beacon === true) sendBeacon(payload, batch)
+        else void post(payload, batch)
+      }
+    }
+    const queued = deps.queue.take(deps.now())
+    const id = buffer.length ? deps.visitorId?.() : undefined
+    if (id) {
+      send(queued)
+      send(buffer, id)
+    } else send(queued.concat(buffer))
+    buffer = []
   }
 
   return {
@@ -197,13 +218,7 @@ export function createTransport(deps: TransportDeps) {
      * never retried (docs snapshot 02 §7.2, D-101: usage weight 0).
      */
     sendHeartbeat(payload: Omit<HeartbeatBody, 'schema_version' | 'tracking_key' | 'sent_at'>) {
-      const heartbeat: HeartbeatBody = {
-        schema_version: TRACKER_SCHEMA_VERSION,
-        tracking_key: deps.trackingKey,
-        sent_at: new Date(deps.now()).toISOString(),
-        ...payload,
-      }
-      const serialized = JSON.stringify(heartbeat)
+      const serialized = envelope(payload, deps.visitorId?.())
 
       const beaconImpl = deps.beaconImpl
       const fetchImpl = deps.fetchImpl
@@ -213,14 +228,7 @@ export function createTransport(deps: TransportDeps) {
           return
         }
         if (fetchImpl) {
-          void fetchImpl(heartbeatUrl, {
-            method: 'POST',
-            body: serialized,
-            keepalive: true,
-            credentials: 'omit',
-            mode: 'cors',
-            headers: { 'Content-Type': INGEST_CONTENT_TYPE },
-          }).catch(() => {
+          void fetchImpl(heartbeatUrl, request(serialized)).catch(() => {
             // Realtime only: the next interval is the retry.
           })
         }

@@ -34,22 +34,6 @@ export interface WebVitalsDeps {
   readonly emit: (payload: WebVitalPayload) => void
 }
 
-/** Google's published thresholds; the server stores the rating, not a verdict. */
-const THRESHOLDS: Record<string, readonly [number, number]> = {
-  LCP: [2_500, 4_000],
-  CLS: [0.1, 0.25],
-  INP: [200, 500],
-  FCP: [1_800, 3_000],
-  TTFB: [800, 1_800],
-}
-
-function rate(metric: string, value: number): WebVitalPayload['rating'] {
-  const threshold = THRESHOLDS[metric]
-  if (!threshold) return undefined
-  if (value <= threshold[0]) return 'good'
-  return value <= threshold[1] ? 'needs-improvement' : 'poor'
-}
-
 export function createWebVitals(deps: WebVitalsDeps) {
   const observers: { disconnect(): void }[] = []
   const measured = new Map<string, number>()
@@ -64,14 +48,14 @@ export function createWebVitals(deps: WebVitalsDeps) {
 
   const observe = (
     type: string,
-    options: { buffered?: boolean; durationThreshold?: number },
     onEntries: (entries: PerformanceEntry[]) => void,
+    options?: { durationThreshold?: number },
   ): void => {
     const Observer = deps.host.PerformanceObserver
     if (!Observer) return
     try {
       const observer = new Observer((list) => onEntries(list.getEntries()))
-      observer.observe({ type, ...options })
+      observer.observe({ type, buffered: true, ...options })
       observers.push(observer)
     } catch {
       // An unsupported entry type. Nothing to do and nothing to report.
@@ -80,18 +64,18 @@ export function createWebVitals(deps: WebVitalsDeps) {
 
   return {
     start(): void {
-      observe('largest-contentful-paint', { buffered: true }, (entries) => {
+      observe('largest-contentful-paint', (entries) => {
         const last = entries[entries.length - 1]
         if (last) measured.set('LCP', last.startTime)
       })
 
-      observe('paint', { buffered: true }, (entries) => {
+      observe('paint', (entries) => {
         for (const entry of entries) {
           if (entry.name === 'first-contentful-paint') measured.set('FCP', entry.startTime)
         }
       })
 
-      observe('layout-shift', { buffered: true }, (entries) => {
+      observe('layout-shift', (entries) => {
         for (const entry of entries as LayoutShiftEntry[]) {
           if (entry.hadRecentInput === true) continue
           const value = entry.value ?? 0
@@ -111,11 +95,15 @@ export function createWebVitals(deps: WebVitalsDeps) {
         }
       })
 
-      observe('event', { buffered: true, durationThreshold: 40 }, (entries) => {
-        for (const entry of entries) {
-          measured.set('INP', Math.max(measured.get('INP') ?? 0, entry.duration))
-        }
-      })
+      observe(
+        'event',
+        (entries) => {
+          for (const entry of entries) {
+            measured.set('INP', Math.max(measured.get('INP') ?? 0, entry.duration))
+          }
+        },
+        { durationThreshold: 40 },
+      )
 
       try {
         const navigation = deps.host.performance?.getEntriesByType('navigation')?.[0] as
@@ -136,14 +124,26 @@ export function createWebVitals(deps: WebVitalsDeps) {
       if (reported) return
       reported = true
 
+      const thresholds: Record<string, readonly [number, number]> = {
+        LCP: [2_500, 4_000],
+        CLS: [0.1, 0.25],
+        INP: [200, 500],
+        FCP: [1_800, 3_000],
+        TTFB: [800, 1_800],
+      }
       for (const [metric, value] of measured) {
-        const rating = rate(metric, value)
-        const payload: WebVitalPayload = {
+        const threshold = thresholds[metric]
+        deps.emit({
           metric: metric as WebVitalPayload['metric'],
           value: metric === 'CLS' ? Math.round(value * 10_000) / 10_000 : Math.round(value),
-          ...(rating === undefined ? {} : { rating }),
-        }
-        deps.emit(payload)
+          rating: threshold
+            ? value <= threshold[0]
+              ? 'good'
+              : value <= threshold[1]
+                ? 'needs-improvement'
+                : 'poor'
+            : undefined,
+        })
       }
     },
 

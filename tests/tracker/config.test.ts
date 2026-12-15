@@ -201,6 +201,25 @@ describe('a gone site stands the tracker down (ADR-0074)', () => {
     expect(config?.disabled).toBe(false)
     expect(config?.interactionSampling).toBe(0.25)
   })
+
+  it('scopes the 404 gone-marker to its tracking key so a rotated or fixed key boots immediately', async () => {
+    const calls: FetchCall[] = []
+    await loadTrackerConfig(loader(calls, gone, () => 1_000))
+
+    expect(isSiteGone(safeStorage(window.localStorage), 1_000, 'oa_pub_live_abcdef123456')).toBe(
+      true,
+    )
+    expect(isSiteGone(safeStorage(window.localStorage), 1_000, 'oa_pub_live_new_key_9999')).toBe(
+      false,
+    )
+
+    const config = await loadTrackerConfig({
+      ...loader(calls, okResponse, () => 1_000),
+      trackingKey: 'oa_pub_live_new_key_9999',
+    })
+    expect(config?.disabled).toBe(false)
+    expect(calls).toHaveLength(2)
+  })
 })
 
 describe('the paused light (ADR-0074, amendment 2)', () => {
@@ -255,6 +274,34 @@ describe('applying configuration to a running tracker', () => {
     harness.stop()
   })
 
+  it('honours features.interactions=false applied asynchronously after boot', () => {
+    document.body.innerHTML = '<button class="cta">Buy</button>'
+    const harness = createHarness()
+    harness.tracker.applyConfig({ features: { interactions: false } })
+
+    document
+      .querySelector('button')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 40, clientY: 90 }))
+    harness.runTimers()
+
+    expect(harness.eventsOfType('interaction')).toHaveLength(0)
+    harness.stop()
+    document.body.innerHTML = ''
+  })
+
+  it('restarts heartbeats when a disabled site resumes via applyConfig', () => {
+    const harness = createHarness()
+    harness.tracker.applyConfig({ disabled: true })
+    const paused = harness.heartbeats().length
+    harness.fireHeartbeatInterval()
+    expect(harness.heartbeats().length).toBe(paused)
+
+    harness.tracker.applyConfig({ disabled: false })
+    harness.fireHeartbeatInterval()
+    expect(harness.heartbeats().length).toBeGreaterThan(paused)
+    harness.stop()
+  })
+
   it('disabled drops every signal at the emit gate (ADR-0074)', () => {
     const harness = createHarness()
     harness.tracker.applyConfig({ disabled: true })
@@ -293,4 +340,46 @@ describe('applying configuration to a running tracker', () => {
     expect(harness.sent.length).toBe(before)
     harness.stop()
   })
+})
+
+it('never borrows cookie permission from another site or an expired config on error', async () => {
+  const deps = loader(
+    [],
+    () => new Response(JSON.stringify({ ...RESPONSE, visitor_identity: 'cookie' })),
+    () => 0,
+  )
+  expect((await loadTrackerConfig(deps))?.cookie).toBe(true)
+  const offline = { ...deps, fetchImpl: () => Promise.reject(new Error('offline')) }
+  expect((await loadTrackerConfig({ ...offline, trackingKey: 'another_site' }))?.cookie).not.toBe(
+    true,
+  )
+  expect(
+    (await loadTrackerConfig({ ...offline, now: () => CONFIG_CACHE_TTL_MS + 1 }))?.cookie,
+  ).not.toBe(true)
+  expect(toRuntimeConfig({}).cookie).not.toBe(true)
+})
+
+it('temporarily disables cookie identity without destroying the token on a failed refresh', async () => {
+  const deps = loader(
+    [],
+    () => new Response(JSON.stringify({ ...RESPONSE, visitor_identity: 'cookie' })),
+    () => 0,
+  )
+  const h = createHarness({ visitorConsent: true })
+  h.tracker.applyConfig((await loadTrackerConfig(deps))!)
+  const first = h.batches()[0]?.body['client_visitor_id']
+  expect(first).toBeTruthy()
+  const offline = await loadTrackerConfig({
+    ...deps,
+    now: () => CONFIG_CACHE_TTL_MS + 1,
+    fetchImpl: () => Promise.reject(new Error('offline')),
+  })
+  h.tracker.applyConfig(offline!)
+  h.fireHeartbeatInterval()
+  expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBeUndefined()
+  h.tracker.applyConfig((await loadTrackerConfig(deps))!)
+  h.fireHeartbeatInterval()
+  expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBe(first)
+  h.tracker.visitorConsent(false)
+  h.stop()
 })

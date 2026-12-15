@@ -881,6 +881,13 @@ describe('journey', () => {
     expect((body['entries'] as unknown[]).length).toBe(2)
   })
 
+  it('preserves the stable anonymous scope on a cross-day journey', async () => {
+    world.attributionRows = [{ ...attribution, identity_scope: 'anonymous_stable' }]
+    world.orderObjectRows = objects
+    const response = await get(`/v1/sites/${SITE}/revenue/transactions/ch_1/journey?${RANGE}`)
+    expect(await response.json()).toMatchObject({ identity_scope: 'anonymous_stable' })
+  })
+
   it('keeps the model fields on a matched charge', async () => {
     // The regression guard for the fix above: nulling on `none` must not have
     // nulled the matched case too.

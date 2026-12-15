@@ -20,6 +20,7 @@ import type {
   AnalyticsPerformanceResponse,
   AnalyticsSessionsResponse,
   AnalyticsSourcesResponse,
+  OutboundLinksResponse,
   ApiKeySummary,
   ChartNote,
   ConnectedApp,
@@ -449,6 +450,33 @@ export const MOCK_REFERRER_PATHS: ReferrerPathsResponse = {
   ],
 };
 
+/** Where the demo site's visitors left for, by host. */
+export const MOCK_OUTBOUND_LINKS: OutboundLinksResponse = {
+  meta: MOCK_ANALYTICS_META,
+  host: null,
+  items: [
+    { host: "github.com", url: null, clicks: 1284, visitors: 902 },
+    { host: "docs.stripe.com", url: null, clicks: 611, visitors: 388 },
+    { host: "news.ycombinator.com", url: null, clicks: 240, visitors: 201 },
+    { host: "x.com", url: null, clicks: 133, visitors: 118 },
+    { host: "youtube.com", url: null, clicks: 96, visitors: 81 },
+    { host: "discord.gg", url: null, clicks: 58, visitors: 52 },
+  ],
+};
+
+/** The URLs under the demo hosts, for the See all list's expanders. */
+export const MOCK_OUTBOUND_URLS: Record<string, OutboundLinksResponse["items"]> = {
+  "github.com": [
+    { host: "github.com", url: "github.com/openanalytics/openanalytics", clicks: 1010, visitors: 744 },
+    { host: "github.com", url: "github.com/openanalytics/openanalytics/releases", clicks: 201, visitors: 120 },
+    { host: "github.com", url: "github.com", clicks: 73, visitors: 61 },
+  ],
+  "docs.stripe.com": [
+    { host: "docs.stripe.com", url: "docs.stripe.com/payments/checkout", clicks: 411, visitors: 260 },
+    { host: "docs.stripe.com", url: "docs.stripe.com/webhooks", clicks: 200, visitors: 141 },
+  ],
+};
+
 export const MOCK_GEOGRAPHY: AnalyticsGeographyResponse = {
   meta: MOCK_ANALYTICS_META,
   items: [
@@ -810,6 +838,7 @@ export function mockIngestSettings(): SiteIngestSettings {
       interactions: true,
       heartbeat: true,
     },
+    visitor_identity: "cookieless",
     attributed_revenue: false,
     exclusions: {
       ip_ranges: ["203.0.113.0/24", "2001:db8:85a3::/48"],

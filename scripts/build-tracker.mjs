@@ -20,6 +20,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { spreadInOptionalChain } from './tracker-syntax.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ENTRY = join(ROOT, 'apps', 'tracker', 'src', 'browser.ts')
@@ -40,6 +41,13 @@ const OUT_FILE = join(OUT_DIR, 'oa.js')
  * and the allowlist it reads. 41 bytes over, against a budget with no room in
  * it, which is the same way the previous raise arrived. The justification for
  * each number lives in ADR-0008's size-budget section.
+ *
+ * Cookie visitor identity then took the bundle to 10,198 B, 42 bytes under.
+ * A size pass in 2026-12 brought it back to **9,691 B** with no change in
+ * behaviour, wire format or browser targets — native `?.` (see `supported`
+ * below), more internal names mangled, and smaller spellings of the same code;
+ * the commits list each change and what it saved. The budget was not lowered
+ * to meet it: the room is for the features still queued behind it.
  */
 export const GZIP_BUDGET_BYTES = 10_240
 
@@ -49,6 +57,9 @@ export const GZIP_BUDGET_BYTES = 10_240
  * Deliberately not raised alongside the gzip budget in 2026-09: ADR-0081 took
  * raw to 24,811 B, which still fits. It fits with **789 bytes to spare**, so the
  * next change to this bundle meets this ceiling before it meets the other one.
+ *
+ * After cookie visitor identity (24,820 B) and the 2026-12 size pass it is
+ * **23,074 B**, 2,526 bytes under; gzip is again the ceiling met first.
  */
 export const RAW_BUDGET_BYTES = 25_600
 
@@ -69,10 +80,31 @@ const result = await build({
   outfile: OUT_FILE,
   bundle: true,
   minify: true,
+  // Only names internal to this IIFE. Never mangle wire/storage fields,
+  // DOM properties, tracker methods, track options or public config patches.
+  //
+  // A name here is renamed on *every* object it is read from, browser objects
+  // included, so it must also be a name no module will ever read off a DOM or
+  // built-in object. That is why short common names (`start`, `size`, `send`,
+  // `current`, `pending`) are left alone even though the tracker's own uses of
+  // them are internal: `new Set().size` or `xhr.send` in a future module would
+  // break silently, and nothing would catch it before a customer did.
+  mangleProps:
+    /^(?:trackingKey|collectorUrl|setIntervalImpl|clearIntervalImpl|fetchImpl|beaconImpl|intervalSeconds|onRouteChange|mayCollect|setConsent|privacyPolicy|respectGpc|respectDnt|requireConsent|newActionId|sendHeartbeat|visitorId|onPageView|onError|ruleId|randomBytes|waiting|blocked|transient|signals|enqueue|storage|emit|tracker|namespace|outcome|ignored|changed|sampling|report|collect|ping|restart|take|setPolicy|policy|immediate|beacon|gpc|dnt|schedule|rules|config|pageHost|outboundLinks|scrollDepth)$/,
+
   format: 'iife',
   // Wide enough for the browsers a customer's visitors actually use, without
   // dragging in transpiler helpers for syntax we do not write.
   target: ['es2020', 'chrome80', 'firefox78', 'safari14', 'edge88'],
+  // esbuild dates `?.` to Chrome/Edge 91 and would otherwise rewrite every one
+  // as `(_a = x) == null ? void 0 : _a.y`, which cost 932 raw and 295 gzipped
+  // bytes in 2026-12. The date comes from one compat-table subtest, "spread
+  // parameters after optional chaining" — `f?.(...a)`, `o?.m(...a)` — which V8
+  // got wrong until 91. Every other form of `?.` works from Chrome 80, Firefox
+  // 74 and Safari 13.1, all inside the targets above. So the tracker declares
+  // the feature supported and `spreadInOptionalChain` (tracker-syntax.mjs) refuses a bundle
+  // that contains the one form that is not.
+  supported: { 'optional-chain': true },
   legalComments: 'none',
   banner: { js: TRACKER_BANNER },
   write: false,
@@ -85,6 +117,14 @@ if (!output) {
 }
 if (!output.text.startsWith(TRACKER_BANNER)) {
   console.error('[tracker] the bundle does not open with its licence line')
+  process.exit(1)
+}
+const spread = spreadInOptionalChain(output.text)
+if (spread !== null) {
+  console.error(
+    `[tracker] spread arguments in an optional chain break Chrome/Edge 80-90: ${spread}\n` +
+      'Call through a plain reference instead (see `supported` in scripts/build-tracker.mjs).',
+  )
   process.exit(1)
 }
 

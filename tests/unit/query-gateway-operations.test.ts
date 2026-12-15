@@ -97,6 +97,9 @@ describe('operation registry', () => {
       'analytics.filtered_funnel_visitor',
       'analytics.filtered_geography_day',
       'analytics.filtered_geography_hour',
+      // Outbound-link destinations: the property rollup unfiltered, the raw
+      // events behind a filter, as every other filtered card reads them.
+      'analytics.filtered_outbound_links',
       'analytics.filtered_overview_day',
       'analytics.filtered_overview_hour',
       'analytics.filtered_page_sessions_day',
@@ -146,6 +149,8 @@ describe('operation registry', () => {
       'analytics.lifetime_value_acquisition_utm_source',
       'analytics.lifetime_value_cohorts',
       'analytics.lifetime_value_summary',
+      'analytics.outbound_links_day',
+      'analytics.outbound_links_hour',
       'analytics.overview_day',
       'analytics.overview_hour',
       // Entry/exit/bounce per path (ADR-0075, D-E1): a decoration of the pages
@@ -303,6 +308,9 @@ describe('operation registry', () => {
       // source tuple. No rollup keys a source by page, so it is a raw read
       // under the same 92-day bound, pre-filtered to assistant hosts and tags.
       'analytics.ai_referral_landings',
+      // A filter selects sessions, and only the raw events carry one; the
+      // unfiltered outbound read stays on the property rollup.
+      'analytics.filtered_outbound_links',
     ])
     for (const operation of QUERY_OPERATIONS.values()) {
       if (rawReaders.has(operation.id)) {
@@ -604,7 +612,7 @@ describe('operation registry', () => {
     // An anonymous buyer's attribution key IS their rotating id; an identified
     // buyer's is the stable hash, so theirs comes from the last-touch session.
     expect(sql).toContain(
-      "if(att.identity_scope = 'anonymous_day' AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
+      "if(att.identity_scope IN ('anonymous_day', 'anonymous_stable') AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
     )
     // The session's current version, retraction applied after the version pick.
     expect(sql).toContain('argMax(sfv.anonymous_id, sfv.version) AS anonymous_id')

@@ -19,7 +19,7 @@ import {
   resolveEventTime,
   resolveReferrer,
   sanitizeInteraction,
-  sanitizeProperties,
+  sanitizeEventProperties,
   sanitizeUrl,
   stripLinkingHints,
   type ClassificationCandidate,
@@ -156,6 +156,8 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
     }
 
     const { config, settings, acceptedAt } = gate
+    // A stale tracker cannot opt a site back in. This value stays request-local.
+    const visitorId = settings.visitorIdentity === 'cookie' ? batch.client_visitor_id : undefined
 
     const times = resolveBatchTimes(batch, acceptedAt)
 
@@ -275,6 +277,7 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
       const persisted = buildPersistedEvent({
         event,
         batch,
+        visitorId,
         gateConfig: config,
         redactQueryKeys: settings.redactQueryKeys,
         attributedRevenue: settings.attributedRevenue,
@@ -419,6 +422,7 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
       // so the raw address enters `deriveVisitorContext` a single time and
       // nothing that holds one comes back out.
       const visitor = deriveVisitorContext({
+        visitorId,
         ip: rawAddress ?? 'unknown',
         userAgent: gate.userAgent,
         siteId: config.siteId,
@@ -463,6 +467,12 @@ export interface BuildPersistedInput {
   readonly event: ClientEvent
   /** Only the SDK label is read; the server path supplies its own. */
   readonly batch: { readonly context: SdkLabel }
+  /**
+   * The browser's cookie-mode token, only when the site is in cookie mode
+   * (`settings.visitorIdentity === 'cookie'`). Read only when `visitor` is
+   * absent; the server path resolves its own through `resolveIngestVisitor`.
+   */
+  readonly visitorId?: string | undefined
   readonly gateConfig: SiteIngestConfig
   readonly redactQueryKeys: readonly string[]
   /** The site's own linking switch (ADR-0064 D4a). Off removes `order_id`. */
@@ -508,6 +518,7 @@ export function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent 
   const visitor =
     input.visitor ??
     deriveVisitorContext({
+      visitorId: input.visitorId,
       ip: input.rawAddress ?? 'unknown',
       userAgent: input.userAgent,
       siteId: config.siteId,
@@ -566,8 +577,13 @@ export function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent 
   // server half) — the tracker already strips it, and this is the half that
   // holds when the client is not the tracker. The counter is per site because a
   // sustained rate names the site running a stale bundle.
+  // The tracker's outbound-link event has a pass of its own: its one property
+  // is a URL, which the generic opaque-token rule would store as `[redacted]`
+  // (`packages/domain/src/outbound.ts`).
   const sanitized = event.properties
-    ? sanitizeProperties(event.properties, { redactQueryKeys }).properties
+    ? sanitizeEventProperties('name' in event ? event.name : null, event.properties, {
+        redactQueryKeys,
+      })
     : {}
   const linking = stripLinkingHints(sanitized, input.attributedRevenue)
   if (linking.dropped.length > 0) {
@@ -617,6 +633,7 @@ export function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent 
       ? clientSessionHash({
           siteId: config.siteId,
           clientSessionId: event.client_session_id,
+          stableAnonymousId: input.visitorId ? visitor.anonymousId : undefined,
           key: deps.identityKey,
         })
       : null,

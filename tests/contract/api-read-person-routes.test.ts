@@ -194,6 +194,9 @@ function rowsFor(operation: string): Record<string, unknown>[] {
       { property_key: 'plan', property_value: '', is_other: 1, events: '2', visitors: '2' },
     ]
   }
+  if (operation.startsWith('analytics.outbound_links_')) {
+    return [{ destination: 'github.com', clicks: '4', visitors: '3' }]
+  }
   if (operation.startsWith('analytics.funnel_')) {
     return [
       {
@@ -353,6 +356,16 @@ describe('custom events and performance, for a person', () => {
       keys: ['plan'],
       limit: 2,
     })
+    expect(charges).toEqual(['oauth:grant-1'])
+  })
+
+  it('serves outbound-link destinations to an OAuth token, on the grant’s budget', async () => {
+    const app = buildApp()
+    const res = await get(app, `/v1/read/analytics/outbound-links?${RANGE}`, asToken(OAUTH_TOKEN))
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { host: unknown; items: unknown[] }
+    expect(body.host).toBeNull()
+    expect(body.items).toEqual([{ host: 'github.com', url: null, clicks: 4, visitors: 3 }])
     expect(charges).toEqual(['oauth:grant-1'])
   })
 

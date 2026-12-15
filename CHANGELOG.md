@@ -314,6 +314,61 @@ the API asks for operations only the new gateway registers.
   source / UTM-source / UTM-medium combinations; filter by source instead.
 - There is no region dimension: the pipeline stores a country and a city.
 
+### Cookie mode, outbound links and scroll goals
+
+**Upgrade notes.** Apply Postgres migration 0053 with the normal upgrade and
+rebuild the tracker alongside the services. No backfill, ClickHouse migration
+or new secret is needed. Strict API clients should accept `visitor_identity`
+on ingest settings and tracker config, and `anonymous_stable` on revenue
+journeys. To opt in, follow [the consent setup](SELF-HOSTING.md#visitor-identity)
+and select **First-party cookie** in Settings → General → Visitor identity.
+
+The Outbound links read needs no migration and no new setting: it uses the
+custom-event property rollup that migration 0030 already built.
+
+**Event names starting with `oa:` are now refused** (in any case), except the
+ones the tracker emits itself: `oa:outbound_link`, `oa:scroll_25`,
+`oa:scroll_50`, `oa:scroll_75` and `oa:scroll_100`. A server-side or custom
+client that sends another `oa:` name gets `400` for that batch, as for any
+invalid name. Rename the event if you use one.
+
+### Added
+
+- **Optional first-party visitor identity.** Consenting browsers can keep the
+  same site-scoped pseudonym across days for visitor counts, funnels, realtime
+  and first-touch attribution. Existing sites remain cookieless.
+- **Outbound links.** A new card on the overview lists the sites visitors
+  left for by a link, ranked by visitors, and its See all list opens each
+  host onto the pages they went to. It follows the filter chips like the
+  other breakdowns (filtered, it covers at most 92 days). The same read is
+  `GET /v1/sites/{site_id}/analytics/outbound-links`,
+  `GET /v1/read/analytics/outbound-links` (a person's credential, like the
+  custom-event reads; a site API key gets `403`) and the MCP tool
+  `outbound_links`. A click is the reserved custom event `oa:outbound_link`,
+  so it also counts as a goal and a funnel step.
+- **The collector stores an outbound click as host and path only.** The host
+  is spelled like a referrer (`www.` and the port dropped); the path loses
+  its query string, fragment and `;` parameters, and any segment shaped like
+  a token, an email address or a long number becomes `[redacted]`. It has
+  its own pass because the generic property rule stores any long value that
+  mixes letters and digits as `[redacted]` whole, which is most URLs; every
+  other event keeps that rule. The read redacts again on the way out.
+- **The tracker records outbound-link clicks** — any way of following a link
+  to another site, middle clicks and new tabs included — and sends each one
+  at once so navigation cannot lose it. Only host and path leave the browser.
+  `data-outbound-links="false"` on the script tag turns it off.
+- **Scroll goals.** `data-oa-scroll="pricing_seen"` on an element sends that
+  custom event once per pageview when the element is in view, with
+  `data-oa-scroll-threshold` (default `0.5`), `data-oa-scroll-delay` (ms,
+  default none) and `data-oa-prop-*` properties.
+- **Scroll depth**, opt-in with `data-scroll-depth` on the script tag:
+  `oa:scroll_25`, `oa:scroll_50`, `oa:scroll_75` and `oa:scroll_100`, once
+  each per pageview.
+- The tracker refuses `oa:` names from `oa.track()`, `oa.conversion()` and
+  `data-oa-event`, so a site's events cannot collide with its own.
+- The Custom events card names the tracker's own events in words
+  ("Outbound link click", "Scrolled 50%").
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

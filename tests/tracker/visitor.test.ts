@@ -1,0 +1,236 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { eventBatchSchema, heartbeatRequestSchema } from '@openanalytics/contracts'
+import { createHarness, resetBrowser, settle, TRACKING_KEY } from './harness.ts'
+
+const opted = { config: { cookie: true }, visitorConsent: true }
+const name = 'oa_v_' + TRACKING_KEY
+beforeEach(() => resetBrowser())
+afterEach(() => {
+  vi.restoreAllMocks()
+  delete (window.navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl
+  document.cookie = name + '=;Domain=example.com;Path=/;Max-Age=-1'
+})
+
+it('requires both permission and site opt-in, never retroactively linking pre-consent events', () => {
+  const off = createHarness({ ...opted, config: { cookie: false } })
+  expect(document.cookie).toBe('')
+  expect(off.sent[0]?.body['client_visitor_id']).toBeUndefined()
+  off.stop()
+  const h = createHarness({ config: opted.config })
+  h.tracker.consent('granted')
+  h.tracker.track('before')
+  expect(document.cookie).toBe('')
+  h.tracker.visitorConsent(true)
+  expect(document.cookie).toContain(name + '=')
+  h.tracker.track('after')
+  h.runTimers()
+  expect(h.batches().at(-2)?.body['client_visitor_id']).toBeUndefined()
+  expect(h.batches().at(-1)?.body['client_visitor_id']).toMatch(/^[a-f0-9]{32}$/)
+  expect(h.batches()).toHaveLength(3)
+  h.tracker.visitorConsent(false)
+  expect(document.cookie).toBe('')
+  h.fireHeartbeatInterval()
+  expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBeUndefined()
+  h.stop()
+})
+
+it('shares the scoped first-party cookie across reloads and clears it on a switch or withdrawal', () => {
+  const writes = vi.spyOn(document, 'cookie', 'set')
+  const h = createHarness(opted)
+  const id = eventBatchSchema.parse(h.batches()[0]?.body).client_visitor_id
+  expect(id).toMatch(/^[a-f0-9]{32}$/)
+  expect(heartbeatRequestSchema.parse(h.heartbeats()[0]?.body).client_visitor_id).toBe(id)
+  expect(document.cookie).toContain(name + '=' + id)
+  const cookie = writes.mock.calls[0]?.[0] ?? ''
+  expect(cookie).toMatch(/domain=example.com/i)
+  expect(cookie).toMatch(/max-age=31536000/i)
+  expect(cookie).toMatch(/samesite=lax/i)
+  expect(cookie).toMatch(/; *secure/i)
+  expect(window.localStorage.getItem(name)).toBeNull()
+  h.stop()
+  const next = createHarness(opted)
+  expect(next.batches()[0]?.body['client_visitor_id']).toBe(id)
+  next.tracker.applyConfig({ cookie: false })
+  expect(document.cookie).toBe('')
+  next.tracker.applyConfig({ cookie: true })
+  next.fireHeartbeatInterval()
+  expect(next.heartbeats().at(-1)?.body['client_visitor_id']).not.toBe(id)
+  next.tracker.consent('denied')
+  expect(document.cookie).toBe('')
+  next.stop()
+})
+
+it('falls back to an expiring origin-local token when cookies throw and revokes it too', () => {
+  vi.spyOn(document, 'cookie', 'get').mockImplementation(() => {
+    throw new Error('blocked')
+  })
+  const h = createHarness(opted)
+  const id = h.batches()[0]?.body['client_visitor_id']
+  expect(id).toMatch(/^[0-9a-f]{32}$/)
+  expect(window.localStorage.getItem(name)).toContain(id)
+  h.fireHeartbeatInterval()
+  expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBe(id)
+  h.advance(366 * 86400000)
+  h.fireHeartbeatInterval()
+  expect(h.heartbeats().at(-1)?.body['client_visitor_id']).not.toBe(id)
+  h.tracker.visitorConsent(false)
+  expect(window.localStorage.getItem(name)).toBeNull()
+  h.stop()
+})
+
+it('never puts the raw token in retry storage or sends it after withdrawal', async () => {
+  const h = createHarness(opted)
+  const id = h.sent[0]?.body['client_visitor_id']
+  expect(id).toBeTruthy()
+  h.respondWith(503)
+  h.tracker.track('offline')
+  h.runTimers()
+  await settle()
+  expect(localStorage.getItem('oa.retry')).not.toContain(id)
+  h.tracker.visitorConsent(false)
+  h.respondWith(202)
+  h.tracker.flush()
+  expect(h.batches().at(-1)?.body['client_visitor_id']).toBeUndefined()
+  h.stop()
+})
+
+it('keeps strict storage and GPC cookieless even with a permissive collection policy', () => {
+  const writes = vi.spyOn(document, 'cookie', 'set')
+  const strict = createHarness({ ...opted, storage: 'none' })
+  expect(strict.sent.every((s) => !s.body['client_visitor_id'])).toBe(true)
+  strict.stop()
+  Object.defineProperty(window.navigator, 'globalPrivacyControl', {
+    value: true,
+    configurable: true,
+  })
+  const h = createHarness({ ...opted, privacyPolicy: { respectGpc: false } })
+  expect(h.sent.every((s) => !s.body['client_visitor_id'])).toBe(true)
+  expect(writes).not.toHaveBeenCalled()
+  expect(window.localStorage.getItem(name)).toBeNull()
+  h.stop()
+})
+
+it('continues to collect cookieless if both browser storage getters throw', () => {
+  vi.spyOn(document, 'cookie', 'get').mockImplementation(() => {
+    throw new Error('blocked')
+  })
+  for (const key of ['localStorage', 'sessionStorage'] as const) {
+    vi.spyOn(window, key, 'get').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+  }
+  const h = createHarness(opted)
+  expect(h.batches()[0]?.body['client_visitor_id']).toBeUndefined()
+  expect(h.batches()).toHaveLength(1)
+  h.stop()
+})
+
+it('leaves cookie storage untouched on ordinary cookieless consent changes', () => {
+  const writes = vi.spyOn(document, 'cookie', 'set')
+  const h = createHarness()
+  h.tracker.consent('denied')
+  expect(writes).not.toHaveBeenCalled()
+  h.stop()
+})
+
+it('tries the next domain if the browser rejects a public suffix', async () => {
+  const { visitorToken } = await import('../../apps/tracker/src/visitor.ts')
+  const { safeStorage } = await import('../../apps/tracker/src/storage.ts')
+  let value = ''
+  const doc = {
+    get cookie() {
+      return value
+    },
+    set cookie(raw: string) {
+      if (raw.includes('Domain=example.co.uk;')) value = raw.split(';')[0]!
+    },
+  }
+  const host = {
+    crypto: window.crypto,
+    document: doc,
+    location: { protocol: 'https:', hostname: 'store.example.co.uk' },
+  } as unknown as Window & typeof globalThis
+  const token = visitorToken(host, safeStorage(window.localStorage), TRACKING_KEY, Date.now())
+  expect(value).toBe(name + '=' + token)
+})
+
+it('does not link events from a withdrawal while the initial config is pending', () => {
+  const h = createHarness({ visitorConsent: true })
+  h.tracker.visitorConsent(false)
+  h.tracker.track('during')
+  h.tracker.visitorConsent(true)
+  h.tracker.applyConfig({ cookie: true })
+  h.tracker.track('after')
+  h.runTimers()
+  expect(h.batches().at(-2)?.body['client_visitor_id']).toBeUndefined()
+  expect(h.batches().at(-1)?.body['client_visitor_id']).toBeTruthy()
+  expect(h.batches().at(-1)?.body['events']).toHaveLength(1)
+  h.stop()
+})
+
+it('discards a pending landing page when collection is denied before config arrives', () => {
+  const h = createHarness({ visitorConsent: true })
+  h.tracker.consent('denied')
+  h.tracker.applyConfig({ cookie: true })
+  window.dispatchEvent(new Event('pagehide'))
+  expect(h.sent).toHaveLength(0)
+  h.stop()
+})
+
+it('uses a host-only cookie without Domain= on IPv4, IPv6 and localhost, and respects PSL hosts', async () => {
+  const { visitorToken } = await import('../../apps/tracker/src/visitor.ts')
+  const { safeStorage } = await import('../../apps/tracker/src/storage.ts')
+
+  for (const hostname of ['127.0.0.1', 'localhost', '[::1]']) {
+    const writes: string[] = []
+    let value = ''
+    const doc = {
+      get cookie() {
+        return value
+      },
+      set cookie(raw: string) {
+        writes.push(raw)
+        if (!raw.includes('Domain=')) value = raw.split(';')[0]!
+      },
+    }
+    const host = {
+      crypto: window.crypto,
+      document: doc,
+      location: { protocol: 'http:', hostname },
+    } as unknown as Window & typeof globalThis
+    const token = visitorToken(host, safeStorage(window.localStorage), TRACKING_KEY, Date.now())
+    expect(token).toMatch(/^[a-f0-9]{32}$/)
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).not.toMatch(/Domain=/i)
+  }
+
+  for (const [hostname, accepted] of [
+    ['my-app.vercel.app', 'my-app.vercel.app'],
+    ['site.github.io', 'site.github.io'],
+  ] as const) {
+    let value = ''
+    const doc = {
+      get cookie() {
+        return value
+      },
+      set cookie(raw: string) {
+        if (raw.includes(`Domain=${accepted};`)) value = raw.split(';')[0]!
+      },
+    }
+    const host = {
+      crypto: window.crypto,
+      document: doc,
+      location: { protocol: 'https:', hostname },
+    } as unknown as Window & typeof globalThis
+    const token = visitorToken(host, safeStorage(window.localStorage), TRACKING_KEY, Date.now())
+    expect(value).toBe(name + '=' + token)
+  }
+})
+
+it('clears a leftover visitor cookie when a returning page receives cookieless config', () => {
+  document.cookie = name + '=' + 'a'.repeat(32) + ';Domain=example.com;Path=/;Max-Age=31536000'
+  const h = createHarness()
+  h.tracker.applyConfig({ cookie: false })
+  expect(document.cookie).toBe('')
+  h.stop()
+})

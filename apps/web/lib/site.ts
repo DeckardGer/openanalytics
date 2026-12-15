@@ -26,7 +26,7 @@ export const SITE_NAME = process.env.NEXT_PUBLIC_SITE_NAME ?? "Open Analytics";
 
 export const SITE_DESCRIPTION =
   process.env.NEXT_PUBLIC_SITE_DESCRIPTION ??
-  "Open Analytics is an open-source, privacy-first alternative to Google Analytics: realtime visitors, funnels and revenue attribution from one lightweight, cookieless script. GDPR-friendly with no consent banner, and self-hostable.";
+  "Open Analytics is an open-source, privacy-first alternative to Google Analytics: realtime visitors, funnels and revenue attribution from one lightweight script. Self-hostable and cookieless by default.";
 
 /**
  * Where a human reaches whoever runs this — printed on the brand entity, not

@@ -6,6 +6,7 @@ import {
   ExclusionsForm,
   ExclusionsViewerNotice,
 } from "@/components/dashboard/exclusions-form";
+import { VisitorIdentityChoice } from "@/components/dashboard/visitor-identity";
 import { SettingsPanel } from "@/components/dashboard/settings-panel";
 import { SkeletonBar, SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { useApiResource } from "@/hooks/use-api-resource";
@@ -32,7 +33,7 @@ import { useAction } from "@/lib/use-api";
  * and is reflected only once the server confirms. The server replaces all
  * four lists on each write, so each save sends the whole set.
  */
-export function ExclusionsPanel({
+export function IngestSettingsPanels({
   site,
   revealed,
 }: {
@@ -42,20 +43,27 @@ export function ExclusionsPanel({
 }) {
   const canEdit = canEditExclusions(site.role);
 
+  // The same owner/admin capability covers both panels. Keep one settings
+  // read and serialize saves so an older response cannot undo a newer one.
+  if (canEdit) {
+    return (
+      <IngestEditor
+        key={site.site_id}
+        revealed={revealed}
+        siteId={site.site_id}
+      />
+    );
+  }
   return (
     <SettingsPanel title="Exclusions">
-      {canEdit ? (
-        <ExclusionsEditor revealed={revealed} siteId={site.site_id} />
-      ) : (
-        <SkeletonReveal ready={revealed} skeleton={<ExclusionsSkeleton />}>
-          <ExclusionsViewerNotice />
-        </SkeletonReveal>
-      )}
+      <SkeletonReveal ready={revealed} skeleton={<ExclusionsSkeleton />}>
+        <ExclusionsViewerNotice />
+      </SkeletonReveal>
     </SettingsPanel>
   );
 }
 
-function ExclusionsEditor({
+function IngestEditor({
   siteId,
   revealed,
 }: {
@@ -75,6 +83,16 @@ function ExclusionsEditor({
   const settings =
     confirmed ?? (resource.status === "ready" ? resource.data : null);
 
+  const identity = useAction(
+    async (visitor_identity: SiteIngestSettings["visitor_identity"]) => {
+      if (!settings) return;
+      const next = LIVE_API
+        ? await ingestSettings.update(siteId, { visitor_identity })
+        : { ...settings, visitor_identity };
+      setConfirmed(next);
+    }
+  );
+
   const write = useAction(async (exclusions: ExclusionLists) => {
     if (!settings) return;
     const next = LIVE_API
@@ -83,24 +101,48 @@ function ExclusionsEditor({
     setConfirmed(next);
   });
 
+  const ready = revealed && resource.status !== "loading";
+  const busy = write.busy || identity.busy;
   return (
-    <SkeletonReveal
-      ready={revealed && resource.status !== "loading"}
-      skeleton={<ExclusionsSkeleton />}
-    >
-      {resource.status === "error" ? (
-        <ApiErrorPanel error={resource.error} onRetry={resource.retry} />
-      ) : settings ? (
-        <ExclusionsForm
-          busy={write.busy}
-          canEdit
-          countryActive={settings.exclusions_country_active}
-          error={write.error}
-          exclusions={settings.exclusions}
-          onChange={(next) => write.run(next)}
-        />
-      ) : null}
-    </SkeletonReveal>
+    <>
+      <SettingsPanel title="Visitor identity">
+        <SkeletonReveal
+          ready={ready}
+          skeleton={<SkeletonBar className="h-48 w-full" />}
+        >
+          {resource.status === "error" ? (
+            <ApiErrorPanel error={resource.error} onRetry={resource.retry} />
+          ) : settings ? (
+            <VisitorIdentityChoice
+              mode={settings.visitor_identity}
+              busy={busy}
+              onChange={identity.run}
+            />
+          ) : null}
+          {identity.error ? (
+            <p className="px-5 pb-4 text-xs text-destructive" role="alert">
+              <strong>{identity.error.title}</strong> {identity.error.body}
+            </p>
+          ) : null}
+        </SkeletonReveal>
+      </SettingsPanel>
+      <SettingsPanel title="Exclusions">
+        <SkeletonReveal ready={ready} skeleton={<ExclusionsSkeleton />}>
+          {resource.status === "error" ? (
+            <ApiErrorPanel error={resource.error} onRetry={resource.retry} />
+          ) : settings ? (
+            <ExclusionsForm
+              busy={busy}
+              canEdit
+              countryActive={settings.exclusions_country_active}
+              error={write.error}
+              exclusions={settings.exclusions}
+              onChange={(next) => write.run(next)}
+            />
+          ) : null}
+        </SkeletonReveal>
+      </SettingsPanel>
+    </>
   );
 }
 

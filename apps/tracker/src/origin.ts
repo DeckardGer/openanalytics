@@ -32,24 +32,8 @@
  * (`[::1]`), while a hand-written entry or a test may not, so both spellings
  * are here.
  */
-const LOCAL_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '::1', '[::1]']
-
-/** `*.localhost` resolves to the loopback by RFC 6761 and is used as such. */
-const LOCAL_SUFFIX = '.localhost'
-
-/** A leading wildcard label in a configured entry; the server strips it too. */
-const WILDCARD_PREFIX = /^\*\./
-
-/**
- * Whether this host can only ever be the developer's own machine.
- *
- * A local host cannot be put on a site's allowlist at all — the domain rule
- * requires a dot, so `localhost` is not a domain — which is why its message
- * says "open the deployed site" instead of "add it under Settings".
- */
 export function isLocalHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase()
-  return LOCAL_HOSTS.includes(host) || host.endsWith(LOCAL_SUFFIX)
+  return /^(?:(.*\.)?localhost|127\.0\.0\.1|::1|\[::1\])$/i.test(hostname.trim())
 }
 
 /**
@@ -69,7 +53,7 @@ export function isHostAllowed(hostname: string, allowedDomains: readonly string[
   if (host === '') return false
 
   return allowedDomains.some((configured) => {
-    const domain = configured.trim().toLowerCase().replace(WILDCARD_PREFIX, '')
+    const domain = configured.trim().toLowerCase().replace(/^\*\./, '')
     // An empty entry would otherwise match `host.endsWith('.')` on nothing and
     // turn a stray comma in the dashboard into an open door.
     if (domain === '') return false
@@ -94,17 +78,11 @@ export function unallowedHostMessage(input: {
   readonly hostname: string
   readonly allowedDomains: readonly string[]
 }): string {
-  const domains = input.allowedDomains.join(', ')
-
-  if (isLocalHost(input.hostname)) {
-    return (
-      `[oa] Tag loaded on ${input.host}, but visits are only counted from ${domains}. ` +
-      `A local host cannot be allowed; open the deployed site to see data.`
-    )
-  }
-
-  return (
-    `[oa] Tag loaded on ${input.host}, which is not on this site's allowed domains ` +
-    `(${domains}). Add it under Settings → Domains, or open the site at ${input.allowedDomains[0] ?? ''}.`
-  )
+  // One sentence with two endings: what is wrong (this host is not counted,
+  // these are), then what to do about it.
+  return `[oa] ${input.host} is not counted, only ${input.allowedDomains.join(', ')}; ${
+    isLocalHost(input.hostname)
+      ? 'a local host cannot be allowed, so open the deployed site'
+      : `add it under Settings → Domains, or open ${input.allowedDomains[0] ?? ''}`
+  }.`
 }

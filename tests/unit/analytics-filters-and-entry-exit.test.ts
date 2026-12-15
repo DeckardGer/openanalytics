@@ -549,6 +549,7 @@ describe('every read surface can ask the same question', () => {
     '/read/analytics/pages',
     '/read/analytics/sources',
     '/read/analytics/sources/referrer-paths',
+    '/read/analytics/outbound-links',
     '/read/analytics/geography',
     '/read/analytics/devices',
     '/read/analytics/sessions',

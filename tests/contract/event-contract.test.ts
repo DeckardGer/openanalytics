@@ -7,10 +7,12 @@ import {
   HISTORICAL_EVENT_TYPES,
   SERVER_ASSIGNED_CONTEXT_FIELDS,
   SERVER_ASSIGNED_EVENT_FIELDS,
+  TRACKER_EVENT_NAMES,
   clientEventSchema,
   eventBatchSchema,
   heartbeatRequestSchema,
   isHistoricalEventType,
+  isReservedEventName,
   persistedEventSchema,
   trackerConfigSchema,
 } from '@openanalytics/contracts'
@@ -198,6 +200,43 @@ describe('event identity', () => {
   })
 })
 
+describe('the oa: event namespace', () => {
+  const custom = (name: string, type = 'custom_event') => ({
+    event_id: EVENT_ID,
+    type,
+    occurred_at: '2026-07-20T10:30:00.000Z',
+    name,
+  })
+
+  it('accepts the names the tracker emits, and no other name in it', () => {
+    // The tracker's own events (outbound links, scroll depth) live under `oa:`
+    // so that no site event can be mistaken for one; the collector holds the
+    // line for clients that are not the tracker.
+    expect(TRACKER_EVENT_NAMES).toEqual([
+      'oa:outbound_link',
+      'oa:scroll_25',
+      'oa:scroll_50',
+      'oa:scroll_75',
+      'oa:scroll_100',
+    ])
+    for (const name of TRACKER_EVENT_NAMES) {
+      expect(clientEventSchema.safeParse(custom(name)).success).toBe(true)
+    }
+    for (const name of ['oa:purchase', 'OA:outbound_link', 'Oa:scroll_50', 'oa:scroll_10']) {
+      expect(clientEventSchema.safeParse(custom(name)).success).toBe(false)
+      expect(clientEventSchema.safeParse(custom(name, 'conversion')).success).toBe(false)
+    }
+    // Outside the namespace nothing changes: a colon is still an ordinary
+    // character, and `oa_` / `oa.` are not the prefix.
+    for (const name of ['scroll:pricing', 'oa_signup', 'oa.signup', 'koa:x']) {
+      expect(clientEventSchema.safeParse(custom(name)).success).toBe(true)
+    }
+    expect(isReservedEventName('oa:anything')).toBe(true)
+    expect(isReservedEventName('OA:x')).toBe(true)
+    expect(isReservedEventName('signup')).toBe(false)
+  })
+})
+
 describe('contract limits', () => {
   it('bounds batch rows', () => {
     const many = Array.from({ length: EVENT_LIMITS.maxEventsPerBatch + 1 }, (_, index) =>
@@ -335,6 +374,7 @@ describe('tracker config contract', () => {
       interaction_sampling: 0.25,
       heartbeat_interval_seconds: 15,
       features: { web_vitals: true, engagement: true, interactions: true, heartbeat: true },
+      visitor_identity: 'cookieless',
       attributed_revenue: false,
       no_code_rules: [
         {
@@ -400,4 +440,14 @@ describe('OpenAPI and runtime contract agree', () => {
     expect(mapping).toContain('page_view:')
     expect(mapping).not.toContain('heartbeat:')
   })
+})
+
+it('accepts only 128-bit lowercase hex browser tokens on batches and heartbeats', () => {
+  for (const client_visitor_id of ['a'.repeat(32), 'abc', 'G'.repeat(32), 'b'.repeat(33), 1]) {
+    const request = batch([pageView()], { client_visitor_id })
+    const { events: _events, ...beat } = request
+    const valid = client_visitor_id === 'a'.repeat(32)
+    expect(eventBatchSchema.safeParse(request).success).toBe(valid)
+    expect(heartbeatRequestSchema.safeParse(beat).success).toBe(valid)
+  }
 })

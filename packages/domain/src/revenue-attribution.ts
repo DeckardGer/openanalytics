@@ -1,3 +1,5 @@
+import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
+
 /**
  * Matching and attribution, v1 (ADR-0033, D2a/D2b/D6). Milestone 12 CP4.
  *
@@ -97,7 +99,7 @@
  * arithmetic nobody can see. The upper bound is closed for the same reason —
  * the session in which the purchase happened starts at or before the charge.
  *
- * `identity_scope` is D2a's required honesty clause, and its two values mean
+ * `identity_scope` is D2a's required honesty clause. Its values mean
  * something narrower than "the window is real" — stated precisely because the UI
  * must never imply more than the flag allows:
  *
@@ -106,7 +108,7 @@
  *   because `touchpointsFor` merges the conversion event's `anonymous_id`
  *   history into the user-id history (see its comment: without that merge, first
  *   touch would name the sign-in session rather than the ad click, for every
- *   identified buyer). But an anonymous id rotates at UTC midnight (D-102), so
+ *   identified buyer). A cookieless id rotates at UTC midnight (D-102), so
  *   only the sessions sharing the visitor's *current* anonymous id are
  *   recoverable. The honest reading is therefore: **the journey runs from the
  *   last anonymous-id rotation before identification onward**, not necessarily
@@ -115,6 +117,8 @@
  * - **`anonymous_day`** — the key is a daily-rotating anonymous id and nothing
  *   else. The journey cannot span a UTC midnight at all, no matter what
  *   `window_days` says.
+ * - **`anonymous_stable`** — the same site-scoped browser identity can
+ *   match several sessions across days, still within the attribution window.
  *
  * The two hash-join signals (2 and 3) know only the hash, never an anonymous id,
  * so their journeys start at the visitor's first identified session. That is a
@@ -147,8 +151,8 @@ export type RevenueMatchedVia =
 
 export type RevenueMatchConfidence = 'exact' | 'linked' | 'none'
 
-/** `identified` | `anonymous_day`, or the empty string when nothing matched. */
-export type RevenueIdentityScope = 'identified' | 'anonymous_day' | ''
+/** Empty when nothing matched. */
+export type RevenueIdentityScope = 'identified' | 'anonymous_day' | 'anonymous_stable' | ''
 
 /**
  * A charge to attribute — the current `revenue_events` fact, narrowed.
@@ -608,7 +612,9 @@ function attributeCharge(input: {
             visitorId: signal.anonymousId,
             userId: '',
             anonymousId: signal.anonymousId,
-            scope: 'anonymous_day',
+            scope: signal.anonymousId.startsWith(STABLE_VISITOR_PREFIX)
+              ? 'anonymous_stable'
+              : 'anonymous_day',
           }
 
     // The event itself is the proof, so the match stands even when no session

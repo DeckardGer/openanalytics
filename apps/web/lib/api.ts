@@ -73,6 +73,8 @@ export type SourceRow = Schemas["SourceRow"];
 export type SourceChannel = Schemas["SourceChannel"];
 export type ReferrerPathsResponse = Schemas["ReferrerPathsResponse"];
 export type ReferrerPathRow = Schemas["ReferrerPathRow"];
+export type OutboundLinksResponse = Schemas["OutboundLinksResponse"];
+export type OutboundLinkRow = Schemas["OutboundLinkRow"];
 export type AnalyticsGeographyResponse = Schemas["AnalyticsGeographyResponse"];
 export type GeographyRow = Schemas["GeographyRow"];
 export type AnalyticsDevicesResponse = Schemas["AnalyticsDevicesResponse"];
@@ -2021,6 +2023,32 @@ export function getReferrerPaths(
   if (filters) query.set("filters", filters);
   return api.get<ReferrerPathsResponse>(
     `/v1/sites/${encodeURIComponent(siteId)}/analytics/sources/referrer-paths?${query}`,
+    rest
+  );
+}
+
+/**
+ * Outbound-link destinations: the hosts visitors left for by a link, or, with
+ * `host`, the URLs under one of them. Unfiltered it takes any range; with a
+ * filter the api answers from the raw events, 92 days at most, as on every
+ * other filtered card.
+ */
+export function getOutboundLinks(
+  siteId: string,
+  range: AnalyticsRange,
+  options?: RequestOptions & { filters?: string; host?: string; limit?: number }
+): Promise<OutboundLinksResponse> {
+  const { filters, host, limit, ...rest } = options ?? {};
+  const query = new URLSearchParams({
+    from: range.from,
+    to: range.to,
+    timezone: range.timezone,
+  });
+  if (host !== undefined) query.set("host", host);
+  if (limit !== undefined) query.set("limit", String(limit));
+  if (filters) query.set("filters", filters);
+  return api.get<OutboundLinksResponse>(
+    `/v1/sites/${encodeURIComponent(siteId)}/analytics/outbound-links?${query}`,
     rest
   );
 }

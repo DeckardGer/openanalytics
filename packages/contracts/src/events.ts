@@ -115,11 +115,39 @@ export function isUuidV7(value: string): boolean {
 /** Public tracking key. Write-only: never read auth (docs snapshot 01 §3.2). */
 export const trackingKeySchema = z.string().min(8).max(EVENT_LIMITS.trackingKeyMaxLength)
 
+/**
+ * The event names the tracker emits by itself, all under the reserved `oa:`
+ * prefix: an outbound-link click and the opt-in scroll-depth milestones.
+ *
+ * The namespace exists so that no site's own event can be counted as one of
+ * these, or one of these as the site's. The tracker refuses an `oa:` name from
+ * every site-facing door (`track`, `conversion`, `data-oa-event`,
+ * `data-oa-scroll`) and emits these past that check; the contract refuses any
+ * `oa:` name not on this list, in any case, for a client that is not the
+ * tracker. A new name is added here — and so deployed to the collector — before
+ * a tracker that sends it ships, which is the expand-first order.
+ */
+export const OUTBOUND_LINK_EVENT = 'oa:outbound_link'
+export const SCROLL_DEPTH_MILESTONES = [25, 50, 75, 100] as const
+export const TRACKER_EVENT_NAMES: readonly string[] = [
+  OUTBOUND_LINK_EVENT,
+  ...SCROLL_DEPTH_MILESTONES.map((percent) => `oa:scroll_${percent}`),
+]
+
+/** Whether `name` is in the tracker's reserved `oa:` namespace (any case). */
+export function isReservedEventName(name: string): boolean {
+  return name.slice(0, 3).toLowerCase() === 'oa:'
+}
+
 export const eventNameSchema = z
   .string()
   .min(1)
   .max(EVENT_LIMITS.eventNameMaxLength)
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/, 'event name must be alphanumeric with _ . : -')
+  .refine(
+    (name) => !isReservedEventName(name) || TRACKER_EVENT_NAMES.includes(name),
+    'the oa: prefix is reserved for the events the tracker emits itself',
+  )
 
 /**
  * Property keys are flattened into analytics storage later, so `oa_` is reserved
@@ -310,6 +338,12 @@ export const clientEventSchema = z.discriminatedUnion('type', [
 
 export type ClientEvent = z.infer<typeof clientEventSchema>
 
+// Kept outside individual events so retries and event hashes never contain the token.
+const clientVisitorIdSchema = z
+  .string()
+  .regex(/^[0-9a-f]{32}$/)
+  .optional()
+
 /**
  * Historical batch body for `POST /v1/events`.
  *
@@ -324,6 +358,7 @@ export const eventBatchSchema = z
     /** The client's clock at send time. Diagnostic only; never a billing input. */
     sent_at: utcInstantSchema,
     context: clientContextSchema,
+    client_visitor_id: clientVisitorIdSchema,
     events: z.array(clientEventSchema).min(1).max(EVENT_LIMITS.maxEventsPerBatch),
   })
   .superRefine((batch, ctx) => {
@@ -371,6 +406,7 @@ export const heartbeatRequestSchema = z.strictObject({
   tracking_key: trackingKeySchema,
   sent_at: utcInstantSchema,
   context: clientContextSchema,
+  client_visitor_id: clientVisitorIdSchema,
   client_session_id: z.string().min(1).max(EVENT_LIMITS.clientSessionIdMaxLength).optional(),
   page: eventPageSchema.optional(),
 })
@@ -600,6 +636,7 @@ export const trackerConfigSchema = z.strictObject({
    * consent, and the tracker checks them in that order.
    */
   attributed_revenue: z.boolean(),
+  visitor_identity: z.enum(['cookieless', 'cookie']),
   /**
    * Dashboard-defined no-code rules the tracker runtime evaluates (ADR-0034).
    *

@@ -174,3 +174,21 @@ describe('tracker settings patch', () => {
     expect(codes(result)).toEqual(['exclusions.ip_ranges.0:invalid'])
   })
 })
+
+it('only accepts a named visitor identity mode', () => {
+  for (const visitorIdentity of ['cookie', 'cookieless']) {
+    expect(
+      normalizeTrackerSettingsPatch({ visitor_identity: visitorIdentity }, isValidTimezone),
+    ).toEqual({ ok: true, patch: { visitorIdentity } })
+  }
+  for (const invalid of [true, null, 'persistent']) {
+    expect(
+      codes(
+        normalizeTrackerSettingsPatch(
+          { visitor_identity: invalid, timezone: 'UTC' },
+          isValidTimezone,
+        ),
+      ),
+    ).toEqual(['visitor_identity:invalid'])
+  }
+})
