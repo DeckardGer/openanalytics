@@ -8,7 +8,79 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.12.0] - 2026-12-15
+
+The first release of `DeckardGer/openanalytics` on its own line: upstream
+v0.8.0, the perierhq fork's v0.9.0–v0.11.1 (the entries below), and this
+release's own work — Polar subscriptions and customer lifetime value, Google
+Search Console, server-side events and AI crawler tracking, filters on every
+dimension, cookie mode, outbound links and scroll goals. Images publish to
+`ghcr.io/deckardger/openanalytics`.
+
+**Upgrade notes — the whole list. Each section below repeats its own in detail.**
+
+1. **Migrations.** Postgres 0047–0055 and ClickHouse 0030–0033 run on the
+   upgrade (perierhq's, then this release's 0053 Search Console, 0054 server
+   ingest and crawler ranges, 0055 visitor identity; ClickHouse 0032 Search
+   Console, 0033 crawler hits). All are additive.
+2. **Recreate ClickHouse, do not restart it**, so its entrypoint renders the
+   new grants (subscription lifecycle, `search_console_rows`,
+   `crawler_hits`). `upgrade.sh` and a platform redeploy both recreate it.
+3. **Upgrade every service together**, the query gateway before or with the
+   api, the collector with the worker. `upgrade.sh` does.
+4. **The registry moved.** `upgrade.sh`, `generate-secrets.sh` and every
+   blueprint default to `ghcr.io/deckardger/openanalytics`; an install that
+   pinned `OA_IMAGE_REPO` elsewhere keeps pulling from there until changed.
+5. **`BOT_RULESET_VERSION`**, if you set it yourself: set it to `2` or remove it.
+6. **Mentions off:** set `MENTIONS_ENABLED=false` on the api as well as the
+   worker (the Coolify blueprint does both).
+7. **Polar:** give the access token `subscriptions:read`, subscribe the
+   webhook to `subscription.created` and `subscription.updated` at least, and
+   reconnect Polar to backfill history.
+8. **Optional features, off until configured:** Google Search Console (Google
+   OAuth client on the api and worker), cookie mode (per site, with a consent
+   setup), server-side events and AI crawler tracking (a server ingest key per
+   site; the worker then fetches vendors' published crawler IP ranges daily —
+   `CRAWLER_RANGE_REFRESH_ENABLED=false` stops it).
+9. **API behaviour changes:** event names starting with `oa:` are refused
+   except the tracker's own; a read that cannot apply a filter now answers
+   `400 VALIDATION_FAILED` instead of ignoring it; ingest settings and tracker
+   config carry `visitor_identity`.
+10. **Old ClickHouse system logs** an existing install already wrote stay on
+    disk; `infra/selfhost/clickhouse/config.d/small-host.xml` lists the
+    `DROP` statements that free them.
+
+### Images, ClickHouse and mentions
+
+#### Added
+
+- **`backend`, one slim image for all six backend services.** ~107 MB of
+  app instead of six ~1 GB images that share no layers; the Coolify blueprint
+  runs it, selecting each service with `APP_MAIN`. The release fails if it
+  cannot resolve an import the same release's full `api` image resolves.
+
+#### Changed
+
+- **ClickHouse ships a small-host server policy.** No server-wide profiler,
+  none of the diagnostic `system.*_log` tables nothing reads, `query_log` and
+  `text_log` kept for seven days, a 256 MiB mark cache. Stock, an idle install
+  grew 7.8 GB of system logs in six weeks and spent up to half a core merging
+  them. The Coolify blueprint's ClickHouse healthcheck is HTTP `/ping` every
+  30 s instead of a `clickhouse-client` process every 10 s, and ClickHouse and
+  Postgres have memory caps there.
+- **Mentions disappear from the dashboard when the install turns them off.**
+  The api now reads `MENTIONS_ENABLED` too and reports it as `available` on
+  the mention settings. With it `false`, the Mentions tab and settings panel
+  are hidden and turning watching on for a site is refused with
+  `mentions_unavailable`, instead of a screen that never fills. The Coolify
+  blueprint turns mentions off: fxtwitter's search, which the poller depends
+  on, answers 503 to every query.
+
+#### Removed
+
+- `infra/hermes/`, the perierhq fork's own host profile.
+
+### Polar subscriptions and lifetime value
 
 **Upgrade notes (Polar connections only).** No migration and no new setting.
 Three things an operator may have to do, all in Polar and in Settings ›
@@ -31,7 +103,7 @@ Integrations, none on the server:
    revenue history, and the new connection runs the full backfill. It has a new
    webhook address, so update the Polar endpoint and paste its secret again.
 
-### Added
+#### Added
 
 - **Polar subscriptions: MRR, churn, and new vs renewal.** A Polar connection
   now reads subscriptions as well as orders and refunds, from webhooks and
@@ -63,7 +135,7 @@ Integrations, none on the server:
   site's timezone, for up to 24 months. Counts and sums only: no customer
   identifier is returned anywhere. No migration and no setting.
 
-### Changed
+#### Changed
 
 - **Polar renewals and plan changes are revenue, not conversions.** For a
   Polar site, revenue by source, revenue segments and events before purchase
@@ -81,12 +153,12 @@ Integrations, none on the server:
 - Polar `subscription.*` webhook events are stored and settle `processed`.
   They used to be acknowledged as `ignored`.
 
-### Fixed
+#### Fixed
 
 - The Integrations panel showed Stripe's permission list and key format to
   somebody connecting Polar.
 
-### Known limits
+#### Known limits
 
 - MRR is list price, as for Stripe: discounts are not subtracted, metered
   usage is not included, and for tax-inclusive Polar prices it includes the
@@ -136,7 +208,7 @@ and nothing is sent to Google until an owner connects. To turn it on:
 Once an owner connects, the api and the worker make outbound HTTPS requests to
 `oauth2.googleapis.com` and `www.googleapis.com`.
 
-### Added
+#### Added
 
 - **Google Search Console.** A site's owner connects a Google account
   (Settings → Integrations → Google Search Console: OAuth, read-only scope)
@@ -195,7 +267,7 @@ Postgres migration 0054 widens the `api_keys.type` check to admit
 `server_ingest` and adds `crawler_ip_ranges`; it changes no existing row and is
 safe to run ahead of the code. Nothing to do by hand.
 
-### Added
+#### Added
 
 - **Server-side events.** `POST /v1/server/events` on the collector takes page
   views and custom events from a site's own backend: batched (100 per
@@ -232,7 +304,7 @@ safe to run ahead of the code. Nothing to do by hand.
   read key or an OAuth token with `analytics:read`, and three MCP tools:
   `ai_crawlers`, `ai_crawled_pages` and `ai_crawled_vs_referred`.
 
-### Changed
+#### Changed
 
 - **The bot filter is ruleset version 2.** Every crawler in the new directory
   is now also filtered out of visitor analytics. Version 1 already caught most
@@ -251,7 +323,7 @@ and no backfill: every filter dimension reads a column the session facts and
 raw events already carry. Deploy the query gateway before (or with) the API —
 the API asks for operations only the new gateway registers.
 
-### Added
+#### Added
 
 - **Filters on every dimension, with is / is not / contains / does not
   contain.** A filter can now name the source, channel, any UTM tag (source,
@@ -290,7 +362,7 @@ the API asks for operations only the new gateway registers.
   shows that dimension (sources, geography, devices or pages), and never by
   city or by custom event.
 
-### Changed
+#### Changed
 
 - **The filter operators are `is`, `is_not`, `contains` and `not_contains`.**
   `eq` and `in` are still read, as `is`, so a link or an integration written
@@ -307,7 +379,7 @@ the API asks for operations only the new gateway registers.
 - A filter value may be 256 characters (was 128), and all the values of one
   request together at most 4096.
 
-### Known limits
+#### Known limits
 
 - A filtered read still covers at most 92 days and live data only.
 - A `channel` filter is refused over a range with more than 1000 distinct
@@ -334,7 +406,7 @@ ones the tracker emits itself: `oa:outbound_link`, `oa:scroll_25`,
 client that sends another `oa:` name gets `400` for that batch, as for any
 invalid name. Rename the event if you use one.
 
-### Added
+#### Added
 
 - **Optional first-party visitor identity.** Consenting browsers can keep the
   same site-scoped pseudonym across days for visitor counts, funnels, realtime
@@ -385,56 +457,6 @@ invalid name. Rename the event if you use one.
   tracker's own events, `oa:outbound_link` (with a property such as
   `host = github.com`) or `oa:scroll_50`, and its chip reads in words
   ("Scrolled 50%"), as the Custom events row it came from does.
-
-## [0.12.0] - 2026-12-15
-
-The first release of `DeckardGer/openanalytics` on its own line: upstream
-v0.8.0, the perierhq fork's v0.9.0–v0.11.1 (the entries below), and this
-release's changes. Images publish to `ghcr.io/deckardger/openanalytics`.
-
-**Upgrade notes:**
-
-- **From upstream v0.8.0**, read the perierhq entries below first: Postgres
-  migrations 0047–0052 and ClickHouse 0030–0031 run on the upgrade, and
-  ClickHouse must be **recreated** (not restarted) so its entrypoint renders
-  the new grants. `upgrade.sh` and the platform blueprints do both.
-- **The registry moved.** `upgrade.sh`, `generate-secrets.sh` and every
-  blueprint default to `ghcr.io/deckardger/openanalytics`. An install that
-  pinned `OA_IMAGE_REPO` to OpenLabs' or perierhq's registry keeps pulling
-  from there until that line is changed.
-- **Mentions off:** set `MENTIONS_ENABLED=false` on the api as well as the
-  worker; the Coolify blueprint does both.
-- **ClickHouse system logs** an existing install already wrote stay on disk
-  after the upgrade; `infra/selfhost/clickhouse/config.d/small-host.xml` lists
-  the `DROP` statements that free them.
-
-### Added
-
-- **`backend`, one slim image for all six backend services.** ~107 MB of
-  app instead of six ~1 GB images that share no layers; the Coolify blueprint
-  runs it, selecting each service with `APP_MAIN`. The release fails if it
-  cannot resolve an import the same release's full `api` image resolves.
-
-### Changed
-
-- **ClickHouse ships a small-host server policy.** No server-wide profiler,
-  none of the diagnostic `system.*_log` tables nothing reads, `query_log` and
-  `text_log` kept for seven days, a 256 MiB mark cache. Stock, an idle install
-  grew 7.8 GB of system logs in six weeks and spent up to half a core merging
-  them. The Coolify blueprint's ClickHouse healthcheck is HTTP `/ping` every
-  30 s instead of a `clickhouse-client` process every 10 s, and ClickHouse and
-  Postgres have memory caps there.
-- **Mentions disappear from the dashboard when the install turns them off.**
-  The api now reads `MENTIONS_ENABLED` too and reports it as `available` on
-  the mention settings. With it `false`, the Mentions tab and settings panel
-  are hidden and turning watching on for a site is refused with
-  `mentions_unavailable`, instead of a screen that never fills. The Coolify
-  blueprint turns mentions off: fxtwitter's search, which the poller depends
-  on, answers 503 to every query.
-
-### Removed
-
-- `infra/hermes/`, the perierhq fork's own host profile.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
@@ -864,7 +886,7 @@ too: only the `object-storage` profile has a manual step.
 The issuer-mismatch fix is listed under Unreleased, where it would land
 upstream.
 
-## [Unreleased]
+## Upstream after 0.8.0 (shipped in perierhq 0.9.0)
 
 **Upgrade notes: only if you enabled the `object-storage` profile.** Create
 `env/rustfs.env` from `env/rustfs.env.example`, start the profile, and create
