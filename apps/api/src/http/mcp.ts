@@ -395,7 +395,8 @@ const CHART_NOTE_BODY_SCHEMA_UPDATE = {
  * refusal arrives as tool content the model has to read.
  *
  * **The person-only reads** (`custom_events`, `custom_event_properties`,
- * `performance`, `funnel_results`, `recent_visitors`, `visitor`) dispatch into `/v1/read/analytics/*` paths a
+ * `outbound_links`, `performance`, `funnel_results`, `recent_visitors`,
+ * `visitor`) dispatch into `/v1/read/analytics/*` paths a
  * private key cannot reach (`PERSON_ONLY_ANALYTICS_READS` in `read-key.ts`).
  * Every MCP caller is a person, so for this surface they are ordinary reads.
  * The visitor reads are pseudonymous rows, not customer rows: their route
@@ -545,6 +546,30 @@ const mcpTools: McpToolDefinition[] = [
         description: 'Values per property key before the other row, 1 to 50. Defaults to 10.',
         required: false,
       },
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'outbound_links',
+    title: 'Outbound Links',
+    description:
+      'Where visitors went when they left by a link: clicks on links to other sites, which the tracker records as the reserved custom event oa:outbound_link. Without host, one row per destination host (github.com) with clicks and unique visitors; with host, the URLs under that host (github.com/openlabs). A URL is host and path only: no query string or fragment, a segment shaped like a token or an email address reads [redacted], at most 100 characters. Ranked by visitors. Takes the same filters as top_sources; filtered, the range is at most 92 days. Needs a person’s credential: a site API key is refused.',
+    path: '/read/analytics/outbound-links',
+    params: [
+      ...RANGE_PARAMS,
+      {
+        name: 'host',
+        description:
+          'A destination host as an outbound_links row names it, e.g. "github.com", for the URLs under it. Omit for the hosts.',
+        required: false,
+      },
+      {
+        name: 'limit',
+        description: 'Rows, 1 to 100. Defaults to 10.',
+        required: false,
+      },
+      FILTERS_PARAM,
     ],
     needsSite: true,
     scope: 'analytics:read',

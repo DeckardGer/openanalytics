@@ -79,7 +79,7 @@ const EVENT_ATTRIBUTE = 'data-oa-event'
  */
 const PROPERTY_ATTRIBUTE = 'data-oa-prop-'
 
-function attributeProperties(
+export function attributeProperties(
   element: Element,
   redactQueryKeys: readonly string[],
 ): Record<string, PropertyValue> | undefined {

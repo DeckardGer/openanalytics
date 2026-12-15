@@ -595,6 +595,7 @@ describe('the tool loop is the read route (D3, D4, D9, D10)', () => {
       'funnel_results',
       'geography',
       'list_sites',
+      'outbound_links',
       'performance',
       'referrer_paths',
       'revenue_by_source',

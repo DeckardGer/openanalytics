@@ -49,6 +49,14 @@ export default function ScriptOptionsPage() {
               <Code key="f">data-storage=&quot;none&quot;</Code>,
               "Strict mode: the script neither writes to nor reads from localStorage and sessionStorage. The per-tab session hint, the offline queue and the consent state then last one page load, and #oa-ignore does not work.",
             ],
+            [
+              <Code key="g">data-outbound-links=&quot;false&quot;</Code>,
+              "Stop recording clicks on links to other sites (the Outbound links card). On by default.",
+            ],
+            [
+              <Code key="h">data-scroll-depth</Code>,
+              "Record how far down each page visitors scroll, as the events oa:scroll_25, oa:scroll_50, oa:scroll_75 and oa:scroll_100, each once per pageview. Off by default.",
+            ],
           ]}
         />
         <DocNote>
@@ -83,11 +91,24 @@ export default function ScriptOptionsPage() {
           With no options at all, the tracker records pageviews (including
           client-side route changes), engagement time (visible time, and
           active time near a real interaction),{" "}
-          <DocLink slug="web-vitals">Core Web Vitals</DocLink>, and the
-          events you mark up. Pageviews send immediately by default. With
-          advance cookie consent the first waits up to 1.5 seconds for
-          configuration. Other events batch for about a second. The tracker
-          uses sendBeacon to send pending events when a tab closes.
+          <DocLink slug="web-vitals">Core Web Vitals</DocLink>, clicks on
+          links to other sites, and the events you mark up, including{" "}
+          <DocLink slug="custom-events">scroll goals</DocLink>. Pageviews and
+          outbound clicks send immediately by default, because the page may be
+          gone a moment later. With advance cookie consent the first pageview
+          waits up to 1.5 seconds for configuration. Other events batch for
+          about a second. The tracker uses sendBeacon to send pending events
+          when a tab closes, so nothing is lost to navigation.
+        </p>
+        <p>
+          An outbound click is any way of following a link to another site: a
+          plain click, a new tab or window, a middle click, the keyboard. A
+          link to your own host, a subdomain or parent of it, or a domain on
+          your site&apos;s allowlist is not outbound, and neither is a{" "}
+          <Code>mailto:</Code> or <Code>tel:</Code> link. Only the host and
+          path are recorded: the query string and fragment are never read,
+          and anything in the path shaped like a token, an email address or a
+          long number reads <Code>[redacted]</Code>.
         </p>
         <p>
           Site-level behaviour (heartbeat cadence, redacted query keys,

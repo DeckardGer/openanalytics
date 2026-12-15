@@ -2,12 +2,15 @@ import {
   EVENT_LIMITS,
   EVENT_SCHEMA_VERSION,
   HISTORICAL_EVENT_TYPES,
+  OUTBOUND_LINK_EVENT,
+  TRACKER_EVENT_NAMES,
   eventBatchSchema,
   heartbeatRequestSchema,
 } from '@openanalytics/contracts'
 import { LIMITS, TRACKER_SCHEMA_VERSION } from '../../apps/tracker/src/index.ts'
+import { OUTBOUND_EVENT } from '../../apps/tracker/src/outbound.ts'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createHarness, resetBrowser } from './harness.ts'
+import { createHarness, resetBrowser, settle } from './harness.ts'
 
 /**
  * The tracker bundle carries no dependency, so it restates the contract's
@@ -61,6 +64,43 @@ describe('tracker output validates against the contract', () => {
       expect(parsed.success, JSON.stringify(parsed.error?.issues ?? [])).toBe(true)
     }
     harness.stop()
+  })
+
+  it('sends its own oa: events under names the contract reserves for it', async () => {
+    // The collector refuses any `oa:` name outside TRACKER_EVENT_NAMES, and a
+    // refused name fails the whole batch it travels in, pageviews included.
+    expect(OUTBOUND_EVENT).toBe(OUTBOUND_LINK_EVENT)
+    document.body.innerHTML = '<a href="https://github.com/openlabs/openanalytics">x</a>'
+    const link = document.querySelector('a')
+    link?.addEventListener('click', (event) => event.preventDefault())
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1000 })
+    Object.defineProperty(document.documentElement, 'scrollHeight', {
+      configurable: true,
+      value: 1000,
+    })
+    const harness = createHarness({ scrollDepth: true })
+
+    link?.click()
+    window.dispatchEvent(new Event('scroll'))
+    await settle()
+    harness.tracker.flush()
+    await settle()
+
+    const names = harness.eventsOfType('custom_event').map((event) => event['name'])
+    expect(names).toEqual([
+      OUTBOUND_LINK_EVENT,
+      'oa:scroll_25',
+      'oa:scroll_50',
+      'oa:scroll_75',
+      'oa:scroll_100',
+    ])
+    for (const name of names) expect(TRACKER_EVENT_NAMES).toContain(name)
+    for (const batch of harness.batches()) {
+      const parsed = eventBatchSchema.safeParse(batch.body)
+      expect(parsed.success, JSON.stringify(parsed.error?.issues ?? [])).toBe(true)
+    }
+    harness.stop()
+    document.body.innerHTML = ''
   })
 
   it('produces a valid heartbeat on the realtime contract', () => {

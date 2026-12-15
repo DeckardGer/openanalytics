@@ -2409,6 +2409,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/read/analytics/outbound-links": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+                 *     read returns the URLs under that host; absent, the hosts.
+                 */
+                host?: components["parameters"]["OutboundHost"];
+                /** @description The most rows returned, 1 to 100. */
+                limit?: components["parameters"]["OutboundLinksLimit"];
+                /**
+                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
+                 *     of `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read` and through MCP.
+                 *
+                 *     ## Grammar
+                 *
+                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
+                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
+                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
+                 *       ignored clause.
+                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
+                 *       `in`.
+                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
+                 *       the value the SESSION ENTRY carried.
+                 *
+                 *     Clauses are combined with **AND only**. There is no OR across
+                 *     dimensions, no negation, no regex and no free text in v1. Within one
+                 *     dimension the values are an OR, which is what `in` is; two clauses on
+                 *     the same dimension are merged into one rather than intersected to
+                 *     nothing.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     Custom events and performance do not accept a filter yet; sending one is
+                 *     `VALIDATION_FAILED` naming the report.
+                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Outbound-link destinations, by host or by URL under one host. Session or OAuth.
+         * @description The same read as `GET /v1/sites/{site_id}/analytics/outbound-links`,
+         *     under the same rules.
+         *
+         *     A person's read, not a key's: an outbound click is a custom event
+         *     (`oa:outbound_link`), and a private key reads no custom event, for
+         *     the reason `custom-events` gives. A private key gets `403`.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsOutboundLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/read/analytics/performance": {
         parameters: {
             query: {
@@ -3822,6 +3942,106 @@ export interface paths {
          *     imported provider data carries no properties.
          */
         get: operations["getAnalyticsCustomEventProperties"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/analytics/outbound-links": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+                 *     read returns the URLs under that host; absent, the hosts.
+                 */
+                host?: components["parameters"]["OutboundHost"];
+                /** @description The most rows returned, 1 to 100. */
+                limit?: components["parameters"]["OutboundLinksLimit"];
+                /**
+                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
+                 *     of `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read` and through MCP.
+                 *
+                 *     ## Grammar
+                 *
+                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
+                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
+                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
+                 *       ignored clause.
+                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
+                 *       `in`.
+                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
+                 *       the value the SESSION ENTRY carried.
+                 *
+                 *     Clauses are combined with **AND only**. There is no OR across
+                 *     dimensions, no negation, no regex and no free text in v1. Within one
+                 *     dimension the values are an OR, which is what `in` is; two clauses on
+                 *     the same dimension are merged into one rather than intersected to
+                 *     nothing.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     Custom events and performance do not accept a filter yet; sending one is
+                 *     `VALIDATION_FAILED` naming the report.
+                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Outbound-link destinations, by host or by URL under one host.
+         * @description Where visitors went when they left by a link: clicks on links to
+         *     other sites, which the tracker records as the reserved custom event
+         *     `oa:outbound_link`. Without `host`, one row per destination host;
+         *     with `host`, one row per URL under that host. A URL is the
+         *     destination's host and path only: no query string, no fragment, a
+         *     token- or email-shaped path segment reads `[redacted]`, at most 100
+         *     characters. Ranked by visitors, then clicks.
+         *
+         *     Unfiltered, it reads the custom-event property rollup and takes any
+         *     range the other breakdowns take. With filters it reads the raw events
+         *     of the matching sessions, like every filtered breakdown: at most 92
+         *     days. Imported days carry no outbound clicks, so the read is live data
+         *     only.
+         */
+        get: operations["getAnalyticsOutboundLinks"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7932,6 +8152,12 @@ export interface components {
              */
             type: "interaction";
         };
+        /**
+         * @description A site's own event name. The `oa:` prefix, in any case, is reserved for
+         *     the events the tracker emits itself — `oa:outbound_link` and the opt-in
+         *     scroll-depth milestones `oa:scroll_25`, `oa:scroll_50`, `oa:scroll_75`
+         *     and `oa:scroll_100` — and any other `oa:` name is refused.
+         */
         EventName: string;
         /**
          * @description Random first-party token supplied only with consent. The collector
@@ -8786,6 +9012,35 @@ export interface components {
              *     ranked by visitors. Empty when no named host sent a path.
              */
             items: components["schemas"]["ReferrerPathRow"][];
+        };
+        OutboundLinkRow: {
+            /**
+             * @description The destination host, lowercase and without `www.` or a port, as
+             *     `SourceRow.referrer_domain` spells a referrer.
+             */
+            host: string;
+            /**
+             * @description The destination's host and path (`github.com/openlabs`), when the
+             *     read named a `host`; `null` on a host row. No query string or
+             *     fragment, a token- or email-shaped segment reads `[redacted]`, and
+             *     URLs that become the same after that are one row with their
+             *     counts summed.
+             */
+            url: string | null;
+            /** Format: int64 */
+            clicks: number;
+            /**
+             * Format: int64
+             * @description Distinct visitors who clicked, within the row.
+             */
+            visitors: number;
+        };
+        OutboundLinksResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            /** @description The host the URLs are under, as requested; `null` for the host list. */
+            host: string | null;
+            /** @description Ranked by visitors, then clicks. */
+            items: components["schemas"]["OutboundLinkRow"][];
         };
         GeographyRow: {
             country: string;
@@ -12172,6 +12427,13 @@ export interface components {
         /** @description The most paths returned per host, 1 to 20. */
         ReferrerPathsLimit: number;
         /**
+         * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+         *     read returns the URLs under that host; absent, the hosts.
+         */
+        OutboundHost: string;
+        /** @description The most rows returned, 1 to 100. */
+        OutboundLinksLimit: number;
+        /**
          * @description Which measure decides the top-N cut on the pages report (ADR-0075,
          *     D-E2).
          *
@@ -14872,6 +15134,125 @@ export interface operations {
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
+    readAnalyticsOutboundLinks: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+                 *     read returns the URLs under that host; absent, the hosts.
+                 */
+                host?: components["parameters"]["OutboundHost"];
+                /** @description The most rows returned, 1 to 100. */
+                limit?: components["parameters"]["OutboundLinksLimit"];
+                /**
+                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
+                 *     of `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read` and through MCP.
+                 *
+                 *     ## Grammar
+                 *
+                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
+                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
+                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
+                 *       ignored clause.
+                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
+                 *       `in`.
+                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
+                 *       the value the SESSION ENTRY carried.
+                 *
+                 *     Clauses are combined with **AND only**. There is no OR across
+                 *     dimensions, no negation, no regex and no free text in v1. Within one
+                 *     dimension the values are an OR, which is what `in` is; two clauses on
+                 *     the same dimension are merged into one rather than intersected to
+                 *     nothing.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     Custom events and performance do not accept a filter yet; sending one is
+                 *     `VALIDATION_FAILED` naming the report.
+                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Outbound-link destinations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutboundLinksResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     readAnalyticsPerformance: {
         parameters: {
             query: {
@@ -16528,6 +16909,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsCustomEventPropertiesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getAnalyticsOutboundLinks: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+                 *     read returns the URLs under that host; absent, the hosts.
+                 */
+                host?: components["parameters"]["OutboundHost"];
+                /** @description The most rows returned, 1 to 100. */
+                limit?: components["parameters"]["OutboundLinksLimit"];
+                /**
+                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
+                 *     of `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read` and through MCP.
+                 *
+                 *     ## Grammar
+                 *
+                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
+                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
+                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
+                 *       ignored clause.
+                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
+                 *       `in`.
+                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
+                 *       the value the SESSION ENTRY carried.
+                 *
+                 *     Clauses are combined with **AND only**. There is no OR across
+                 *     dimensions, no negation, no regex and no free text in v1. Within one
+                 *     dimension the values are an OR, which is what `in` is; two clauses on
+                 *     the same dimension are merged into one rather than intersected to
+                 *     nothing.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     Custom events and performance do not accept a filter yet; sending one is
+                 *     `VALIDATION_FAILED` naming the report.
+                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Outbound-link destinations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutboundLinksResponse"];
                 };
             };
             400: components["responses"]["AnalyticsBadRange"];
