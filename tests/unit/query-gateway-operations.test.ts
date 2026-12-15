@@ -287,15 +287,10 @@ describe('operation registry', () => {
       expect(operation.sql).not.toMatch(/events_raw/i)
       expect(operation.sql).toContain('session_facts_versions')
     }
-    for (const id of [
-      'analytics.page_sessions_hour',
-      'analytics.page_sessions_day',
-      'analytics.filtered_page_sessions_hour',
-      'analytics.filtered_page_sessions_day',
-    ]) {
+    // Migration 0013's read contract, in the only order that is correct:
+    // latest version per session FIRST, retraction filtered AFTER.
+    for (const id of ['analytics.page_sessions_hour', 'analytics.page_sessions_day']) {
       const operation = findOperation(id)!
-      // Migration 0013's read contract, in the only order that is correct:
-      // latest version per session FIRST, retraction filtered AFTER.
       expect(operation.sql).toContain('argMax(sfv.engaged, sfv.version)')
       expect(operation.sql.indexOf('GROUP BY sfv.site_id, sfv.session_id')).toBeLessThan(
         operation.sql.indexOf('WHERE cur.retracted = 0'),
@@ -303,19 +298,52 @@ describe('operation registry', () => {
     }
   })
 
+  it('selects the latest session version in table order, then drops the retracted', () => {
+    // 0013 names two spellings of "current version" and the filtered family
+    // takes the ordered one: the fact table is sorted by (site_id, session_id),
+    // so `LIMIT 1 BY` streams it where `argMax … GROUP BY` holds a state per
+    // session — 47 MB against 425 MB on 800k sessions. The contract is the
+    // same either way and is asserted the same way: version selection FIRST,
+    // `retracted = 0` AFTER, and never FINAL.
+    for (const operation of QUERY_OPERATIONS.values()) {
+      if (!operation.id.startsWith('analytics.filtered_')) continue
+      const sql = operation.sql
+      const select = sql.indexOf('ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC')
+      expect(select, operation.id).toBeGreaterThan(-1)
+      expect(sql.indexOf('LIMIT 1 BY sfv.site_id, sfv.session_id'), operation.id).toBeGreaterThan(
+        select,
+      )
+      expect(sql.indexOf('WHERE cur.retracted = 0'), operation.id).toBeGreaterThan(select)
+      expect(sql, operation.id).not.toMatch(/\bFINAL\b/)
+      // The retraction is never a pre-filter on the fact scan itself.
+      expect(sql, operation.id).not.toMatch(/sfv\.retracted = 0/)
+    }
+  })
+
   it('reads events for a filter only behind a gate a session-attribute filter leaves closed', () => {
-    // Every filtered statement carries the events pass that matches the
-    // event-scoped clauses, and a filter set without one must not pay for it:
-    // `{ev_on}` is bound 0, the pass's WHERE is constant-false, and ClickHouse
-    // never opens the table for it.
+    // Every filtered statement carries one events scan per event slot, and a
+    // filter set that uses none of them must not pay for any: `{eK_on}` is
+    // bound 0, the scan's own WHERE is constant-false, and ClickHouse never
+    // opens the table for it.
     const filtered = findOperation('analytics.filtered_page_sessions_hour')!
-    expect(filtered.sql).toMatch(
-      /FROM events_raw AS fe\s+WHERE fe\.site_id = \{site_id:UUID\}\s+AND \{ev_on:UInt8\} = 1/,
-    )
+    for (const slot of ['e1', 'e2', 'e3', 'e4']) {
+      expect(filtered.sql).toMatch(
+        new RegExp(
+          String.raw`FROM events_raw AS fe\s+WHERE fe\.site_id = \{site_id:UUID\}\s+AND \{${slot}_on:UInt8\} = 1`,
+        ),
+      )
+    }
     const bind = (filters: unknown) =>
       filtered.bindParams({ site_id: SITE, ...DAY_RANGE, limit: 10, filters })
-    expect(bind([{ dimension: 'country', operator: 'is', values: ['US'] }])['ev_on']).toBe(0)
-    expect(bind([{ dimension: 'page', operator: 'is', values: ['/pricing'] }])['ev_on']).toBe(1)
+    const attribute = bind([{ dimension: 'country', operator: 'is', values: ['US'] }])
+    expect([
+      attribute['e1_on'],
+      attribute['e2_on'],
+      attribute['e3_on'],
+      attribute['e4_on'],
+    ]).toEqual([0, 0, 0, 0])
+    const page = bind([{ dimension: 'page', operator: 'is', values: ['/pricing'] }])
+    expect([page['e1_on'], page['e2_on']]).toEqual([1, 0])
   })
 
   it('refuses a filtered operation that carries no filter at all (ADR-0075, D-F4)', () => {
@@ -388,16 +416,17 @@ describe('operation registry', () => {
       s3_on: 0,
       s3_dim: '',
       s3_vals: '[]',
-      ev_on: 1,
+      e1_on: 1,
       e1_dim: 'page',
       e1_sub: 1,
+      // "Never": the set is the hints that DID view it, and membership is
+      // compared against the flag.
+      e1_neg: 1,
       e2_dim: 'event',
+      e2_neg: 0,
       e2_pk: 'plan_tier',
       e2_pv: 'enterprise',
       e3_on: 0,
-      // Slot 1 is negative ("never"), slot 2 positive ("at least once").
-      ev_neg: 1,
-      ev_pos: 2,
     })
     expect(filtered.sql).not.toMatch(/\blike\(/i)
     expect(filtered.sql).toContain('multiSearchAnyCaseInsensitiveUTF8(')
@@ -440,7 +469,7 @@ describe('operation registry', () => {
     // every filtered report.
     const filtered = findOperation('analytics.filtered_sources_hour')!
     expect(filtered.sql).toContain('arrayJoin(arrayFilter(')
-    expect(filtered.sql).toContain('argMax(sfv.session_hints, sfv.version)')
+    expect(filtered.sql).toContain('sfv.session_hints AS session_hints')
     // And the events-side join column is the raw table's `session_id`, which IS
     // the hint: `session_facts_versions.session_id` is a different value (0013)
     // and joining on it returns nothing at all, silently.

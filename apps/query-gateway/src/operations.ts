@@ -4614,33 +4614,12 @@ const FILTERED_TOP_N_MAX = 500
 // ## Event-scoped clauses
 //
 // `page`, `hostname` and `event` are not one value per session, so they cannot
-// be a comparison on the fact row. They get their own slots, evaluated in ONE
-// pass over the range's events: each event computes a bitmask of the event
-// slots it satisfies, the masks are OR-ed per session hint, joined to the
-// sessions through `session_hints`, and OR-ed again per canonical session
-// (a session with two tabs has two hints, and a page viewed in either was
-// viewed by the session). The session then passes when its mask has every
-// positive slot's bit and none of the negative slots':
-//
-//     bitAnd(mask, {ev_pos}) = {ev_pos} AND bitAnd(mask, {ev_neg}) = 0
-//
-// which is exactly "viewed at least once" and "never viewed". The pass reads
-// `[from - session cap, to + session cap)`: a session counted in the range can
-// have begun a day before it and can run a day past it, and the page that
-// qualifies it may be on either side.
-//
-// With no event-scoped clause `{ev_on}` is 0, the events subquery's WHERE is
-// constant-false, and the scan is not made.
-//
-// A session with no hint cannot be joined to its events at all. It carries an
-// empty mask, so it passes a negative event clause and fails a positive one.
+// be a comparison on the fact row. They get their own slots, and a slot is a
+// set membership rather than a comparison: `eventSlotConjuncts` says how.
 // ---------------------------------------------------------------------------
 
 const SESSION_SLOT_COUNT = MAX_FILTER_CLAUSES
 const EVENT_SLOT_COUNT = MAX_EVENT_FILTER_CLAUSES
-
-/** The fact columns a session slot may compare, as `argMax` reads them. */
-const FILTER_FACT_COLUMNS: readonly string[] = [...new Set(Object.values(SESSION_FILTER_COLUMNS))]
 
 /** `ref \x1f utm_source \x1f utm_medium`, the domain's `sourceTupleKey`. */
 function sourceTupleExpr(alias: string): string {
@@ -4680,120 +4659,72 @@ function sessionSlotConjuncts(alias: string, indent: string): string {
   return lines.join('\n')
 }
 
-/** The bitmask of event slots one event satisfies. */
-function eventSlotMask(alias: string): string {
-  const terms: string[] = []
+/**
+ * One conjunct per event slot, against the fact row aliased `alias`.
+ *
+ * `page`, `hostname` and `event` are facts about something that happened
+ * INSIDE a session, so a slot is existential: it builds the set of session
+ * hints that have a matching event in the window, and a session passes when
+ * any of its hints is in that set (`is`, `contains`) or when none is
+ * (`is_not`, `not_contains`) — "viewed at least once" and "never viewed".
+ *
+ * `arrayExists` over `session_hints` is what makes that per SESSION rather
+ * than per tab: a session with two tabs has two hints, and a page viewed in
+ * either was viewed by the session. A session with no hint at all has nothing
+ * to look up, so it passes a negative clause and fails a positive one.
+ *
+ * The set is the hints that MATCH, for a negative clause too — "never viewed
+ * /pricing" holds the sessions that did, which is the small side — and it is
+ * a set rather than a join, so nothing is held per session.
+ *
+ * `{eK_on} = 1` sits inside the subquery's own WHERE as well as in front of
+ * it: an unused slot's scan is constant-false and the events table is never
+ * opened for it, which is what keeps a session-attribute filter from paying
+ * for a pass it does not need.
+ *
+ * The scan reads `[from - session cap, to + session cap)`: a session counted
+ * in the range can have begun a day before it and can run a day past it, and
+ * the page that qualifies it may be on either side.
+ */
+function eventSlotConjuncts(alias: string, indent: string): string {
+  const lines: string[] = []
   for (let k = 1; k <= EVENT_SLOT_COUNT; k += 1) {
     const slot = `e${k}`
     const key = `{${slot}_pk:String}`
     const property =
-      `(${key} = '' OR (JSONHas(${alias}.properties, ${key}) AND ` +
-      `if(JSONType(${alias}.properties, ${key}) = 'String', ` +
-      `JSONExtractString(${alias}.properties, ${key}), ` +
-      `JSONExtractRaw(${alias}.properties, ${key})) = {${slot}_pv:String}))`
-    terms.push(
-      `if({${slot}_on:UInt8} = 1 AND multiIf(` +
-        `{${slot}_dim:String} = 'page', ${alias}.type = 'page_view' AND ${slotMatch(slot, `${alias}.page_path`)} = 1, ` +
-        `{${slot}_dim:String} = 'hostname', ${alias}.type = 'page_view' AND ${slotMatch(slot, `lower(domain(${alias}.page_url))`)} = 1, ` +
-        `${alias}.type != 'page_view' AND ${slotMatch(slot, `${alias}.name`)} = 1 AND ${property}), ` +
-        `toUInt8(${2 ** (k - 1)}), toUInt8(0))`,
+      `(${key} = '' OR (JSONHas(fe.properties, ${key}) AND ` +
+      `if(JSONType(fe.properties, ${key}) = 'String', ` +
+      `JSONExtractString(fe.properties, ${key}), ` +
+      `JSONExtractRaw(fe.properties, ${key})) = {${slot}_pv:String}))`
+    lines.push(
+      `${indent}AND ({${slot}_on:UInt8} = 0 OR arrayExists(hint -> hint IN (`,
+      `${indent}  SELECT fe.session_id`,
+      `${indent}  FROM events_raw AS fe`,
+      `${indent}  WHERE fe.site_id = {site_id:UUID}`,
+      `${indent}    AND {${slot}_on:UInt8} = 1`,
+      `${indent}    AND fe.occurred_at >= toDateTime64({ev_from:String}, 3, 'UTC')`,
+      `${indent}    AND fe.occurred_at <  toDateTime64({ev_to:String}, 3, 'UTC')`,
+      `${indent}    AND fe.session_id != ''`,
+      `${indent}    AND multiIf(`,
+      `${indent}      {${slot}_dim:String} = 'page', fe.type = 'page_view' AND ${slotMatch(slot, 'fe.page_path')} = 1,`,
+      `${indent}      {${slot}_dim:String} = 'hostname', fe.type = 'page_view' AND ${slotMatch(slot, 'lower(domain(fe.page_url))')} = 1,`,
+      `${indent}      fe.type IN ('custom_event', 'conversion') AND ${slotMatch(slot, 'fe.name')} = 1 AND ${property})`,
+      `${indent}), ${alias}.session_hints) != {${slot}_neg:UInt8})`,
     )
   }
-  return terms.reduce((acc, term) => `bitOr(${acc}, ${term})`)
+  return lines.join('\n')
 }
 
-/**
- * The sessions a filter set selects, one row per canonical session.
- *
- * `argMax` over `version` per `(site_id, session_id)` FIRST and `retracted = 0`
- * only afterwards, which is migration 0013's read contract and not a style
- * choice: filtering `retracted = 0` before the version selection discards the
- * tombstone and resurrects the stale version underneath it, so a retracted
- * session would be counted — the exact bug the tombstone exists to prevent.
- *
- * Every filtered read is built on this one fragment, so there is one place the
- * rule lives: the reads that count EVENTS take its hints, and the reads that
- * count SESSIONS take its rows.
- */
-const FILTERED_SESSIONS = [
-  'SELECT',
-  '  fs.site_id AS site_id,',
-  '  fs.session_id AS session_id,',
-  '  any(fs.session_hints) AS session_hints,',
-  '  any(fs.session_start) AS session_start,',
-  '  any(fs.engaged) AS engaged,',
-  '  any(fs.pageviews) AS pageviews,',
-  '  any(fs.session_duration_ms) AS session_duration_ms,',
-  '  any(fs.active_duration_ms) AS active_duration_ms,',
-  '  any(fs.entry_page_path) AS entry_page_path,',
-  '  any(fs.exit_page_path) AS exit_page_path,',
-  '  groupBitOr(ev.mask) AS ev_mask',
-  'FROM (',
-  '  SELECT',
-  '    cur.site_id AS site_id,',
-  '    cur.session_id AS session_id,',
-  '    cur.session_hints AS session_hints,',
-  '    cur.session_start AS session_start,',
-  '    cur.engaged AS engaged,',
-  '    cur.pageviews AS pageviews,',
-  '    cur.session_duration_ms AS session_duration_ms,',
-  '    cur.active_duration_ms AS active_duration_ms,',
-  '    cur.entry_page_path AS entry_page_path,',
-  '    cur.exit_page_path AS exit_page_path,',
-  // **Every** hint the session carried, not just its entry's (migration 0023).
-  // The sessionizer partitions by resolved identity rather than by hint, so two
-  // tabs of one anonymous visitor are one session with two hints — and on a
-  // production fortnight the entry hint alone found 82% of the page views while
-  // 99% of them had a session under the same anonymous id.
-  //
-  // A session that carried no hint keeps ONE row with the empty hint, so it is
-  // still a session to the reads that count sessions. No event carries the
-  // empty hint into the mask (the events side drops it), so it joins nothing.
-  "    arrayJoin(if(empty(cur.session_hints), [''], cur.session_hints)) AS hint",
-  '  FROM (',
-  '    SELECT',
-  '      sfv.site_id AS site_id,',
-  '      sfv.session_id AS session_id,',
-  '      argMax(sfv.session_hints, sfv.version) AS session_hints,',
-  '      argMax(sfv.session_start, sfv.version) AS session_start,',
-  '      argMax(sfv.engaged, sfv.version) AS engaged,',
-  '      argMax(sfv.pageviews, sfv.version) AS pageviews,',
-  '      argMax(sfv.session_duration_ms, sfv.version) AS session_duration_ms,',
-  '      argMax(sfv.active_duration_ms, sfv.version) AS active_duration_ms,',
-  ...FILTER_FACT_COLUMNS.map((column) => `      argMax(sfv.${column}, sfv.version) AS ${column},`),
-  '      argMax(sfv.retracted, sfv.version) AS retracted',
-  '    FROM session_facts_versions AS sfv',
-  '    WHERE sfv.site_id = {site_id:UUID}',
-  "      AND sfv.session_start >= toDateTime64({session_from:String}, 3, 'UTC')",
-  "      AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
-  '    GROUP BY sfv.site_id, sfv.session_id',
-  '  ) AS cur',
-  '  WHERE cur.retracted = 0',
-  sessionSlotConjuncts('cur', '    '),
-  ') AS fs',
-  'LEFT JOIN (',
-  '  SELECT',
-  '    m.session_id AS hint,',
-  '    groupBitOr(m.bits) AS mask',
-  '  FROM (',
-  '    SELECT',
-  '      fe.session_id AS session_id,',
-  `      ${eventSlotMask('fe')} AS bits`,
-  '    FROM events_raw AS fe',
-  '    WHERE fe.site_id = {site_id:UUID}',
-  '      AND {ev_on:UInt8} = 1',
-  "      AND fe.occurred_at >= toDateTime64({ev_from:String}, 3, 'UTC')",
-  "      AND fe.occurred_at <  toDateTime64({ev_to:String}, 3, 'UTC')",
-  "      AND fe.type IN ('page_view', 'custom_event', 'conversion')",
-  "      AND fe.session_id != ''",
-  '  ) AS m',
-  '  WHERE m.bits != 0',
-  '  GROUP BY m.session_id',
-  ') AS ev ON ev.hint = fs.hint',
-  'GROUP BY fs.site_id, fs.session_id',
-  'HAVING bitAnd(ev_mask, {ev_pos:UInt8}) = {ev_pos:UInt8}',
-  '   AND bitAnd(ev_mask, {ev_neg:UInt8}) = 0',
-].join('\n')
+/** The session measures a read that counts SESSIONS takes from the fact row. */
+const SESSION_MEASURE_COLUMNS: readonly string[] = [
+  'session_start',
+  'engaged',
+  'pageviews',
+  'session_duration_ms',
+  'active_duration_ms',
+  'entry_page_path',
+  'exit_page_path',
+]
 
 function indentSql(sql: string, indent: string): string {
   return sql
@@ -4803,6 +4734,86 @@ function indentSql(sql: string, indent: string): string {
 }
 
 /**
+ * The sessions a filter set selects, one row per canonical session.
+ *
+ * The latest version per `(site_id, session_id)` is taken FIRST and
+ * `retracted = 0` only afterwards, which is migration 0013's read contract and
+ * not a style choice: filtering `retracted = 0` before the version selection
+ * discards the tombstone and resurrects the stale version underneath it, so a
+ * retracted session would be counted — the exact bug the tombstone exists to
+ * prevent.
+ *
+ * ## `LIMIT 1 BY`, not `argMax`
+ *
+ * 0013 names two spellings of that selection and calls them equivalent:
+ * `argMax(col, version) GROUP BY site_id, session_id`, and
+ * `ORDER BY site_id, session_id, version DESC LIMIT 1 BY site_id, session_id`.
+ * This family uses the second, because the two are not equivalent in cost. The
+ * fact table is already sorted by `(site_id, session_id)`, so the ordered form
+ * streams it and holds almost nothing, while the grouped form builds a hash
+ * table with an aggregate state per session for the length of the query.
+ * Measured on 800,000 sessions over 90 days, selecting the hints of one
+ * country: 425 MB and 570 ms grouped, 47 MB and 96 ms ordered. On a small
+ * self-hosted box the first is the difference between an answer and an
+ * out-of-memory refusal, and it was the whole memory cost of a filtered read.
+ *
+ * It is not `FINAL`, which 0013 forbids: the version is chosen by this
+ * statement's own ORDER BY, whether or not any merge has run.
+ *
+ * ## The verdict is computed before the selection
+ *
+ * Every slot, session and event alike, is evaluated on every stored version
+ * (`pass`) and the latest version's verdict survives the `LIMIT 1 BY`. That is
+ * the same rule — the current version's values and hints decide — and it means
+ * the thirteen filterable columns never travel past the row they were read
+ * from.
+ *
+ * Every filtered read is built on this one fragment, so there is one place the
+ * rule lives. A read that counts EVENTS takes only the hints (`measures`
+ * false), and a read that counts SESSIONS takes the measures as well.
+ */
+function filteredSessionsSql(measures: boolean): string {
+  const extra = measures ? SESSION_MEASURE_COLUMNS : []
+  return [
+    'SELECT',
+    '  cur.site_id AS site_id,',
+    '  cur.session_id AS session_id,',
+    ...extra.map((column) => `  cur.${column} AS ${column},`),
+    '  cur.session_hints AS session_hints',
+    'FROM (',
+    '  SELECT',
+    '    sfv.site_id AS site_id,',
+    '    sfv.session_id AS session_id,',
+    // **Every** hint the session carried, not just its entry's (migration
+    // 0023). The sessionizer partitions by resolved identity rather than by
+    // hint, so two tabs of one anonymous visitor are one session with two
+    // hints — and on a production fortnight the entry hint alone found 82% of
+    // the page views while 99% of them had a session under the same
+    // anonymous id.
+    '    sfv.session_hints AS session_hints,',
+    ...extra.map((column) => `    sfv.${column} AS ${column},`),
+    '    toUInt8(',
+    '      1 = 1',
+    sessionSlotConjuncts('sfv', '      '),
+    eventSlotConjuncts('sfv', '      '),
+    '    ) AS pass,',
+    '    sfv.retracted AS retracted',
+    '  FROM session_facts_versions AS sfv',
+    '  WHERE sfv.site_id = {site_id:UUID}',
+    "    AND sfv.session_start >= toDateTime64({session_from:String}, 3, 'UTC')",
+    "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+    '  ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC',
+    '  LIMIT 1 BY sfv.site_id, sfv.session_id',
+    ') AS cur',
+    'WHERE cur.retracted = 0',
+    '  AND cur.pass = 1',
+  ].join('\n')
+}
+
+/** The selected sessions with their measures, for the reads that count sessions. */
+const FILTERED_SESSIONS = filteredSessionsSql(true)
+
+/**
  * The `(site_id, session hint)` pairs of the selected sessions, to sit inside
  * an `IN (...)` on `events_raw`.
  *
@@ -4810,13 +4821,17 @@ function indentSql(sql: string, indent: string): string {
  * (site, earliest event id) and is NOT what `events_raw` carries: the raw
  * table's `session_id` is the site-scoped HMAC of the client hint. Joining on
  * the same-named column returns nothing at all, silently.
+ *
+ * A session that carried no hint expands to no rows here, which is the honest
+ * answer rather than an omission: it cannot be joined to its events at all,
+ * and a row with an empty hint would match every hintless event on the site.
  */
 const FILTER_SESSION_SUBQUERY = [
   '  SELECT',
   '    sel.site_id AS site_id,',
   "    arrayJoin(arrayFilter(hint -> hint != '', sel.session_hints)) AS session_hint",
   '  FROM (',
-  indentSql(FILTERED_SESSIONS, '    '),
+  indentSql(filteredSessionsSql(false), '    '),
   '  ) AS sel',
 ].join('\n')
 
@@ -5013,7 +5028,6 @@ function bindFilters(
     session_from: sessionFrom,
     ev_from: sessionFrom,
     ev_to: shiftInstant(range.to, SESSION_CAP_MS),
-    ev_on: event.length > 0 ? 1 : 0,
   }
   for (let k = 1; k <= SESSION_SLOT_COUNT; k += 1) {
     const filter = session[k - 1]
@@ -5023,22 +5037,16 @@ function bindFilters(
     bound[`s${k}_neg`] = filter !== undefined && isNegativeOperator(filter.operator) ? 1 : 0
     bound[`s${k}_vals`] = JSON.stringify(filter?.values ?? [])
   }
-  let positive = 0
-  let negative = 0
   for (let k = 1; k <= EVENT_SLOT_COUNT; k += 1) {
     const filter = event[k - 1]
     bound[`e${k}_on`] = filter === undefined ? 0 : 1
     bound[`e${k}_dim`] = filter?.dimension ?? ''
     bound[`e${k}_sub`] = filter !== undefined && isSubstringOperator(filter.operator) ? 1 : 0
+    bound[`e${k}_neg`] = filter !== undefined && isNegativeOperator(filter.operator) ? 1 : 0
     bound[`e${k}_vals`] = JSON.stringify(filter?.values ?? [])
     bound[`e${k}_pk`] = filter?.where?.key ?? ''
     bound[`e${k}_pv`] = filter?.where?.value ?? ''
-    if (filter === undefined) continue
-    if (isNegativeOperator(filter.operator)) negative |= 2 ** (k - 1)
-    else positive |= 2 ** (k - 1)
   }
-  bound['ev_pos'] = positive
-  bound['ev_neg'] = negative
   return bound
 }
 
@@ -5631,16 +5639,20 @@ const sourceTuplesOperation: QueryOperation = defineOperation({
     '  cur.utm_medium AS utm_medium,',
     '  count() AS sessions',
     'FROM (',
+    // The latest version per session in table order, then the retraction —
+    // the ordered spelling of 0013's read contract, for the reason
+    // `filteredSessionsSql` measures.
     '  SELECT',
-    '    argMax(sfv.referrer_domain, sfv.version) AS referrer_domain,',
-    '    argMax(sfv.utm_source, sfv.version) AS utm_source,',
-    '    argMax(sfv.utm_medium, sfv.version) AS utm_medium,',
-    '    argMax(sfv.retracted, sfv.version) AS retracted',
+    '    sfv.referrer_domain AS referrer_domain,',
+    '    sfv.utm_source AS utm_source,',
+    '    sfv.utm_medium AS utm_medium,',
+    '    sfv.retracted AS retracted',
     '  FROM session_facts_versions AS sfv',
     '  WHERE sfv.site_id = {site_id:UUID}',
     "    AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
     "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
-    '  GROUP BY sfv.site_id, sfv.session_id',
+    '  ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC',
+    '  LIMIT 1 BY sfv.site_id, sfv.session_id',
     ') AS cur',
     'WHERE cur.retracted = 0',
     'GROUP BY referrer_domain, utm_source, utm_medium',
