@@ -9,9 +9,11 @@ import { redactText } from './sanitize.ts'
  * **Where the link goes, never what it carried.** The query string and the
  * fragment are not read at all (they are where a magic link, a reset token or a
  * referral code sits), and the path goes through `redactText` — the same pass
- * an event property gets here — before it leaves. The rest is the collector's,
- * which is authoritative anyway and is where the bytes are free: it drops `www.`
- * and a trailing slash, replaces any path segment shaped like an email, a long
+ * an event property gets here — before it leaves. The host is sent whole: it
+ * holds no email, and a digit run in it (an IP, a numeric label) is the
+ * destination, not a secret. The rest is the collector's, which is
+ * authoritative anyway and is where the bytes are free: it drops `www.` and a
+ * trailing slash, replaces any path segment shaped like an email, a long
  * number or an opaque token with `[redacted]` the way `referrerPathForDisplay`
  * does, and derives the `host` property the breakdown groups by
  * (`normalizeOutboundProperties`, `packages/domain`).
@@ -72,8 +74,11 @@ export function createOutbound(deps: OutboundDeps) {
       (allowed.length > 0 && isHostAllowed(host, allowed))
     )) {
       // 256 is the contract's property-value ceiling (`LIMITS`): one value
-      // over it would fail the whole batch it travels in.
-      deps.emit({ url: redactText(host + link.pathname).slice(0, 256) })
+      // over it would fail the whole batch it travels in. Only the path is
+      // redacted: a host has no email in it, and a digit run in one (an IP, a
+      // numeric label) is the destination itself — the collector re-reads the
+      // host from this value and drops a click whose host is `[redacted]`.
+      deps.emit({ url: (host + redactText(link.pathname)).slice(0, 256) })
     }
   }
 

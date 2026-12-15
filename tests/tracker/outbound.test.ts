@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { outboundDestination } from '@openanalytics/domain'
 import { optionsFromScript } from '../../apps/tracker/src/install.ts'
 import { createHarness, resetBrowser, settle, type Harness } from './harness.ts'
 
@@ -156,6 +157,30 @@ describe('outbound-link clicks', () => {
       'www.example.org/u/[redacted]/profile',
       'example.org/call/[redacted]/',
       'example.org/blog/2026/12/a-long-but-ordinary-slug',
+    ])
+    h.stop()
+  })
+
+  it('redacts the path only: a numeric or IP host is the destination, not a secret', async () => {
+    // The collector reads the host back out of `url` and drops a click whose
+    // host is not a hostname (`outboundDestination`), so a host the browser
+    // had turned into `[redacted]` was a click that counted nowhere.
+    html(
+      [
+        '<a id="ip" href="http://192.168.100.200:8080/admin">1</a>',
+        '<a id="numeric" href="https://1234567890.example.org/u/jane@example.com">2</a>',
+      ].join(''),
+    )
+    const h = createHarness()
+
+    for (const id of ['ip', 'numeric']) clickLink({}, `#${id}`)
+    await settle()
+
+    const urls = outbound(h).map((event) => (event['properties'] as { url: string }).url)
+    expect(urls).toEqual(['192.168.100.200/admin', '1234567890.example.org/u/[redacted]'])
+    expect(urls.map((url) => outboundDestination(url)?.host)).toEqual([
+      '192.168.100.200',
+      '1234567890.example.org',
     ])
     h.stop()
   })
