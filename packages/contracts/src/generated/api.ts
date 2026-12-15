@@ -12734,11 +12734,16 @@ export interface components {
             user_agent?: string;
             ip?: components["schemas"]["ForwardedIp"];
             /**
-             * @description An opaque id from the site's own first-party cookie. With an `ip`
-             *     present it is not read: the address and user agent decide the
-             *     anonymous visitor, exactly as on the browser path. With no `ip` it
-             *     stands in for the address inside the same daily-rotating,
-             *     site-scoped hash. It is never stored.
+             * @description An opaque id from the site's own first-party cookie. On a site in
+             *     cookie mode (`visitor_identity: cookie`), the value of the tracker's
+             *     `oa_v_<tracking key>` cookie (32 lowercase hex characters) is the
+             *     visitor: the event is stored under the same site-scoped keyed hash
+             *     as that browser's own tracker events, whatever the address or day.
+             *     Otherwise, and for any other value: with an `ip` present it is not
+             *     read, and the address and user agent decide the anonymous visitor
+             *     exactly as on the browser path; with no `ip` it stands in for the
+             *     address inside the same daily-rotating, site-scoped hash. It is
+             *     never stored.
              */
             visitor_id?: string;
             /** @description The tracker's `client_session_id`, when the site can forward it. */

@@ -338,11 +338,16 @@ export const clientEventSchema = z.discriminatedUnion('type', [
 
 export type ClientEvent = z.infer<typeof clientEventSchema>
 
+/**
+ * The tracker's cookie-mode visitor token: 128 random bits as 32 lowercase hex
+ * digits, as stored in the `oa_v_<tracking key>` cookie. The one shape both the
+ * browser route (`client_visitor_id`) and a server event's forwarded
+ * `visitor_id` (`resolveIngestVisitor`) recognise as a token.
+ */
+export const CLIENT_VISITOR_TOKEN_PATTERN = /^[0-9a-f]{32}$/
+
 // Kept outside individual events so retries and event hashes never contain the token.
-const clientVisitorIdSchema = z
-  .string()
-  .regex(/^[0-9a-f]{32}$/)
-  .optional()
+const clientVisitorIdSchema = z.string().regex(CLIENT_VISITOR_TOKEN_PATTERN).optional()
 
 /**
  * Historical batch body for `POST /v1/events`.

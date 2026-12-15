@@ -342,6 +342,7 @@ export {
 
 export {
   IDENTITY_DERIVATION_VERSION,
+  STABLE_VISITOR_PREFIX,
   anonymousIdentityCandidates,
   anonymousIdentityFor,
   clientSessionHash,

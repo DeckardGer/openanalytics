@@ -20,6 +20,7 @@ import {
   loadPolicy,
   type IngestExclusions,
   type SiteIngestConfig,
+  type SiteTrackerSettings,
   type StoredCrawlerRanges,
 } from '@openanalytics/domain'
 import {
@@ -164,6 +165,8 @@ class FakeRealtime {
   readonly touches: PresenceTouchInput[] = []
   readonly bots: { siteId: string; signature: string; cost: number }[] = []
   failTouch: Error | null = null
+  /** Over the ceilings unless a test posts to the browser route too. */
+  addressCount = 1_000_000
 
   async chargeRateLimits(input: { ipHash: string; identityHash: string; cost: number }) {
     this.charges.push({
@@ -175,7 +178,12 @@ class FakeRealtime {
     this.siteDaily += input.cost
     // The per-address and per-identity counters are reported far over their
     // ceilings on purpose: the server path must not be judged by them.
-    return { ipSite: 1_000_000, identity: 1_000_000, site: this.site, siteDaily: this.siteDaily }
+    return {
+      ipSite: this.addressCount,
+      identity: this.addressCount,
+      site: this.site,
+      siteDaily: this.siteDaily,
+    }
   }
 
   async touchVisitor(input: PresenceTouchInput) {
@@ -209,6 +217,7 @@ function harness(
     geo?: CollectorDeps['geo']
     /** Leave `/v1/server/*` unwired, as a config-only deployment does. */
     withoutServer?: boolean
+    settings?: SiteTrackerSettings
   } = {},
 ): Harness {
   const queue = new FakeQueue()
@@ -217,7 +226,7 @@ function harness(
   const logs: string[] = []
   const resolved = {
     config: options.config ?? siteConfig(),
-    settings: DEFAULT_TRACKER_SETTINGS,
+    settings: options.settings ?? DEFAULT_TRACKER_SETTINGS,
     slug: 'shop',
     noCodeRules: [],
     exclusions: compileIngestExclusions(options.exclusions ?? EMPTY_INGEST_EXCLUSIONS),
@@ -573,6 +582,108 @@ describe('POST /v1/server/events — identity', () => {
       ],
     })
     expect(everythingWritten(h, await response.text())).not.toContain('cookie-secret-42')
+  })
+})
+
+describe('POST /v1/server/events — cookie-mode identity', () => {
+  // The tracker's cookie-mode token: 128 random bits as 32 lowercase hex, in
+  // the `oa_v_<tracking key>` cookie. A site's backend forwards it as
+  // `visitor_id`; it must land on the visitor the browser's own events have.
+  const TOKEN = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
+  const COOKIE = { ...DEFAULT_TRACKER_SETTINGS, visitorIdentity: 'cookie' as const }
+  const visitorOf = (ip: string, userAgent: string | null) =>
+    deriveVisitorContext({
+      ip,
+      userAgent,
+      siteId: 'site-1',
+      occurredAt: NOW,
+      key: IDENTITY_KEY,
+    }).anonymousId
+
+  /** The tracker's own batch, posted to the browser route of the same app. */
+  const browser = (h: Harness, event: Record<string, unknown>) =>
+    h.app.request('/v1/events', {
+      method: 'POST',
+      headers: {
+        'content-type': 'text/plain',
+        origin: 'https://shop.example.com',
+        'user-agent': CHROME,
+        'x-real-ip': VISITOR_IP,
+      },
+      body: JSON.stringify({
+        schema_version: 1,
+        tracking_key: TRACKING_KEY,
+        sent_at: NOW.toISOString(),
+        context: { sdk: 'web', sdk_version: '2.0.0' },
+        client_visitor_id: TOKEN,
+        events: [
+          {
+            event_id: '018f3a2b-7c4d-7e5f-8a9b-0c1d2e3f4a5b',
+            type: 'page_view',
+            occurred_at: NOW.toISOString(),
+            page: { url: 'https://shop.example.com/pricing' },
+            ...event,
+          },
+        ],
+      }),
+    })
+
+  it('resolves a forwarded cookie token to the stored visitor of its browser events', async () => {
+    const h = harness({ settings: COOKIE })
+    // The browser route is judged by the per-address ceilings; let it through.
+    h.realtime.addressCount = 1
+    expect((await browser(h, { client_session_id: 'tab-1' })).status).toBe(202)
+    h.realtime.addressCount = 1_000_000
+    // Another address, another device class and the previous UTC day: a
+    // daily, address-keyed derivation would give three different answers.
+    const response = await h.post('/v1/server/events', {
+      events: [
+        {
+          event_id: 'order-77',
+          type: 'custom_event',
+          name: 'purchase',
+          occurred_at: '2026-12-14T16:00:00.000Z',
+          ip: OTHER_VISITOR_IP,
+          user_agent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148',
+          visitor_id: TOKEN,
+          session_id: 'tab-1',
+        },
+      ],
+    })
+    expect(response.status).toBe(202)
+    const [fromBrowser, fromServer] = h.events()
+    expect(fromBrowser?.anonymous_id).toMatch(/^v_[a-f0-9]{64}$/)
+    expect(fromServer?.anonymous_id).toBe(fromBrowser?.anonymous_id)
+    // The tab's session hint bridges the same way on both routes.
+    expect(fromServer?.session_id).toBe(fromBrowser?.session_id)
+    // The token itself is stored, logged and echoed nowhere.
+    expect(everythingWritten(h, await response.text())).not.toContain(TOKEN)
+  })
+
+  it('keeps the address derivation for a cookieless site, even for a token', async () => {
+    const h = harness()
+    await h.post('/v1/server/events', { events: [pageView({ visitor_id: TOKEN })] })
+    expect(h.events()[0]?.anonymous_id).toBe(visitorOf(VISITOR_IP, CHROME))
+  })
+
+  it('does not make any other visitor_id stable in cookie mode', async () => {
+    const h = harness({ settings: COOKIE })
+    await h.post('/v1/server/events', {
+      events: [
+        // Not the shape the tracker mints: an id of the site's own choosing
+        // (an account number, an email) never becomes a persistent pseudonym.
+        pageView({ visitor_id: 'customer-42' }),
+        pageView({ event_id: 'req-1002', visitor_id: TOKEN.toUpperCase() }),
+        // And no visitor_id at all is today's behaviour.
+        pageView({ event_id: 'req-1003' }),
+      ],
+    })
+    const ids = h.events().map((event) => event.anonymous_id)
+    expect(ids).toEqual([
+      visitorOf(VISITOR_IP, CHROME),
+      visitorOf(VISITOR_IP, CHROME),
+      visitorOf(VISITOR_IP, CHROME),
+    ])
   })
 })
 

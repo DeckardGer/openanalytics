@@ -59,6 +59,7 @@ export {
 } from './time.ts'
 
 export {
+  CLIENT_VISITOR_TOKEN_PATTERN,
   EVENT_LIMITS,
   EVENT_SCHEMA_VERSION,
   EVENT_TYPES,

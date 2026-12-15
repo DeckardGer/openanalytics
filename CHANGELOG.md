@@ -370,6 +370,13 @@ invalid name. Rename the event if you use one.
   `data-oa-event`, so a site's events cannot collide with its own.
 - The Custom events card names the tracker's own events in words
   ("Outbound link click", "Scrolled 50%").
+- **Server-side events join cookie-mode visitors.** On a site in cookie mode, a
+  server event whose `visitor_id` is the tracker's own token (the value of the
+  `oa_v_<tracking key>` cookie, forwarded by the site's backend) is stored
+  under the same visitor as that browser's tracker events, on any day and
+  from any address, and its `session_id` bridges the same way. The token is
+  hashed like the browser's and never stored. Any other `visitor_id`, and any
+  on a cookieless site, keeps today's cookieless derivation.
 
 ## [0.12.0] - 2026-12-15
 

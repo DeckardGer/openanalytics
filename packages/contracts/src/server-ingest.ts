@@ -69,8 +69,9 @@ const serverEventCommon = {
   user_agent: forwardedUserAgentSchema.optional(),
   ip: forwardedIpSchema.optional(),
   /**
-   * Opaque id from the site's own first-party cookie. Routed through one seam
-   * (`resolveIngestVisitor`); see that function for what it does today.
+   * Opaque id from the site's own first-party cookie — in cookie mode, the
+   * tracker's `oa_v_<tracking key>` token. Routed through one seam
+   * (`resolveIngestVisitor`); see that function for what it does.
    */
   visitor_id: z.string().min(1).max(SERVER_INGEST_LIMITS.visitorIdMaxLength).optional(),
   /** The tracker's `client_session_id`, when the site can forward it. */

@@ -1336,6 +1336,17 @@ the crawler route it is compared with the vendor's published ranges and only
 the verdict (`verified`, `unverified`, `unknown`) is kept. Neither route puts
 it on the queue, in ClickHouse, in a metric label or in an error.
 
+**A forwarded cookie-mode token is the visitor.** On a site in cookie mode
+(see Visitor identity above), a server event whose `visitor_id` is the
+tracker's own token — the value of the `oa_v_<tracking key>` cookie, 32
+lowercase hex characters, read by the site's backend from the request's
+`Cookie` header — is stored under the same site-scoped HMAC as that browser's
+tracker events, so it is the same visitor on any day and from any address. The
+token is an HMAC input only: it is not queued, stored or logged. Any other
+`visitor_id`, and any `visitor_id` on a cookieless site, keeps the cookieless
+derivation. Keep the `Cookie` header and the forwarded body out of the
+backend's own logs.
+
 **Crawler hits are not visitors.** They are stored in `crawler_hits` and its
 fifteen-minute rollup `crawler_hits_15m` (ClickHouse migration 0033), never in
 `events_raw`, so no visitor, pageview, session or usage figure moves. Both

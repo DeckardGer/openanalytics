@@ -141,7 +141,7 @@ export default function ServerEventsDocsPage() {
             [
               <Code key="j">visitor_id</Code>,
               "no",
-              "An opaque id from your own cookie. See below.",
+              "In cookie mode, the tracker's visitor cookie; otherwise an opaque id from your own cookie. See below.",
             ],
             [
               <Code key="k">session_id</Code>,
@@ -165,11 +165,31 @@ export default function ServerEventsDocsPage() {
           rotating at UTC midnight. With neither, the event is counted under
           one shared anonymous visitor.
         </p>
+        <p>
+          <strong>If the site uses the first-party cookie</strong> (Settings
+          → General → Visitor identity), forward the tracker&apos;s own
+          visitor cookie instead: the value of the cookie named{" "}
+          <Code>oa_v_</Code> followed by your tracking key (for example{" "}
+          <Code>oa_v_oa_pk_…</Code>), exactly as the browser sent it in the
+          request&apos;s <Code>Cookie</Code> header, as{" "}
+          <Code>visitor_id</Code>. It is 32 lowercase hexadecimal characters.
+          The server event is then the same visitor as that browser&apos;s
+          tracker events, on any day and from any address, so a purchase
+          your backend records joins the visits that led to it. Forward it
+          only when the request carries the cookie: the tracker sets it only
+          for a visitor who consented and deletes it when they withdraw, so
+          never mint one on the server. Any other <Code>visitor_id</Code>,
+          and any <Code>visitor_id</Code> on a cookieless site, is treated as
+          described above.
+        </p>
         <DocNote>
           The address is used in memory, for geography, exclusions and that
           hash, and then dropped. It is not written to the queue, the
           database, a log or an error message. The <Code>visitor_id</Code> is
-          not stored either.
+          not stored either: a cookie token is kept only as a site-scoped
+          keyed hash, the same one the tracker&apos;s own events get. Keep
+          your own request logs free of the <Code>Cookie</Code> header and
+          of the forwarded body for the same reason.
         </DocNote>
       </DocSection>
 

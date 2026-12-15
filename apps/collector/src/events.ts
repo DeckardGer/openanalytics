@@ -21,6 +21,7 @@ import {
   sanitizeInteraction,
   sanitizeEventProperties,
   sanitizeUrl,
+  STABLE_VISITOR_PREFIX,
   stripLinkingHints,
   type ClassificationCandidate,
   type SiteIngestConfig,
@@ -633,7 +634,11 @@ export function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent 
       ? clientSessionHash({
           siteId: config.siteId,
           clientSessionId: event.client_session_id,
-          stableAnonymousId: input.visitorId ? visitor.anonymousId : undefined,
+          // A stable (cookie-mode) visitor isolates the hint bridge, on the
+          // browser path and the server path alike: the prefix marks it.
+          stableAnonymousId: visitor.anonymousId.startsWith(STABLE_VISITOR_PREFIX)
+            ? visitor.anonymousId
+            : undefined,
           key: deps.identityKey,
         })
       : null,
