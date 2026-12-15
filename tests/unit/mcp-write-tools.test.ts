@@ -161,6 +161,8 @@ const EXPECTED_READ_TOOLS = [
   'list_mentions',
   'list_notes',
   'ads_campaigns',
+  'search_console',
+  'search_console_landing_pages',
 ] as const
 
 const EXPECTED_WRITE_TOOLS = [
@@ -204,9 +206,11 @@ describe('the tool roster is pinned by name, not derived', () => {
     // list) 39, the chart notes (`list_notes`, `create_note`,
     // `update_note`, `delete_note`) 43, `referrer_paths` (the referring
     // pages behind a Sources row) 44, the Meta Ads campaigns read
-    // (`ads_campaigns`) 45, and revenue by segment (`revenue_segments`) 46.
-    expect(MCP_TOOLS).toHaveLength(46)
-    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(46)
+    // (`ads_campaigns`) 45, revenue by segment (`revenue_segments`) 46, and
+    // Google Search Console (`search_console`,
+    // `search_console_landing_pages`) 48.
+    expect(MCP_TOOLS).toHaveLength(48)
+    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(48)
     // The five that were missing until the roster was pinned. Named
     // individually so a regression says which one went.
     for (const name of [
@@ -369,6 +373,41 @@ describe('the Meta Ads campaigns tool', () => {
 
   it('stays out of the assistant, whose session reaches only the read arm', () => {
     expect(ASSISTANT_TOOLS.map((t) => t.name)).not.toContain('ads_campaigns')
+  })
+})
+
+describe('the Google Search Console tools', () => {
+  it('read the report and the landing pages from the read door under analytics:read', () => {
+    const report = build('search_console', {
+      site_id: SITE,
+      from: '2026-11-01T00:00:00Z',
+      to: '2026-11-15T00:00:00Z',
+      timezone: 'Europe/Amsterdam',
+      dimension: 'page',
+      compare: 'true',
+    })
+    expect(report.method).toBe('GET')
+    const url = new URL(report.url)
+    expect(url.pathname).toBe('/v1/read/search-console/report')
+    expect(url.searchParams.get('dimension')).toBe('page')
+    expect(url.searchParams.get('compare')).toBe('true')
+    expect(report.headers.get('x-oa-site')).toBe(SITE)
+    const landing = build('search_console_landing_pages', {
+      site_id: SITE,
+      from: '2026-11-01T00:00:00Z',
+      to: '2026-11-15T00:00:00Z',
+    })
+    expect(new URL(landing.url).pathname).toBe('/v1/read/search-console/landing-pages')
+    for (const name of ['search_console', 'search_console_landing_pages']) {
+      expect(tool(name).scope).toBe('analytics:read')
+      expect(isReadOnlyTool(tool(name))).toBe(true)
+    }
+  })
+
+  it('stay out of the assistant: its prefixes are the analytics and revenue reads', () => {
+    const names = ASSISTANT_TOOLS.map((t) => t.name)
+    expect(names).not.toContain('search_console')
+    expect(names).not.toContain('search_console_landing_pages')
   })
 })
 

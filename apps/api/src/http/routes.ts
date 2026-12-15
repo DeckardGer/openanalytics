@@ -28,7 +28,9 @@ import {
   buildInviteEmailPayload,
   type CredentialVault,
   type ObjectStorage,
+  createGoogleSearchConsoleClient,
   createMetaAdsClient,
+  type GoogleSearchConsoleClient,
   type MetaAdsClient,
   type OpenAiChatClient,
 } from '@openanalytics/integrations'
@@ -77,6 +79,12 @@ import { createFunnelRoutes } from './funnels.ts'
 import { createMentionRoutes } from './mentions.ts'
 import { createNoteRoutes } from './notes.ts'
 import { createAdsRoutes } from './ads.ts'
+import {
+  SEARCH_CONSOLE_CALLBACK_PATH,
+  createSearchConsoleCallbackRoutes,
+  createSearchConsoleRoutes,
+  type SearchConsoleConfig,
+} from './search-console.ts'
 import { createWidgetRoutes } from './widgets.ts'
 import { createExportRoutes } from './exports.ts'
 import { createImportCatalogRoutes, createImportRoutes } from './imports.ts'
@@ -179,6 +187,12 @@ export interface RoutesDeps {
    * is present, because without one nothing can be stored to probe for.
    */
   readonly metaAds?: MetaAdsClient
+  /**
+   * The Google client Search Console calls through (Postgres 0053). Injected
+   * by tests; absent, the real one is built when the deployment configures
+   * the OAuth client and a keyring, without which nothing here is mounted.
+   */
+  readonly searchConsole?: GoogleSearchConsoleClient
   /** The deployment test-send ceiling. `app.ts` always supplies one. */
   readonly testEmailRateLimiter: RateLimiter
 }
@@ -544,6 +558,36 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
   // request is unchanged, byte for byte; a bearer is held to the write
   // allowlist (`GRANT_WRITE_ALLOWLIST`) before it reaches any handler, so the
   // subtree opens to a narrow, enumerated set of writes without a parallel API.
+  /**
+   * Google Search Console (Postgres 0053): configured only with both halves
+   * of its OAuth client and a keyring to store the grant in. Otherwise nothing
+   * below is mounted, every path answers 404, and nothing reaches Google.
+   */
+  const searchConsole: SearchConsoleConfig | null =
+    deps.vault && env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID && env.GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET
+      ? {
+          vault: deps.vault,
+          client:
+            deps.searchConsole ??
+            createGoogleSearchConsoleClient({
+              clientId: env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID,
+              clientSecret: env.GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET,
+              version: env.SERVICE_VERSION,
+            }),
+          clientId: env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID,
+          // The api's own origin (AUTH_BASE_URL is the api host), where Google
+          // sends the browser back; the operator registers exactly this.
+          redirectUri: `${(env.AUTH_BASE_URL ?? 'http://localhost:4000').replace(/\/$/u, '')}/v1${SEARCH_CONSOLE_CALLBACK_PATH}`,
+          appBaseUrl: env.APP_BASE_URL ?? env.AUTH_BASE_URL ?? 'http://localhost:3000',
+        }
+      : null
+  // The callback answers a browser coming back from Google with a redirect,
+  // whatever happened, so it sits ahead of the session guard and reads the
+  // session itself.
+  if (searchConsole) {
+    app.route('/', createSearchConsoleCallbackRoutes({ db, auth, config: searchConsole }))
+  }
+
   const authed = new Hono<Env>()
   authed.use(
     '*',
@@ -616,6 +660,20 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
   // Meta Ads (migration 0052): the ad account connection and the campaigns
   // read. The connection's GET and DELETE mount always; PUT needs the keyring
   // to store a token; the campaigns read needs the gateway for its revenue.
+  // Google Search Console (Postgres 0053, ClickHouse 0032): the connection
+  // and the OAuth start, owner-only; the reads, for every member, with the
+  // gateway.
+  if (searchConsole) {
+    authed.route(
+      '/',
+      createSearchConsoleRoutes({
+        db,
+        config: searchConsole,
+        ...(deps.analytics ? { analytics: deps.analytics } : {}),
+      }),
+    )
+  }
+
   authed.route(
     '/',
     createAdsRoutes({

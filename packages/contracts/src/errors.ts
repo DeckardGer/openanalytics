@@ -97,6 +97,12 @@ export const ERROR_CODES = [
   // remedy is in a different dashboard (Meta Business Settings), and a client
   // that branches on the code names the right one.
   'ADS_CREDENTIAL_REJECTED',
+  // Google refused a site's stored Search Console refresh token while the API
+  // used it (listing properties, picking one): revoked, expired (Google
+  // expires tokens of an app in Testing after seven days), or displaced. The
+  // connection is marked `needs_reconnect`. Its own code because the remedy is
+  // to connect again, not to fix the request.
+  'SEARCH_CONSOLE_RECONNECT_REQUIRED',
   'RATE_LIMITED',
   // The declared range is wider than this surface's ceiling (ADR-0043, D7). Its
   // own code rather than `VALIDATION_FAILED` because the request is well-formed
@@ -221,6 +227,8 @@ const PRODUCT_ERROR_STATUS = {
   // 422 for `REVENUE_CREDENTIAL_REJECTED`'s reason: the request is well-formed
   // and the token in it is not usable. Not retryable.
   ADS_CREDENTIAL_REJECTED: 422,
+  // The stored token is not usable; the request was fine. Not retryable.
+  SEARCH_CONSOLE_RECONNECT_REQUIRED: 422,
   PROVIDER_UNAVAILABLE: 503,
   DATA_NOT_READY: 503,
   SERVICE_UNAVAILABLE: 503,

@@ -283,8 +283,10 @@ describe('scopes (ADR-0042 D3; ADR-0043 D4 and D5)', () => {
    * (`packages/contracts/src/errors.ts`). Nothing catches that class of drift:
    * `contracts:check` compares the generated client against the spec, and both
    * sides of that comparison were wrong together. Only `IMPORT_FAILED` and
-   * `REVENUE_CREDENTIAL_REJECTED` map to `422`, and the spec's remaining `422`s
-   * are exactly those.
+   * `REVENUE_CREDENTIAL_REJECTED` map to `422` (with the two connection
+   * refusals added since, `ADS_CREDENTIAL_REJECTED` and
+   * `SEARCH_CONSOLE_RECONNECT_REQUIRED`), and the spec's remaining `422`s are
+   * exactly those.
    */
   it('documents a rejected create as 400, the status the server actually sends', () => {
     const block = pathBlock('/v1/sites/{site_id}/keys')
@@ -301,6 +303,10 @@ describe('scopes (ADR-0042 D3; ADR-0043 D4 and D5)', () => {
       'AdsCredentialRejected',
       'RevenueCredentialRejected',
       'RevenueCredentialRejected',
+      // Google Search Console (Postgres 0053): the stored grant was refused
+      // while picking or listing properties.
+      'SearchConsoleReconnectRequired',
+      'SearchConsoleReconnectRequired',
     ])
   })
 })

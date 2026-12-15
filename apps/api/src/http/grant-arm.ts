@@ -106,6 +106,21 @@ const allowlist: GrantAllowRow[] = [
   // `/ads/` path is the deprecated spelling of the same route, kept for
   // server-side clients (browser content blockers drop `/ads/`).
   { method: 'GET', path: '/v1/sites/:site/marketing/campaigns', scope: 'revenue:read' },
+
+  // Google Search Console — the two reads only, under `analytics:read` like
+  // every analytics read (the landing pages' revenue column stays owner-only
+  // inside the handler). The connection and the OAuth start have no row: which
+  // Google grant this install holds is not something a grant may read or change.
+  {
+    method: 'GET',
+    path: '/v1/sites/:site/marketing/search-console/report',
+    scope: 'analytics:read',
+  },
+  {
+    method: 'GET',
+    path: '/v1/sites/:site/marketing/search-console/landing-pages',
+    scope: 'analytics:read',
+  },
   { method: 'GET', path: '/v1/sites/:site/ads/campaigns', scope: 'revenue:read' },
 
   // Event definitions — create / draft / publish / rollback (publish is

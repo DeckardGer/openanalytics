@@ -81,6 +81,36 @@ const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
 const SUBJECT_ONLY: Readonly<Record<string, Record<string, unknown>>> = {
   'analytics.freshness': {},
   'analytics.revenue_transaction_journey': { object_id: 'ch_1' },
+  // Google Search Console (ClickHouse 0032): Pacific days, not instants, and
+  // the connection's property. The comparison read names its keys.
+  'analytics.search_console_totals': {
+    property: 'sc-domain:example.com',
+    from_day: '2024-02-01',
+    to_day: '2024-02-07',
+  },
+  'analytics.search_console_query': {
+    ...{ property: 'sc-domain:example.com', from_day: '2024-02-01', to_day: '2024-02-07' },
+    limit: 10,
+  },
+  'analytics.search_console_page': {
+    ...{ property: 'sc-domain:example.com', from_day: '2024-02-01', to_day: '2024-02-07' },
+    limit: 10,
+    keys: ['https://example.com/'],
+  },
+  'analytics.search_console_country': {
+    ...{ property: 'sc-domain:example.com', from_day: '2024-02-01', to_day: '2024-02-07' },
+    limit: 10,
+  },
+  'analytics.search_console_device': {
+    ...{ property: 'sc-domain:example.com', from_day: '2024-02-01', to_day: '2024-02-07' },
+    limit: 10,
+    keys: [],
+  },
+  'analytics.search_console_page_queries': {
+    ...{ property: 'sc-domain:example.com', from_day: '2024-02-01', to_day: '2024-02-07' },
+    page: 'https://example.com/',
+    limit: 10,
+  },
 }
 
 /**

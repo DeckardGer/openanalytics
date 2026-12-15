@@ -588,7 +588,7 @@ describe('the deletion registry, at 75 after ClickHouse 0030/0031 and Postgres 0
    */
   it('names the widget table as a Postgres target', () => {
     expect(DELETION_POSTGRES_TARGETS).toContain('widgets')
-    // 75, not 76: `billing_transfer_offers` is registered by the hosted surface
+    // 77, not 78: `billing_transfer_offers` is registered by the hosted surface
     // (`CLOUD_DELETION_EXTENSION`), so what this pins is the set a build with no
     // such surface erases. 62 became 72 when ADR-0079 booked the ten `*_15m`
     // rollups (ClickHouse migrations 0025/0026), 72 became 62 again when
@@ -598,10 +598,12 @@ describe('the deletion registry, at 75 after ClickHouse 0030/0031 and Postgres 0
     // ClickHouse tables (0031), 69 became 71 when X mentions added two
     // Postgres tables (0048), 71 became 72 when the mention authors'
     // pictures added one more (0049), 72 became 73 when chart notes
-    // added one more (0050), and 73 became 75 when Meta Ads added its
-    // connection and daily spend tables (0052).
-    expect(SITE_DELETION_TARGETS).toHaveLength(75)
-    expect(SITE_DELETION_TARGETS.filter((t) => t.store === 'postgres')).toHaveLength(31)
+    // added one more (0050), 73 became 75 when Meta Ads added its
+    // connection and daily spend tables (0052), and 75 became 77 when Google
+    // Search Console added its connection (Postgres 0053) and its rows
+    // (ClickHouse 0032).
+    expect(SITE_DELETION_TARGETS).toHaveLength(77)
+    expect(SITE_DELETION_TARGETS.filter((t) => t.store === 'postgres')).toHaveLength(32)
     expect(SITE_DELETION_TARGETS).toContainEqual({ store: 'postgres', target: 'widgets' })
     expect(SITE_DELETION_TARGETS).toContainEqual({
       store: 'postgres',

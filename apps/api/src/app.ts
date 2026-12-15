@@ -16,6 +16,7 @@ import {
 } from '@openanalytics/domain'
 import type {
   CredentialVault,
+  GoogleSearchConsoleClient,
   MetaAdsClient,
   ObjectStorage,
   OpenAiChatClient,
@@ -177,6 +178,9 @@ export interface AppDeps {
   /** The Meta Graph client the ads connection probes with (migration 0052).
    * Injected by tests; absent, the routes build the real one. */
   readonly metaAds?: MetaAdsClient
+  /** The Google client Search Console calls through (Postgres 0053). Injected
+   * by tests; absent, the routes build the real one when configured. */
+  readonly searchConsole?: GoogleSearchConsoleClient
   /**
    * The assistant (ADR-0046). Optional here and required one layer down, in
    * `defaultReadCost`'s shape: absent, `createApp` parses the same schema
@@ -488,6 +492,13 @@ export function createApp(deps: AppDeps) {
         ...(deps.analytics ? { service: deps.analytics } : {}),
         rateLimiter: deps.readKey?.rateLimiter ?? defaultReadKeyRateLimiter(),
         collectorBaseUrl: deps.env.COLLECTOR_BASE_URL,
+        // Google Search Console's reads (Postgres 0053) mount exactly where
+        // its session routes do: an OAuth client and a keyring.
+        searchConsole: Boolean(
+          deps.vault &&
+          deps.env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID &&
+          deps.env.GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET,
+        ),
         // The expensive-query gate (ADR-0043 D7). Parsed from the same schema
         // `main.ts` parses, with an empty environment when nothing wired it, so
         // a bare test app gets the decided defaults rather than an unbounded
@@ -693,6 +704,7 @@ export function createApp(deps: AppDeps) {
         // absence closes the surface with a reason rather than removing it.
         ...(deps.vault ? { vault: deps.vault } : {}),
         ...(deps.metaAds ? { metaAds: deps.metaAds } : {}),
+        ...(deps.searchConsole ? { searchConsole: deps.searchConsole } : {}),
         testEmailRateLimiter: deps.testEmailRateLimiter ?? defaultTestEmailLimiter(),
         // The same extension object; `createBusinessRoutes` reads only its
         // `businessRoutes` half, and mounts it last on the authenticated router.

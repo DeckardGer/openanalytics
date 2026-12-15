@@ -107,6 +107,16 @@ tags:
       content blockers drop any request whose URL contains `/ads/` before it
       is sent, so the first paths under `/ads/` are deprecated and kept only
       for server-side clients.
+
+      Google Search Console lives here too: an owner connects a Google account
+      through OAuth (offline access, the read-only `webmasters.readonly`
+      scope) and picks the property that is the site; a worker reads Search
+      Analytics day by day for sixteen months back and keeps it current. The
+      refresh token is stored encrypted and never returned. The reads
+      (`/search-console/report`, `/search-console/landing-pages`) are open to
+      every member, except the revenue beside a landing page, which is the
+      owner's. Mounted only when the deployment configures a Google OAuth
+      client for it.
   - name: public
     description: |
       Unauthenticated public-dashboard reads, addressed by an opaque share slug
@@ -1405,6 +1415,88 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/search-console/report:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/SearchConsoleDimension'
+      - $ref: '#/components/parameters/SearchConsolePage'
+      - $ref: '#/components/parameters/SearchConsoleCompare'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: readSearchConsoleReport
+      tags: [read-key]
+      summary: Google Search Console report for the selected site.
+      description: |
+        The same numbers, in the same shape, as
+        `GET /v1/sites/{site_id}/marketing/search-console/report`. Requires the
+        `analytics:read` scope.
+      security:
+        - privateApiKey: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchConsoleReportResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/search-console/landing-pages:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: readSearchConsoleLandingPages
+      tags: [read-key]
+      summary: Search Console landing pages beside entry visitors and revenue, for the selected site.
+      description: |
+        The same shape as
+        `GET /v1/sites/{site_id}/marketing/search-console/landing-pages`.
+        Requires `analytics:read`. Revenue is included only for a person's
+        credential (a session or an OAuth token) that carries `revenue:read`
+        and belongs to an owner; for a private key, or anyone else,
+        `revenue_available` is `false`.
+      security:
+        - privateApiKey: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: The landing pages.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchConsoleLandingPagesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
         '404':
           $ref: '#/components/responses/SiteNotFound'
         '429':
@@ -5823,6 +5915,356 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthenticated'
 
+  /v1/marketing/search-console/oauth/callback:
+    get:
+      operationId: searchConsoleOAuthCallback
+      tags: [marketing]
+      summary: Google's redirect after an owner consents to Search Console access. Browser only.
+      description: |
+        The redirect URI the operator registers with Google:
+        `{AUTH_BASE_URL}/v1/marketing/search-console/oauth/callback`. It is
+        reached by the browser coming back from Google's consent screen, with
+        the session cookie, and always answers `302` to the dashboard's site
+        settings with `search_console=` set to `connected`,
+        `choose_property`, `denied`, `scope_missing`, `expired` or `failed`.
+
+        `state` is the opaque value `POST .../search-console/authorize`
+        returned inside the authorization URL. It is encrypted, names the site
+        and the user who asked, and stops being good fifteen minutes after it
+        was made. A state for another user than the session's, or for a site
+        the session no longer owns, is refused, which is what makes a code
+        obtained by somebody else useless here.
+
+        The code is exchanged for a refresh token at Google's token endpoint;
+        the refresh token is stored encrypted and is never returned or
+        logged. If the site already read a property and the new grant can still
+        read it, the connection keeps it; otherwise the owner picks one next.
+
+        Mounted only when the deployment has `GOOGLE_SEARCH_CONSOLE_CLIENT_ID`,
+        `GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET` and a credential keyring.
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 2048
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 4096
+        - name: error
+          in: query
+          required: false
+          description: Google's error, `access_denied` when the person declined.
+          schema:
+            type: string
+            maxLength: 200
+      security:
+        - sessionCookie: []
+      responses:
+        '302':
+          description: Back to the dashboard with the outcome in `search_console`.
+        '404':
+          description: Search Console is not configured on this deployment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /v1/sites/{site_id}/marketing/search-console/connection:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    get:
+      operationId: getSiteSearchConsoleConnection
+      tags: [marketing]
+      summary: The site's Google Search Console connection. Owner-only.
+      description: |
+        Never returns a token. `{ "status": "not_connected" }` when the site
+        has no connection.
+
+        `needs_property` is a connection waiting for the owner to pick a
+        property (`PUT`). `needs_reconnect` means Google refused the refresh
+        token or the property and syncing has stopped until the owner connects
+        again. The usual causes: the person revoked access in their Google
+        account, the deployment's Google app is in **Testing** (Google expires
+        those refresh tokens seven days after consent), or the account lost
+        access to the property. `last_error` names the category.
+
+        Mounted only when the deployment has a Google Search Console OAuth
+        client and a credential keyring; `404` otherwise, which the dashboard
+        reads as "not offered here".
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The connection, or an explicit "not connected".
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SearchConsoleConnection'
+                  - $ref: '#/components/schemas/SearchConsoleNotConnected'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+    put:
+      operationId: selectSiteSearchConsoleProperty
+      tags: [marketing]
+      summary: Pick the Search Console property the site reads. Owner-only.
+      description: |
+        The property must be one the connected Google account can read
+        right now: it is checked against Google's property list before
+        anything changes. Picking another property than the stored one starts
+        the sixteen-month history over; the rows read for the old one stay
+        hidden, not deleted, and come back if it is picked again.
+
+        - `400 VALIDATION_FAILED`: the property is malformed, or not one this
+          account can read.
+        - `404 NOT_FOUND`: the site has no connection; connect first.
+        - `422 SEARCH_CONSOLE_RECONNECT_REQUIRED`: Google refused the stored
+          token. The connection is marked `needs_reconnect`.
+        - `503 PROVIDER_UNAVAILABLE`: Google did not answer. Nothing changed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SelectSearchConsolePropertyRequest'
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The connection, active and due now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchConsoleConnection'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '422':
+          $ref: '#/components/responses/SearchConsoleReconnectRequired'
+        '503':
+          description: Google did not answer; nothing changed (`PROVIDER_UNAVAILABLE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    delete:
+      operationId: disconnectSiteSearchConsole
+      tags: [marketing]
+      summary: Disconnect Google Search Console. Owner-only.
+      description: |
+        Deletes the stored refresh token, then asks Google to revoke the grant
+        (best effort: a failure there is logged, not returned). The rows
+        already read stay hidden until the site is deleted or the same
+        property is connected again. Answers `404` when there is no connection.
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Disconnected.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/marketing/search-console/authorize:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    post:
+      operationId: authorizeSiteSearchConsole
+      tags: [marketing]
+      summary: Start connecting Google Search Console. Owner-only.
+      description: |
+        Returns Google's consent URL for the read-only Search Console scope
+        (`webmasters.readonly`) with offline access. The browser goes there;
+        Google sends it back to the OAuth callback, which stores the grant and
+        returns to the dashboard. The `state` inside the URL is encrypted,
+        bound to this user and this site, and good for fifteen minutes.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchConsoleAuthorizeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/marketing/search-console/properties:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    get:
+      operationId: listSiteSearchConsoleProperties
+      tags: [marketing]
+      summary: The Search Console properties the connected Google account can read. Owner-only.
+      description: |
+        Read live from Google (`sites.list`) with the stored grant. Only
+        verified access is listed (owner, full or restricted user) and only
+        websites (Domain and URL-prefix properties). `suggested` is the property
+        that best matches the site's domains: a Domain property first, then an
+        https URL prefix on a site host; `null` when none does.
+
+        Errors as for `PUT .../connection`.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The properties.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchConsoleProperties'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '422':
+          $ref: '#/components/responses/SearchConsoleReconnectRequired'
+        '503':
+          description: Google did not answer (`PROVIDER_UNAVAILABLE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /v1/sites/{site_id}/marketing/search-console/report:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/SearchConsoleDimension'
+      - $ref: '#/components/parameters/SearchConsolePage'
+      - $ref: '#/components/parameters/SearchConsoleCompare'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: getSiteSearchConsoleReport
+      tags: [marketing]
+      summary: Google Search Console clicks, impressions, CTR and position by query, page, country or device.
+      description: |
+        Any member of the site may read it: these are Google's numbers about
+        the site's search presence, not money.
+
+        **Days.** Search Console counts Pacific days. The range's days are
+        read in `timezone` (`from_day` to `to_day`), the closest honest match a
+        Pacific-day source allows. Google publishes final data two to three
+        days late, so the last days of a range ending today are usually empty;
+        `connection.synced_through` is the newest day stored.
+
+        **Totals are not the sum of the rows.** `totals` and `timeseries` come
+        from Google's per-day totals, which count anonymized queries (searches
+        too rare to be shown); the rows are Google's top rows (at most 50,000 a
+        day per dataset) and never include them. Clicks and impressions of
+        the rows therefore add up to less than the totals, by design.
+
+        **Position** is the impression-weighted average of Google's average
+        position; `ctr` is clicks over impressions. Both are `null` without
+        impressions.
+
+        `page` (only with `dimension=query`) narrows the queries to the ones
+        that led to that page URL, from Google's query-and-page rows.
+
+        `compare=true` adds the same number of days immediately before the
+        range: `comparison.totals`, and `previous` on each row (`null` when the
+        key had no row then).
+
+        `connection: null` when the site has no Search Console connection or
+        has not picked a property; every list is then empty.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchConsoleReportResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/marketing/search-console/landing-pages:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: getSiteSearchConsoleLandingPages
+      tags: [marketing]
+      summary: Search Console landing pages beside the site's own entry visitors and revenue.
+      description: |
+        Google's top pages for the range, grouped by path (the http and https,
+        `www` and bare, and query-string variants of one path are one row,
+        with position re-weighted by impressions), each beside:
+
+        - `visitors`: the site's own unique visitors whose session **entered**
+          on that path in the range, from the session facts. Read only for
+          ranges of 92 days or less; `visitors_available: false` and `null`
+          otherwise.
+        - `revenue_minor` and `orders`: last-touch revenue (in `currency`,
+          the reporting currency) whose last session entered on that path,
+          the numbers `/revenue/attribution?touch=last&dimension=entry_page`
+          returns. **Owner-only**: for any other role `revenue_available` is
+          `false` and both are `null`. Read for the 500 entry pages with the
+          most revenue in the range.
+
+        Visitors and revenue count every entry on the path, whatever brought
+        the visitor; Google's clicks are search clicks only. The comparison is
+        a lead to look at, not an attribution.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: The landing pages.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchConsoleLandingPagesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/sites/{site_id}/marketing/meta/connection:
     parameters:
       - $ref: '#/components/parameters/SiteIdPath'
@@ -7188,6 +7630,7 @@ components:
         - REVENUE_ALREADY_CONNECTED
         - REVENUE_CREDENTIAL_REJECTED
         - ADS_CREDENTIAL_REJECTED
+        - SEARCH_CONSOLE_RECONNECT_REQUIRED
         - RATE_LIMITED
         - RANGE_TOO_LARGE
         - RESOLUTION_NOT_AVAILABLE
@@ -11772,6 +12215,371 @@ components:
         (`unavailable`), or sent something that could not be read
         (`invalid_response`). Never Meta's own message.
 
+    SearchConsoleError:
+      type: string
+      enum:
+        - unauthorized
+        - forbidden
+        - scope_missing
+        - misconfigured
+        - credential_undecryptable
+        - rate_limited
+        - unavailable
+        - invalid_response
+      description: |
+        Why the last sync failed. `unauthorized`: Google refused the refresh
+        token (revoked, unused for six months, or expired because the
+        deployment's Google app is in Testing, where tokens last seven days).
+        `forbidden`: the account cannot read the property any more.
+        `scope_missing`: the Search Console permission was not granted.
+        `misconfigured`: Google refused this deployment's OAuth client (the
+        operator's to fix). `credential_undecryptable`: this deployment's
+        keyring cannot read the stored token. The first three stop syncing
+        until the owner reconnects; the rest are retried.
+
+    SearchConsoleConnection:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - property
+        - permission_level
+        - connected_at
+        - last_attempted_at
+        - last_synced_at
+        - next_sync_at
+        - synced_through
+        - history_from
+        - history_complete
+        - last_error
+      description: |
+        A site's Google Search Console connection. **No field carries a token.**
+      properties:
+        status:
+          type: string
+          enum: [needs_property, active, needs_reconnect]
+          description: |
+            `needs_property` waits for the owner to pick a property. `active`
+            is synced: every ten minutes while history is being read, every six
+            hours after. `needs_reconnect` means Google refused the token or
+            the property and syncing has stopped until the owner connects again.
+        property:
+          type: [string, 'null']
+          description: The property, as Google names it (`sc-domain:example.com` or `https://www.example.com/`).
+        permission_level:
+          type: [string, 'null']
+          enum: [siteOwner, siteFullUser, siteRestrictedUser, null]
+        connected_at:
+          type: string
+          format: date-time
+        last_attempted_at:
+          type: [string, 'null']
+          format: date-time
+        last_synced_at:
+          type: [string, 'null']
+          format: date-time
+          description: The last sync that ended without an error.
+        next_sync_at:
+          type: string
+          format: date-time
+        synced_through:
+          type: [string, 'null']
+          format: date
+          description: The newest Pacific day stored. Google's final data is two to three days behind.
+        history_from:
+          type: [string, 'null']
+          format: date
+          description: The oldest Pacific day stored; every day from here to `synced_through` is.
+        history_complete:
+          type: boolean
+          description: True once history reaches Google's sixteen-month limit.
+        last_error:
+          oneOf:
+            - $ref: '#/components/schemas/SearchConsoleError'
+            - type: 'null'
+
+    SearchConsoleNotConnected:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [not_connected]
+
+    SearchConsoleAuthorizeResponse:
+      type: object
+      additionalProperties: false
+      required: [authorization_url]
+      properties:
+        authorization_url:
+          type: string
+          format: uri
+          description: Google's consent page. Send the browser there.
+
+    SearchConsoleProperty:
+      type: object
+      additionalProperties: false
+      required: [site_url, kind, permission_level, matches_site]
+      properties:
+        site_url:
+          type: string
+        kind:
+          type: string
+          enum: [domain, url_prefix]
+        permission_level:
+          type: string
+          enum: [siteOwner, siteFullUser, siteRestrictedUser]
+        matches_site:
+          type: boolean
+          description: Whether the property covers one of the site's domains.
+
+    SearchConsoleProperties:
+      type: object
+      additionalProperties: false
+      required: [properties, suggested, selected]
+      properties:
+        properties:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/SearchConsoleProperty'
+        suggested:
+          type: [string, 'null']
+          description: The property that best matches the site's domains, or null.
+        selected:
+          type: [string, 'null']
+          description: The property the connection reads now, or null.
+
+    SelectSearchConsolePropertyRequest:
+      type: object
+      additionalProperties: false
+      required: [property]
+      properties:
+        property:
+          type: string
+          minLength: 1
+          maxLength: 2048
+
+    SearchConsoleMetrics:
+      type: object
+      additionalProperties: false
+      required: [clicks, impressions, ctr, position]
+      properties:
+        clicks:
+          type: integer
+          minimum: 0
+        impressions:
+          type: integer
+          minimum: 0
+        ctr:
+          type: [number, 'null']
+          description: Clicks over impressions, 0 to 1; null without impressions.
+        position:
+          type: [number, 'null']
+          description: Impression-weighted average position (1 is the top); null without impressions.
+
+    SearchConsoleReportConnection:
+      type: object
+      additionalProperties: false
+      required: [status, property, synced_through, history_from, history_complete, last_error]
+      properties:
+        status:
+          type: string
+          enum: [active, needs_reconnect]
+        property:
+          type: string
+        synced_through:
+          type: [string, 'null']
+          format: date
+        history_from:
+          type: [string, 'null']
+          format: date
+        history_complete:
+          type: boolean
+        last_error:
+          oneOf:
+            - $ref: '#/components/schemas/SearchConsoleError'
+            - type: 'null'
+
+    SearchConsoleReportRow:
+      type: object
+      additionalProperties: false
+      required: [key, clicks, impressions, ctr, position, previous]
+      properties:
+        key:
+          type: string
+          description: |
+            The query, the page URL, the country (ISO 3166-1 alpha-3, upper
+            case) or the device (`desktop`, `mobile`, `tablet`).
+        clicks:
+          type: integer
+          minimum: 0
+        impressions:
+          type: integer
+          minimum: 0
+        ctr:
+          type: [number, 'null']
+        position:
+          type: [number, 'null']
+        previous:
+          oneOf:
+            - $ref: '#/components/schemas/SearchConsoleMetrics'
+            - type: 'null'
+          description: The same key in the comparison range; null without `compare` or without a row then.
+
+    SearchConsoleDay:
+      type: object
+      additionalProperties: false
+      required: [date, clicks, impressions, ctr, position]
+      properties:
+        date:
+          type: string
+          format: date
+        clicks:
+          type: integer
+          minimum: 0
+        impressions:
+          type: integer
+          minimum: 0
+        ctr:
+          type: [number, 'null']
+        position:
+          type: [number, 'null']
+
+    SearchConsoleReportResponse:
+      type: object
+      additionalProperties: false
+      required:
+        [connection, dimension, page, from_day, to_day, totals, timeseries, rows, comparison]
+      properties:
+        connection:
+          oneOf:
+            - $ref: '#/components/schemas/SearchConsoleReportConnection'
+            - type: 'null'
+        dimension:
+          type: string
+          enum: [query, page, country, device]
+        page:
+          type: [string, 'null']
+          description: The page URL the queries were narrowed to, or null.
+        from_day:
+          type: string
+          format: date
+        to_day:
+          type: string
+          format: date
+        totals:
+          $ref: '#/components/schemas/SearchConsoleMetrics'
+        timeseries:
+          type: array
+          maxItems: 550
+          description: Google's per-day totals, oldest first; days with no data are absent.
+          items:
+            $ref: '#/components/schemas/SearchConsoleDay'
+        rows:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/SearchConsoleReportRow'
+        comparison:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [from_day, to_day, totals]
+              properties:
+                from_day:
+                  type: string
+                  format: date
+                to_day:
+                  type: string
+                  format: date
+                totals:
+                  $ref: '#/components/schemas/SearchConsoleMetrics'
+            - type: 'null'
+
+    SearchConsoleLandingPage:
+      type: object
+      additionalProperties: false
+      required:
+        - path
+        - top_url
+        - urls
+        - clicks
+        - impressions
+        - ctr
+        - position
+        - visitors
+        - revenue_minor
+        - orders
+      properties:
+        path:
+          type: string
+        top_url:
+          type: string
+          description: The URL with the most clicks among those with this path.
+        urls:
+          type: integer
+          minimum: 1
+          description: How many Search Console URLs share the path.
+        clicks:
+          type: integer
+          minimum: 0
+        impressions:
+          type: integer
+          minimum: 0
+        ctr:
+          type: [number, 'null']
+        position:
+          type: [number, 'null']
+        visitors:
+          type: [integer, 'null']
+          minimum: 0
+          description: Unique visitors whose session entered on the path; null when not read.
+        revenue_minor:
+          type: [integer, 'null']
+          description: Last-touch revenue by entry page, in `currency`; null when not readable.
+        orders:
+          type: [integer, 'null']
+          minimum: 0
+
+    SearchConsoleLandingPagesResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - connection
+        - from_day
+        - to_day
+        - currency
+        - visitors_available
+        - revenue_available
+        - rows
+      properties:
+        connection:
+          oneOf:
+            - $ref: '#/components/schemas/SearchConsoleReportConnection'
+            - type: 'null'
+        from_day:
+          type: string
+          format: date
+        to_day:
+          type: string
+          format: date
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        visitors_available:
+          type: boolean
+          description: False for a range longer than 92 days, or when the visitors read failed.
+        revenue_available:
+          type: boolean
+          description: False unless the caller may read revenue (owner-only) and the read succeeded.
+        rows:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/SearchConsoleLandingPage'
+
     MetaAdsConnection:
       type: object
       additionalProperties: false
@@ -15282,6 +16090,34 @@ components:
         minimum: 1
         maximum: 50
         default: 10
+    SearchConsoleDimension:
+      name: dimension
+      in: query
+      required: false
+      description: What the rows are keyed by.
+      schema:
+        type: string
+        enum: [query, page, country, device]
+        default: query
+    SearchConsolePage:
+      name: page
+      in: query
+      required: false
+      description: With `dimension=query`, only the queries that led to this page URL.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 2048
+    SearchConsoleCompare:
+      name: compare
+      in: query
+      required: false
+      description: |
+        When true, also read the same number of days immediately before the
+        range, for `comparison.totals` and each row's `previous`.
+      schema:
+        type: boolean
+        default: false
     TopNLimit:
       name: limit
       in: query
@@ -15711,6 +16547,17 @@ components:
         (`EXPORT_EXPIRED`). Permanent: request a new export rather than retrying.
         The export row and its audit trail survive, so `GET .../exports/{id}`
         still answers with `phase: expired`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    SearchConsoleReconnectRequired:
+      description: |
+        Google refused the stored refresh token
+        (`SEARCH_CONSOLE_RECONNECT_REQUIRED`): it was revoked, it expired (a
+        Google app in Testing issues tokens that last seven days), or it was
+        displaced by newer ones. The connection is now `needs_reconnect`;
+        connecting again is the remedy.
       content:
         application/json:
           schema:
