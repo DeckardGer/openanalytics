@@ -201,6 +201,25 @@ describe('a gone site stands the tracker down (ADR-0074)', () => {
     expect(config?.disabled).toBe(false)
     expect(config?.interactionSampling).toBe(0.25)
   })
+
+  it('scopes the 404 gone-marker to its tracking key so a rotated or fixed key boots immediately', async () => {
+    const calls: FetchCall[] = []
+    await loadTrackerConfig(loader(calls, gone, () => 1_000))
+
+    expect(isSiteGone(safeStorage(window.localStorage), 1_000, 'oa_pub_live_abcdef123456')).toBe(
+      true,
+    )
+    expect(isSiteGone(safeStorage(window.localStorage), 1_000, 'oa_pub_live_new_key_9999')).toBe(
+      false,
+    )
+
+    const config = await loadTrackerConfig({
+      ...loader(calls, okResponse, () => 1_000),
+      trackingKey: 'oa_pub_live_new_key_9999',
+    })
+    expect(config?.disabled).toBe(false)
+    expect(calls).toHaveLength(2)
+  })
 })
 
 describe('the paused light (ADR-0074, amendment 2)', () => {

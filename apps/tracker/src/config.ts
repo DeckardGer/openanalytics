@@ -168,13 +168,14 @@ export interface ConfigLoaderDeps {
   readonly fetchImpl?: (url: string, init: RequestInit) => Promise<Response>
 }
 
-function readCache(storage: SafeStorage): CachedConfig | null {
+function readCache(storage: SafeStorage, trackingKey?: string): CachedConfig | null {
   const raw = storage.get(CONFIG_KEY)
   if (!raw) return null
   try {
     const parsed: unknown = JSON.parse(raw)
     if (parsed && typeof parsed === 'object' && typeof (parsed as CachedConfig).at === 'number') {
-      return parsed as CachedConfig
+      const entry = parsed as CachedConfig
+      return trackingKey && entry.key && entry.key !== trackingKey ? null : entry
     }
   } catch {
     /* corrupt entry; treated as absent */
@@ -190,16 +191,15 @@ function readCache(storage: SafeStorage): CachedConfig | null {
  * connection. Past the TTL the answer flips back to `false` and the ordinary
  * boot re-probes.
  */
-export function isSiteGone(storage: SafeStorage, nowMs: number): boolean {
-  const cached = readCache(storage)
+export function isSiteGone(storage: SafeStorage, nowMs: number, trackingKey?: string): boolean {
+  const cached = readCache(storage, trackingKey)
   return cached?.gone === true && nowMs - cached.at < SITE_GONE_TTL_MS
 }
 
 export async function loadTrackerConfig(
   deps: ConfigLoaderDeps,
 ): Promise<TrackerConfigPatch | null> {
-  const entry = readCache(deps.storage)
-  const cached = entry?.key && entry.key !== deps.trackingKey ? null : entry
+  const cached = readCache(deps.storage, deps.trackingKey)
   // Retain the old measurement settings offline, never stale permission.
   const offline = () => (cached ? { ...toRuntimeConfig(cached.body), cookie: null } : null)
 
@@ -238,7 +238,13 @@ export async function loadTrackerConfig(
     if (response.status === 404) {
       deps.storage.set(
         CONFIG_KEY,
-        JSON.stringify({ etag: null, at: deps.now(), body: {}, gone: true } satisfies CachedConfig),
+        JSON.stringify({
+          key: deps.trackingKey,
+          etag: null,
+          at: deps.now(),
+          body: {},
+          gone: true,
+        } satisfies CachedConfig),
       )
       return DISABLED_PATCH
     }

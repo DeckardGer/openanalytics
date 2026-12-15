@@ -86,7 +86,7 @@ function boot(): void {
   // through the config fetch; a site that came back resumes on its own. In
   // strict mode `localStore` is the memory one, so the check is simply false
   // there and the stand-down happens per page through `applyConfig` instead.
-  if (isSiteGone(localStore, Date.now())) return
+  if (isSiteGone(localStore, Date.now(), options.trackingKey)) return
 
   // One detection, used by both the tracker's transport and the config fetch.
   // The previous asymmetry — a `fetchImpl` for the config, none for the tracker —
