@@ -83,7 +83,7 @@ export function createScroll(deps: ScrollDeps) {
         entry.isIntersecting &&
         Math.max(
           entry.intersectionRatio,
-          bounds ? entry.intersectionRect.height / bounds.height : 0,
+          bounds?.height ? entry.intersectionRect.height / bounds.height : 0,
         ) >= (read(element, '-threshold') || 0.5)
       ) {
         // Started once and not restarted by the next report: the observer
@@ -113,15 +113,18 @@ export function createScroll(deps: ScrollDeps) {
   }
 
   const scan = (): void => {
+    if (!observer) return
     // `observe` on an element already observed is a no-op by specification,
     // so a rescan only adds what is new.
     doc.querySelectorAll(`[${ATTRIBUTE}]`).forEach((element) => {
-      if (state.get(element) !== true) observer?.observe(element)
+      if (state.get(element) !== true) observer!.observe(element)
     })
   }
 
   const onScroll = (): void => {
-    const reached = ((win.scrollY + win.innerHeight) / doc.documentElement.scrollHeight) * 100
+    const total = doc.documentElement.scrollHeight
+    if (!total) return
+    const reached = ((win.scrollY + win.innerHeight) / total) * 100
     while ((depths[0] as number) <= reached) deps.emit('oa:scroll_' + depths.shift())
   }
 
@@ -165,6 +168,7 @@ export function createScroll(deps: ScrollDeps) {
     stop(): void {
       win.removeEventListener('scroll', onScroll)
       observer?.disconnect()
+      observer = undefined
       mutations?.disconnect()
       reset()
     },

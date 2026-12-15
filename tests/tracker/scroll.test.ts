@@ -233,6 +233,48 @@ describe('scroll goals (data-oa-scroll)', () => {
     expect(names(h)).toEqual([])
     h.stop()
   })
+
+  it('does not re-observe elements from a queued mutation rescan after stop()', async () => {
+    const h = createHarness()
+    const late = document.createElement('div')
+    late.setAttribute('data-oa-scroll', 'after_stop')
+    document.body.appendChild(late)
+    // Let the MutationObserver microtask queue the 250ms rescan, then stop.
+    await sleep(5)
+    h.stop()
+    await sleep(300)
+
+    show(late, 1)
+    await drain(h)
+    expect(names(h)).toEqual([])
+  })
+
+  it('still fires a goal when rootBounds.height is zero', async () => {
+    html('<div id="zero-root" data-oa-scroll="zero_root_seen"></div>')
+    const h = createHarness()
+    const target = document.querySelector('#zero-root')
+    for (const observer of observers) {
+      if (!target || !observer.targets.has(target)) continue
+      observer.callback(
+        [
+          {
+            target,
+            isIntersecting: true,
+            intersectionRatio: 0.8,
+            intersectionRect: { height: 0 } as DOMRectReadOnly,
+            rootBounds: { height: 0 } as DOMRectReadOnly,
+            boundingClientRect: {} as DOMRectReadOnly,
+            time: 0,
+          } as IntersectionObserverEntry,
+        ],
+        {} as IntersectionObserver,
+      )
+    }
+    await sleep(5)
+    await drain(h)
+    expect(names(h)).toEqual(['zero_root_seen'])
+    h.stop()
+  })
 })
 
 describe('scroll depth (data-scroll-depth)', () => {
@@ -295,6 +337,16 @@ describe('scroll depth (data-scroll-depth)', () => {
     await drain(h)
 
     expect(names(h)).toEqual(['oa:scroll_25', 'oa:scroll_50', 'oa:scroll_25', 'oa:scroll_50'])
+    h.stop()
+  })
+
+  it('reports no scroll depth milestones when scrollHeight is zero', async () => {
+    Object.defineProperty(html, 'scrollHeight', { configurable: true, value: 0 })
+    const h = createHarness({ scrollDepth: true })
+    scrollTo(0)
+    await drain(h)
+
+    expect(names(h)).toEqual([])
     h.stop()
   })
 })
