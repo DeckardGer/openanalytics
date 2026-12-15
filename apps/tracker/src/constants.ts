@@ -16,22 +16,37 @@ export const TRACKER_SCHEMA_VERSION = 1
 export const TRACKER_SDK = 'web'
 export const TRACKER_VERSION = '2.0.0'
 
+export const EVENT_NAME_MAX_LENGTH = 64
+export const PROPERTY_KEY_MAX_LENGTH = 40
+export const PROPERTY_VALUE_MAX_LENGTH = 256
+export const MAX_PROPERTIES_PER_EVENT = 32
+export const URL_MAX_LENGTH = 1024
+export const REFERRER_MAX_LENGTH = 1024
+export const PAGE_TITLE_MAX_LENGTH = 256
+export const SELECTOR_MAX_LENGTH = 256
+export const ELEMENT_TEXT_MAX_LENGTH = 128
+export const EXTERNAL_USER_ID_MAX_LENGTH = 128
+export const CLIENT_SESSION_ID_MAX_LENGTH = 64
+export const ACTION_ID_MAX_LENGTH = 64
+export const MAX_EVENTS_PER_BATCH = 100
+export const MAX_BATCH_BYTES = 262_144
+
 /** Mirrors `EVENT_LIMITS`. Enforced client-side so a bad call fails locally. */
 export const LIMITS = {
-  eventNameMaxLength: 64,
-  propertyKeyMaxLength: 40,
-  propertyValueMaxLength: 256,
-  maxPropertiesPerEvent: 32,
-  urlMaxLength: 1024,
-  referrerMaxLength: 1024,
-  pageTitleMaxLength: 256,
-  selectorMaxLength: 256,
-  elementTextMaxLength: 128,
-  externalUserIdMaxLength: 128,
-  clientSessionIdMaxLength: 64,
-  actionIdMaxLength: 64,
-  maxEventsPerBatch: 100,
-  maxBatchBytes: 262_144,
+  eventNameMaxLength: EVENT_NAME_MAX_LENGTH,
+  propertyKeyMaxLength: PROPERTY_KEY_MAX_LENGTH,
+  propertyValueMaxLength: PROPERTY_VALUE_MAX_LENGTH,
+  maxPropertiesPerEvent: MAX_PROPERTIES_PER_EVENT,
+  urlMaxLength: URL_MAX_LENGTH,
+  referrerMaxLength: REFERRER_MAX_LENGTH,
+  pageTitleMaxLength: PAGE_TITLE_MAX_LENGTH,
+  selectorMaxLength: SELECTOR_MAX_LENGTH,
+  elementTextMaxLength: ELEMENT_TEXT_MAX_LENGTH,
+  externalUserIdMaxLength: EXTERNAL_USER_ID_MAX_LENGTH,
+  clientSessionIdMaxLength: CLIENT_SESSION_ID_MAX_LENGTH,
+  actionIdMaxLength: ACTION_ID_MAX_LENGTH,
+  maxEventsPerBatch: MAX_EVENTS_PER_BATCH,
+  maxBatchBytes: MAX_BATCH_BYTES,
 } as const
 
 /**
@@ -39,13 +54,13 @@ export const LIMITS = {
  * and it never outlives the server's 24h acceptance boundary — an event the
  * collector would reject is dropped here rather than retried forever.
  */
-export const RETRY_TTL_MS = 24 * 60 * 60 * 1000
+export const RETRY_TTL_MS = 86_400_000
 
 /** Hard cap on stored events, so a long offline period cannot fill storage. */
 export const RETRY_MAX_EVENTS = 200
 
 /** Analytics session inactivity window (docs snapshot 02 §10). */
-export const SESSION_INACTIVITY_MS = 30 * 60 * 1000
+export const SESSION_INACTIVITY_MS = 1_800_000
 
 /** How long non-critical events wait to be batched with their neighbours. */
 export const BATCH_DELAY_MS = 1_000
@@ -66,5 +81,13 @@ export const HEARTBEAT_INTERVAL_SECONDS = 15
  */
 export const ACTIVITY_WINDOW_MS = 5_000
 
+export const VIEWPORT_MOBILE_MAX = 640
+export const VIEWPORT_TABLET_MAX = 1024
+export const VIEWPORT_DESKTOP_MAX = 1600
+
 /** Viewport class breakpoints, in CSS pixels. */
-export const VIEWPORT_BREAKPOINTS = { mobile: 640, tablet: 1024, desktop: 1600 } as const
+export const VIEWPORT_BREAKPOINTS = {
+  mobile: VIEWPORT_MOBILE_MAX,
+  tablet: VIEWPORT_TABLET_MAX,
+  desktop: VIEWPORT_DESKTOP_MAX,
+} as const

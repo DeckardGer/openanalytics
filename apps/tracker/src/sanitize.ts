@@ -1,4 +1,11 @@
-import { LIMITS } from './constants.ts'
+import {
+  EVENT_NAME_MAX_LENGTH,
+  MAX_PROPERTIES_PER_EVENT,
+  PROPERTY_KEY_MAX_LENGTH,
+  PROPERTY_VALUE_MAX_LENGTH,
+  REFERRER_MAX_LENGTH,
+  URL_MAX_LENGTH,
+} from './constants.ts'
 
 /**
  * Client-side sanitization.
@@ -112,13 +119,13 @@ export function sanitizeUrl(rawUrl: string, redactQueryKeys: readonly string[] =
   const kept = new URLSearchParams()
   parsed.searchParams.forEach((value, key) => {
     if (isRedactedKey(key, redactQueryKeys)) return
-    kept.append(key, truncate(redactText(value), LIMITS.propertyValueMaxLength))
+    kept.append(key, truncate(redactText(value), PROPERTY_VALUE_MAX_LENGTH))
   })
 
   // The setter adds the `?` itself, and an empty string clears the query.
   parsed.search = kept.toString()
 
-  return truncate(parsed.toString(), LIMITS.urlMaxLength)
+  return truncate(parsed.toString(), URL_MAX_LENGTH)
 }
 
 /** The document referrer, sanitized the same way; empty when absent or internal-only. */
@@ -127,7 +134,7 @@ export function sanitizeReferrer(
   redactQueryKeys: readonly string[] = [],
 ): string {
   if (referrer === '') return ''
-  return truncate(sanitizeUrl(referrer, redactQueryKeys), LIMITS.referrerMaxLength)
+  return truncate(sanitizeUrl(referrer, redactQueryKeys), REFERRER_MAX_LENGTH)
 }
 
 export type PropertyValue = string | number | boolean | null
@@ -148,8 +155,8 @@ export function sanitizeProperties(
   let count = 0
 
   for (const key of Object.keys(properties)) {
-    if (count >= LIMITS.maxPropertiesPerEvent) break
-    if (key.length === 0 || key.length > LIMITS.propertyKeyMaxLength) continue
+    if (count >= MAX_PROPERTIES_PER_EVENT) break
+    if (key.length === 0 || key.length > PROPERTY_KEY_MAX_LENGTH) continue
     if (key.toLowerCase().indexOf('oa_') === 0) continue
     if (!/^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(key)) continue
     if (isRedactedKey(key, redactQueryKeys)) continue
@@ -157,7 +164,7 @@ export function sanitizeProperties(
     const value = properties[key]
 
     if (typeof value === 'string') {
-      out[key] = truncate(redactText(value), LIMITS.propertyValueMaxLength)
+      out[key] = truncate(redactText(value), PROPERTY_VALUE_MAX_LENGTH)
       count += 1
     } else if (typeof value === 'boolean' || value === null) {
       out[key] = value
@@ -186,7 +193,7 @@ export function isValidEventName(name: unknown): name is string {
   return (
     typeof name === 'string' &&
     name.length > 0 &&
-    name.length <= LIMITS.eventNameMaxLength &&
+    name.length <= EVENT_NAME_MAX_LENGTH &&
     /^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(name) &&
     !/^oa:/i.test(name)
   )

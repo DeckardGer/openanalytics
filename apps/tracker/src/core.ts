@@ -1,4 +1,11 @@
-import { HEARTBEAT_INTERVAL_SECONDS, LIMITS, TRACKER_SDK, TRACKER_VERSION } from './constants.ts'
+import {
+  ACTION_ID_MAX_LENGTH,
+  EXTERNAL_USER_ID_MAX_LENGTH,
+  HEARTBEAT_INTERVAL_SECONDS,
+  PAGE_TITLE_MAX_LENGTH,
+  TRACKER_SDK,
+  TRACKER_VERSION,
+} from './constants.ts'
 import { on } from './dom.ts'
 import { createEngagement } from './engagement.ts'
 import { createHeartbeat } from './heartbeat.ts'
@@ -267,7 +274,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     const url = sanitizeUrl(win.location?.href ?? '', config.redactQueryKeys)
     if (url === '') return undefined
     const title = doc?.title ?? ''
-    return title === '' ? { url } : { url, title: truncate(title, LIMITS.pageTitleMaxLength) }
+    return title === '' ? { url } : { url, title: truncate(title, PAGE_TITLE_MAX_LENGTH) }
   }
 
   let lastPage: TrackerPage | undefined
@@ -552,14 +559,14 @@ export function createTracker(options: TrackerOptions): Tracker {
       emit('custom_event', {
         name,
         properties: sanitized,
-        action_id: actionId ? truncate(actionId, LIMITS.actionIdMaxLength) : undefined,
+        action_id: actionId ? truncate(actionId, ACTION_ID_MAX_LENGTH) : undefined,
       })
     },
 
     identify(externalUserId) {
       if (typeof externalUserId !== 'string' || externalUserId === '') return
       emit('identify', {
-        external_user_id: truncate(externalUserId, LIMITS.externalUserIdMaxLength),
+        external_user_id: truncate(externalUserId, EXTERNAL_USER_ID_MAX_LENGTH),
       })
     },
 

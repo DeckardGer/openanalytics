@@ -1,4 +1,9 @@
-import { BATCH_DELAY_MS, LIMITS, TRACKER_SCHEMA_VERSION } from './constants.ts'
+import {
+  BATCH_DELAY_MS,
+  MAX_BATCH_BYTES,
+  MAX_EVENTS_PER_BATCH,
+  TRACKER_SCHEMA_VERSION,
+} from './constants.ts'
 import type { RetryQueue } from './storage.ts'
 import type { EventBatchBody, HeartbeatBody, TrackerContext, TrackerEvent } from './types.ts'
 
@@ -48,7 +53,7 @@ function chunk(events: readonly TrackerEvent[], serialize: (batch: TrackerEvent[
 
   for (const event of events) {
     current.push(event)
-    if (current.length >= LIMITS.maxEventsPerBatch) {
+    if (current.length >= MAX_EVENTS_PER_BATCH) {
       batches.push(current)
       current = []
     }
@@ -62,7 +67,7 @@ function chunk(events: readonly TrackerEvent[], serialize: (batch: TrackerEvent[
   while (stack.length > 0) {
     const batch = stack.pop()
     if (!batch || batch.length === 0) continue
-    if (batch.length === 1 || serialize(batch).length <= LIMITS.maxBatchBytes) {
+    if (batch.length === 1 || serialize(batch).length <= MAX_BATCH_BYTES) {
       sized.push(batch)
       continue
     }

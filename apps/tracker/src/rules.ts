@@ -1,4 +1,4 @@
-import { LIMITS } from './constants.ts'
+import { PROPERTY_VALUE_MAX_LENGTH } from './constants.ts'
 import { CAPTURE_PASSIVE, on } from './dom.ts'
 import { elementText } from './interaction.ts'
 import {
@@ -189,7 +189,7 @@ function propertiesFor(
   for (const property of rule.properties) {
     const value = extract(property, element, context)
     if (value !== undefined) {
-      out[property.key] = truncate(value, LIMITS.propertyValueMaxLength)
+      out[property.key] = truncate(value, PROPERTY_VALUE_MAX_LENGTH)
       any = true
     }
   }

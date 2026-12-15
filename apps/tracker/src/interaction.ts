@@ -1,8 +1,11 @@
 import {
+  ELEMENT_TEXT_MAX_LENGTH,
   INTERACTION_MAX_PER_PAGE,
   INTERACTION_THROTTLE_MS,
-  LIMITS,
-  VIEWPORT_BREAKPOINTS,
+  SELECTOR_MAX_LENGTH,
+  VIEWPORT_DESKTOP_MAX,
+  VIEWPORT_MOBILE_MAX,
+  VIEWPORT_TABLET_MAX,
 } from './constants.ts'
 import { CAPTURE_PASSIVE, on } from './dom.ts'
 import { redactQueryKeyValues, redactText, truncate } from './sanitize.ts'
@@ -35,9 +38,9 @@ export interface InteractionDeps {
 }
 
 export function viewportClass(width: number): ViewportClass {
-  if (width <= VIEWPORT_BREAKPOINTS.mobile) return 'mobile'
-  if (width <= VIEWPORT_BREAKPOINTS.tablet) return 'tablet'
-  if (width <= VIEWPORT_BREAKPOINTS.desktop) return 'desktop'
+  if (width <= VIEWPORT_MOBILE_MAX) return 'mobile'
+  if (width <= VIEWPORT_TABLET_MAX) return 'tablet'
+  if (width <= VIEWPORT_DESKTOP_MAX) return 'desktop'
   return 'wide'
 }
 
@@ -72,7 +75,7 @@ export function elementText(element: Element, extraKeys: readonly string[]): str
   const raw = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
   const text = truncate(
     redactText(redactQueryKeyValues(raw, extraKeys)),
-    LIMITS.elementTextMaxLength,
+    ELEMENT_TEXT_MAX_LENGTH,
   )
   return text === '' ? undefined : text
 }
@@ -123,7 +126,7 @@ export function selectorFor(element: Element, maxDepth = 4): string {
 
   // Ids and class names are author-controlled and occasionally carry an email or
   // an account number; the selector is redacted like any other stored text.
-  const selector = truncate(redactText(parts.join('>')), LIMITS.selectorMaxLength)
+  const selector = truncate(redactText(parts.join('>')), SELECTOR_MAX_LENGTH)
   if (selector !== '') return selector
 
   // Nothing survived: the click landed on `body`/`html`, or redaction consumed
@@ -180,7 +183,7 @@ export function createInteractions(deps: InteractionDeps) {
       // substitution can lengthen the string past the contract limit.
       selector: truncate(
         redactQueryKeyValues(selectorFor(element), extraKeys),
-        LIMITS.selectorMaxLength,
+        SELECTOR_MAX_LENGTH,
       ),
       text,
     })
