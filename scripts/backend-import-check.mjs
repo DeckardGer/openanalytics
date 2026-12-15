@@ -1,13 +1,13 @@
-// fork: list every import the backend services can reach that does not resolve.
+// List every import the backend services can reach that does not resolve.
 //
-//   node --experimental-import-meta-resolve scripts/fork-backend-check.mjs
+//   node --experimental-import-meta-resolve scripts/backend-import-check.mjs
 //
 // Run from `/repo` inside an image. Walks the import graph from each backend
 // entry point through `node_modules`, and prints one line per specifier that
 // fails to resolve, sorted, so two images can be compared with `diff`.
 //
-// It is run on upstream's own image and on the slim one, and only the
-// difference counts. Upstream already has unresolvable specifiers (optional
+// It is run on the release's full `api` image and on the slim one, and only the
+// difference counts. The full image already has unresolvable specifiers (optional
 // `require`s inside try/catch, platform-specific drivers), so an empty list is
 // not the bar; "nothing the stock image resolves is missing here" is. Static
 // and literal dynamic imports only: a computed `import(name)` is invisible to
@@ -79,4 +79,4 @@ while (queue.length > 0) {
 }
 
 for (const line of [...unresolved].sort()) console.log(line)
-console.error(`fork-backend-check: ${seen.size} files walked, ${unresolved.size} unresolved`)
+console.error(`backend-import-check: ${seen.size} files walked, ${unresolved.size} unresolved`)

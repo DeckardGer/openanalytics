@@ -86,7 +86,7 @@ every failure mode. Requirements are a Linux host with Docker, four DNS records,
 about 4 GB of RAM and 25 GB of free disk.
 
 **Installing is a pull, not a build.** A release publishes ten images to
-`ghcr.io/openlabs-so/openanalytics`, so a fresh host is a few minutes and needs
+`ghcr.io/deckardger/openanalytics`, so a fresh host is a few minutes and needs
 no toolchain on it.
 
 **Point four names at the host before you start.** Certificates are issued on

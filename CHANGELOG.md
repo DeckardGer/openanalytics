@@ -8,18 +8,55 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.12.0] - 2026-12-15
 
-**Upgrade notes:** set `MENTIONS_ENABLED=false` on the api as well as the
-worker if you turned mentions off; the Coolify blueprint now does both.
+The first release of `DeckardGer/openanalytics` on its own line: upstream
+v0.8.0, the perierhq fork's v0.9.0–v0.11.1 (the entries below), and this
+release's changes. Images publish to `ghcr.io/deckardger/openanalytics`.
+
+**Upgrade notes:**
+
+- **From upstream v0.8.0**, read the perierhq entries below first: Postgres
+  migrations 0047–0052 and ClickHouse 0030–0031 run on the upgrade, and
+  ClickHouse must be **recreated** (not restarted) so its entrypoint renders
+  the new grants. `upgrade.sh` and the platform blueprints do both.
+- **The registry moved.** `upgrade.sh`, `generate-secrets.sh` and every
+  blueprint default to `ghcr.io/deckardger/openanalytics`. An install that
+  pinned `OA_IMAGE_REPO` to OpenLabs' or perierhq's registry keeps pulling
+  from there until that line is changed.
+- **Mentions off:** set `MENTIONS_ENABLED=false` on the api as well as the
+  worker; the Coolify blueprint does both.
+- **ClickHouse system logs** an existing install already wrote stay on disk
+  after the upgrade; `infra/selfhost/clickhouse/config.d/small-host.xml` lists
+  the `DROP` statements that free them.
+
+### Added
+
+- **`backend`, one slim image for all six backend services.** ~107 MB of
+  app instead of six ~1 GB images that share no layers; the Coolify blueprint
+  runs it, selecting each service with `APP_MAIN`. The release fails if it
+  cannot resolve an import the same release's full `api` image resolves.
 
 ### Changed
 
+- **ClickHouse ships a small-host server policy.** No server-wide profiler,
+  none of the diagnostic `system.*_log` tables nothing reads, `query_log` and
+  `text_log` kept for seven days, a 256 MiB mark cache. Stock, an idle install
+  grew 7.8 GB of system logs in six weeks and spent up to half a core merging
+  them. The Coolify blueprint's ClickHouse healthcheck is HTTP `/ping` every
+  30 s instead of a `clickhouse-client` process every 10 s, and ClickHouse and
+  Postgres have memory caps there.
 - **Mentions disappear from the dashboard when the install turns them off.**
   The api now reads `MENTIONS_ENABLED` too and reports it as `available` on
   the mention settings. With it `false`, the Mentions tab and settings panel
   are hidden and turning watching on for a site is refused with
-  `mentions_unavailable`, instead of a screen that never fills.
+  `mentions_unavailable`, instead of a screen that never fills. The Coolify
+  blueprint turns mentions off: fxtwitter's search, which the poller depends
+  on, answers 503 to every query.
+
+### Removed
+
+- `infra/hermes/`, the perierhq fork's own host profile.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 

@@ -91,7 +91,7 @@ command -v docker >/dev/null 2>&1 || die "docker is required and was not found o
 [ -f .env ] || die ".env is missing — run ./generate-secrets.sh first; this script upgrades an install, it does not create one"
 [ -f docker-compose.override.yml ] || die "docker-compose.override.yml is missing — run ./generate-secrets.sh first"
 
-DEFAULT_REPO="ghcr.io/openlabs-so/openanalytics"
+DEFAULT_REPO="ghcr.io/deckardger/openanalytics"
 
 # --- what are we upgrading to -----------------------------------------------
 if [ "$FROM_SOURCE" -eq 1 ]; then

@@ -223,7 +223,7 @@ check_same OA_CREDENTIAL_KEYRING env/api.env env/worker.env
 # not v0.1.0, and the images for the commits in between were never published.
 # The `v[0-9]*` guard is the same one, for the same reason — some other tag
 # (`nightly`, a fork's own) publishes nothing.
-RELEASE_REPO="ghcr.io/openlabs-so/openanalytics"
+RELEASE_REPO="ghcr.io/deckardger/openanalytics"
 
 IMAGE_REPO="openanalytics"
 IMAGE_TAG="local"

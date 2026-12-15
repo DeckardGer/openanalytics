@@ -1,10 +1,8 @@
 <clickhouse>
   <!--
-    fork: server policy for a small host. Baked into
-    ghcr.io/deckardger/openanalytics/clickhouse by
-    `.github/workflows/fork-clickhouse-image.yml`, on top of upstream's image of
-    the same release; installed as `zz-fork-small-host.xml` so it merges after
-    `openanalytics.xml`.
+    Server policy for a small host, in every ClickHouse image this repository
+    publishes (`infra/selfhost/clickhouse.Dockerfile` installs it as
+    `zz-small-host.xml`, so it merges after `openanalytics.xml`).
 
     Why: ClickHouse's stock config writes its own diagnostics into a dozen
     `system.*_log` tables with no TTL, and runs a server-wide sampling profiler

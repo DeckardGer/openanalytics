@@ -49,7 +49,7 @@
 #    `./generate-secrets.sh` writes them when it is run from a checkout standing
 #    on a release tag, and `./upgrade.sh` rewrites them on the way to the next:
 #
-#      OA_IMAGE_REPO=ghcr.io/openlabs-so/openanalytics
+#      OA_IMAGE_REPO=ghcr.io/deckardger/openanalytics
 #      OA_IMAGE_TAG=v0.1.0
 #
 #    and then `docker compose pull` fetches the eight images the release built

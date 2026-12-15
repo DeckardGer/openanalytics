@@ -1,4 +1,4 @@
-# ClickHouse, with the two files it cannot start correctly without.
+# ClickHouse, with the files it cannot start correctly without.
 #
 # Upstream's image plus a config drop-in and the entrypoint that renders the
 # four least-privilege users. Both used to arrive as bind mounts from this
@@ -16,6 +16,13 @@ FROM clickhouse/clickhouse-server:26.3.17.56
 # Listen addresses, log levels and the rest of the server-level policy.
 COPY infra/selfhost/clickhouse/config.d/openanalytics.xml \
      /etc/clickhouse-server/config.d/openanalytics.xml
+
+# The small-host policy: no server-wide profiler, none of the diagnostic logs
+# nothing reads, a week of query_log/text_log, a modest mark cache. `zz-` so it
+# merges last. Read its header before removing it: stock, an idle install grew
+# 7.8 GB of system logs in six weeks.
+COPY infra/selfhost/clickhouse/config.d/small-host.xml \
+     /etc/clickhouse-server/config.d/zz-small-host.xml
 
 # WITHOUT THIS A DEPLOYMENT HAS NO CLICKHOUSE USERS AT ALL. It re-renders the
 # `users.d` drop-in on every start and never depends on first-boot init, so a

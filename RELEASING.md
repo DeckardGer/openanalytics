@@ -115,7 +115,7 @@ keepable. Not before.
 3. `git tag -a v0.1.0 -m "v0.1.0"` and push the tag.
 4. `.github/workflows/release.yml` fires on the tag: it checks the version
    agreement, builds the ten images and pushes them to
-   `ghcr.io/openlabs-so/openanalytics/*` tagged with the version, and — for a
+   `ghcr.io/deckardger/openanalytics/*` tagged with the version, and — for a
    final release only — moves `latest`.
 5. Watch it. **A release whose workflow failed is a tag pointing at images that
    do not exist**, and the failure mode for whoever tries it is a `docker
@@ -135,32 +135,28 @@ against the version it is a candidate for — `v0.2.0-rc.1` wants `0.2.0` in
 `package.json`, not `0.2.0-rc.1`, so a second attempt is a tag rather than
 another commit.
 
-## Releasing from a fork
+## This repository's registry and version line
 
-A fork can run the same workflow and publish its own images. Set the
-repository variable `OA_IMAGE_REPO` to the fork's registry path, in lower case
-(`ghcr.io/perierhq/openanalytics` for the perierhq fork); the workflow pushes
-there instead of `ghcr.io/openlabs-so/openanalytics`. Everything else in this
-file applies, including the package visibility check below.
+`DeckardGer/openanalytics` is maintained on its own: upstream
+(`OpenLabs-so/openanalytics`) stopped at v0.8.0, the perierhq fork's work up to
+its v0.11.1 is merged in, and tags from `v0.12.0` on are this repository's.
+Images publish to `ghcr.io/deckardger/openanalytics`, which is also the
+default in `upgrade.sh`, `generate-secrets.sh` and every blueprint.
 
-**The perierhq fork has its own version line** (decided 2026-11-13: upstream
-development has stopped and the fork is maintained on its own). Tags are plain
-`vX.Y.Z` from `v0.9.0` on, following the rules above, and move `latest` like
-upstream did. `v0.8.1-perier.1` is the one earlier pre-release-style tag. A
-deployment names the fork's registry when it upgrades, because `upgrade.sh`
-defaults to OpenLabs':
+Besides the ten images above, each release publishes **`backend`**: one slim
+image for all six backend services (`--target backend` in
+`infra/docker/node-app.Dockerfile`), which the Coolify blueprint runs. Its job
+compares every import it resolves against the same release's full `api`
+image and fails the release if the prune removed anything a service loads.
+A separate job boots the published `clickhouse` image and fails if the
+small-host policy (`infra/selfhost/clickhouse/config.d/small-host.xml`) did not
+apply.
 
-```sh
-OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics ./upgrade.sh --to v0.11.1
-```
-
-The Coolify and Dokploy blueprints default to the fork's registry, so their
-pins move with every release like the rest of step 2 in "Cutting one".
-
-The ten packages are linked to `perierhq/openanalytics` with Actions **Write**
-access (package settings, Manage Actions access). A package first pushed from
-a laptop is not linked, and the workflow then fails with `permission_denied`;
-the images also carry `org.opencontainers.image.source` so a new package links
+A fork of this repository publishes to its own registry by setting the
+repository variable `OA_IMAGE_REPO` (lower case); everything else in this file
+applies. Packages need Actions **Write** access for the repository (package
+settings, Manage Actions access); the images carry
+`org.opencontainers.image.source`, so a package created by the workflow links
 itself.
 
 ## Check that a new package is public. Do not assume either way
@@ -179,7 +175,7 @@ Checking is one command per new image, from a machine that has never logged in
 to GHCR, which is the only place the answer is real:
 
 ```sh
-docker manifest inspect ghcr.io/openlabs-so/openanalytics/<name>:<version>
+docker manifest inspect ghcr.io/deckardger/openanalytics/<name>:<version>
 ```
 
 A release that adds no image needs none of this. If a `docker compose pull` from

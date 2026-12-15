@@ -222,7 +222,7 @@ describe('the images generate-secrets.sh writes into a fresh .env', () => {
 
   it('come from the registry when HEAD is standing on a release tag', () => {
     expect(generator).toContain('git -C ../.. describe --tags --exact-match HEAD')
-    expect(generator).toMatch(/RELEASE_REPO="ghcr\.io\/openlabs-so\/openanalytics"/)
+    expect(generator).toMatch(/RELEASE_REPO="ghcr\.io\/deckardger\/openanalytics"/)
     expect(generator).toMatch(/IMAGE_REPO="\$RELEASE_REPO"/)
     expect(generator).toMatch(/IMAGE_TAG="\$HEAD_TAG"/)
   })
@@ -240,7 +240,7 @@ describe('the images generate-secrets.sh writes into a fresh .env', () => {
   })
 
   it('spell the registry the same as the script that upgrades between releases', () => {
-    const spelling = /ghcr\.io\/openlabs-so\/openanalytics/
+    const spelling = /ghcr\.io\/deckardger\/openanalytics/
     expect(spelling.exec(generator)?.[0]).toBe(spelling.exec(upgrade)?.[0])
   })
 
@@ -487,5 +487,28 @@ describe('the tracker bundle the images carry', () => {
     expect(read('apps/collector/src/tracker-script.ts')).toContain(
       "new URL('../../tracker/bundle/oa.js', import.meta.url)",
     )
+  })
+})
+
+describe('the slim backend stage', () => {
+  const dockerfile = read('infra/docker/node-app.Dockerfile')
+
+  it('runs on the same Node image the build stages use', () => {
+    const base = /^FROM (\S+) AS base$/m.exec(dockerfile)?.[1]
+    const backend = /^FROM (\S+) AS backend$/m.exec(dockerfile)?.[1]
+    expect(base).toBeDefined()
+    expect(backend).toBe(base)
+  })
+
+  it('sits before runtime, so a build without --target is still runtime', () => {
+    const stages = [...dockerfile.matchAll(/^FROM \S+ AS (\S+)$/gm)].map((m) => m[1])
+    expect(stages.at(-1)).toBe('runtime')
+    expect(stages).toContain('backend')
+  })
+
+  it('is what the Coolify blueprint runs for every backend service', () => {
+    const coolify = read('infra/selfhost/docker-compose.coolify.yml')
+    const backend = coolify.match(/\/backend:\$\{OA_IMAGE_TAG:-v[0-9.]+\}/g) ?? []
+    expect(backend).toHaveLength(6)
   })
 })

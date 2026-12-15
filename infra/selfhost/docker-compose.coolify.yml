@@ -54,56 +54,41 @@
 #
 # ## Images
 #
-# Pinned to `v0.11.1`. The floor is `v0.4.0`, the first release whose `collector`
-# image carries `oa.js`; before it this variant served a `404` for the one file
-# a customer pastes. Nothing here builds: the platform pulls
-# **nine** images, a couple of minutes rather than the fifteen a build costs on a
-# small host. Nine and not ten because `tracker-build` is gone from this file;
-# see the note on the collector.
+# Pinned to `v0.12.0`. The platform pulls **four** images — `backend`, `web`,
+# `clickhouse` and `valkey`, all from the same release — a couple of minutes
+# rather than the fifteen a build costs on a small host. Nothing here builds.
 #
 # **Move the pin with the tree.** The compose file, the env templates and the
 # migrations ship with the images, so a newer tag against this file is a
 # configuration nobody has tested. `OA_IMAGE_TAG` in the platform's env sheet
-# overrides it; to run a branch instead, set `OA_IMAGE_REPO=openanalytics` and
-# `OA_IMAGE_TAG=local` and all nine build from this repository.
+# overrides it. To run a branch, publish it with the release workflow's
+# dispatch (dry run off) and point `OA_IMAGE_TAG` at the version it printed.
 #
-# ## Fork changes (DeckardGer/openanalytics, `main`)
+# ## Small-host choices
 #
-# Three edits for a 7.6 GB host that also runs other production apps. Nothing
-# else in this file differs from upstream, so a fork sync only conflicts on
-# the lines marked `fork:`.
+# This blueprint is tuned for a ~8 GB host that also runs other apps:
 #
 # 1. **One slim backend image instead of six full ones.** api, gateway,
-#    collector, realtime, worker and migrate all run
-#    `ghcr.io/deckardger/openanalytics/backend`, built by
-#    `.github/workflows/fork-backend-image.yml` from the upstream release of
-#    the same tag; see `infra/docker/fork-backend.stages`. Upstream's six are
-#    ~1 GB each on disk and share no layers (~17 GB at the peak of an
-#    upgrade). The slim one carries only the backend's production
-#    dependencies: ~107 MB of app on the same Node base the `web` image uses.
-#    Each service picks its program with `APP_MAIN`, still boots its own
-#    `apps/<name>/dist/main.js` and checks its own FORBIDDEN_KEYS.
-#    `OA_IMAGE_TAG` moves this image and upstream's `web`, `clickhouse` and
-#    `valkey` together, so a tag the workflow has not built yet fails the
-#    pull rather than mixing releases. To undo it, restore the upstream
-#    `image:` lines and drop `APP_MAIN`.
+#    collector, realtime, worker and migrate all run `<repo>/backend`
+#    (`--target backend` in `infra/docker/node-app.Dockerfile`, published by
+#    the release workflow's `backend` job). The per-service images are ~1 GB
+#    each on disk and share no layers (~17 GB at the peak of an upgrade); the
+#    slim one carries only the backend's production dependencies, ~107 MB of
+#    app on the same Node base the `web` image uses. Each service picks its
+#    program with `APP_MAIN`, still boots its own `apps/<name>/dist/main.js`
+#    and checks its own FORBIDDEN_KEYS. To use the per-service images
+#    instead, set each `image:` to `<repo>/<service>` and drop `APP_MAIN`.
 #
-# 2. **Memory caps on the two stores upstream leaves unbounded.** Uncapped,
-#    ClickHouse sizes itself to 90% of the host's RAM and can push the
-#    neighbouring apps into the OOM killer during a merge.
+# 2. **Memory caps on ClickHouse and Postgres.** Uncapped, ClickHouse sizes
+#    itself to 90% of the host's RAM and can push the neighbouring apps into
+#    the OOM killer during a merge.
 #
-# 3. **ClickHouse without its own diagnostics.** `clickhouse` runs
-#    `ghcr.io/deckardger/openanalytics/clickhouse`, built by
-#    `.github/workflows/fork-clickhouse-image.yml`: upstream's image of the
-#    same tag plus `infra/selfhost/clickhouse/config.d/fork-small-host.xml`,
-#    which turns off the server-wide profiler, removes the system logs nothing
-#    reads and keeps query_log and text_log for seven days. Stock, an install
-#    with no traffic grew 7.8 GB of system logs in six weeks and spent up to
-#    half a core merging them. Its healthcheck is `/ping` every 30 s instead
-#    of a `clickhouse-client` process every 10 s. Upgrading an existing
-#    install leaves the old log tables on disk; the header of
-#    `fork-small-host.xml` lists the drops. To undo it, restore the upstream
-#    `image:` and healthcheck lines.
+# 3. **ClickHouse's healthcheck is `/ping` every 30 s** instead of a
+#    `clickhouse-client` process every 10 s. Its image carries the small-host
+#    server policy (`infra/selfhost/clickhouse/config.d/small-host.xml`).
+#
+# 4. **X mentions are off** (`MENTIONS_ENABLED=false` on the worker and the
+#    api): the search service they depend on is unofficial and unavailable.
 
 # Every service's log is capped at 3 × 100 MB. Docker's default json-file
 # driver never rotates, and a full disk stops the databases, not only the
@@ -182,7 +167,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-    # fork: shared_buffers defaults to 128 MB; the rest is a handful of pooled
+    # shared_buffers defaults to 128 MB; the rest is a handful of pooled
     # connections. Generous rather than tight, because an OOM kill here lands
     # mid-write.
     mem_limit: 512m
@@ -193,8 +178,7 @@ services:
   # directory and the container dies with "oa-entrypoint.sh: Is a directory".
   clickhouse:
     logging: *logging
-    # fork: upstream's image plus the small-host server policy; see the header.
-    image: ${OA_CLICKHOUSE_IMAGE:-ghcr.io/deckardger/openanalytics/clickhouse}:${OA_IMAGE_TAG:-v0.11.1}
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/clickhouse:${OA_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
       CLICKHOUSE_INGEST_PASSWORD: ${SERVICE_PASSWORD_CHINGEST}
@@ -207,7 +191,7 @@ services:
       nofile:
         soft: 262144
         hard: 262144
-    # fork: /ping over HTTP instead of starting the full clickhouse-client
+    # /ping over HTTP instead of starting the full clickhouse-client
     # binary every 10 s; it answers once the server accepts connections, runs
     # no query and writes nothing to query_log. start_interval keeps the boot
     # fast for the services that wait on this one (Docker Engine 25+).
@@ -218,7 +202,7 @@ services:
       retries: 5
       start_period: 60s
       start_interval: 2s
-    # fork: ClickHouse reads its cgroup limit and sets max_server_memory_usage
+    # ClickHouse reads its cgroup limit and sets max_server_memory_usage
     # to 90% of it (~1.8 GB here), so it refuses an oversized query or merge
     # instead of being OOM-killed. Raise this if queries start failing with
     # MEMORY_LIMIT_EXCEEDED.
@@ -228,7 +212,7 @@ services:
   # insert this instance holds the only copy of an event.
   valkey-queue:
     logging: *logging
-    image: ${OA_IMAGE_REPO:-ghcr.io/perierhq/openanalytics}/valkey:${OA_IMAGE_TAG:-v0.11.1}
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/valkey:${OA_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
       VALKEY_PASSWORD: ${SERVICE_PASSWORD_VALKEYQUEUE}
@@ -248,7 +232,7 @@ services:
   # Presence, rate-limit counters, short-lived caches. Losable by design.
   valkey-realtime:
     logging: *logging
-    image: ${OA_IMAGE_REPO:-ghcr.io/perierhq/openanalytics}/valkey:${OA_IMAGE_TAG:-v0.11.1}
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/valkey:${OA_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
       VALKEY_PASSWORD: ${SERVICE_PASSWORD_VALKEYREALTIME}
@@ -439,9 +423,9 @@ services:
   # both runners keep a ledger and apply only what is pending.
   migrate:
     logging: *logging
-    # fork: the slim backend image; the entrypoint below names its scripts, so
+    # the slim backend image; the entrypoint below names its scripts, so
     # APP_MAIN is never read.
-    image: ${OA_BACKEND_IMAGE:-ghcr.io/deckardger/openanalytics/backend}:${OA_IMAGE_TAG:-v0.11.1}
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/backend:${OA_IMAGE_TAG:-v0.12.0}
     restart: 'no'
     # **Required, not decoration.** This is the worker's image under another
     # tag, so without an entrypoint of its own it boots as the worker, loads the
@@ -498,10 +482,10 @@ services:
   # would.
   gateway:
     logging: *logging
-    image: ${OA_BACKEND_IMAGE:-ghcr.io/deckardger/openanalytics/backend}:${OA_IMAGE_TAG:-v0.11.1} # fork
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/backend:${OA_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
-      APP_MAIN: apps/query-gateway/dist/main.js # fork
+      APP_MAIN: apps/query-gateway/dist/main.js
       NODE_ENV: production
       ENVIRONMENT: production
       LOG_LEVEL: info
@@ -529,11 +513,11 @@ services:
   # the length of the window while a gateway-first one has no window at all.
   api:
     logging: *logging
-    image: ${OA_BACKEND_IMAGE:-ghcr.io/deckardger/openanalytics/backend}:${OA_IMAGE_TAG:-v0.11.1} # fork
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/backend:${OA_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
-      APP_MAIN: apps/api/dist/main.js # fork
-      # fork: hides the Mentions screens; the worker's switch is the same.
+      APP_MAIN: apps/api/dist/main.js
+      # hides the Mentions screens; the worker's switch is the same.
       MENTIONS_ENABLED: 'false'
       NODE_ENV: production
       ENVIRONMENT: production
@@ -590,10 +574,10 @@ services:
   # not write. See `apps/collector/src/tracker-script.ts`.
   collector:
     logging: *logging
-    image: ${OA_BACKEND_IMAGE:-ghcr.io/deckardger/openanalytics/backend}:${OA_IMAGE_TAG:-v0.11.1} # fork
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/backend:${OA_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
-      APP_MAIN: apps/collector/dist/main.js # fork
+      APP_MAIN: apps/collector/dist/main.js
       NODE_ENV: production
       ENVIRONMENT: production
       LOG_LEVEL: info
@@ -644,10 +628,10 @@ services:
   # The SSE stream behind the live dashboard.
   realtime:
     logging: *logging
-    image: ${OA_BACKEND_IMAGE:-ghcr.io/deckardger/openanalytics/backend}:${OA_IMAGE_TAG:-v0.11.1} # fork
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/backend:${OA_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
-      APP_MAIN: apps/realtime/dist/main.js # fork
+      APP_MAIN: apps/realtime/dist/main.js
       NODE_ENV: production
       ENVIRONMENT: production
       LOG_LEVEL: info
@@ -679,11 +663,11 @@ services:
   # deletions. Never public.
   worker:
     logging: *logging
-    image: ${OA_BACKEND_IMAGE:-ghcr.io/deckardger/openanalytics/backend}:${OA_IMAGE_TAG:-v0.11.1} # fork
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/backend:${OA_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
-      APP_MAIN: apps/worker/dist/main.js # fork
-      # fork: X mentions read through fxtwitter's unofficial search, which
+      APP_MAIN: apps/worker/dist/main.js
+      # X mentions read through fxtwitter's unofficial search, which
       # answers 503 for every query (checked 2026-12-15). Off for the install;
       # the dashboard hides the Mentions screens when it is off.
       MENTIONS_ENABLED: 'false'
@@ -734,7 +718,7 @@ services:
   # origins are not the ones baked in.
   web:
     logging: *logging
-    image: ${OA_IMAGE_REPO:-ghcr.io/perierhq/openanalytics}/web:${OA_IMAGE_TAG:-v0.11.1}
+    image: ${OA_IMAGE_REPO:-ghcr.io/deckardger/openanalytics}/web:${OA_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
       NODE_ENV: production

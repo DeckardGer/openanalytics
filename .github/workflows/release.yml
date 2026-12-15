@@ -61,16 +61,15 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  # Lower-cased on purpose: the organisation is `OpenLabs-so` and a registry path
-  # must be lower case, so `${{ github.repository_owner }}` cannot be used raw.
+  # Lower-cased on purpose: a registry path must be lower case, so
+  # `${{ github.repository_owner }}` (`DeckardGer`) cannot be used raw.
   #
   # A fork publishes to its own registry by setting the repository variable
   # `OA_IMAGE_REPO` (Settings → Secrets and variables → Actions → Variables),
-  # lower case, for example `ghcr.io/perierhq/openanalytics`. Unset, it is this
-  # repository's. The token below can only write to its own owner's packages,
-  # so a fork without the variable fails at the push instead of publishing
-  # anywhere.
-  IMAGE_REPO: ${{ vars.OA_IMAGE_REPO || 'ghcr.io/openlabs-so/openanalytics' }}
+  # lower case. Unset, it is this repository's. The token below can only write
+  # to its own owner's packages, so a fork without the variable fails at the
+  # push instead of publishing anywhere.
+  IMAGE_REPO: ${{ vars.OA_IMAGE_REPO || 'ghcr.io/deckardger/openanalytics' }}
 
 jobs:
   # Cheap and first: a tag that disagrees with the tree is a release nobody can
@@ -333,9 +332,127 @@ jobs:
         if: failure()
         run: docker logs oa-web || true
 
+  # The one slim image every backend service runs on the Coolify blueprint
+  # (`--target backend` in node-app.Dockerfile). Not in the matrix above: the
+  # matrix is pinned to the ten images `docker-compose.yml` runs. It needs the
+  # matrix because its check compares it with this release's own `api` image.
+  backend:
+    name: backend (slim, all six services)
+    needs: [check, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Log in to GHCR
+        if: needs.check.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        env:
+          IMAGE: ${{ env.IMAGE_REPO }}/backend:${{ needs.check.outputs.version }}
+        run: |
+          docker buildx build --load --platform linux/amd64 --target backend \
+            -f infra/docker/node-app.Dockerfile \
+            --build-arg GIT_COMMIT="${{ github.sha }}" \
+            --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
+            --label org.opencontainers.image.version="${{ needs.check.outputs.version }}" \
+            -t "$IMAGE" .
+
+      # The prune deletes packages by name, so prove nothing a service imports
+      # went with them: every import the full `api` image of this same release
+      # resolves must resolve here too. See `scripts/backend-import-check.mjs`.
+      # Only on a published release — a dry run has no `api` image to pull.
+      - name: Check imports against this release's full image
+        if: needs.check.outputs.push == 'true'
+        env:
+          IMAGE: ${{ env.IMAGE_REPO }}/backend:${{ needs.check.outputs.version }}
+          FULL: ${{ env.IMAGE_REPO }}/api:${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker pull --quiet "$FULL"
+          check() {
+            docker run --rm -v "$PWD/scripts/backend-import-check.mjs:/tmp/check.mjs:ro" \
+              --entrypoint node "$1" --experimental-import-meta-resolve /tmp/check.mjs
+          }
+          check "$FULL" > full.txt
+          check "$IMAGE" > slim.txt
+          if comm -13 full.txt slim.txt | grep .; then
+            echo "::error::the imports above resolve in the full image and not in the slim one"
+            exit 1
+          fi
+
+      - name: Every entry point is there
+        env:
+          IMAGE: ${{ env.IMAGE_REPO }}/backend:${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          for app in api collector query-gateway realtime worker; do
+            docker run --rm --entrypoint test "$IMAGE" -s "apps/$app/dist/main.js"
+          done
+          docker run --rm --entrypoint test "$IMAGE" -s apps/tracker/bundle/oa.js
+          docker run --rm --entrypoint test "$IMAGE" -s packages/postgres/dist/cli.js
+          docker run --rm --entrypoint test "$IMAGE" -s packages/clickhouse/dist/cli.js
+
+      - name: Push
+        if: needs.check.outputs.push == 'true'
+        run: |
+          set -euo pipefail
+          src="${{ env.IMAGE_REPO }}/backend:${{ needs.check.outputs.version }}"
+          docker push "$src"
+          if [ "${{ needs.check.outputs.prerelease }}" = "false" ]; then
+            docker tag "$src" "${{ env.IMAGE_REPO }}/backend:latest"
+            docker push "${{ env.IMAGE_REPO }}/backend:latest"
+          fi
+
+  # The ClickHouse image's small-host policy is configuration, and configuration
+  # that silently stops applying looks exactly like configuration that applies.
+  # Boot the published image the way compose does and read the server's view.
+  clickhouse-policy:
+    name: ClickHouse boots with the small-host policy
+    needs: [check, images]
+    if: needs.check.outputs.push == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Boot and inspect
+        env:
+          IMAGE: ${{ env.IMAGE_REPO }}/clickhouse:${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker run -d --name ch \
+            -e CLICKHOUSE_INGEST_PASSWORD=ci -e CLICKHOUSE_READ_PASSWORD=ci \
+            -e CLICKHOUSE_MIGRATION_PASSWORD=ci -e CLICKHOUSE_MAINTENANCE_PASSWORD=ci \
+            "$IMAGE"
+          for i in $(seq 60); do
+            docker exec ch wget -qO- http://127.0.0.1:8123/ping > /dev/null 2>&1 && break
+            [ "$i" = 60 ] && { docker logs ch | tail -50; echo "::error::server never answered /ping"; exit 1; }
+            sleep 1
+          done
+          sleep 10
+          q() { docker exec ch clickhouse-client -q "$1"; }
+          q "SYSTEM FLUSH LOGS"
+          users=$(q "SELECT count() FROM system.users WHERE name IN ('oa_ingest','oa_read','oa_migration','oa_maintenance')")
+          profiler=$(q "SELECT sum(toUInt64(value)) FROM system.server_settings WHERE name LIKE 'global_profiler%time_period_ns'")
+          removed=$(q "SELECT groupArray(name) FROM system.tables WHERE database = 'system' AND name IN ('trace_log','metric_log','asynchronous_metric_log','part_log','processors_profile_log','query_metric_log','query_thread_log','query_views_log','background_schedule_pool_log')")
+          echo "users=$users profiler=$profiler removed=$removed"
+          [ "$users" = 4 ] || { echo "::error::expected the four oa_* users, found $users"; exit 1; }
+          [ "$profiler" = 0 ] || { echo "::error::the global profiler is still on"; exit 1; }
+          [ "$removed" = "[]" ] || { echo "::error::removed logs were created: $removed"; exit 1; }
+
   summary:
     name: What was published
-    needs: [check, images, web-runtime]
+    needs: [check, images, web-runtime, backend, clickhouse-policy]
     if: always() && needs.check.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -361,7 +478,9 @@ jobs:
               echo "- \`$image\`"
             done
             echo
-            echo "images: ${{ needs.images.result }} · dashboard runtime check: ${{ needs.web-runtime.result }}"
+            echo "- \`backend\` (slim; the Coolify blueprint's six backend services)"
+            echo
+            echo "images: ${{ needs.images.result }} · dashboard runtime check: ${{ needs.web-runtime.result }} · backend: ${{ needs.backend.result }} · clickhouse policy: ${{ needs.clickhouse-policy.result }}"
             echo
             if [ "${{ needs.check.outputs.push }}" = "true" ]; then
               echo "A package is **private** until somebody makes it public — once per name, in the package's own settings. See RELEASING.md."
