@@ -966,14 +966,16 @@ are on the same site (for example `app.example.com` and `api.example.com`). If
 they are on different sites, the pictures don't load and authors show as
 initials instead.
 
-| Variable                | Where  | Default                     | What it does                                                                                     |
-| ----------------------- | ------ | --------------------------- | ------------------------------------------------------------------------------------------------ |
-| `MENTIONS_X_API_URL`    | worker | `https://api.fxtwitter.com` | The search service. Point it at your own fxtwitter to keep the searches off the public instance. |
-| `MENTIONS_ENABLED`      | worker | `true`                      | `false` stops the poller for every site, whatever the site settings say.                         |
-| `MENTIONS_POLL_MINUTES` | policy | `60`                        | How often each site is searched, 15 to 1440 minutes.                                             |
+| Variable                | Where       | Default                     | What it does                                                                                             |
+| ----------------------- | ----------- | --------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `MENTIONS_X_API_URL`    | worker      | `https://api.fxtwitter.com` | The search service. Point it at your own fxtwitter to keep the searches off the public instance.         |
+| `MENTIONS_ENABLED`      | worker, api | `true`                      | `false` stops the poller for every site, whatever the site settings say, and hides the Mentions screens. |
+| `MENTIONS_POLL_MINUTES` | policy      | `60`                        | How often each site is searched, 15 to 1440 minutes.                                                     |
 
-To turn it off for the whole install, set `MENTIONS_ENABLED=false` in
-`env/worker.env` and restart the worker. Posts already found stay in the
+To turn it off for the whole install, set `MENTIONS_ENABLED=false` in both
+`env/worker.env` and `env/api.env` and restart both. The worker stops polling;
+the api reports the feature as unavailable, so the dashboard drops the
+Mentions tab and settings panel, and turning watching on for a site is refused. Posts already found stay in the
 dashboard until the site is deleted. The metric `worker_mentions_poll{status}`
 tells you whether searches are working; a site's settings screen also shows
 when its last search ran and why it failed.

@@ -1,3 +1,4 @@
+import { MentionsAvailabilityProbe } from "@/components/dashboard/mentions-availability";
 import { FilterProvider } from "@/components/dashboard/filter-context";
 import { SiteLifecycleGate } from "@/components/dashboard/site-lifecycle-gate";
 import { TabBar } from "@/components/dashboard/tab-bar";
@@ -25,7 +26,10 @@ export default function SiteLayout({
       {/* one step wider than the sites picker (5xl); the gate swaps the
           screens for the blocked/deleting lifecycle states (§15/§17) */}
       <div className="mx-auto w-full max-w-6xl">
-        <SiteLifecycleGate>{children}</SiteLifecycleGate>
+        <SiteLifecycleGate>
+          <MentionsAvailabilityProbe />
+          {children}
+        </SiteLifecycleGate>
       </div>
       <TabBar />
     </FilterProvider>

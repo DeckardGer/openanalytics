@@ -8,6 +8,19 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+**Upgrade notes:** set `MENTIONS_ENABLED=false` on the api as well as the
+worker if you turned mentions off; the Coolify blueprint now does both.
+
+### Changed
+
+- **Mentions disappear from the dashboard when the install turns them off.**
+  The api now reads `MENTIONS_ENABLED` too and reports it as `available` on
+  the mention settings. With it `false`, the Mentions tab and settings panel
+  are hidden and turning watching on for a site is refused with
+  `mentions_unavailable`, instead of a screen that never fills.
+
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
 **Upgrade notes: none.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics

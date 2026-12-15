@@ -59,10 +59,11 @@ function validationFailed(message: string, issues: readonly Record<string, unkno
   throw new ApiError('VALIDATION_FAILED', message, { details: { issues } })
 }
 
-function settingsJson(settings: MentionSettingsRecord) {
+function settingsJson(settings: MentionSettingsRecord, available: boolean) {
   return {
     // The contract types `domain` as a string; a site with no domain at all
     // answers the empty string, and the poller searches its terms only.
+    available,
     domain: settings.domain ?? '',
     x_enabled: settings.xEnabled,
     terms: [...settings.terms],
@@ -171,8 +172,12 @@ function parseListQuery(query: Record<string, string | undefined>): ListQuery {
   }
 }
 
-export function createMentionRoutes(deps: { db: Database }): Hono<Env> {
-  const { db } = deps
+export function createMentionRoutes(deps: {
+  db: Database
+  /** False when the operator turned the poller off (`MENTIONS_ENABLED=false`). */
+  available: boolean
+}): Hono<Env> {
+  const { db, available } = deps
   const app = new Hono<Env>()
 
   const base = '/sites/:site_id/mentions'
@@ -181,7 +186,7 @@ export function createMentionRoutes(deps: { db: Database }): Hono<Env> {
 
   app.get(`${base}/settings`, async (c) => {
     const { siteId } = c.get('membership')
-    return c.json(settingsJson(await readMentionSettings(db, siteId)))
+    return c.json(settingsJson(await readMentionSettings(db, siteId), available))
   })
 
   app.patch(`${base}/settings`, requireCapability('site:settings'), async (c) => {
@@ -197,6 +202,18 @@ export function createMentionRoutes(deps: { db: Database }): Hono<Env> {
         'The mention settings patch is not valid',
         normalized.issues.map((issue) => ({ field: issue.field, code: issue.code })),
       )
+    }
+
+    // On an install whose poller is off, watching would never run. Turning it
+    // off stays allowed, so a site switched on earlier can still be cleared.
+    if (!available && normalized.value.xEnabled === true) {
+      validationFailed('The mention settings patch is not valid', [
+        {
+          field: 'x_enabled',
+          code: 'mentions_unavailable',
+          message: 'Mention watching is turned off on this installation.',
+        },
+      ])
     }
 
     // Watching with nothing to search would poll forever and find nothing.
@@ -230,7 +247,7 @@ export function createMentionRoutes(deps: { db: Database }): Hono<Env> {
       })
       throw new ApiError('INTERNAL_ERROR', 'Internal error', { expose: false })
     }
-    return c.json(settingsJson({ ...before, ...stored }))
+    return c.json(settingsJson({ ...before, ...stored }, available))
   })
 
   app.get(base, async (c) => {

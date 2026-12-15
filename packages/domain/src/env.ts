@@ -60,6 +60,17 @@ const baseSchema = z.object({
 const serviceSchemas = {
   api: baseSchema.extend({
     DATABASE_URL: url.optional(),
+    /**
+     * fork: the same operator switch the worker reads (see `MENTIONS_ENABLED`
+     * there). The api only reports it, as `available` on the mention settings,
+     * so the dashboard hides the Mentions screens on an install whose poller
+     * is off, and refuses to turn watching on where nothing would ever poll.
+     * Set it on both services together.
+     */
+    MENTIONS_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
     AUTH_SECRET: secret.optional(),
     /**
      * The source fingerprint for G-010's credential events (ADR-0051, D4).

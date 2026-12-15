@@ -72,6 +72,9 @@ export function MentionsPanel({ site }: { site: SiteSummary }) {
     setConfirmed(next);
   });
 
+  // fork: an install with MENTIONS_ENABLED=false never polls; nothing to set.
+  if (settings?.available === false) return null;
+
   return (
     <div id={MENTION_SETTINGS_ANCHOR} className="scroll-mt-6" ref={anchorRef}>
       <SettingsPanel title="Mentions">

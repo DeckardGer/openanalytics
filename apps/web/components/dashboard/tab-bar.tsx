@@ -26,6 +26,10 @@ import * as React from "react";
 // raw icon data into a component.
 import { ActivityCircleIcon } from "@/components/icons/hugeicons";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import {
+  useMentionsAvailable,
+  visibleTabs,
+} from "@/components/dashboard/mentions-availability";
 import { Favicon } from "@/components/dashboard/site-favicon";
 import {
   readGlobeVisitor,
@@ -111,9 +115,6 @@ const MENU_ITEM_CLASS =
   "flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-[9px] py-[7px] text-[13px] font-medium text-white/80 outline-none transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/40 sm:px-3";
 
 /** Tooltip anchors: the tabs, then the chat and more buttons. */
-const TOOLTIP_LABELS = [...TABS.map((tab) => tab.label), "AI Chat", "More"];
-const CHAT_INDEX = TABS.length;
-const MORE_INDEX = TABS.length + 1;
 
 const SPRING = { type: "spring", stiffness: 550, damping: 40 } as const;
 
@@ -405,6 +406,12 @@ export function TabBar() {
    * subscriber cheap.
    */
   const slug = params.site ? decodeURIComponent(params.site) : "";
+  // fork: Mentions leaves the bar on an install whose poller is off.
+  const mentionsAvailable = useMentionsAvailable();
+  const tabs = visibleTabs(TABS, mentionsAvailable);
+  const TOOLTIP_LABELS = [...tabs.map((tab) => tab.label), "AI Chat", "More"];
+  const CHAT_INDEX = tabs.length;
+  const MORE_INDEX = tabs.length + 1;
   const { snapshot, status } = useRealtime(slug);
   // Gated on a *healthy* stream: the hook keeps the last snapshot through
   // reconnects, and a dot lit by that stale count would claim presence the
@@ -950,7 +957,7 @@ export function TabBar() {
                   transition={SPRING}
                   variants={rowVariants}
                 >
-                  {TABS.map((tab, index) => {
+                  {tabs.map((tab, index) => {
                     const href = `${base}${tab.segment}`;
                     const active =
                       tab.segment === ""

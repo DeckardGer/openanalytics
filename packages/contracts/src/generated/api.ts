@@ -4680,6 +4680,10 @@ export interface paths {
          * @description Every field is optional and absent means "leave it alone"; an empty body
          *     is a `400`, matching `PATCH /v1/sites/{site_id}/ingest-settings`.
          *
+         *     On an installation with `MENTIONS_ENABLED=false` (see `available`),
+         *     turning `x_enabled` on is refused with a `400` (`mentions_unavailable`);
+         *     turning it off is still allowed.
+         *
          *     Turning `x_enabled` on sends the site's domain and its terms to the
          *     configured X search service (`MENTIONS_X_API_URL`, fxtwitter by default)
          *     on every poll. Nothing about the site's visitors is sent. It is off by
@@ -10993,6 +10997,13 @@ export interface components {
          */
         MentionPlatform: "x";
         SiteMentionSettings: {
+            /**
+             * @description Whether mention watching runs on this installation at all. `false`
+             *     when the operator set `MENTIONS_ENABLED=false`: the dashboard hides
+             *     the Mentions screens, and turning `x_enabled` on is refused with a
+             *     `400` whose issue code is `mentions_unavailable`.
+             */
+            available: boolean;
             /** @description The site's domain. Always searched while watching is on; never stored as a term. */
             domain: string;
             /** @description Whether the poller searches X for this site. */

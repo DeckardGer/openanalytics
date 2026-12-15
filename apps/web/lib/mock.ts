@@ -679,6 +679,7 @@ export const MOCK_EXPORTS: ExportRun[] = [];
  */
 export function mockMentionSettings(domain: string): SiteMentionSettings {
   return {
+    available: true,
     domain,
     x_enabled: true,
     terms: ["OpenAnalytics"],

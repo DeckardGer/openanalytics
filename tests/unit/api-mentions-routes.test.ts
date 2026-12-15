@@ -216,6 +216,7 @@ describe('GET /mentions/settings', () => {
     const res = await send('GET', SETTINGS, VIEWER)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
+      available: true,
       domain: 'conductor.build',
       x_enabled: true,
       terms: ['Conductor'],
@@ -227,6 +228,50 @@ describe('GET /mentions/settings', () => {
   it('refuses a stranger and an anonymous caller', async () => {
     expect((await send('GET', SETTINGS, STRANGER)).status).not.toBe(200)
     expect((await send('GET', SETTINGS)).status).toBe(401)
+  })
+})
+
+describe('an install with MENTIONS_ENABLED=false', () => {
+  const off = createApp({
+    service: createServiceMetadata({ name: 'api', version: '0.0.0-test', environment: 'test' }),
+    logger,
+    env: loadServiceEnv('api', testEnv({ MENTIONS_ENABLED: 'false' })),
+    auth,
+    db: {} as Database,
+  })
+  const sendOff = (method: string, path: string, user: string, body?: unknown) =>
+    off.fetch(
+      new Request(`http://api.test${path}`, {
+        method,
+        headers: {
+          'x-test-user': user,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+    )
+
+  it('reports the feature as unavailable, so the dashboard can hide it', async () => {
+    const res = await sendOff('GET', SETTINGS, VIEWER)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ available: false })
+  })
+
+  it('refuses to turn watching on, before any write', async () => {
+    const res = await sendOff('PATCH', SETTINGS, OWNER, { x_enabled: true })
+    expect(res.status).toBe(400)
+    expect(await errorOf(res)).toMatchObject({
+      details: {
+        issues: [expect.objectContaining({ field: 'x_enabled', code: 'mentions_unavailable' })],
+      },
+    })
+    expect(calls.upsert).toHaveLength(0)
+  })
+
+  it('still lets an owner turn watching off', async () => {
+    settings.current = { ...settings.current, xEnabled: true }
+    const res = await sendOff('PATCH', SETTINGS, OWNER, { x_enabled: false })
+    expect(res.status).toBe(200)
   })
 })
 

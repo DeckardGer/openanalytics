@@ -607,7 +607,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
   // X mentions (migration 0048): settings and the stored posts. Unconditional
   // like funnels: it is Postgres only, and the poller that fills it runs in the
   // worker.
-  authed.route('/', createMentionRoutes({ db }))
+  authed.route('/', createMentionRoutes({ db, available: env.MENTIONS_ENABLED }))
 
   // Chart notes (migration 0050): notes pinned to moments on the overview
   // chart. Unconditional like mentions: Postgres only.

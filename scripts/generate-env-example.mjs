@@ -169,7 +169,7 @@ const HINTS = {
   MENTIONS_X_API_URL:
     'An fxtwitter-compatible search service. Point it at your own fxtwitter to keep the searches off the public instance.',
   MENTIONS_ENABLED:
-    "`false` stops the mentions poller for every site. Only the literals 'true' and 'false' are accepted.",
+    "`false` stops the mentions poller for every site and, on the api, hides the Mentions screens. Set it on both. Only the literals 'true' and 'false' are accepted.",
   SMTP_PASS: 'Worker only — the api refuses to start if it is given this.',
   SMTP_FROM:
     'Overrides EMAIL_FROM for SMTP, for relays that refuse a From other than the authenticated mailbox.',

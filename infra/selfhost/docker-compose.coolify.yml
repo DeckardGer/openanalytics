@@ -533,6 +533,8 @@ services:
     restart: unless-stopped
     environment:
       APP_MAIN: apps/api/dist/main.js # fork
+      # fork: hides the Mentions screens; the worker's switch is the same.
+      MENTIONS_ENABLED: 'false'
       NODE_ENV: production
       ENVIRONMENT: production
       LOG_LEVEL: info
