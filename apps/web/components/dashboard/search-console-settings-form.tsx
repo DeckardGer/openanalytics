@@ -1,0 +1,318 @@
+'use client'
+
+import * as React from 'react'
+import { relativeTime } from '@/components/dashboard/data-state'
+import { Button } from '@/components/ui/button'
+import type {
+  ErrorPresentation,
+  SearchConsoleConnection,
+  SearchConsoleConnectionState,
+  SearchConsoleProperties,
+} from '@/lib/api'
+import {
+  callbackMessage,
+  historyStatus,
+  propertyLabel,
+  reconnectReason,
+  syncProblem,
+  type CallbackOutcome,
+} from '@/lib/search-console'
+import { cn } from '@/lib/utils'
+
+/**
+ * The Google Search Console block of Settings → Integrations, without its
+ * reads or its writes: what `search-console-settings.tsx` draws and what the
+ * tests render. Types only from `lib/api`.
+ *
+ * Four states, each its own screen:
+ *
+ * - **Not connected**: what it does, what is sent where, and one button that
+ *   goes to Google's consent screen.
+ * - **Pick a property**: the properties the Google account can read, the one
+ *   matching the site preselected.
+ * - **Connected**: the property, how much history is stored, when it last
+ *   synced; change property or disconnect.
+ * - **Needs reconnecting**: why Google stopped accepting the grant (with the
+ *   seven-day Testing-app case named when it fits) and a Reconnect button.
+ */
+
+export function searchConsoleStatusLine(connection: SearchConsoleConnection): string {
+  const problem = syncProblem(connection.last_error)
+  if (problem !== null) return problem
+  const synced = relativeTime(connection.last_synced_at)
+  if (connection.synced_through === null) return 'First sync in progress'
+  return synced ? `Last synced ${synced}` : 'First sync in progress'
+}
+
+/** What leaves the install, said where the owner decides to send it. */
+function WhatIsSent() {
+  return (
+    <p className="text-xs leading-5 text-muted-foreground">
+      You sign in with Google and grant read-only access to Search Console. This server stores the
+      grant encrypted and reads clicks, impressions, CTR and position from{' '}
+      <code className="font-mono text-foreground/80">googleapis.com</code>: sixteen months back
+      first, then every day. Nothing about your visitors is sent to Google.
+    </p>
+  )
+}
+
+function PropertyPicker({
+  properties,
+  busy,
+  current,
+  onSelect,
+  onCancel,
+}: {
+  properties: SearchConsoleProperties | null
+  busy: boolean
+  current: string | null
+  onSelect: (property: string) => void
+  onCancel?: () => void
+}) {
+  const [choice, setChoice] = React.useState<string | null>(null)
+  const selected = choice ?? current ?? properties?.suggested ?? properties?.properties[0]?.site_url ?? null
+
+  if (properties === null) {
+    return <p className="text-xs leading-5 text-muted-foreground">Asking Google for your properties…</p>
+  }
+  if (properties.properties.length === 0) {
+    return (
+      <p className="text-xs leading-5 text-muted-foreground">
+        This Google account has no verified Search Console property. Add and verify the site in
+        Search Console, then reconnect, or reconnect with an account that has access.
+      </p>
+    )
+  }
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (selected !== null) onSelect(selected)
+      }}
+    >
+      <fieldset className="flex flex-col gap-1.5" disabled={busy}>
+        <legend className="mb-1 text-xs font-medium text-muted-foreground">Property</legend>
+        {properties.properties.map((property) => (
+          <label
+            className={cn(
+              'flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-muted/60',
+              selected === property.site_url && 'bg-muted/60',
+            )}
+            key={property.site_url}
+          >
+            <input
+              checked={selected === property.site_url}
+              className="accent-foreground"
+              name="search-console-property"
+              onChange={() => setChoice(property.site_url)}
+              type="radio"
+              value={property.site_url}
+            />
+            <span className="min-w-0 flex-1 truncate">{propertyLabel(property.site_url)}</span>
+            {property.matches_site ? (
+              <span className="text-xs text-success-foreground">matches this site</span>
+            ) : null}
+          </label>
+        ))}
+      </fieldset>
+      <div className="flex items-center gap-2">
+        <Button disabled={selected === null} loading={busy} size="sm" type="submit">
+          Use this property
+        </Button>
+        {onCancel ? (
+          <Button disabled={busy} onClick={onCancel} size="sm" type="button" variant="ghost">
+            Cancel
+          </Button>
+        ) : null}
+      </div>
+      <p className="text-xs leading-5 text-muted-foreground">
+        A Domain property counts every protocol and subdomain, like this site’s own numbers do.
+      </p>
+    </form>
+  )
+}
+
+export function SearchConsoleSettingsForm({
+  state,
+  canManage,
+  busy,
+  error,
+  outcome,
+  properties,
+  onConnect,
+  onLoadProperties,
+  onSelectProperty,
+  onDisconnect,
+}: {
+  state: SearchConsoleConnectionState
+  canManage: boolean
+  busy: boolean
+  error: ErrorPresentation | null
+  /** Where the OAuth callback just sent the owner back from, if anywhere. */
+  outcome: CallbackOutcome | null
+  properties: SearchConsoleProperties | null
+  onConnect: () => void
+  onLoadProperties: () => void
+  onSelectProperty: (property: string) => void
+  onDisconnect: () => void
+}) {
+  const [changing, setChanging] = React.useState(false)
+  const [confirming, setConfirming] = React.useState(false)
+  const picking = state.status === 'needs_property' || changing
+  const wantsProperties = canManage && picking && properties === null
+  React.useEffect(() => {
+    if (wantsProperties) onLoadProperties()
+  }, [wantsProperties, onLoadProperties])
+
+  const banner =
+    outcome === null ? null : (
+      <p
+        className={cn(
+          'text-xs leading-5',
+          callbackMessage(outcome).tone === 'ok' ? 'text-success-foreground' : 'text-warning-foreground',
+        )}
+        role="status"
+      >
+        {callbackMessage(outcome).text}
+      </p>
+    )
+  const failure = error ? (
+    <p className="text-xs leading-5 text-destructive-foreground" role="alert">
+      <strong>{error.title}</strong> {error.body}
+    </p>
+  ) : null
+
+  if (!canManage) {
+    return (
+      <p className="px-5 py-4 text-xs leading-5 text-muted-foreground">
+        {state.status === 'not_connected'
+          ? 'Only the site’s owner can connect Google Search Console.'
+          : `Connected to ${state.property === null ? 'Google' : propertyLabel(state.property)}. Only the site’s owner can change this.`}
+      </p>
+    )
+  }
+
+  if (state.status === 'not_connected') {
+    return (
+      <div className="flex flex-col gap-4 p-5">
+        <div>
+          <p className="text-sm font-medium">Connect Google Search Console</p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            The queries and pages people find this site with on Google, with clicks, impressions,
+            CTR and position, and which of those landing pages bring visitors and revenue.
+          </p>
+        </div>
+        {banner}
+        <div>
+          <Button loading={busy} onClick={onConnect} size="sm">
+            Connect with Google
+          </Button>
+        </div>
+        {failure}
+        <WhatIsSent />
+      </div>
+    )
+  }
+
+  if (state.status === 'needs_reconnect') {
+    return (
+      <div className="flex flex-col gap-3 p-5">
+        <p className="text-sm font-medium">
+          {state.property === null ? 'Google Search Console' : propertyLabel(state.property)}
+        </p>
+        {banner}
+        <p className="flex items-start gap-1.5 text-xs leading-5 text-warning-foreground" role="alert">
+          <span aria-hidden="true" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning" />
+          {reconnectReason(state)}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button loading={busy} onClick={onConnect} size="sm">
+            Reconnect with Google
+          </Button>
+          <Button disabled={busy} onClick={onDisconnect} size="sm" variant="secondary">
+            Disconnect
+          </Button>
+        </div>
+        {failure}
+      </div>
+    )
+  }
+
+  if (picking) {
+    return (
+      <div className="flex flex-col gap-3 p-5">
+        <p className="text-sm font-medium">Pick the Search Console property for this site</p>
+        {banner}
+        <PropertyPicker
+          busy={busy}
+          current={state.property}
+          onCancel={state.status === 'needs_property' ? undefined : () => setChanging(false)}
+          onSelect={(property) => {
+            onSelectProperty(property)
+            setChanging(false)
+          }}
+          properties={properties}
+        />
+        {failure}
+      </div>
+    )
+  }
+
+  const problem = syncProblem(state.last_error) !== null
+  const history = historyStatus(state)
+  return (
+    <div>
+      <div className="flex flex-col gap-1 px-5 py-4">
+        <p className="truncate text-sm font-medium">
+          {state.property === null ? 'Google Search Console' : propertyLabel(state.property)}
+        </p>
+        {history ? <p className="text-xs text-muted-foreground">{history}</p> : null}
+        {banner}
+      </div>
+      <div className="flex flex-col gap-2 border-t border-border px-5 py-4">
+        {confirming ? (
+          <>
+            <p className="text-xs leading-5 text-muted-foreground">
+              The Google grant is deleted here and revoked at Google. The rows already read stay
+              hidden until the site is deleted, and come back if you connect the same property
+              again.
+            </p>
+            <div className="flex items-center gap-2">
+              <Button loading={busy} onClick={onDisconnect} size="sm" variant="destructive">
+                Yes, disconnect
+              </Button>
+              <Button onClick={() => setConfirming(false)} size="sm" variant="secondary">
+                Keep it
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div className="flex items-center gap-2">
+            <Button onClick={() => setChanging(true)} size="sm" variant="secondary">
+              Change property
+            </Button>
+            <Button onClick={() => setConfirming(true)} size="sm" variant="secondary">
+              Disconnect
+            </Button>
+          </div>
+        )}
+        {failure}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3 text-xs leading-5">
+        <p
+          className={cn(
+            'flex items-center gap-1.5',
+            problem ? 'text-warning-foreground' : 'text-muted-foreground',
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className={cn('size-1.5 rounded-full', problem ? 'bg-warning' : 'bg-success')}
+          />
+          {searchConsoleStatusLine(state)}
+        </p>
+      </div>
+    </div>
+  )
+}

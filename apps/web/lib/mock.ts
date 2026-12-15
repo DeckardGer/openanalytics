@@ -14,6 +14,11 @@ import type {
   AdCampaignsResponse,
   MetaAdsConnection,
   MetaAdsConnectionState,
+  SearchConsoleConnectionState,
+  SearchConsoleDimension,
+  SearchConsoleLandingPagesResponse,
+  SearchConsoleProperties,
+  SearchConsoleReportResponse,
   AnalyticsCustomEventsResponse,
   AnalyticsDevicesResponse,
   AnalyticsGeographyResponse,
@@ -1326,3 +1331,150 @@ export const MOCK_REVENUE_SEGMENTS_INSUFFICIENT: RevenueSegmentsResponse = {
   thresholds: MOCK_SEGMENT_THRESHOLDS,
   prior: { k: MOCK_SEGMENT_K },
 };
+
+/**
+ * Google Search Console in mock mode (Postgres 0053). `?mock_search_console=`
+ * `not_connected`, `needs_property`, `needs_reconnect` or `backfilling` picks
+ * the settings card's other states; the default is a connected Domain property
+ * with its history read.
+ */
+export function mockSearchConsoleConnection(): SearchConsoleConnectionState {
+  const pick =
+    typeof window === "undefined"
+      ? null
+      : new URLSearchParams(window.location.search).get("mock_search_console");
+  if (pick === "not_connected") return { status: "not_connected" };
+  const base = {
+    status: "active" as const,
+    property: "sc-domain:getopen.so",
+    permission_level: "siteOwner" as const,
+    connected_at: new Date(Date.now() - 9 * 86_400_000).toISOString(),
+    last_attempted_at: new Date(Date.now() - 20 * 60_000).toISOString(),
+    last_synced_at: new Date(Date.now() - 20 * 60_000).toISOString(),
+    next_sync_at: new Date(Date.now() + 5.6 * 3_600_000).toISOString(),
+    synced_through: new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10),
+    history_from: new Date(Date.now() - 487 * 86_400_000).toISOString().slice(0, 10),
+    history_complete: true,
+    last_error: null,
+  };
+  if (pick === "needs_property") {
+    return { ...base, status: "needs_property", property: null, permission_level: null, synced_through: null, history_from: null, history_complete: false };
+  }
+  if (pick === "needs_reconnect") {
+    return { ...base, status: "needs_reconnect", last_error: "unauthorized" };
+  }
+  if (pick === "backfilling") {
+    return {
+      ...base,
+      history_from: new Date(Date.now() - 60 * 86_400_000).toISOString().slice(0, 10),
+      history_complete: false,
+    };
+  }
+  return base;
+}
+
+export function mockSearchConsoleProperties(): SearchConsoleProperties {
+  return {
+    properties: [
+      { site_url: "https://getopen.so/", kind: "url_prefix", permission_level: "siteFullUser", matches_site: true },
+      { site_url: "sc-domain:getopen.so", kind: "domain", permission_level: "siteOwner", matches_site: true },
+      { site_url: "sc-domain:example.org", kind: "domain", permission_level: "siteOwner", matches_site: false },
+    ],
+    suggested: "sc-domain:getopen.so",
+    selected: null,
+  };
+}
+
+const MOCK_GSC_ROWS: Record<SearchConsoleDimension, [string, number, number, number][]> = {
+  query: [
+    ["open analytics", 412, 3900, 2.1],
+    ["privacy friendly analytics", 188, 6100, 6.4],
+    ["self hosted google analytics alternative", 121, 5400, 8.9],
+    ["cookieless analytics", 77, 2300, 5.2],
+    ["plausible vs fathom", 31, 4100, 14.6],
+    ["getopen", 29, 60, 1.0],
+  ],
+  page: [
+    ["https://getopen.so/", 520, 8800, 3.4],
+    ["https://getopen.so/blog/cookieless-analytics", 190, 7600, 7.1],
+    ["https://getopen.so/compare/plausible", 88, 6900, 11.2],
+    ["https://getopen.so/pricing", 41, 1200, 4.8],
+  ],
+  country: [
+    ["USA", 310, 9100, 6.1],
+    ["DEU", 140, 3300, 5.4],
+    ["NLD", 96, 1800, 4.2],
+    ["GBR", 71, 2100, 7.7],
+  ],
+  device: [
+    ["desktop", 590, 14000, 5.6],
+    ["mobile", 240, 9800, 7.9],
+    ["tablet", 12, 400, 9.3],
+  ],
+};
+
+export function mockSearchConsoleReport(
+  dimension: SearchConsoleDimension = "query",
+  compare = false
+): SearchConsoleReportResponse {
+  const metric = (clicks: number, impressions: number, position: number) => ({
+    clicks,
+    impressions,
+    ctr: impressions > 0 ? clicks / impressions : null,
+    position,
+  });
+  const rows = MOCK_GSC_ROWS[dimension].map(([key, clicks, impressions, position]) => ({
+    key,
+    ...metric(clicks, impressions, position),
+    previous: compare ? metric(Math.round(clicks * 0.82), Math.round(impressions * 0.9), position + 0.6) : null,
+  }));
+  const today = new Date();
+  const day = (n: number) => new Date(today.getTime() - n * 86_400_000).toISOString().slice(0, 10);
+  return {
+    connection: {
+      status: "active",
+      property: "sc-domain:getopen.so",
+      synced_through: day(3),
+      history_from: day(487),
+      history_complete: true,
+      last_error: null,
+    },
+    dimension,
+    page: null,
+    from_day: day(30),
+    to_day: day(1),
+    totals: metric(1020, 26100, 6.3),
+    timeseries: [],
+    rows,
+    comparison: compare ? { from_day: day(60), to_day: day(31), totals: metric(860, 23900, 6.9) } : null,
+  };
+}
+
+export function mockSearchConsoleLandingPages(
+  currency = "USD",
+  withRevenue = true
+): SearchConsoleLandingPagesResponse {
+  const report = mockSearchConsoleReport("page");
+  const revenue = [184_00, 0, 52_00, 310_00];
+  const visitors = [1840, 702, 266, 133];
+  return {
+    connection: report.connection,
+    from_day: report.from_day,
+    to_day: report.to_day,
+    currency,
+    visitors_available: true,
+    revenue_available: withRevenue,
+    rows: report.rows.map((row, i) => ({
+      path: new URL(row.key).pathname,
+      top_url: row.key,
+      urls: 1,
+      clicks: row.clicks,
+      impressions: row.impressions,
+      ctr: row.ctr,
+      position: row.position,
+      visitors: visitors[i] ?? 0,
+      revenue_minor: withRevenue ? (revenue[i] ?? 0) : null,
+      orders: withRevenue ? (revenue[i] ?? 0) > 0 ? 2 : 0 : null,
+    })),
+  };
+}

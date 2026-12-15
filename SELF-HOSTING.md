@@ -660,6 +660,7 @@ feature it has not enabled.
 | `REALTIME_CACHE_REDIS_URL` on the gateway                                | Replay defence becomes per-process — correct only with a single gateway instance. It warns.                                                                                                                                                                                                |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_NOTIFY_CHAT_ID`                         | Notifications use the log transport.                                                                                                                                                                                                                                                       |
 | `METRICS_REMOTE_WRITE_*`                                                 | No metrics pipeline; the structured-log metrics floor remains.                                                                                                                                                                                                                             |
+| `GOOGLE_SEARCH_CONSOLE_CLIENT_ID` / `_SECRET` (api and worker)           | Google Search Console is not offered: its routes answer 404, the dashboard draws nothing for it, and the worker does not sync. It also needs `OA_CREDENTIAL_KEYRING`.                                                                                                                      |
 
 ---
 
@@ -909,24 +910,25 @@ Every tool is a request against the api's own routes with your token, so
 membership, roles, the site's status and the query budget apply exactly as
 they do in the dashboard. The read tools:
 
-| Tool                                                                                               | Scope            | Reads                                                                  |
-| -------------------------------------------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------- |
-| `list_sites`, `site_install`                                                                       | `site:read`      | Your sites; one site's snippet and tracking key                        |
-| `site_overview`, `site_timeseries`, `top_pages`, `top_sources`, `geography`, `devices`, `sessions` | `analytics:read` | The dashboard's aggregate reports                                      |
-| `custom_events`, `performance`                                                                     | `analytics:read` | Custom events with their labels; web vitals                            |
-| `custom_event_properties`                                                                          | `analytics:read` | One custom event's top property values per key, plus an `other` row    |
-| `referrer_paths`                                                                                   | `analytics:read` | The pages on a referring site that sent visits, at most 92 days        |
-| `funnel_results`                                                                                   | `analytics:read` | A stored funnel by id, or ad-hoc steps: counts and conversion per step |
-| `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's page trail          |
-| `list_funnels`, `list_event_definitions`, `list_widgets`, `share_settings`                         | `analytics:read` | A site's saved funnels, event definitions, widgets and share settings  |
-| `list_mentions`                                                                                    | `analytics:read` | Public X posts that mention a site, newest first                       |
-| `list_notes`                                                                                       | `analytics:read` | Notes the team pinned to moments on a site's chart, newest first       |
-| `revenue_summary`, `revenue_timeseries`                                                            | `revenue:read`   | Revenue totals and buckets. Owners only                                |
-| `revenue_by_source`, `events_before_purchase`                                                      | `revenue:read`   | Revenue by source or entry page; events before buying. Owners only     |
-| `revenue_segments`                                                                                 | `revenue:read`   | Visitor segments (source × country × device) by value. Owners only     |
-| `subscription_summary`, `subscription_timeseries`                                                  | `revenue:read`   | MRR, churn, trials and new vs renewal charges. Owners only             |
-| `ads_campaigns`                                                                                    | `revenue:read`   | Meta ad spend, revenue and ROAS per campaign. Owners only              |
-| `team_members`                                                                                     | `team:read`      | A site's members, with email addresses                                 |
+| Tool                                                                                               | Scope            | Reads                                                                                                                         |
+| -------------------------------------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `list_sites`, `site_install`                                                                       | `site:read`      | Your sites; one site's snippet and tracking key                                                                               |
+| `site_overview`, `site_timeseries`, `top_pages`, `top_sources`, `geography`, `devices`, `sessions` | `analytics:read` | The dashboard's aggregate reports                                                                                             |
+| `custom_events`, `performance`                                                                     | `analytics:read` | Custom events with their labels; web vitals                                                                                   |
+| `custom_event_properties`                                                                          | `analytics:read` | One custom event's top property values per key, plus an `other` row                                                           |
+| `referrer_paths`                                                                                   | `analytics:read` | The pages on a referring site that sent visits, at most 92 days                                                               |
+| `funnel_results`                                                                                   | `analytics:read` | A stored funnel by id, or ad-hoc steps: counts and conversion per step                                                        |
+| `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's page trail                                                                 |
+| `list_funnels`, `list_event_definitions`, `list_widgets`, `share_settings`                         | `analytics:read` | A site's saved funnels, event definitions, widgets and share settings                                                         |
+| `list_mentions`                                                                                    | `analytics:read` | Public X posts that mention a site, newest first                                                                              |
+| `list_notes`                                                                                       | `analytics:read` | Notes the team pinned to moments on a site's chart, newest first                                                              |
+| `revenue_summary`, `revenue_timeseries`                                                            | `revenue:read`   | Revenue totals and buckets. Owners only                                                                                       |
+| `revenue_by_source`, `events_before_purchase`                                                      | `revenue:read`   | Revenue by source or entry page; events before buying. Owners only                                                            |
+| `revenue_segments`                                                                                 | `revenue:read`   | Visitor segments (source × country × device) by value. Owners only                                                            |
+| `subscription_summary`, `subscription_timeseries`                                                  | `revenue:read`   | MRR, churn, trials and new vs renewal charges. Owners only                                                                    |
+| `ads_campaigns`                                                                                    | `revenue:read`   | Meta ad spend, revenue and ROAS per campaign. Owners only                                                                     |
+| `search_console`, `search_console_landing_pages`                                                   | `analytics:read` | Google Search Console queries, pages, countries, devices; landing pages beside visitors and revenue (revenue for owners only) |
+| `team_members`                                                                                     | `team:read`      | A site's members, with email addresses                                                                                        |
 
 The write tools need the matching write scope (`sites:write`, `funnels:write`,
 `events:write`, `widgets:write`, `share:write`, `notes:write`) and the role the
@@ -1038,6 +1040,138 @@ The metric `worker_meta_ads_sync{status}` counts syncs by outcome (`ok`,
 The Ad campaigns card and `ads_campaigns` read revenue for the 499
 `utm_campaign` values with the most last-touch revenue in the range; a campaign
 whose value ranks below them shows no revenue.
+
+### Google Search Console
+
+A site's owner can connect Google Search Console in Settings → Integrations →
+Google Search Console. They sign in with Google, grant read-only access, and
+pick the Search Console property that is the site. The worker then reads
+Search Analytics into ClickHouse, sixteen months back first and then every
+day, and the overview gets a Search Console card: top queries, top pages and
+landing pages, with clicks, impressions, CTR and average position, the
+comparison with the previous period when Compare is on, and, per landing page,
+the site's own entry visitors and (for the owner) revenue. Every member sees
+the card; connecting, the property and the revenue column are the owner's.
+`/v1/read/search-console/report` and `/landing-pages` serve the same numbers
+to a key or a token with `analytics:read`, and the `search_console` and
+`search_console_landing_pages` MCP tools call them.
+
+**It is off until you configure it.** Without both variables below, on the api
+**and** the worker, and `OA_CREDENTIAL_KEYRING`, every Search Console route
+answers 404, the dashboard draws nothing for it, the worker does not start the
+sync, and nothing is sent to Google.
+
+| Variable                              | Where                           |
+| ------------------------------------- | ------------------------------- |
+| `GOOGLE_SEARCH_CONSOLE_CLIENT_ID`     | `env/api.env`, `env/worker.env` |
+| `GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET` | `env/api.env`, `env/worker.env` |
+
+They are separate from `GOOGLE_CLIENT_ID`/`_SECRET` (sign-in with Google) on
+purpose, so turning sign-in on does not open a data integration. One OAuth
+client can serve both; paste it into both pairs and register both redirect
+URIs.
+
+#### Creating the Google OAuth client
+
+In the [Google Cloud console](https://console.cloud.google.com/), in a project
+you control:
+
+1. **Enable the API.** APIs & Services → Library → "Google Search Console
+   API" → Enable.
+2. **Configure the consent screen** (Google Auth Platform → Branding and
+   Audience). Pick the user type, which decides how long a connection lasts,
+   below. Under Data Access add the scope
+   `https://www.googleapis.com/auth/webmasters.readonly` ("View Search Console
+   data for your verified sites"); nothing else is asked for.
+3. **Create the client.** Clients → Create client → Web application. Add the
+   authorized redirect URI, exactly, with your api's public origin
+   (`AUTH_BASE_URL`):
+
+   ```
+   https://<OA_API_HOST>/v1/marketing/search-console/oauth/callback
+   ```
+
+   Google compares it character for character, scheme and trailing slash
+   included. Copy the client id and secret into both env files and restart
+   the api and the worker.
+
+#### Why connections can die after seven days, and what to do about it
+
+Google's rule, as its documentation states it: a project whose OAuth consent
+screen has the **External** user type and the publishing status **Testing**
+is issued refresh tokens that **expire seven days after consent**, for any
+scope beyond name, email and profile
+([OAuth 2.0, refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration);
+[Manage App Audience](https://support.google.com/cloud/answer/15549945)).
+Testing also limits the app to the test users you list (at most 100). Left
+like that, every owner's connection stops a week after they connect: the
+worker marks it `needs_reconnect`, the overview card says syncing stopped, and
+the settings panel names the seven-day Testing expiry as the likely cause and
+offers Reconnect, which keeps the property and the history already read. That
+is a workaround, not a fix. The fixes, one of:
+
+- **Publish the app** (Audience → Publish app, status **In production**).
+  Production refresh tokens do not expire on a timer. Google may ask for
+  verification depending on the scopes: the Data Access page marks each scope
+  sensitive or not, and an app that requests sensitive scopes without being
+  verified shows the "unverified app" warning and is capped at 100 users over
+  its lifetime. Check what the page says for `webmasters.readonly` in your
+  project; for a self-hosted install whose only users are you and your team,
+  the warning screen and the cap are usually acceptable, and the tokens no
+  longer expire after seven days.
+- **Internal user type**, if the project belongs to a Google Workspace or Cloud
+  Identity organization and every owner who connects is in it. Publishing
+  status does not apply to Internal apps, so there is no seven-day expiry and
+  no verification.
+
+A refresh token also stops working when the person revokes access in their
+Google account, after six months unused, or when the same Google account has
+granted more than 100 live tokens to the same client (the oldest is dropped).
+All of them look the same from here (`invalid_grant`), and all of them end in
+`needs_reconnect` and a Reconnect button.
+
+#### What it sends, and how it syncs
+
+What leaves the install: the client id and secret, the owner's refresh token
+and the property name, to `oauth2.googleapis.com` (code exchange, token
+refresh, revocation) and `www.googleapis.com` (the property list and Search
+Analytics), from the api and the worker only. Nothing about the site's
+visitors is sent. The refresh token is stored encrypted with
+`OA_CREDENTIAL_KEYRING`, bound to the site, and never shown, logged or
+returned; access tokens are never stored. Disconnecting deletes the token and
+asks Google to revoke it. Allow outbound HTTPS to both hosts if your network
+restricts egress.
+
+Each sync refreshes an access token, finds the newest final day (Google's data
+is two to three days behind, and its days are Pacific days), then reads every
+dataset of each missing day: per-day totals, top queries, top pages, top
+query-and-page pairs, countries and devices, one day per request, as Google
+recommends. New days first, then history back sixteen months, fourteen days a
+sync. A site still reading history is synced every ten minutes, one quota
+chunk apart; after that every six hours. When Google answers that a quota is
+exhausted, the whole loop waits fifteen minutes. Totals come from Google's
+per-day totals, which include searches too rare to be listed; the query and
+page rows are Google's top rows (at most 50,000 a day each), so they add up to
+less than the totals, by design.
+
+The rows live in ClickHouse (`search_console_rows`, migration 0032), keyed by
+site, property and day, and are erased with the site. A disconnect or a
+property change hides the old rows rather than deleting them; connecting the
+same property again shows them again without reading Google twice. The metric
+`worker_search_console_sync{status}` counts syncs by outcome (`ok`,
+`backfilling`, `superseded`, `unauthorized`, `forbidden`, `scope_missing`,
+`misconfigured`, `credential_undecryptable`, `rate_limited`, `unavailable`,
+`invalid_response`, `store_failed`, `error`) and
+`worker_search_console_rows{dataset}` counts the rows written.
+
+**Deploy note.** The worker writes through `oa_ingest`, which needs `INSERT`
+and `SELECT` on `analytics.search_console_rows`
+(`infra/selfhost/clickhouse/oa-entrypoint.sh`). The grant is rendered when the
+ClickHouse container starts, so it takes a container **recreate**
+(`docker compose up -d --force-recreate --no-deps clickhouse`), not a restart.
+Until then every sync logs `search_console_sync_store_failed` and counts
+`store_failed`, and nothing is lost: the stored range does not move. Check
+with `SHOW GRANTS FOR oa_ingest`.
 
 ### Health
 

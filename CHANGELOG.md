@@ -8,6 +8,62 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Google Search Console
+
+**Upgrade notes.** Postgres migration 0053 adds one table
+(`search_console_connections`) and ClickHouse migration 0032 adds one
+(`search_console_rows`); neither changes anything that exists, and both apply
+with the usual `./upgrade.sh`. Search Console stays **off** until you set it up,
+and nothing is sent to Google until an owner connects. To turn it on:
+
+1. In Google Cloud, enable the Google Search Console API, configure the OAuth
+   consent screen with the `webmasters.readonly` scope, and create a Web
+   application OAuth client with the redirect URI
+   `{AUTH_BASE_URL}/v1/marketing/search-console/oauth/callback`.
+2. **Publish the app** (or use the Internal user type): a Google app left in
+   Testing with External users issues tokens that expire after seven days,
+   and every connection then stops a week after it is made.
+   SELF-HOSTING.md, Google Search Console, has the details.
+3. Set `GOOGLE_SEARCH_CONSOLE_CLIENT_ID` and
+   `GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET` in **both** `env/api.env` and
+   `env/worker.env` (`OA_CREDENTIAL_KEYRING` must be set too), and restart
+   the api and the worker.
+4. **Recreate the ClickHouse container** (`docker compose up -d
+--force-recreate --no-deps clickhouse`) so `oa_ingest` gets INSERT and
+   SELECT on `search_console_rows`; a restart does not re-render the grants.
+   Until then the sync logs `search_console_sync_store_failed` and retries.
+   On an install whose ClickHouse image is built from another repository's
+   entrypoint, that image must carry the two grant lines first.
+
+Once an owner connects, the api and the worker make outbound HTTPS requests to
+`oauth2.googleapis.com` and `www.googleapis.com`.
+
+### Added
+
+- **Google Search Console.** A site's owner connects a Google account
+  (Settings → Integrations → Google Search Console: OAuth, read-only scope)
+  and picks the Search Console property that is the site; the matching one is
+  preselected. The worker reads Search Analytics day by day into ClickHouse:
+  per-day totals, queries, pages, query-and-page pairs, countries and devices,
+  sixteen months back and then every day, waiting for Google's final data
+  (two to three days behind) and backing off on Google's quotas. A new
+  overview card shows top queries, top pages and landing pages with clicks,
+  impressions, CTR and average position, date-range and compare aware; the
+  landing pages sit beside the site's own entry visitors and, for the owner,
+  last-touch revenue. When Google stops accepting a connection (revoked, or
+  seven days old on an app in Testing) syncing stops, the card says so, and
+  the settings panel explains why and offers Reconnect, which keeps the
+  property and the history already read. The refresh token is stored
+  encrypted and never returned or logged. New routes under
+  `/v1/sites/{site_id}/marketing/search-console/` (`connection`, `authorize`,
+  `properties`, `report`, `landing-pages`), the OAuth callback
+  `/v1/marketing/search-console/oauth/callback`,
+  `/v1/read/search-console/report` and `/landing-pages`, and the
+  `search_console` and `search_console_landing_pages` MCP tools under
+  `analytics:read`.
+
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
 **Upgrade notes: none.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics

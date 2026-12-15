@@ -251,6 +251,14 @@ const EXPECTED_CONSTRAINTS = [
   'meta_ads_connections_last_error_check',
   'meta_ads_daily_spend_campaign_id_check',
   'meta_ads_daily_spend_spend_check',
+  // Google Search Console (migration 0053): the property's shape, the two
+  // vocabularies the worker writes, an active connection names its property,
+  // and the stored run of days is ordered.
+  'search_console_connections_property_check',
+  'search_console_connections_status_check',
+  'search_console_connections_active_property_check',
+  'search_console_connections_range_check',
+  'search_console_connections_last_error_check',
 ]
 
 const declaredTables = schemaTableColumns()

@@ -255,7 +255,12 @@ async function syncSite(
         'credential_undecryptable',
         at.getTime() + SEARCH_CONSOLE_SYNC_INTERVAL_HOURS * HOUR_MS,
       )
-      return { status: 'credential_undecryptable', error: 'credential_undecryptable', days: 0, stopTick: false }
+      return {
+        status: 'credential_undecryptable',
+        error: 'credential_undecryptable',
+        days: 0,
+        stopTick: false,
+      }
     }
 
     const refreshed = await deps.client.refreshAccessToken(decrypted.plaintext, options)
@@ -277,8 +282,10 @@ async function syncSite(
     // A property with no data in ten days still has history: anchor on the
     // tenth day back, which is final whatever Google's delay.
     const latest =
-      probe.rows.reduce<string | null>((max, row) => (max === null || row.date > max ? row.date : max), null) ??
-      shiftUtcDate(today, -SEARCH_CONSOLE_PROBE_DAYS)
+      probe.rows.reduce<string | null>(
+        (max, row) => (max === null || row.date > max ? row.date : max),
+        null,
+      ) ?? shiftUtcDate(today, -SEARCH_CONSOLE_PROBE_DAYS)
 
     const plan = planSearchConsoleSync({
       today,
@@ -303,23 +310,21 @@ async function syncSite(
           options,
         )
         if (!read.ok) return { ok: false, reason: read.reason, detail: read.detail }
-        const rows = read.rows.map(
-          (row: SearchAnalyticsRow): SearchConsoleRowInsert => ({
-            site_id: connection.siteId,
-            property,
-            dataset,
-            date: row.date,
-            query: row.query,
-            page: row.page,
-            country: row.country,
-            device: row.device,
-            generation,
-            clicks: row.clicks,
-            impressions: row.impressions,
-            position: row.position,
-            written_at: writtenAt,
-          }),
-        )
+        const rows = read.rows.map((row: SearchAnalyticsRow): SearchConsoleRowInsert => ({
+          site_id: connection.siteId,
+          property,
+          dataset,
+          date: row.date,
+          query: row.query,
+          page: row.page,
+          country: row.country,
+          device: row.device,
+          generation,
+          clicks: row.clicks,
+          impressions: row.impressions,
+          position: row.position,
+          written_at: writtenAt,
+        }))
         try {
           await deps.store.insertRows(rows)
         } catch (err) {
@@ -392,12 +397,15 @@ async function syncSite(
     const store = err instanceof StoreFailed
     // A database or store error. Never the error itself: its message carries
     // the statement's parameters.
-    deps.logger.error(store ? 'search_console_sync_store_failed' : 'search_console_sync_db_failed', {
-      site_id: connection.siteId,
-      ...(store ? { clickhouse_code: err.code } : dbErrorFacts(err)),
-      days: written,
-      retryable: true,
-    })
+    deps.logger.error(
+      store ? 'search_console_sync_store_failed' : 'search_console_sync_db_failed',
+      {
+        site_id: connection.siteId,
+        ...(store ? { clickhouse_code: err.code } : dbErrorFacts(err)),
+        days: written,
+        retryable: true,
+      },
+    )
     try {
       await record('invalid_response', at.getTime() + HOUR_MS)
     } catch (recordErr) {
@@ -407,7 +415,12 @@ async function syncSite(
         retryable: true,
       })
     }
-    return { status: store ? 'store_failed' : 'error', error: 'invalid_response', days: written, stopTick: false }
+    return {
+      status: store ? 'store_failed' : 'error',
+      error: 'invalid_response',
+      days: written,
+      stopTick: false,
+    }
   }
 }
 
@@ -443,7 +456,10 @@ export function startSearchConsoleSync(deps: SearchConsoleSyncDeps): SearchConso
         signal: controller.signal,
       })
     } catch (err) {
-      deps.logger.error('search_console_sync_tick_failed', { ...dbErrorFacts(err), retryable: true })
+      deps.logger.error('search_console_sync_tick_failed', {
+        ...dbErrorFacts(err),
+        retryable: true,
+      })
     } finally {
       running = false
     }

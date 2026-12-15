@@ -8,6 +8,7 @@ import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import { FlowDialog } from "@/components/dashboard/flow-dialog";
 import { MentionsPanel } from "@/components/dashboard/mention-settings";
 import { MetaAdsPanel } from "@/components/dashboard/meta-ads-settings";
+import { SearchConsolePanel } from "@/components/dashboard/search-console-settings";
 import {
   ProviderMark,
   ProviderRowsSkeleton,
@@ -291,6 +292,7 @@ export function IntegrationsSection({ site }: { site: SiteSummary }) {
           revenue panels hold, and the Mentions tab deep-links to it. */}
       {/* Ad spend beside the revenue above: owner-only, its own read. */}
       <MetaAdsPanel site={site} />
+      <SearchConsolePanel site={site} />
       <MentionsPanel site={site} />
       <AlertsPanel revealed={revealed} />
     </>
