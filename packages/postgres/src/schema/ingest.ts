@@ -22,6 +22,7 @@ export const siteIngestSettings = pgTable(
     siteId: idColumn('site_id')
       .primaryKey()
       .references(() => sites.id, { onDelete: 'cascade' }),
+    // Cookie mode (migration 0055): the site's visitor identity derivation.
     visitorIdentity: text('visitor_identity', { enum: ['cookieless', 'cookie'] })
       .notNull()
       .default('cookieless'),

@@ -316,7 +316,9 @@ the API asks for operations only the new gateway registers.
 
 ### Cookie mode, outbound links and scroll goals
 
-**Upgrade notes.** Apply Postgres migration 0053 with the normal upgrade and
+**Upgrade notes.** Apply Postgres migration 0055 (it was 0053 on the branch
+that introduced it; it is renumbered after Search Console's 0053 and server
+ingest's 0054) with the normal upgrade and
 rebuild the tracker alongside the services. No backfill, ClickHouse migration
 or new secret is needed. Strict API clients should accept `visitor_identity`
 on ingest settings and tracker config, and `anonymous_stable` on revenue

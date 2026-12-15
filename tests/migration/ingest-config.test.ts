@@ -97,6 +97,7 @@ describeIfPostgres('site ingest config resolution', () => {
     }
   })
 
+  // Migration 0055 (cookie mode): `site_ingest_settings.visitor_identity`.
   it('keeps cookie identity opt-in across partial settings changes and enforces the modes in SQL', async () => {
     const { siteId, trackingKey } = await newSiteWithKey()
     expect((await resolveIngestConfig(db, trackingKey))?.settings.visitorIdentity).toBe(
