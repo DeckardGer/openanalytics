@@ -139,8 +139,8 @@ export function optionsFromScript(
     visitorConsent: attribute('data-visitor-consent') === 'granted',
     trackingKey: attribute('data-key') ?? '',
     collectorUrl: attribute('data-collector') ?? fallbackOrigin,
-    ...(debug === undefined ? {} : { debug }),
-    ...(storage === undefined ? {} : { storage }),
+    debug,
+    storage,
     privacyPolicy,
   }
 }

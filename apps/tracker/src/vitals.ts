@@ -141,7 +141,7 @@ export function createWebVitals(deps: WebVitalsDeps) {
         const payload: WebVitalPayload = {
           metric: metric as WebVitalPayload['metric'],
           value: metric === 'CLS' ? Math.round(value * 10_000) / 10_000 : Math.round(value),
-          ...(rating === undefined ? {} : { rating }),
+          rating,
         }
         deps.emit(payload)
       }

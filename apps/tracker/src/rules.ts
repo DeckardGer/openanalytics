@@ -54,7 +54,7 @@ export interface RuleMatch {
   /** Absent for an attribute-marked event (ADR-0037): no rule produced it. */
   readonly ruleId?: string
   readonly name: string
-  readonly properties?: Record<string, PropertyValue>
+  readonly properties?: Record<string, PropertyValue> | undefined
 }
 
 /**
@@ -277,7 +277,7 @@ export function createRules(deps: RulesDeps) {
         // ancestor would make one marker's meaning depend on markup the author
         // is not looking at, and would cost a walk to the document root.
         const properties = attributeProperties(marked, deps.redactQueryKeys())
-        attribute = { name: value, ...(properties ? { properties } : {}) }
+        attribute = { name: value, properties }
       }
     }
 
@@ -292,10 +292,7 @@ export function createRules(deps: RulesDeps) {
     currentActionId = actionId
     for (const { rule, element } of matches) {
       const properties = propertiesFor(rule, element, context)
-      deps.emit(
-        { ruleId: rule.rule_id, name: rule.name, ...(properties ? { properties } : {}) },
-        actionId,
-      )
+      deps.emit({ ruleId: rule.rule_id, name: rule.name, properties }, actionId)
     }
     if (attribute !== null) deps.emit(attribute, actionId)
   }
@@ -377,10 +374,7 @@ export function createRules(deps: RulesDeps) {
         if (rule.trigger !== 'url_pattern' || !rule.url_pattern) continue
         if (!matchesPattern(rule.url_pattern, context.path)) continue
         const properties = propertiesFor(rule, null, context)
-        deps.emit(
-          { ruleId: rule.rule_id, name: rule.name, ...(properties ? { properties } : {}) },
-          deps.newActionId(),
-        )
+        deps.emit({ ruleId: rule.rule_id, name: rule.name, properties }, deps.newActionId())
       }
     },
   }

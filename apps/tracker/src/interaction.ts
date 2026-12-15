@@ -179,7 +179,7 @@ export function createInteractions(deps: InteractionDeps) {
         redactQueryKeyValues(selectorFor(element), extraKeys),
         LIMITS.selectorMaxLength,
       ),
-      ...(text === undefined ? {} : { text }),
+      text,
     })
   }
 

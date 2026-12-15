@@ -126,7 +126,7 @@ export interface TrackerOptions {
   readonly collectorUrl: string
   /** Defaults to the ambient window; injected in tests. */
   readonly window?: Window & typeof globalThis
-  readonly debug?: boolean
+  readonly debug?: boolean | undefined
   /**
    * `'none'` runs the tracker memory-only (ADR-0064, D5): nothing is written to
    * `localStorage` or `sessionStorage`, so a visitor's device carries no byte of
@@ -139,7 +139,7 @@ export interface TrackerOptions {
    * current page only, so a site in this mode must re-assert consent on each
    * one. `'auto'` is the default and is the ordinary behaviour.
    */
-  readonly storage?: 'auto' | 'none'
+  readonly storage?: 'auto' | 'none' | undefined
   readonly privacyPolicy?: Partial<PrivacyPolicy>
   readonly config?: TrackerConfigPatch
   readonly now?: () => number
@@ -298,7 +298,7 @@ export function createTracker(options: TrackerOptions): Tracker {
       type,
       occurred_at: new Date(now()).toISOString(),
       client_session_id: session.current(now()),
-      ...(page ? { page } : {}),
+      page,
       ...withoutHints,
     }
 
@@ -312,7 +312,7 @@ export function createTracker(options: TrackerOptions): Tracker {
 
     emit(
       'page_view',
-      { page, ...(referrer === '' ? {} : { referrer }) },
+      { page, referrer: referrer || undefined },
       // Docs snapshot 02 §7.3: the critical pageview leaves at the first
       // opportunity instead of waiting for a batching window.
       { immediate: true },
@@ -365,9 +365,9 @@ export function createTracker(options: TrackerOptions): Tracker {
         name: match.name,
         // Absent for an attribute-marked event (ADR-0037): there is no rule,
         // and the server classifies the event `client_sdk` by that absence.
-        ...(match.ruleId ? { rule_id: match.ruleId } : {}),
+        rule_id: match.ruleId || undefined,
         action_id: actionId,
-        ...(match.properties ? { properties: match.properties } : {}),
+        properties: match.properties,
       })
     },
   })
@@ -381,11 +381,11 @@ export function createTracker(options: TrackerOptions): Tracker {
       transport.sendHeartbeat({
         context,
         client_session_id: session.current(now()),
-        ...(page ? { page } : {}),
+        page,
       })
     },
-    ...(options.setIntervalImpl ? { setIntervalImpl: options.setIntervalImpl } : {}),
-    ...(options.clearIntervalImpl ? { clearIntervalImpl: options.clearIntervalImpl } : {}),
+    setIntervalImpl: options.setIntervalImpl,
+    clearIntervalImpl: options.clearIntervalImpl,
   })
 
   const collectEngagement = (): void => {
@@ -542,8 +542,8 @@ export function createTracker(options: TrackerOptions): Tracker {
       const actionId = trackOptions?.actionId ?? rules.actionId()
       emit('custom_event', {
         name,
-        ...(sanitized ? { properties: sanitized } : {}),
-        ...(actionId ? { action_id: truncate(actionId, LIMITS.actionIdMaxLength) } : {}),
+        properties: sanitized,
+        action_id: actionId ? truncate(actionId, LIMITS.actionIdMaxLength) : undefined,
       })
     },
 
@@ -557,7 +557,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     conversion(name, properties) {
       if (!isValidEventName(name)) return
       const sanitized = sanitizeProperties(properties, config.redactQueryKeys)
-      emit('conversion', { name, ...(sanitized ? { properties: sanitized } : {}) })
+      emit('conversion', { name, properties: sanitized })
     },
 
     pageview() {
