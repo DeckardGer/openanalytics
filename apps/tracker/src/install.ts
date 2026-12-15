@@ -108,7 +108,7 @@ export function installTracker(
 export function optionsFromScript(
   script: Element | null,
   fallbackOrigin: string,
-): Pick<TrackerOptions, 'trackingKey' | 'collectorUrl' | 'debug' | 'storage'> & {
+): Pick<TrackerOptions, 'trackingKey' | 'collectorUrl' | 'debug' | 'storage' | 'visitorConsent'> & {
   privacyPolicy: Partial<PrivacyPolicy>
 } {
   const attribute = (name: string): string | null => script?.getAttribute(name) ?? null
@@ -136,6 +136,7 @@ export function optionsFromScript(
   const storage = attribute('data-storage') === 'none' ? ('none' as const) : undefined
 
   return {
+    visitorConsent: attribute('data-visitor-consent') === 'granted',
     trackingKey: attribute('data-key') ?? '',
     collectorUrl: attribute('data-collector') ?? fallbackOrigin,
     ...(debug === undefined ? {} : { debug }),

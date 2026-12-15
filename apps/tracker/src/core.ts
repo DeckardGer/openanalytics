@@ -27,6 +27,7 @@ import type {
   TrackerPage,
   WebVitalPayload,
 } from './types.ts'
+import { visitorToken } from './visitor.ts'
 import { uuidV7 } from './uuid.ts'
 import { createWebVitals, type ObserverHost } from './vitals.ts'
 
@@ -48,6 +49,8 @@ import { createWebVitals, type ObserverHost } from './vitals.ts'
  */
 
 export interface TrackerRuntimeConfig {
+  /** null suspends token use on network failure. Only an explicit false clears it. */
+  readonly cookie: boolean | null
   /**
    * The site's origin allowlist, mirrored from the config response (ADR-0081).
    *
@@ -103,6 +106,7 @@ export type TrackerConfigPatch = Partial<Omit<TrackerRuntimeConfig, 'features'>>
 }
 
 export const DEFAULT_RUNTIME_CONFIG: TrackerRuntimeConfig = {
+  cookie: false,
   allowedDomains: [],
   redactQueryKeys: [],
   interactionSampling: 1,
@@ -117,6 +121,7 @@ export const DEFAULT_RUNTIME_CONFIG: TrackerRuntimeConfig = {
 }
 
 export interface TrackerOptions {
+  readonly visitorConsent?: boolean
   readonly trackingKey: string
   readonly collectorUrl: string
   /** Defaults to the ambient window; injected in tests. */
@@ -181,6 +186,8 @@ export interface Tracker {
   /** Manual pageview, for frameworks that route in ways history patching misses. */
   pageview(): void
   consent(state: 'granted' | 'denied' | 'unknown'): void
+  /** Page-scoped permission for a persistent visitor id only. */
+  visitorConsent(granted: boolean): void
   applyConfig(config: TrackerConfigPatch): void
   flush(): void
   stop(): void
@@ -205,8 +212,8 @@ export function createTracker(options: TrackerOptions): Tracker {
   // three modules, because "nothing is written" is only credible if there is a
   // single place a write could come from.
   const strict = options.storage === 'none'
-  const localStore = strict ? memoryStorage() : safeStorage(win.localStorage ?? null)
-  const sessionStore = strict ? memoryStorage() : safeStorage(win.sessionStorage ?? null)
+  const localStore = strict ? memoryStorage() : safeStorage(() => win.localStorage)
+  const sessionStore = strict ? memoryStorage() : safeStorage(() => win.sessionStorage)
   const queue = createRetryQueue(localStore)
   const session = createSessionTracker(sessionStore, uuidV7)
   const privacy = createPrivacyGate(win, localStore, {
@@ -219,15 +226,27 @@ export function createTracker(options: TrackerOptions): Tracker {
     sdk_version: TRACKER_VERSION,
   }
 
+  let granted = options.visitorConsent === true
+  // Only pages with advance consent wait for the first config. A fast exit
+  // still sends the buffered view cookieless via the unload beacon.
+  let waiting = granted && !options.config && !strict
+  const token = (clear = false) =>
+    strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear)
+  const blocked = () => config.disabled || !privacy.mayCollect()
+  const visitorId = () =>
+    granted && config.cookie && !blocked() && !privacy.signals().gpc ? token() : undefined
   const transport = createTransport({
+    blocked,
+    waiting: () => waiting,
+    visitorId,
     collectorUrl: options.collectorUrl,
     trackingKey: options.trackingKey,
     context,
     queue,
     now,
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-    ...(options.beaconImpl ? { beaconImpl: options.beaconImpl } : {}),
-    ...(options.schedule ? { schedule: options.schedule } : {}),
+    fetchImpl: options.fetchImpl,
+    beaconImpl: options.beaconImpl,
+    schedule: options.schedule,
     ...(options.debug === true
       ? {
           onError: (reason: string) => {
@@ -251,11 +270,10 @@ export function createTracker(options: TrackerOptions): Tracker {
     extras: Partial<TrackerEvent> = {},
     options_: { immediate?: boolean } = {},
   ): void => {
-    if (!privacy.mayCollect()) return
     // A gone site sends nothing at all — not to the network and not to the
     // retry queue, where a refused event would only wait to be refused again.
     // Guarded here for the same reason `mayCollect` is: one funnel, no bypass.
-    if (config.disabled) return
+    if (blocked()) return
 
     // The site's attributed-revenue switch (ADR-0064 D4a), applied here rather
     // than at each caller for the same reason `mayCollect` is: one place to
@@ -358,7 +376,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     document: doc,
     intervalSeconds: () => config.heartbeatIntervalSeconds,
     send: () => {
-      if (!privacy.mayCollect()) return
+      if (waiting || blocked()) return
       const page = currentPage()
       transport.sendHeartbeat({
         context,
@@ -467,7 +485,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     // known to be shut. "Sends nothing further" (ADR-0081 D1) has to mean the
     // queue too, or a page on an excluded host ends its life with one last
     // refused batch.
-    if (!config.disabled) transport.flush({ beacon: true })
+    transport.flush({ beacon: true })
   }
 
   const onPageHide = (): void => leave()
@@ -491,7 +509,26 @@ export function createTracker(options: TrackerOptions): Tracker {
     transport.flush()
   }
 
+  const visitorConsent = (allow: boolean) => {
+    // Drain older events without attaching the new permission to them.
+    if (!granted && allow === true) transport.flush()
+    granted = allow === true
+    if (granted) visitorId()
+    else {
+      waiting = false
+      token(true)
+      transport.flush()
+    }
+  }
+
+  const resume = () => {
+    if (!waiting) return
+    waiting = false
+    transport.flush()
+    heartbeat.ping()
+  }
   start()
+  if (waiting) win.setTimeout(resume, 1500)
 
   return {
     track(name, properties, trackOptions) {
@@ -529,9 +566,13 @@ export function createTracker(options: TrackerOptions): Tracker {
 
     consent(state) {
       privacy.setConsent(state)
+      if (state !== 'granted') visitorConsent(false)
     },
 
+    visitorConsent,
+
     applyConfig(next) {
+      if (next.cookie === false && (config.cookie || granted)) token(true)
       const previousInterval = config.heartbeatIntervalSeconds
       config = {
         ...config,
@@ -549,16 +590,13 @@ export function createTracker(options: TrackerOptions): Tracker {
       // listeners this page could never re-arm, and the next page load skips
       // installation entirely while the marker holds.
       if (config.disabled) heartbeat.stop()
+      resume()
     },
 
-    flush() {
-      // Same reasoning as the unload flush: the buffer is empty by the `emit`
-      // gate, and the retry queue must not be drained at a closed door either.
-      if (config.disabled) return
-      transport.flush()
-    },
+    flush: () => transport.flush(),
 
     stop() {
+      waiting = false
       engagement.stop()
       vitals.stop()
       interactions.stop()

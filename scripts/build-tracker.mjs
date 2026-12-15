@@ -69,6 +69,11 @@ const result = await build({
   outfile: OUT_FILE,
   bundle: true,
   minify: true,
+  // Only names internal to this IIFE. Never mangle wire/storage fields,
+  // DOM properties, tracker methods, track options or public config patches.
+  mangleProps:
+    /^(?:(?:eventName|propertyKey|propertyValue|url|referrer|pageTitle|selector|elementText|externalUserId|clientSessionId|actionId)MaxLength|maxPropertiesPerEvent|maxEventsPerBatch|maxBatchBytes|trackingKey|collectorUrl|setIntervalImpl|clearIntervalImpl|fetchImpl|beaconImpl|intervalSeconds|onRouteChange|mayCollect|setConsent|privacyPolicy|respectGpc|respectDnt|requireConsent|newActionId|sendHeartbeat|visitorId|onPageView|onError|ruleId|randomBytes|waiting|blocked|transient|signals|enqueue)$/,
+
   format: 'iife',
   // Wide enough for the browsers a customer's visitors actually use, without
   // dragging in transpiler helpers for syntax we do not write.

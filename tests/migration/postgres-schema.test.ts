@@ -60,6 +60,7 @@ const EXPECTED_CONSTRAINTS = [
   'usage_batch_deltas_batch_user_window_site_key',
   // M5: the tracker-config bounds mirror the M4 contract, so a value outside
   // them fails at the database rather than reaching a browser.
+  'site_ingest_settings_visitor_identity_check',
   'site_ingest_settings_interaction_sampling_check',
   'site_ingest_settings_heartbeat_interval_seconds_check',
   // Migration 0051: the exclusion lists' bounds mirror `IngestExclusions`, so a

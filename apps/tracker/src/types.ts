@@ -77,6 +77,7 @@ export interface TrackerContext {
 }
 
 export interface EventBatchBody {
+  readonly client_visitor_id?: string | undefined
   readonly schema_version: number
   readonly tracking_key: string
   readonly sent_at: string
@@ -85,6 +86,7 @@ export interface EventBatchBody {
 }
 
 export interface HeartbeatBody {
+  readonly client_visitor_id?: string | undefined
   readonly schema_version: number
   readonly tracking_key: string
   readonly sent_at: string

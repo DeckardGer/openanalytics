@@ -143,10 +143,8 @@ export const realtimeCountrySchema = z.union([z.string().length(2), z.literal('u
 /**
  * One page view on the private stream's rolling feed (ADR-0024).
  *
- * `visitor` is the D-102 anonymous identity: a site-scoped HMAC that **rotates
- * at UTC midnight**. A visitor whose session crosses midnight therefore appears
- * under two different values, and the two cannot be linked — that is the privacy
- * decision D-102 makes, not a defect to work around in a client.
+ * `visitor` is the site-scoped HMAC. Cookieless values rotate at UTC
+ * midnight. Consented cookie values can span days.
  *
  * Every field is the same sanitized value the persisted event carries: a path
  * with no query or fragment, a referrer domain, coarse geo and UA labels. There
@@ -180,10 +178,8 @@ export const REALTIME_PRESENT_MAX_VISITORS = 50
  * a visitor kept alive by heartbeats alone appears here with no feed entry to
  * their name, which is precisely the case that used to be unrenderable.
  *
- * `visitor` is the D-102 anonymous identity, the same value `RealtimeFeedEvent`
- * carries, and it **rotates at UTC midnight** — a visitor whose session crosses
- * midnight appears under two unlinkable values. That is the privacy decision
- * D-102 makes, not a defect to work around in a client. Join a `present` row to a
+ * `visitor` carries the same daily or stable anonymous identity as
+ * `RealtimeFeedEvent`. Join a `present` row to a
  * feed event by this field to recover the page history and referrer; the feed is
  * where those live, and this is deliberately not a second copy of them.
  *

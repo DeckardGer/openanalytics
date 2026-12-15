@@ -294,3 +294,45 @@ describe('applying configuration to a running tracker', () => {
     harness.stop()
   })
 })
+
+it('never borrows cookie permission from another site or an expired config on error', async () => {
+  const deps = loader(
+    [],
+    () => new Response(JSON.stringify({ ...RESPONSE, visitor_identity: 'cookie' })),
+    () => 0,
+  )
+  expect((await loadTrackerConfig(deps))?.cookie).toBe(true)
+  const offline = { ...deps, fetchImpl: () => Promise.reject(new Error('offline')) }
+  expect((await loadTrackerConfig({ ...offline, trackingKey: 'another_site' }))?.cookie).not.toBe(
+    true,
+  )
+  expect(
+    (await loadTrackerConfig({ ...offline, now: () => CONFIG_CACHE_TTL_MS + 1 }))?.cookie,
+  ).not.toBe(true)
+  expect(toRuntimeConfig({}).cookie).not.toBe(true)
+})
+
+it('temporarily disables cookie identity without destroying the token on a failed refresh', async () => {
+  const deps = loader(
+    [],
+    () => new Response(JSON.stringify({ ...RESPONSE, visitor_identity: 'cookie' })),
+    () => 0,
+  )
+  const h = createHarness({ visitorConsent: true })
+  h.tracker.applyConfig((await loadTrackerConfig(deps))!)
+  const first = h.batches()[0]?.body['client_visitor_id']
+  expect(first).toBeTruthy()
+  const offline = await loadTrackerConfig({
+    ...deps,
+    now: () => CONFIG_CACHE_TTL_MS + 1,
+    fetchImpl: () => Promise.reject(new Error('offline')),
+  })
+  h.tracker.applyConfig(offline!)
+  h.fireHeartbeatInterval()
+  expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBeUndefined()
+  h.tracker.applyConfig((await loadTrackerConfig(deps))!)
+  h.fireHeartbeatInterval()
+  expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBe(first)
+  h.tracker.visitorConsent(false)
+  h.stop()
+})

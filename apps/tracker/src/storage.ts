@@ -11,6 +11,7 @@ import type { TrackerEvent } from './types.ts'
  */
 
 export interface SafeStorage {
+  readonly transient?: boolean
   get(key: string): string | null
   set(key: string, value: string): void
   remove(key: string): void
@@ -28,15 +29,18 @@ export interface SafeStorage {
 export const memoryStorage = (): SafeStorage => {
   const map = new Map<string, string>()
   return {
+    transient: true,
     get: (key) => map.get(key) ?? null,
     set: (key, value) => void map.set(key, value),
     remove: (key) => void map.delete(key),
   }
 }
 
-export function safeStorage(candidate: Storage | null | undefined): SafeStorage {
-  if (!candidate) return memoryStorage()
+export function safeStorage(source: Storage | null | undefined | (() => Storage)): SafeStorage {
+  let candidate: Storage
   try {
+    if (!source) return memoryStorage()
+    candidate = typeof source === 'function' ? source() : source
     const probe = '__oa__'
     candidate.setItem(probe, '1')
     candidate.removeItem(probe)

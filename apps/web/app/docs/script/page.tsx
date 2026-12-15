@@ -42,6 +42,10 @@ export default function ScriptOptionsPage() {
               "Collect nothing until your consent banner calls oa.consent('granted'). Off by default, because measurement here is aggregate and first-party.",
             ],
             [
+              <Code key="visitor">data-visitor-consent=&quot;granted&quot;</Code>,
+              "Use only with prior permission on this page. Enables persistent identity only if the site also opted in. Strict storage and GPC override it.",
+            ],
+            [
               <Code key="f">data-storage=&quot;none&quot;</Code>,
               "Strict mode: the script neither writes to nor reads from localStorage and sessionStorage. The per-tab session hint, the offline queue and the consent state then last one page load, and #oa-ignore does not work.",
             ],
@@ -80,9 +84,10 @@ export default function ScriptOptionsPage() {
           client-side route changes), engagement time (visible time, and
           active time near a real interaction),{" "}
           <DocLink slug="web-vitals">Core Web Vitals</DocLink>, and the
-          events you mark up. Pageviews send immediately; everything else
-          batches for about a second and leaves via sendBeacon when a tab
-          closes, so nothing is lost to navigation.
+          events you mark up. Pageviews send immediately by default. With
+          advance cookie consent the first waits up to 1.5 seconds for
+          configuration. Other events batch for about a second. The tracker
+          uses sendBeacon to send pending events when a tab closes.
         </p>
         <p>
           Site-level behaviour (heartbeat cadence, redacted query keys,
@@ -93,7 +98,7 @@ export default function ScriptOptionsPage() {
 
       <DocSection title="What it never does">
         <p>
-          No cookies, no identifier stored on the device, no fingerprinting,
+          No fingerprinting,
           no keystrokes, no form values, no session replay. The full list,
           with the reasons, is on the{" "}
           <DocLink slug="privacy">privacy and consent</DocLink> page.

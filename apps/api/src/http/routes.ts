@@ -1498,6 +1498,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
     interaction_sampling: result.settings.interactionSampling,
     heartbeat_interval_seconds: result.settings.heartbeatIntervalSeconds,
     features: { ...result.settings.features },
+    visitor_identity: result.settings.visitorIdentity,
     attributed_revenue: result.settings.attributedRevenue,
     exclusions: {
       ip_ranges: [...result.exclusions.ipRanges],

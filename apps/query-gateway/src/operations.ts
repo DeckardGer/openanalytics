@@ -1877,11 +1877,10 @@ const funnelParamsSchema = z
 /**
  * The anonymous id -> identify hash map, from the identify rows of the range.
  *
- * Read from one day before `from`, because the anonymous id rotates at UTC
- * midnight: an identify earlier on the range's first day still names that
- * day's id, and no earlier pairing can (the id did not exist yet). The latest
- * pairing wins, as in `resolveFunnelUnits`. The scan is the funnel's own range
- * plus that day, on the same `(site_id, occurred_at)` sort-key prefix.
+ * Include the previous day for cookieless identities paired earlier on the
+ * first UTC day of the range. Stable anonymous ids already group across days
+ * without identify(). In both modes, the latest pairing in this bounded
+ * scan wins, as in `resolveFunnelUnits`.
  */
 const FUNNEL_IDENTITY_MAP = [
   '  LEFT JOIN (',
@@ -2214,9 +2213,8 @@ const visitorTrailOperation = defineOperation({
     //
     // `(session, date)` as one tuple rather than two independent `IN`s. Two sets
     // would admit their cross-product — a session from one date paired with
-    // another date the visitor was seen on — which is unreachable today only
-    // because an anonymous id never spans two dates by construction. Pairing
-    // them says what is meant without leaning on that, and it costs one table
+    // another date the visitor was seen on. Stable anonymous ids can span
+    // multiple dates, so keep the pairs intact. This also costs one table
     // scan instead of two (measured on production: 20,370 rows read against
     // 30,555, 18 ms against 24 ms).
     `    ${VISITOR_IDENTITY} = {visitor:String}`,
@@ -2703,20 +2701,11 @@ const revenueUnconvertedOperation = defineOperation({
  *
  * The anonymous id the buyer had in the purchase's last-touch session, the same
  * id the visitor surfaces show (`VISITOR_IDENTITY`), for drawing the same
- * generated face. It rotates daily (D-102); two charges share it only when they
- * share a last-touch session. Null when the charge matched no visitor. Never
- * the identify() hash.
+ * generated face. Cookieless ids rotate daily, though purchases on different
+ * days can still share a last touch. Consented cookie ids can span sessions
+ * and days. Never return the buyer's identify() hash here.
  *
- * "Only when they share a last-touch session" is a real case, not a corner:
- * the last touch can be up to the attribution window before the charge, so a
- * renewal, a plan change or a second purchase made without a new visit carries
- * the same id as the purchase before it, on a different day.
- *
- * The attribution's own `visitor_id` is NOT that id for an identified buyer: it
- * is the site-scoped `identify()` hash, stable across days, and exposing it
- * would let a reader of this list join one person's purchases over time. So:
- *
- * - an `anonymous_day` attribution's key IS the rotating id, from the
+ * - an `anonymous_day` or `anonymous_stable` attribution's key IS the anonymous id, from the
  *   conversion event itself, and is used as is (it is also the id the buyer
  *   carried at the moment of purchase, which is what the live views show).
  *   It can differ from the last-touch session's entry id when that session
@@ -2827,7 +2816,7 @@ const revenueTransactionsOperation = defineOperation({
     `  ${purchaseKindExpr('cur.object_kind')} AS purchase_kind,`,
     // See "The buyer's face" above. The pseudonyms it is chosen from never
     // leave the statement as columns of their own.
-    "  if(att.identity_scope = 'anonymous_day' AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
+    "  if(att.identity_scope IN ('anonymous_day', 'anonymous_stable') AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
     'FROM (',
     '  SELECT',
     '    re.object_id AS object_id,',

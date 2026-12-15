@@ -11,8 +11,9 @@
  * counter, 2-bit variant, 62 bits of randomness.
  */
 
-const HEX: string[] = []
-for (let index = 0; index < 256; index += 1) HEX.push(index.toString(16).padStart(2, '0'))
+export function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('')
+}
 
 export interface UuidV7Source {
   /** Wall clock in milliseconds. */
@@ -58,15 +59,8 @@ export function createUuidV7(source: Partial<UuidV7Source> = {}): () => string {
     const bytes = new Uint8Array(16)
     const time = Math.max(0, Math.floor(millisecond))
 
-    bytes[0] = Math.floor(time / 2 ** 40) & 0xff
-    bytes[1] = Math.floor(time / 2 ** 32) & 0xff
-    bytes[2] = Math.floor(time / 2 ** 24) & 0xff
-    bytes[3] = Math.floor(time / 2 ** 16) & 0xff
-    bytes[4] = Math.floor(time / 2 ** 8) & 0xff
-    bytes[5] = time & 0xff
-
-    const random = randomBytes(new Uint8Array(10))
-    for (let index = 0; index < 10; index += 1) bytes[6 + index] = random[index] ?? 0
+    for (let i = 0; i < 6; i++) bytes[5 - i] = Math.floor(time / 256 ** i)
+    bytes.set(randomBytes(new Uint8Array(10)), 6)
 
     // Version 7 in the high nibble of byte 6, counter in the remaining 12 bits.
     bytes[6] = 0x70 | ((counter >> 8) & 0x0f)
@@ -74,11 +68,9 @@ export function createUuidV7(source: Partial<UuidV7Source> = {}): () => string {
     // RFC 4122 variant bits.
     bytes[8] = 0x80 | ((bytes[8] ?? 0) & 0x3f)
 
-    const hex = (index: number): string => HEX[bytes[index] ?? 0] ?? '00'
-
-    return (
-      `${hex(0)}${hex(1)}${hex(2)}${hex(3)}-${hex(4)}${hex(5)}-${hex(6)}${hex(7)}-` +
-      `${hex(8)}${hex(9)}-${hex(10)}${hex(11)}${hex(12)}${hex(13)}${hex(14)}${hex(15)}`
+    const id = hex(bytes)
+    return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join(
+      '-',
     )
   }
 }

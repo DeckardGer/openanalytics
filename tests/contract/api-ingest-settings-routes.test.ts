@@ -81,6 +81,9 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
       // The real repository bumps the version in the same transaction as the
       // write; the stub does the same so the response can be asserted on.
       stored.configVersion += 1
+      if (input['visitorIdentity'] === 'cookie' || input['visitorIdentity'] === 'cookieless') {
+        stored.settings = { ...stored.settings, visitorIdentity: input['visitorIdentity'] }
+      }
       if (input['attributedRevenue'] !== undefined) {
         stored.settings = {
           ...stored.settings,
@@ -460,4 +463,16 @@ describe('exclusions on the ingest-settings surface', () => {
     expect(block).toContain('config_version')
     expect(block).not.toContain('exclusions')
   })
+})
+
+it('opts into cookie identity only on a valid, authorised patch', async () => {
+  expect(await (await send('GET', OWNER)).json()).toMatchObject({ visitor_identity: 'cookieless' })
+  expect((await send('PATCH', VIEWER, { visitor_identity: 'cookie' })).status).toBe(403)
+  expect(
+    (await send('PATCH', ADMIN, { visitor_identity: 'unknown', timezone: 'UTC' })).status,
+  ).toBe(400)
+  expect(calls.writes).toEqual([])
+  const response = await send('PATCH', ADMIN, { visitor_identity: 'cookie' })
+  expect(await response.json()).toMatchObject({ visitor_identity: 'cookie', config_version: 4 })
+  expect(calls.writes).toEqual([{ siteId: SITE, visitorIdentity: 'cookie' }])
 })

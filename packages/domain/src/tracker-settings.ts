@@ -73,6 +73,7 @@ export interface TrackerFeatureFlags {
 }
 
 export interface SiteTrackerSettings {
+  readonly visitorIdentity: 'cookieless' | 'cookie'
   readonly timezone: string
   readonly redactQueryKeys: readonly string[]
   readonly interactionSampling: number
@@ -110,6 +111,7 @@ export interface SiteTrackerSettings {
  * is the flag that lets a browser send a hint tying a visitor to an order.
  */
 export const DEFAULT_TRACKER_SETTINGS: SiteTrackerSettings = {
+  visitorIdentity: 'cookieless',
   timezone: 'UTC',
   redactQueryKeys: [],
   interactionSampling: 1,
@@ -126,6 +128,7 @@ export const DEFAULT_TRACKER_SETTINGS: SiteTrackerSettings = {
 /** The patch a settings write may carry. Every field is optional and absent
  * means "leave it alone" — never "reset it to the default". */
 export interface TrackerSettingsPatch {
+  readonly visitorIdentity?: SiteTrackerSettings['visitorIdentity']
   readonly timezone?: string
   readonly redactQueryKeys?: readonly string[]
   readonly interactionSampling?: number
@@ -185,6 +188,7 @@ export function normalizeTrackerSettingsPatch(
   const body = input as Record<string, unknown>
   const issues: TrackerSettingsIssue[] = []
   const patch: {
+    visitorIdentity?: SiteTrackerSettings['visitorIdentity']
     timezone?: string
     redactQueryKeys?: string[]
     interactionSampling?: number
@@ -193,6 +197,12 @@ export function normalizeTrackerSettingsPatch(
     attributedRevenue?: boolean
     exclusions?: IngestExclusions
   } = {}
+
+  if (Object.hasOwn(body, 'visitor_identity')) {
+    const value = body['visitor_identity']
+    if (value === 'cookie' || value === 'cookieless') patch.visitorIdentity = value
+    else issues.push({ field: 'visitor_identity', code: 'invalid' })
+  }
 
   if (Object.hasOwn(body, 'timezone')) {
     const value = body['timezone']

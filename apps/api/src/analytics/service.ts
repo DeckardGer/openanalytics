@@ -3651,7 +3651,9 @@ function matchConfidence(value: string): Schemas['RevenueMatchConfidence'] {
 }
 
 function identityScope(value: string): Schemas['RevenueIdentityScope'] | null {
-  return value === 'identified' || value === 'anonymous_day' ? value : null
+  return value === 'identified' || value === 'anonymous_day' || value === 'anonymous_stable'
+    ? value
+    : null
 }
 
 /** The three kinds `revenue_events` stores. `charge` is the fallback because it

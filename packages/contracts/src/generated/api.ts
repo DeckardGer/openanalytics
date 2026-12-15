@@ -2602,8 +2602,8 @@ export interface paths {
         /**
          * Individual visitors seen in a short recent window. Session or OAuth.
          * @description The same response as `GET /v1/sites/{site_id}/analytics/recent-visitors`:
-         *     one row per anonymous visitor hash, which rotates at UTC midnight and
-         *     is not a durable handle on a person (ADR-0036).
+         *     one row per site-scoped visitor hash. The default rotates at UTC
+         *     midnight. Consented cookie identities can span days.
          *
          *     A person's read, not a key's: a private key gets `403`. ADR-0042 D4 kept
          *     individual visitors off the site-bound key surface, and they stay off it.
@@ -2630,7 +2630,7 @@ export interface paths {
                 /**
                  * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
                  *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 *     and daily by default. Consented cookie identities can persist across days.
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
@@ -3067,7 +3067,8 @@ export interface paths {
          * Cached per-site tracker configuration.
          * @description Public, CDN-cacheable configuration for a tracking key (docs snapshot 02
          *     §11): site timezone, allowed domains, query redaction rules, feature
-         *     flags and no-code rules.
+         *     flags, visitor identity and no-code rules. A request with `Sec-GPC: 1`
+         *     receives cookieless configuration, with a separate cache validator.
          *
          *     Cached by `ETag` and carries `config_version`, which a dashboard change
          *     increments. The tracking key stays write-only: this response contains no
@@ -3933,7 +3934,7 @@ export interface paths {
          *     Milestone 8 item 7). With `scope=visitor` the unit is the resolved
          *     visitor: the `identify()` hash an anonymous id was paired with in the
          *     range, else the anonymous id, so a signed-in person's days are one unit
-         *     although the anonymous id rotates at UTC midnight. With `scope=session`
+         *     even when a cookieless id rotates at UTC midnight. With `scope=session`
          *     it is the anonymous id paired with the client session hint. Steps are
          *     plain keys or JSON step objects (see the `steps` parameter) and are
          *     ordered by `(occurred_at, event_id)` — a deterministic tie-break. The
@@ -3980,9 +3981,9 @@ export interface paths {
          *     here in the last `hours` hours, one row per visitor, newest last-seen
          *     first.
          *
-         *     `visitor` is the D-102 anonymous hash (ADR-0036), which **rotates at
-         *     UTC midnight** — a window spanning midnight therefore lists a single
-         *     person twice, once under each hash, and the two cannot be linked. A
+         *     `visitor` is a site-scoped pseudonym. The cookieless hash rotates at
+         *     UTC midnight, so a window spanning midnight can list the same person
+         *     twice. A consented cookie identity can span both days. A
          *     visitor who called `identify()` is still **one row**, keyed on the same
          *     anonymous hash: the identify event carries both ids, so it folds onto
          *     the person's row instead of minting a second one.
@@ -4011,7 +4012,7 @@ export interface paths {
                 /**
                  * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
                  *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 *     and daily by default. Consented cookie identities can persist across days.
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
@@ -4506,7 +4507,7 @@ export interface paths {
          * What the site's browsers are configured to do (owner or admin).
          * @description The stored half of `GET /v1/tracker/config`: the site timezone, the
          *     query keys stripped in the browser, the heatmap sampling fraction, the
-         *     realtime interval, the signal feature flags and `attributed_revenue`.
+         *     realtime interval, the signal feature flags, `visitor_identity` and `attributed_revenue`.
          *
          *     It also carries the site's server-side `exclusions`, which are never
          *     part of the tracker config: the collector reads them, no browser does.
@@ -6088,9 +6089,9 @@ export interface paths {
          *     `first_touch` and `last_touch` are the entry source of the visitor's
          *     first and last session in the window (ADR-0033, D6; this is where
          *     ADR-0028 §8 lands). `identity_scope` is D2a's honesty flag:
-         *     `anonymous_day` means the journey is bounded by the daily rotation of a
-         *     cookieless id (docs snapshot 05, D-102), and `identified` means it runs
-         *     from the last rotation before `identify()` onward. `journey_truncated`
+         *     `anonymous_day` covers a daily cookieless identity, `anonymous_stable`
+         *     covers the same persistent pseudonym across days, and `identified`
+         *     includes sessions linked by `identify()`. `journey_truncated`
          *     says whether touchpoints were dropped by the 50-entry cap, with
          *     `touchpoint_count` holding the true number.
          *
@@ -6174,7 +6175,7 @@ export interface paths {
          *     `visitors_available` is false and the three fields are `null`, never
          *     zero. The unattributed row has no visitors either. A buyer and a
          *     visitor are counted on different identities (an identified buyer is
-         *     their identify() hash, a visitor is the daily anonymous id), so treat
+         *     their identify() hash, a visitor is the site-scoped anonymous id), so treat
          *     the rate as an estimate, not a reconciliation.
          */
         get: operations["getRevenueAttribution"];
@@ -7933,6 +7934,11 @@ export interface components {
         };
         EventName: string;
         /**
+         * @description Random first-party token supplied only with consent. The collector
+         *     ignores it in cookieless mode and otherwise stores only a site-keyed HMAC.
+         */
+        ClientVisitorId: string;
+        /**
          * @description Historical batch body. At most 100 events and 256 KiB decoded (64 KiB
          *     compressed on the wire). `event_id` values are unique within the batch.
          */
@@ -7947,6 +7953,7 @@ export interface components {
             tracking_key: string;
             /** @description Client clock at send time. Diagnostic only; never a billing input. */
             sent_at: components["schemas"]["UtcInstant"];
+            client_visitor_id?: components["schemas"]["ClientVisitorId"];
             context: components["schemas"]["ClientContext"];
             events: components["schemas"]["ClientEvent"][];
         };
@@ -7967,6 +7974,7 @@ export interface components {
             schema_version: 1;
             tracking_key: string;
             sent_at: components["schemas"]["UtcInstant"];
+            client_visitor_id?: components["schemas"]["ClientVisitorId"];
             context: components["schemas"]["ClientContext"];
             client_session_id?: string;
             page?: components["schemas"]["EventPage"];
@@ -8077,10 +8085,8 @@ export interface components {
          *
          *     `visitor` is the D-102 anonymous identity — the same value
          *     `RealtimeFeedEvent.visitor` carries, so a row joins to the feed on it to
-         *     recover page history and referrer. It **rotates at UTC midnight**: a
-         *     visitor whose session crosses midnight appears under two unlinkable
-         *     values, which is the privacy decision D-102 makes rather than a defect to
-         *     work around in a client.
+         *     recover page history and referrer. It rotates at UTC midnight in
+         *     cookieless mode. Consented cookie identities can span days.
          *
          *     Every label is nullable because presence stores what it was told — a
          *     heartbeat with no page leaves `path` null, a GeoLite2 or UA miss leaves
@@ -8093,7 +8099,7 @@ export interface components {
          *     disclosure and this surface does not make it.
          */
         RealtimePresentVisitor: {
-            /** @description The D-102 daily-rotating, site-scoped anonymous visitor hash. */
+            /** @description Site-scoped visitor hash, daily by default. */
             visitor: string;
             last_seen_at: components["schemas"]["UtcInstant"];
             path: string | null;
@@ -8107,10 +8113,8 @@ export interface components {
         /**
          * @description One page view on the private realtime feed (ADR-0024).
          *
-         *     `visitor` is the D-102 anonymous identity: a site-scoped HMAC that
-         *     **rotates at UTC midnight**. A visitor whose session crosses midnight
-         *     appears under two different values and the two cannot be linked — the
-         *     privacy decision D-102 makes, not a defect to work around in a client.
+         *     `visitor` is a site-scoped HMAC. It rotates at UTC midnight unless
+         *     the browser supplies a consented token for a cookie-mode site.
          *
          *     Every field is the sanitized value the persisted event carries: a path
          *     with no query or fragment, a referrer domain, coarse geo and UA labels.
@@ -8119,7 +8123,7 @@ export interface components {
         RealtimeFeedEvent: {
             event_id: string;
             occurred_at: components["schemas"]["UtcInstant"];
-            /** @description The D-102 daily-rotating, site-scoped anonymous visitor hash. */
+            /** @description Site-scoped visitor hash, daily by default. */
             visitor: string;
             path: string;
             /** @description A two-letter country code, the literal `unknown`, or null. */
@@ -8162,6 +8166,13 @@ export interface components {
             reason: "access_revoked" | "auth_unreachable" | "token_expired_reconnect" | "snapshot_unavailable" | "ok";
         };
         /**
+         * @description Cookieless (default) rotates at UTC midnight. Cookie permits a stable
+         *     browser identity with explicit visitor consent. Without a token the
+         *     collector always uses the cookieless derivation.
+         * @enum {string}
+         */
+        VisitorIdentity: "cookieless" | "cookie";
+        /**
          * @description Per-site tracker configuration (docs snapshot 02 §11). Contains no
          *     credential: the tracking key is write-only and is never returned here.
          */
@@ -8192,6 +8203,7 @@ export interface components {
                 interactions: boolean;
                 heartbeat: boolean;
             };
+            visitor_identity: components["schemas"]["VisitorIdentity"];
             /**
              * @description Whether this site's browsers may send the revenue-linking hint —
              *     the `order_id` property of a `conversion` event, which the revenue
@@ -8316,8 +8328,9 @@ export interface components {
             /** @description Server-computed usage class (D-101). Never echoed from a request. */
             billable: boolean;
             /**
-             * @description Site-scoped, UTC-daily rotating HMAC. Derived from the raw IP, which
-             *     is discarded immediately afterwards (docs snapshot 05, D-102).
+             * @description Site-scoped HMAC. The default uses the network address and rotates
+             *     at UTC midnight. Stable pseudonyms carry a v_ prefix. Neither the
+             *     address nor a client visitor token belongs in the stored envelope.
              */
             anonymous_id: string;
             session_id: string | null;
@@ -8533,8 +8546,8 @@ export interface components {
              * Format: int64
              * @description **The canonical definition (ADR-0036), which every `visitors` field
              *     on this API points back at:** the number of distinct visitor
-             *     identities — the D-102 site-scoped anonymous id, which rotates at
-             *     UTC midnight — with **at least one page view** inside the window
+             *     identities — site-scoped hashes, daily by default or stable across
+             *     days for consenting browsers in cookie mode — with **at least one page view** inside the window
              *     this number covers. Someone whose only events in the window are
              *     departure beacons (`engagement`, `web_vital`), interactions, custom
              *     events, conversions or `identify` is not a visitor in it; their
@@ -10441,8 +10454,8 @@ export interface components {
             /**
              * @description The anonymous id the buyer had in the purchase's last-touch session,
              *     the same id the visitor surfaces show, for drawing the same
-             *     generated face. It rotates daily; two charges share it only when
-             *     they share a last-touch session. Null when the charge matched no
+             *     generated face. Cookieless ids rotate daily. Consented cookie ids
+             *     can link purchases across days. Null when the charge matched no
              *     visitor. Never the identify() hash.
              */
             visitor: string | null;
@@ -10457,14 +10470,12 @@ export interface components {
         /** @enum {string} */
         RevenueMatchConfidence: "exact" | "linked" | "none";
         /**
-         * @description D2a's honesty flag. `anonymous_day` means the journey is bounded by the
-         *     UTC-midnight rotation of a cookieless anonymous id (D-102) rather than by
-         *     the attribution window; `identified` means it runs from the last rotation
-         *     before `identify()` onward, with the full window genuinely covered from
-         *     identification forward.
+         * @description The matching identity within the attribution window. `anonymous_day`
+         *     rotates at UTC midnight. `anonymous_stable` may span days on the same
+         *     browser. `identified` links sessions through the site's own user id.
          * @enum {string}
          */
-        RevenueIdentityScope: "identified" | "anonymous_day";
+        RevenueIdentityScope: "identified" | "anonymous_day" | "anonymous_stable";
         RevenueTransactionsResponse: {
             meta: components["schemas"]["AnalyticsMeta"];
             items: components["schemas"]["RevenueTransaction"][];
@@ -10867,7 +10878,7 @@ export interface components {
         /**
          * @description Revenue attributed to this visitor identity **within the requested
          *     window** — not lifetime value. The window matters three times over:
-         *     the list is at most 24 hours deep, the anonymous hash rotates at UTC
+         *     the list is at most 24 hours deep, the cookieless hash rotates at UTC
          *     midnight (yesterday's purchases sit under yesterday's hash), and
          *     attribution itself runs on a 30-day window. An identified visitor's
          *     row carries the revenue of both halves of their identity — the
@@ -10907,7 +10918,7 @@ export interface components {
         };
         RecentVisitor: {
             /**
-             * @description The D-102 anonymous hash, which rotates at UTC midnight
+             * @description The site-scoped anonymous hash, daily by default
              *     (ADR-0036). An identified visitor is one row under this same hash;
              *     the customer's hashed user id is never a row identity here.
              */
@@ -11130,6 +11141,7 @@ export interface components {
                 interactions: boolean;
                 heartbeat: boolean;
             };
+            visitor_identity: components["schemas"]["VisitorIdentity"];
             /**
              * @description Whether this site's browsers may send the revenue-linking hint —
              *     the `order_id` property of a `conversion` event (ADR-0064 D4a).
@@ -11240,6 +11252,7 @@ export interface components {
                 interactions?: boolean;
                 heartbeat?: boolean;
             };
+            visitor_identity?: components["schemas"]["VisitorIdentity"];
             attributed_revenue?: boolean;
             exclusions?: components["schemas"]["IngestExclusions"];
         };
@@ -12185,7 +12198,7 @@ export interface components {
         /**
          * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
          *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-         *     and rotating at UTC midnight, so it is not a durable handle on a person.
+         *     and daily by default. Consented cookie identities can persist across days.
          */
         VisitorHash: string;
         /**
@@ -15067,7 +15080,7 @@ export interface operations {
                 /**
                  * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
                  *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 *     and daily by default. Consented cookie identities can persist across days.
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
@@ -16688,7 +16701,7 @@ export interface operations {
                 /**
                  * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
                  *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 *     and daily by default. Consented cookie identities can persist across days.
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**

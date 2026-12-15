@@ -357,3 +357,13 @@ describe('tracker config projection', () => {
     expect(await store.find('oa_pk_live')).toBeNull()
   })
 })
+
+it('projects the site identity preference into public config', () => {
+  expect(toTrackerConfig(resolved()).visitor_identity).toBe('cookieless')
+  expect(
+    toTrackerConfig({
+      ...resolved(),
+      settings: { ...DEFAULT_TRACKER_SETTINGS, visitorIdentity: 'cookie' },
+    }).visitor_identity,
+  ).toBe('cookie')
+})

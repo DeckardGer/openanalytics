@@ -310,6 +310,12 @@ export const clientEventSchema = z.discriminatedUnion('type', [
 
 export type ClientEvent = z.infer<typeof clientEventSchema>
 
+// Kept outside individual events so retries and event hashes never contain the token.
+const clientVisitorIdSchema = z
+  .string()
+  .regex(/^[0-9a-f]{32}$/)
+  .optional()
+
 /**
  * Historical batch body for `POST /v1/events`.
  *
@@ -324,6 +330,7 @@ export const eventBatchSchema = z
     /** The client's clock at send time. Diagnostic only; never a billing input. */
     sent_at: utcInstantSchema,
     context: clientContextSchema,
+    client_visitor_id: clientVisitorIdSchema,
     events: z.array(clientEventSchema).min(1).max(EVENT_LIMITS.maxEventsPerBatch),
   })
   .superRefine((batch, ctx) => {
@@ -371,6 +378,7 @@ export const heartbeatRequestSchema = z.strictObject({
   tracking_key: trackingKeySchema,
   sent_at: utcInstantSchema,
   context: clientContextSchema,
+  client_visitor_id: clientVisitorIdSchema,
   client_session_id: z.string().min(1).max(EVENT_LIMITS.clientSessionIdMaxLength).optional(),
   page: eventPageSchema.optional(),
 })
@@ -600,6 +608,7 @@ export const trackerConfigSchema = z.strictObject({
    * consent, and the tracker checks them in that order.
    */
   attributed_revenue: z.boolean(),
+  visitor_identity: z.enum(['cookieless', 'cookie']),
   /**
    * Dashboard-defined no-code rules the tracker runtime evaluates (ADR-0034).
    *

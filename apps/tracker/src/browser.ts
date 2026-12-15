@@ -14,9 +14,9 @@ import { memoryStorage, safeStorage } from './storage.ts'
  * including the one thing that configuration says about *this* page: whether
  * the host it is on is one the collector counts at all (ADR-0081, D1).
  *
- * Configuration arrives after the first pageview on purpose: a pageview that
- * waited for a config round-trip would be lost on every fast bounce, which is
- * exactly the visit an analytics product must not miss.
+ * By default the first pageview goes out immediately. With advance visitor
+ * consent the transport waits briefly for site config, or flushes cookieless
+ * on page exit, so a fast bounce still counts.
  *
  * This file is also where the tracker gets its *transport*. `createTracker`
  * takes `fetchImpl`/`beaconImpl` as injected capabilities — that is what makes
@@ -67,7 +67,7 @@ function boot(): void {
   // false in a way nobody could see. `safeStorage`'s own write probe is part of
   // this: it is why the store is not built at all here rather than built and
   // left unused.
-  const localStore = strict ? memoryStorage() : safeStorage(win.localStorage ?? null)
+  const localStore = strict ? memoryStorage() : safeStorage(() => win.localStorage)
   if (!strict) {
     const ignore = resolveIgnore(localStore, win.location?.hash ?? '')
     if (ignore.changed) showIgnoreNotice(doc, ignore.changed)
@@ -126,7 +126,7 @@ function boot(): void {
     pending = true
     void loadTrackerConfig(configDeps)
       .then((config) => {
-        if (config) tracker.applyConfig(guardHost(config))
+        tracker.applyConfig(config ? guardHost(config) : { cookie: null })
       })
       .finally(() => {
         pending = false
@@ -191,7 +191,7 @@ function boot(): void {
     // ADR-0034 D4: a single-page app fetches configuration once and would never
     // revalidate at any TTL. A route change is the one moment a SPA reliably
     // offers to ask again.
-    onRouteChange: () => syncConfig(),
+    onRouteChange: syncConfig,
   })
 
   syncConfig()

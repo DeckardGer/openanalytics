@@ -155,6 +155,8 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
     }
 
     const { config, settings, acceptedAt } = gate
+    // A stale tracker cannot opt a site back in. This value stays request-local.
+    const visitorId = settings.visitorIdentity === 'cookie' ? batch.client_visitor_id : undefined
 
     const times = resolveBatchTimes(batch, acceptedAt)
 
@@ -274,6 +276,7 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
       const persisted = buildPersistedEvent({
         event,
         batch,
+        visitorId,
         gateConfig: config,
         redactQueryKeys: settings.redactQueryKeys,
         attributedRevenue: settings.attributedRevenue,
@@ -418,6 +421,7 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
       // so the raw address enters `deriveVisitorContext` a single time and
       // nothing that holds one comes back out.
       const visitor = deriveVisitorContext({
+        visitorId,
         ip: rawAddress ?? 'unknown',
         userAgent: gate.userAgent,
         siteId: config.siteId,
@@ -461,6 +465,7 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
 interface BuildPersistedInput {
   readonly event: ClientEvent
   readonly batch: EventBatch
+  readonly visitorId: string | undefined
   readonly gateConfig: SiteIngestConfig
   readonly redactQueryKeys: readonly string[]
   /** The site's own linking switch (ADR-0064 D4a). Off removes `order_id`. */
@@ -492,6 +497,7 @@ function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent {
   const { event, batch, gateConfig: config, occurredAt, acceptedAt, deps, redactQueryKeys } = input
 
   const visitor = deriveVisitorContext({
+    visitorId: input.visitorId,
     ip: input.rawAddress ?? 'unknown',
     userAgent: input.userAgent,
     siteId: config.siteId,
@@ -601,6 +607,7 @@ function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent {
       ? clientSessionHash({
           siteId: config.siteId,
           clientSessionId: event.client_session_id,
+          stableAnonymousId: input.visitorId ? visitor.anonymousId : undefined,
           key: deps.identityKey,
         })
       : null,

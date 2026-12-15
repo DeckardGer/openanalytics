@@ -1891,3 +1891,68 @@ describe('server-side exclusions', () => {
     expect(h.realtime.geoMarks).toEqual([])
   })
 })
+
+describe('visitor identity', () => {
+  const token = 'a'.repeat(32)
+  const settings = { ...DEFAULT_TRACKER_SETTINGS, visitorIdentity: 'cookie' as const }
+  const ids = (h: Harness) =>
+    h.queue.enqueued.map(
+      ({ payload }) => persistedEventSchema.parse(JSON.parse(payload)).anonymous_id,
+    )
+
+  it('uses one site HMAC for yesterday’s page, today’s identify, event presence and heartbeat', async () => {
+    const h = harness({ settings })
+    const body = batchOf(
+      [
+        pageView({ occurred_at: '2026-07-22T22:00:00.000Z' }),
+        pageView({ type: 'identify', external_user_id: 'user' }),
+      ],
+      { client_visitor_id: token },
+    )
+    const res = await h.post('/v1/events', body)
+    expect(res.status).toBe(202)
+    const { events: _events, ...beat } = body
+    expect(
+      (await h.post('/v1/realtime/heartbeat', beat, { 'x-real-ip': '203.0.113.8' })).status,
+    ).toBe(204)
+    const [first, second] = ids(h)
+    expect(first).toMatch(/^v_[a-f0-9]{64}$/)
+    expect(first).toBe(second)
+    expect(h.realtime.visitors.map((v) => v.visitorId)).toEqual([first, first])
+    expect(
+      JSON.stringify([h.queue.batches, h.realtime.touches, h.logs, await res.text()]),
+    ).not.toContain(token)
+    await h.post('/v1/events', batchOf([pageView()], { client_visitor_id: 'b'.repeat(32) }))
+    expect(ids(h)[2]).not.toBe(first)
+    await h.post('/v1/events', body, { 'sec-gpc': '1' })
+    expect(h.queue.batches).toHaveLength(2)
+    expect(h.realtime.visitors).toHaveLength(3)
+  })
+
+  it('ignores unrequested tokens and uses the daily id when consent is absent', async () => {
+    const h = harness()
+    const opted = harness({ settings })
+    await h.post('/v1/events', batchOf([pageView()], { client_visitor_id: token }))
+    await opted.post('/v1/events', batchOf([pageView()]))
+    expect(ids(h)).toHaveLength(1)
+    expect(ids(h)).toEqual(ids(opted))
+    expect(JSON.stringify(h.queue.batches)).not.toContain(token)
+  })
+})
+
+it('isolates session hints across grants, revocations and token changes', async () => {
+  const h = harness({ settings: { ...DEFAULT_TRACKER_SETTINGS, visitorIdentity: 'cookie' } })
+  for (const client_visitor_id of [undefined, 'a'.repeat(32), 'a'.repeat(32), 'b'.repeat(32)]) {
+    await h.post(
+      '/v1/events',
+      batchOf([pageView({ client_session_id: 'same-tab' })], { client_visitor_id }),
+    )
+  }
+  const [daily, first, second, other] = h.queue.enqueued.map(
+    (e) => persistedEventSchema.parse(JSON.parse(e.payload)).session_id,
+  )
+  expect(first).toBeTruthy()
+  expect(first).toBe(second)
+  expect(first).not.toBe(daily)
+  expect(first).not.toBe(other)
+})

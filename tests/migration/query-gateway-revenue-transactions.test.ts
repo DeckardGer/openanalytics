@@ -153,6 +153,7 @@ describeIfClickHouse('revenue transactions: the buyer’s anonymous id', () => {
     })
 
     const charges = [
+      ['ch_cookie', '2026-07-02 11:00:00.000'],
       ['ch_anon', '2026-07-02 12:00:00.000'],
       ['ch_anon_user', '2026-07-02 13:00:00.000'],
       ['ch_ident', '2026-07-03 12:00:00.000'],
@@ -177,6 +178,15 @@ describeIfClickHouse('revenue transactions: the buyer’s anonymous id', () => {
       table: 'revenue_attributions',
       format: 'JSONEachRow',
       values: [
+        attribution({
+          site_id: site,
+          object_id: 'ch_cookie',
+          occurred_at: '2026-07-02 11:00:00.000',
+          identity_scope: 'anonymous_stable',
+          visitor_id: 'v_stable',
+          user_id: '',
+          lt_session_id: '',
+        }),
         attribution({
           site_id: site,
           object_id: 'ch_anon',
@@ -346,8 +356,9 @@ describeIfClickHouse('revenue transactions: the buyer’s anonymous id', () => {
 
   it('reads each charge’s last-touch anonymous id, and nothing for the rest', async () => {
     const rows = await run({ site_id: site, ...firstPage, limit: 20 })
-    expect(rows).toHaveLength(8)
+    expect(rows).toHaveLength(9)
     expect(Object.fromEntries(rows.map((r) => [r['object_id'], r['visitor']]))).toEqual({
+      ch_cookie: 'v_stable',
       ch_anon: 'ANON_A',
       ch_anon_user: 'ANON_U5',
       ch_ident: 'ANON_U1',

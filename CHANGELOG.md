@@ -8,6 +8,21 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Added
+
+- **Optional first-party visitor identity.** Consenting browsers can keep the
+  same site-scoped pseudonym across days for visitor counts, funnels, realtime
+  and first-touch attribution. Existing sites remain cookieless.
+
+**Upgrade notes.** Apply Postgres migration 0053 with the normal upgrade and
+rebuild the tracker alongside the services. No backfill, ClickHouse migration
+or new secret is needed. Strict API clients should accept `visitor_identity`
+on ingest settings and tracker config, and `anonymous_stable` on revenue
+journeys. To opt in, follow [the consent setup](SELF-HOSTING.md#visitor-identity)
+and select **First-party cookie** in Settings → General → Visitor identity.
+
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
 **Upgrade notes: none.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics

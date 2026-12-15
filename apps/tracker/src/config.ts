@@ -57,6 +57,7 @@ export const SITE_GONE_TTL_MS = 60 * 60 * 1000
 const DISABLED_PATCH: TrackerConfigPatch = { disabled: true }
 
 interface TrackerConfigResponse {
+  visitor_identity?: string
   config_version?: number
   collection_paused?: boolean
   /**
@@ -76,6 +77,7 @@ interface TrackerConfigResponse {
 }
 
 interface CachedConfig {
+  key?: string
   etag: string | null
   at: number
   body: TrackerConfigResponse
@@ -148,6 +150,7 @@ export function toRuntimeConfig(response: TrackerConfigResponse): TrackerConfigP
 
   return {
     ...runtime,
+    cookie: response.visitor_identity === 'cookie',
     // Set on every response, in both directions (ADR-0074, amendment 2): the
     // paused light must clear the moment a configuration without it arrives,
     // and "absent means leave it alone" — the rule for every other field —
@@ -195,7 +198,10 @@ export function isSiteGone(storage: SafeStorage, nowMs: number): boolean {
 export async function loadTrackerConfig(
   deps: ConfigLoaderDeps,
 ): Promise<TrackerConfigPatch | null> {
-  const cached = readCache(deps.storage)
+  const entry = readCache(deps.storage)
+  const cached = entry?.key && entry.key !== deps.trackingKey ? null : entry
+  // Retain the old measurement settings offline, never stale permission.
+  const offline = () => (cached ? { ...toRuntimeConfig(cached.body), cookie: null } : null)
 
   if (cached?.gone === true) {
     // Its own, longer TTL: a gone site's browsers should probe hourly, not
@@ -206,7 +212,7 @@ export async function loadTrackerConfig(
   }
 
   const fetchImpl = deps.fetchImpl
-  if (!fetchImpl) return cached ? toRuntimeConfig(cached.body) : null
+  if (!fetchImpl) return offline()
 
   const url = `${deps.collectorUrl.replace(/\/+$/, '')}/v1/tracker/config?key=${encodeURIComponent(
     deps.trackingKey,
@@ -237,17 +243,22 @@ export async function loadTrackerConfig(
       return DISABLED_PATCH
     }
 
-    if (!response.ok) return cached ? toRuntimeConfig(cached.body) : null
+    if (!response.ok) return offline()
 
     const body = (await response.json()) as TrackerConfigResponse
     deps.storage.set(
       CONFIG_KEY,
-      JSON.stringify({ etag: response.headers.get('etag'), at: deps.now(), body }),
+      JSON.stringify({
+        key: deps.trackingKey,
+        etag: response.headers.get('etag'),
+        at: deps.now(),
+        body,
+      }),
     )
     return toRuntimeConfig(body)
   } catch {
     // Offline, blocked or malformed: the tracker keeps working on defaults or
     // the last known good configuration.
-    return cached ? toRuntimeConfig(cached.body) : null
+    return offline()
   }
 }

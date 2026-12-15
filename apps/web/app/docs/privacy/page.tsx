@@ -18,18 +18,56 @@ export default function PrivacyDocsPage() {
     <DocArticle page={page}>
       <DocSection title="The short version">
         <p>
-          The tracker sets no cookies, stores no identifier for the visitor on
-          their device, never keeps a raw IP address, and counts visitors with
-          a keyed hash that expires at UTC midnight and differs on every site.
-          What it does keep in the browser is four short-lived technical
-          values — a per-tab session hint, an offline queue, the consent state
-          and a five-minute config cache — and{" "}
-          <Code>data-storage=&quot;none&quot;</Code> removes even those. These
-          are design properties of the software, not policies: they hold
-          because of how the tracker and the collector are built, so they hold
-          on your deployment without you configuring anything. Every exception
-          is named further down this page.
+          By default the tracker sets no visitor cookie. A site-scoped hash
+          rotates at UTC midnight and the collector discards raw IP addresses.
+          The tracker uses browser storage for a per-tab session hint, offline
+          retries, consent preferences and a five-minute configuration cache.
+          Use <Code>data-storage=&quot;none&quot;</Code> for memory-only
+          storage. This also disables persistent visitor IDs.
         </p>
+      </DocSection>
+
+      <DocSection title="Optional visitor cookie">
+        <p>
+          An owner or admin can enable First-party cookie in Settings → General
+          → Visitor identity. The site still measures cookieless until the
+          visitor gives specific permission. Your consent manager must apply the
+          choice on every page and propagate withdrawals to open tabs.
+        </p>
+        <DocCode caption="After the script loads, in your consent callback">{`function onVisitorConsentChange(granted) {
+  oa.visitorConsent(granted === true);
+}`}</DocCode>
+        <p>
+          Pass <Code>true</Code> after consent and <Code>false</Code> on
+          withdrawal to delete the ID and continue cookieless. If permission is
+          already known, use the{" "}
+          <DocLink slug="install">pre-consented snippet</DocLink> so the landing
+          view can use the same identity. Early exits, slow or failed
+          configuration and offline retries can still count cookieless.
+        </p>
+        <p>
+          The random 128-bit ID lives in <Code>oa_v_&lt;tracking key&gt;</Code>
+          for up to 365 days. Subdomains on the same registrable domain share
+          the cookie with that key. It uses SameSite=Lax and Secure on HTTPS. If
+          cookies fail, localStorage on that origin holds the ID with a 365-day
+          age check. The collector stores a site-specific keyed hash. This is
+          pseudonymous tracking. Anyone sharing a browser may share an ID.
+        </p>
+        <p>
+          Returning browsers can count once across days, complete a visitor
+          funnel or connect a purchase to an earlier visit. Changing modes or
+          withdrawing permission can split a visit. Neither rewrites history.
+          Configuration changes take effect as caches refresh.
+        </p>
+        <DocNote>
+          Explain the purpose and duration in your privacy notice and make
+          withdrawal easy. Check the rules where you operate, including{" "}
+          <DocLink href="https://europa.eu/youreurope/business/growing/digitalising/online-privacy/index_en.htm">
+            EU cookie guidance
+          </DocLink>
+          . If prior consent is needed for any device access or measurement,
+          wait to load the script until you have it.
+        </DocNote>
       </DocSection>
 
       <DocSection title="Opt-out signals">
@@ -44,15 +82,12 @@ export default function PrivacyDocsPage() {
 
       <DocSection title="The consent API">
         <p>
-          Most sites need no banner for measurement with this tracker: it is
-          first-party, aggregate, never combined across sites and never shared
-          onward. Two features go beyond that —{" "}
-          <DocLink slug="identify">identify</DocLink> and attributed revenue,
-          which link a visitor to a person or an order. Your code calls those,
-          so the consent question for them is yours; the script gives you the
-          hook rather than deciding for you.
+          General collection consent is separate. Granting it alone never
+          enables visitor cookies. Denying it also clears the visitor ID. Review{" "}
+          <DocLink slug="identify">identify</DocLink> and attributed revenue
+          separately because they can link activity to an account or order. To
+          require consent for measurement, use the following tag.
         </p>
-        <p>If your legal position wants explicit consent for all of it:</p>
         <DocCode caption="gate collection until consent">{`<script
   async
   src="${COLLECTOR_BASE_URL}/oa.js"
@@ -60,9 +95,9 @@ export default function PrivacyDocsPage() {
   data-collector="${COLLECTOR_BASE_URL}"
   data-require-consent="true"
 ></script>`}</DocCode>
-        <DocCode caption="wire your banner to it">{`// when the visitor decides:
-oa.consent("granted"); // or
-oa.consent("denied");`}</DocCode>
+        <DocCode caption="wire your banner to it">{`function onMeasurementConsentChange(granted) {
+  oa.consent(granted ? "granted" : "denied");
+}`}</DocCode>
         <DocList
           items={[
             "With data-require-consent, nothing is collected until granted.",
@@ -73,25 +108,11 @@ oa.consent("denied");`}</DocCode>
         />
       </DocSection>
 
-      <DocSection title="What your own privacy policy can say">
-        <DocNote>
-          We publish a{" "}
-          <DocLink href="/privacy/template">privacy notice template</DocLink>{" "}
-          written for sites that run Open Analytics: copy it, change the
-          name, delete the sections that do not apply (
-          <Code>identify</Code>, click positions). For contracts, the{" "}
-          <DocLink href="/dpa">Data Processing Agreement</DocLink> applies to
-          every customer automatically, no signature round-trip.
-        </DocNote>
-      </DocSection>
-
       <DocSection title="Where data lives">
         <p>
-          All analytics data is stored and processed in the European Union
-          (Helsinki, Finland) and does not leave that infrastructure. Country
-          and city come from a database file on our own servers; no IP
-          address is ever sent to a geolocation service. The full
-          subprocessor list is in the Privacy Policy.
+          Your self-hosted deployment determines where data is stored. Include
+          your actual hosting, proxy and backup arrangements in your privacy
+          notice.
         </p>
       </DocSection>
     </DocArticle>

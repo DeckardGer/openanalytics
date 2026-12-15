@@ -445,7 +445,7 @@ describe('operation registry', () => {
     // An anonymous buyer's attribution key IS their rotating id; an identified
     // buyer's is the stable hash, so theirs comes from the last-touch session.
     expect(sql).toContain(
-      "if(att.identity_scope = 'anonymous_day' AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
+      "if(att.identity_scope IN ('anonymous_day', 'anonymous_stable') AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
     )
     // The session's current version, retraction applied after the version pick.
     expect(sql).toContain('argMax(sfv.anonymous_id, sfv.version) AS anonymous_id')

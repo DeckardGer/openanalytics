@@ -35,7 +35,7 @@ export default function DashboardDocsPage() {
           rows={[
             [
               "Visitors",
-              "Unique people in the range, counted with the daily-rotating identifier. Never summed from days, so a 30-day count is not the sum of 30 daily counts.",
+              "Distinct visitor IDs with a pageview in the range. Cookieless IDs rotate daily. A consenting browser in cookie mode can count once across several days.",
             ],
             ["Pageviews", "Every page load and client-side route change."],
             [

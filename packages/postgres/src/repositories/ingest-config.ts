@@ -127,6 +127,7 @@ export async function resolveIngestConfig(
       configVersion: sites.configVersion,
       billingUserId: sites.ownerUserId,
       keyExpiresAt: apiKeys.expiresAt,
+      visitorIdentity: siteIngestSettings.visitorIdentity,
       timezone: siteIngestSettings.timezone,
       redactQueryKeys: siteIngestSettings.redactQueryKeys,
       interactionSampling: siteIngestSettings.interactionSampling,
@@ -190,6 +191,7 @@ export async function resolveIngestConfig(
     noCodeRules: row.noCodeRules ?? [],
     exclusions: exclusionsFrom(row),
     settings: {
+      visitorIdentity: row.visitorIdentity ?? DEFAULT_TRACKER_SETTINGS.visitorIdentity,
       timezone: row.timezone ?? DEFAULT_TRACKER_SETTINGS.timezone,
       redactQueryKeys: row.redactQueryKeys ?? DEFAULT_TRACKER_SETTINGS.redactQueryKeys,
       interactionSampling: row.interactionSampling ?? DEFAULT_TRACKER_SETTINGS.interactionSampling,
@@ -229,6 +231,7 @@ export async function readSiteIngestSettings(
   const [row] = await db
     .select({
       configVersion: sites.configVersion,
+      visitorIdentity: siteIngestSettings.visitorIdentity,
       timezone: siteIngestSettings.timezone,
       redactQueryKeys: siteIngestSettings.redactQueryKeys,
       interactionSampling: siteIngestSettings.interactionSampling,
@@ -250,6 +253,7 @@ export async function readSiteIngestSettings(
     configVersion: row.configVersion,
     exclusions: exclusionsFrom(row),
     settings: {
+      visitorIdentity: row.visitorIdentity ?? DEFAULT_TRACKER_SETTINGS.visitorIdentity,
       timezone: row.timezone ?? DEFAULT_TRACKER_SETTINGS.timezone,
       redactQueryKeys: row.redactQueryKeys ?? DEFAULT_TRACKER_SETTINGS.redactQueryKeys,
       interactionSampling: row.interactionSampling ?? DEFAULT_TRACKER_SETTINGS.interactionSampling,
@@ -268,6 +272,7 @@ export async function readSiteIngestSettings(
 
 export interface UpsertSiteIngestSettingsInput {
   readonly siteId: string
+  readonly visitorIdentity?: SiteTrackerSettings['visitorIdentity']
   readonly timezone?: string
   readonly redactQueryKeys?: readonly string[]
   readonly interactionSampling?: number
@@ -305,6 +310,7 @@ export async function upsertSiteIngestSettings(
   }
 
   const values = {
+    ...(input.visitorIdentity === undefined ? {} : { visitorIdentity: input.visitorIdentity }),
     ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
     ...(input.redactQueryKeys === undefined ? {} : { redactQueryKeys: [...input.redactQueryKeys] }),
     ...(input.interactionSampling === undefined

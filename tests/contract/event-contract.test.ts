@@ -335,6 +335,7 @@ describe('tracker config contract', () => {
       interaction_sampling: 0.25,
       heartbeat_interval_seconds: 15,
       features: { web_vitals: true, engagement: true, interactions: true, heartbeat: true },
+      visitor_identity: 'cookieless',
       attributed_revenue: false,
       no_code_rules: [
         {
@@ -400,4 +401,14 @@ describe('OpenAPI and runtime contract agree', () => {
     expect(mapping).toContain('page_view:')
     expect(mapping).not.toContain('heartbeat:')
   })
+})
+
+it('accepts only 128-bit lowercase hex browser tokens on batches and heartbeats', () => {
+  for (const client_visitor_id of ['a'.repeat(32), 'abc', 'G'.repeat(32), 'b'.repeat(33), 1]) {
+    const request = batch([pageView()], { client_visitor_id })
+    const { events: _events, ...beat } = request
+    const valid = client_visitor_id === 'a'.repeat(32)
+    expect(eventBatchSchema.safeParse(request).success).toBe(valid)
+    expect(heartbeatRequestSchema.safeParse(beat).success).toBe(valid)
+  }
 })
