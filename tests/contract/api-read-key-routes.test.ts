@@ -317,6 +317,9 @@ describe('the person-only reads refuse a key (ADR-0042 D4)', () => {
       'funnel',
       'recent-visitors',
       'visitor',
+      // Outbound links are custom events (`oa:outbound_link`), and a key reads
+      // no custom event.
+      'outbound-links',
     ]) {
       charges.length = 0
       const app = buildApp({ withBusinessSubtree: true })

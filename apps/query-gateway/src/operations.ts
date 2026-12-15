@@ -1,4 +1,9 @@
-import { ApiError, timezoneSchema, utcInstantSchema } from '@openanalytics/contracts'
+import {
+  ApiError,
+  OUTBOUND_LINK_EVENT,
+  timezoneSchema,
+  utcInstantSchema,
+} from '@openanalytics/contracts'
 import {
   DEFAULT_ANALYTICS_QUERY_CONFIG,
   FILTER_DIMENSIONS,
@@ -12,6 +17,7 @@ import {
   isUtcQuarterAligned,
   MAX_FUNNEL_STEP_CONDITIONS,
   MAX_REFERRER_PATH_LENGTH,
+  OUTBOUND_LINKS_MAX_ROWS,
   REFERRER_PATHS_MAX_HOSTS,
   REFERRER_PATHS_MAX_PER_HOST,
   funnelPagePatternToLike,
@@ -5093,6 +5099,190 @@ const referrerPathOperations: readonly QueryOperation[] = [
   defineReferrerPaths(true),
 ]
 
+// ---------------------------------------------------------------------------
+// Outbound links: where visitors went when they left by a link.
+//
+// The tracker records a click on a link to another site as the reserved custom
+// event `oa:outbound_link`, and the collector stores exactly two properties on
+// it: `host` (the canonical destination host) and `url` (host and path,
+// redacted, at most 100 characters — `packages/domain/src/outbound.ts`). So the
+// unfiltered read needs no table of its own: it is the custom-event property
+// rollup (ClickHouse migration 0030), which already keeps `(event name, key,
+// value)` with counts and a visitor state, at the same 15-minute and UTC-day
+// grains every other report reads.
+//
+//   - `host` empty: one row per destination host, from the `host` key.
+//   - `host` named: one row per URL under it, from the `url` key, matched as
+//     the host itself (a bare origin) or the host followed by `/`. Matching
+//     on the stored URL rather than joining on the host is what keeps this a
+//     rollup read: the rollup has no row that carries both keys.
+//
+// Visitors merge the stored `uniq` states, so a visitor who clicked two links
+// to one host is one visitor on the host row, as in every rollup report.
+//
+// A filtered read cannot use the rollup — a filter selects sessions and the
+// rollup has none — so it reads the raw events through the filtered family's
+// session subquery, 92-day cap and `uniqExact`, which is what every other card
+// under a filter chip already does. The event name is bound rather than
+// spliced, like every other value here.
+// ---------------------------------------------------------------------------
+
+function outboundLinksParamsSchema(options: {
+  filtered: boolean
+  maxRangeMs: number
+  alignment: RangeAlignment
+}) {
+  const shape = {
+    site_id: z.uuid(),
+    from: utcInstantSchema,
+    to: utcInstantSchema,
+    host: z.string().max(MAX_FILTER_VALUE_LENGTH).default(''),
+    limit: z.number().int().min(1).max(OUTBOUND_LINKS_MAX_ROWS).default(10),
+    ...(options.filtered
+      ? {
+          filters: z
+            .array(
+              z.strictObject({
+                dimension: z.enum(FILTER_DIMENSIONS),
+                operator: z.enum(FILTER_OPERATORS),
+                values: z
+                  .array(z.string().max(MAX_FILTER_VALUE_LENGTH))
+                  .min(1)
+                  .max(MAX_FILTER_VALUES),
+              }),
+            )
+            .min(1)
+            .max(MAX_FILTER_CLAUSES),
+        }
+      : {}),
+  }
+  return z.strictObject(shape).superRefine((value, ctx) => {
+    const fromMs = Date.parse(value.from)
+    const toMs = Date.parse(value.to)
+    if (fromMs >= toMs) {
+      ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+      return
+    }
+    if (toMs - fromMs > options.maxRangeMs) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `outbound links range span exceeds the ${options.maxRangeMs}ms maximum`,
+      })
+    }
+    if (!isAligned(options.alignment, value.from) || !isAligned(options.alignment, value.to)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `range endpoints must align to a UTC ${ALIGNMENT_LABEL[options.alignment]} boundary`,
+      })
+    }
+  })
+}
+
+const OUTBOUND_ORDER = [
+  'GROUP BY destination',
+  'ORDER BY visitors DESC, clicks DESC, destination ASC',
+  'LIMIT {limit:UInt32}',
+]
+
+function defineOutboundLinks(definition: {
+  id: string
+  table: string
+  source: RollupResolution
+  alignment: RangeAlignment
+  summary: string
+}): QueryOperation {
+  return defineOperation({
+    id: definition.id,
+    summary: definition.summary,
+    requiresSiteScope: true,
+    params: outboundLinksParamsSchema({
+      filtered: false,
+      maxRangeMs: maxRangeFor[definition.source],
+      alignment: definition.alignment,
+    }),
+    sql: [
+      'SELECT',
+      '  t.property_value AS destination,',
+      '  sum(t.events) AS clicks,',
+      '  uniqMerge(t.visitors) AS visitors',
+      `FROM ${definition.table} AS t`,
+      RANGE_FILTER,
+      '  AND t.event_name = {event_name:String}',
+      "  AND t.property_key = if({host:String} = '', 'host', 'url')",
+      "  AND ({host:String} = ''",
+      '    OR t.property_value = {host:String}',
+      "    OR startsWith(t.property_value, concat({host:String}, '/')))",
+      ...OUTBOUND_ORDER,
+    ].join('\n'),
+    maxRows: OUTBOUND_LINKS_MAX_ROWS,
+    bind: (params) => ({
+      site_id: params.site_id,
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
+      event_name: OUTBOUND_LINK_EVENT,
+      host: params.host,
+      limit: params.limit,
+    }),
+  })
+}
+
+const OUTBOUND_HOST_EXPR = "JSONExtractString(er.properties, 'host')"
+
+const filteredOutboundLinksOperation = defineOperation({
+  id: 'analytics.filtered_outbound_links',
+  summary:
+    'Outbound-link destinations (hosts, or the URLs under one host) for sessions matching a filter set.',
+  requiresSiteScope: true,
+  allowRawEvents: true,
+  params: outboundLinksParamsSchema({
+    filtered: true,
+    maxRangeMs: FILTERED_MAX_SPAN_MS,
+    alignment: 'quarter',
+  }),
+  sql: [
+    'SELECT',
+    `  if({host:String} = '', ${OUTBOUND_HOST_EXPR}, JSONExtractString(er.properties, 'url')) AS destination,`,
+    '  count() AS clicks,',
+    `  uniqExact(${FILTERED_VISITOR_EXPR}) AS visitors`,
+    filteredEventFilter(false),
+    '  AND er.name = {event_name:String}',
+    `  AND ({host:String} = '' OR ${OUTBOUND_HOST_EXPR} = {host:String})`,
+    "  AND destination != ''",
+    ...OUTBOUND_ORDER,
+  ].join('\n'),
+  maxRows: OUTBOUND_LINKS_MAX_ROWS,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    session_from: sessionWindowStart(params.from),
+    event_name: OUTBOUND_LINK_EVENT,
+    host: params.host,
+    limit: params.limit,
+    ...bindFilters((params as { filters: readonly AnalyticsFilter[] }).filters),
+  }),
+})
+
+const outboundLinkOperations: readonly QueryOperation[] = [
+  defineOutboundLinks({
+    id: 'analytics.outbound_links_hour',
+    table: 'custom_event_properties_15m',
+    source: '15m',
+    alignment: 'quarter',
+    summary:
+      'Outbound-link destinations (hosts, or the URLs under one host) with clicks and visitors. 15m rollup.',
+  }),
+  defineOutboundLinks({
+    id: 'analytics.outbound_links_day',
+    table: 'custom_event_properties_1d',
+    source: '1d',
+    alignment: 'day',
+    summary:
+      'Outbound-link destinations (hosts, or the URLs under one host) with clicks and visitors. UTC-day rollup.',
+  }),
+  filteredOutboundLinksOperation,
+]
+
 const filteredOperations: readonly QueryOperation[] = [
   ...filteredOverviewOperations,
   ...filteredTimeseriesOperations,
@@ -5114,6 +5304,7 @@ const OPERATIONS: readonly QueryOperation[] = [
   ...recentVisitorOperations,
   ...filteredOperations,
   ...referrerPathOperations,
+  ...outboundLinkOperations,
   ...revenueOperations,
   ...revenueAttributionOperations,
   ...subscriptionOperations,

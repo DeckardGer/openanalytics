@@ -6,6 +6,7 @@ import { CustomEventsCard } from "@/components/dashboard/custom-events-card";
 import { IntervalProvider } from "@/components/dashboard/interval-context";
 import { IntervalSelect } from "@/components/dashboard/interval-select";
 import { LocationsCard } from "@/components/dashboard/locations-card";
+import { OutboundLinksCard } from "@/components/dashboard/outbound-links-card";
 import { OverviewChart } from "@/components/dashboard/overview-chart";
 import { OverviewStats } from "@/components/dashboard/overview-stats";
 import { OverviewRevenueSummaryProvider } from "@/components/dashboard/overview-revenue-summary";
@@ -153,6 +154,10 @@ export default async function OverviewPage({
         {/* brings its own SquircleCard: "See all" opens the event builder
             modal (M13), so the header needs a click handler, not a href */}
         <CustomEventsCard />
+
+        {/* where visitors left by a link (the tracker's `oa:outbound_link`);
+            follows the filter chips, and See all opens each host's URLs */}
+        <OutboundLinksCard />
 
         {/* owner-only and only with a provider connected: it decides on the
             shared revenue summary, and sits last so its arrival after that

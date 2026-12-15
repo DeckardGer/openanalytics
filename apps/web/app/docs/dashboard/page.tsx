@@ -148,6 +148,16 @@ export default function DashboardDocsPage() {
           sample of their properties. See{" "}
           <DocLink slug="custom-events">custom events</DocLink> to add them.
         </p>
+        <DocHeading>Outbound links</DocHeading>
+        <p>
+          Where visitors went when they left by a link: one row per site they
+          clicked through to, ranked by visitors. See all opens each host onto
+          the pages visitors went to on it. A click is the custom event{" "}
+          <Code>oa:outbound_link</Code>, stored as its host and path only: no
+          query string, no fragment, and anything in the path shaped like a
+          token or an email address reads <Code>[redacted]</Code>. Being a
+          custom event, it also works as a funnel step and a goal.
+        </p>
         <DocHeading>Filtering by a row</DocHeading>
         <p>
           Clicking a row in Sources, Locations or the device cards keeps only
@@ -163,7 +173,7 @@ export default function DashboardDocsPage() {
             "A filter selects sessions, and the report then describes everything those sessions did. Keeping the visits from Google shows every page they went on to read, not only the page they landed on.",
             "Two picks in one breakdown mean either (Google or GitHub); picks in two breakdowns mean both (Google and mobile).",
             "The four things you can filter by are all about the visit rather than the page: source, country, city and device. Pages are deliberately not one of them, because “filter by page” would have to choose between the sessions that touched a page and the pageviews of it, and those are different questions.",
-            "Custom events and performance answer the range but not the filter, and leave the marks alone rather than pretending to narrow.",
+            "Custom events and performance answer the range but not the filter, and leave the marks alone rather than pretending to narrow. Outbound links do follow the filter.",
           ]}
         />
         <DocNote>

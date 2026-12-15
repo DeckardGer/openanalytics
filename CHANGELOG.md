@@ -10,7 +10,9 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
-**Upgrade notes: none to do by hand.** No migration and no new setting.
+**Upgrade notes: none to do by hand.** No migration and no new setting: the
+Outbound links read uses the custom-event property rollup that migration 0030
+already built.
 
 **Event names starting with `oa:` are now refused** (in any case), except the
 ones the tracker emits itself: `oa:outbound_link`, `oa:scroll_25`,
@@ -20,13 +22,24 @@ invalid name. Rename the event if you use one.
 
 ### Added
 
+- **Outbound links.** A new card on the overview lists the sites visitors
+  left for by a link, ranked by visitors, and its See all list opens each
+  host onto the pages they went to. It follows the filter chips like the
+  other breakdowns (filtered, it covers at most 92 days). The same read is
+  `GET /v1/sites/{site_id}/analytics/outbound-links`,
+  `GET /v1/read/analytics/outbound-links` (a person's credential, like the
+  custom-event reads; a site API key gets `403`) and the MCP tool
+  `outbound_links`. A click is the reserved custom event `oa:outbound_link`,
+  so it also counts as a goal and a funnel step.
 - **The collector stores an outbound click as host and path only.** The host
   is spelled like a referrer (`www.` and the port dropped); the path loses
   its query string, fragment and `;` parameters, and any segment shaped like
   a token, an email address or a long number becomes `[redacted]`. It has
   its own pass because the generic property rule stores any long value that
   mixes letters and digits as `[redacted]` whole, which is most URLs; every
-  other event keeps that rule.
+  other event keeps that rule. The read redacts again on the way out.
+- The Custom events card names the tracker's own events in words
+  ("Outbound link click", "Scrolled 50%").
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 

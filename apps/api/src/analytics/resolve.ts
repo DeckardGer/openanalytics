@@ -420,6 +420,15 @@ export function customEventPropertiesOperationFor(sourceRollup: RollupResolution
 }
 
 /**
+ * The outbound-links operation for a resolved aggregate grain. It reads the
+ * same property rollup as `customEventPropertiesOperationFor`, for the same
+ * reasons not a report: no zone, no import (an imported day has no clicks).
+ */
+export function outboundLinksOperationFor(sourceRollup: RollupResolution): string {
+  return sourceRollup === '1d' ? 'analytics.outbound_links_day' : 'analytics.outbound_links_hour'
+}
+
+/**
  * The entry/exit/bounce operation for a resolved aggregate grain (ADR-0075,
  * D-E1).
  *

@@ -82,6 +82,9 @@ describe('operation registry', () => {
       'analytics.filtered_devices_hour',
       'analytics.filtered_geography_day',
       'analytics.filtered_geography_hour',
+      // Outbound-link destinations: the property rollup unfiltered, the raw
+      // events behind a filter, as every other filtered card reads them.
+      'analytics.filtered_outbound_links',
       'analytics.filtered_overview_day',
       'analytics.filtered_overview_hour',
       'analytics.filtered_page_sessions_day',
@@ -115,6 +118,8 @@ describe('operation registry', () => {
       'analytics.imported_os',
       'analytics.imported_pages',
       'analytics.imported_sources',
+      'analytics.outbound_links_day',
+      'analytics.outbound_links_hour',
       'analytics.overview_day',
       'analytics.overview_hour',
       // Entry/exit/bounce per path (ADR-0075, D-E1): a decoration of the pages
@@ -245,6 +250,9 @@ describe('operation registry', () => {
       // fact carries it. Host-listed, 92 days, `LIMIT n BY` host.
       'analytics.referrer_paths',
       'analytics.filtered_referrer_paths',
+      // A filter selects sessions, and only the raw events carry one; the
+      // unfiltered outbound read stays on the property rollup.
+      'analytics.filtered_outbound_links',
     ])
     for (const operation of QUERY_OPERATIONS.values()) {
       if (rawReaders.has(operation.id)) {

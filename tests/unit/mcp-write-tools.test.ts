@@ -138,6 +138,7 @@ const EXPECTED_READ_TOOLS = [
   'sessions',
   'custom_events',
   'custom_event_properties',
+  'outbound_links',
   'performance',
   'funnel_results',
   'recent_visitors',
@@ -204,9 +205,10 @@ describe('the tool roster is pinned by name, not derived', () => {
     // list) 39, the chart notes (`list_notes`, `create_note`,
     // `update_note`, `delete_note`) 43, `referrer_paths` (the referring
     // pages behind a Sources row) 44, the Meta Ads campaigns read
-    // (`ads_campaigns`) 45, and revenue by segment (`revenue_segments`) 46.
-    expect(MCP_TOOLS).toHaveLength(46)
-    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(46)
+    // (`ads_campaigns`) 45, revenue by segment (`revenue_segments`) 46, and
+    // the outbound-link destinations (`outbound_links`) 47.
+    expect(MCP_TOOLS).toHaveLength(47)
+    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(47)
     // The five that were missing until the roster was pinned. Named
     // individually so a regression says which one went.
     for (const name of [
@@ -306,6 +308,8 @@ describe('the assistant sees the analytics and revenue reads, and nothing else',
         'revenue_timeseries',
         'custom_events',
         'custom_event_properties',
+        // Where visitors went by link: destination hosts and URLs, no person.
+        'outbound_links',
         'performance',
         'funnel_results',
         'revenue_by_source',

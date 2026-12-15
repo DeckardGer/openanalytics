@@ -916,6 +916,7 @@ they do in the dashboard. The read tools:
 | `custom_events`, `performance`                                                                     | `analytics:read` | Custom events with their labels; web vitals                            |
 | `custom_event_properties`                                                                          | `analytics:read` | One custom event's top property values per key, plus an `other` row    |
 | `referrer_paths`                                                                                   | `analytics:read` | The pages on a referring site that sent visits, at most 92 days        |
+| `outbound_links`                                                                                   | `analytics:read` | Where visitors left by a link: destination hosts, or URLs under one    |
 | `funnel_results`                                                                                   | `analytics:read` | A stored funnel by id, or ad-hoc steps: counts and conversion per step |
 | `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's page trail          |
 | `list_funnels`, `list_event_definitions`, `list_widgets`, `share_settings`                         | `analytics:read` | A site's saved funnels, event definitions, widgets and share settings  |
@@ -937,8 +938,8 @@ your team wrote, not collected data. `create_note`, `update_note` and
 `delete_note` need `notes:write`, so an application authorized before this
 scope existed has to be authorized again to use them.
 
-`custom_events`, `custom_event_properties`, `performance`, `funnel_results`,
-`recent_visitors` and `visitor` read `/v1/read/analytics/*` routes that only a person's credential
+`custom_events`, `custom_event_properties`, `outbound_links`, `performance`,
+`funnel_results`, `recent_visitors` and `visitor` read `/v1/read/analytics/*` routes that only a person's credential
 reaches: an OAuth token or a dashboard session. A private API key gets `403`
 there. The visitor reads show a visitor's revenue only to an owner whose
 grant includes `revenue:read`, and never list individual payments.

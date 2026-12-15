@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/squircle-card";
 import { getAnalyticsCustomEvents } from "@/lib/api";
 import { MOCK_CUSTOM_EVENTS } from "@/lib/mock";
+import { trackerEventLabel } from "@/lib/outbound-links";
 import { trafficBars } from "@/lib/row-bars";
 
 /**
@@ -81,15 +82,20 @@ export function CustomEventsCard() {
                         {/* The definition's label when one exists; the raw
                             tracked name is a title away rather than a second
                             line the five-row panel has no room for. */}
+                        {/* The tracker's own `oa:` events read in words
+                            when no definition names them. */}
                         <span
                           className="truncate text-sm"
                           title={
-                            row.display_name === null
+                            row.display_name === null &&
+                            trackerEventLabel(row.event_name) === null
                               ? undefined
                               : row.event_name
                           }
                         >
-                          {row.display_name ?? row.event_name}
+                          {row.display_name ??
+                            trackerEventLabel(row.event_name) ??
+                            row.event_name}
                         </span>
                         {row.event_type === "conversion" ? (
                           <Badge

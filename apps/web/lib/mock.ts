@@ -22,6 +22,7 @@ import type {
   AnalyticsPerformanceResponse,
   AnalyticsSessionsResponse,
   AnalyticsSourcesResponse,
+  OutboundLinksResponse,
   ReferrerPathsResponse,
   SourceRow,
   ApiKeySummary,
@@ -438,6 +439,33 @@ export const MOCK_REFERRER_PATHS: ReferrerPathsResponse = {
     { referrer_domain: "github.com", path: "/openanalytics/openanalytics/issues/412", views: 107, visitors: 48 },
     { referrer_domain: "lobste.rs", path: "/s/k3x9q2/why_we_left_google_analytics", views: 344, visitors: 166 },
     { referrer_domain: "lobste.rs", path: "/t/privacy", views: 68, visitors: 32 },
+  ],
+};
+
+/** Where the demo site's visitors left for, by host. */
+export const MOCK_OUTBOUND_LINKS: OutboundLinksResponse = {
+  meta: MOCK_ANALYTICS_META,
+  host: null,
+  items: [
+    { host: "github.com", url: null, clicks: 1284, visitors: 902 },
+    { host: "docs.stripe.com", url: null, clicks: 611, visitors: 388 },
+    { host: "news.ycombinator.com", url: null, clicks: 240, visitors: 201 },
+    { host: "x.com", url: null, clicks: 133, visitors: 118 },
+    { host: "youtube.com", url: null, clicks: 96, visitors: 81 },
+    { host: "discord.gg", url: null, clicks: 58, visitors: 52 },
+  ],
+};
+
+/** The URLs under the demo hosts, for the See all list's expanders. */
+export const MOCK_OUTBOUND_URLS: Record<string, OutboundLinksResponse["items"]> = {
+  "github.com": [
+    { host: "github.com", url: "github.com/openanalytics/openanalytics", clicks: 1010, visitors: 744 },
+    { host: "github.com", url: "github.com/openanalytics/openanalytics/releases", clicks: 201, visitors: 120 },
+    { host: "github.com", url: "github.com", clicks: 73, visitors: 61 },
+  ],
+  "docs.stripe.com": [
+    { host: "docs.stripe.com", url: "docs.stripe.com/payments/checkout", clicks: 411, visitors: 260 },
+    { host: "docs.stripe.com", url: "docs.stripe.com/webhooks", clicks: 200, visitors: 141 },
   ],
 };
 
