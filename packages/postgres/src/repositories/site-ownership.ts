@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, ne } from 'drizzle-orm'
 import { REALTIME_ACCESS_REVOKED_TOPIC } from '@openanalytics/domain'
 import type { RealtimeAccessRevokedPayload } from '@openanalytics/domain'
 import { newId } from '../ids.ts'
@@ -155,7 +155,12 @@ export async function transferSiteOwnership(
         and(
           eq(apiKeys.siteId, input.siteId),
           eq(apiKeys.createdByUserId, removedUserId),
-          eq(apiKeys.type, 'private_read'),
+          // Every secret they minted: read keys, and server ingest keys
+          // (migration 0053). A removal severs the person, and somebody
+          // severed must not keep a credential that can write events into the
+          // site. Unlike an ordinary departure this revokes rather than flags;
+          // the new owner mints a replacement.
+          ne(apiKeys.type, 'tracking_write'),
           isNull(apiKeys.revokedAt),
         ),
       )

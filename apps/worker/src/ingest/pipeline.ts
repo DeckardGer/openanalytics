@@ -1,5 +1,17 @@
-import { persistedEventSchema, type PersistedEvent } from '@openanalytics/contracts'
-import { ClickHouseInsertError, toEventsRawRow, type EventsRawRow } from '@openanalytics/clickhouse'
+import {
+  CRAWLER_HIT_KIND,
+  persistedCrawlerHitSchema,
+  persistedEventSchema,
+  type PersistedCrawlerHit,
+  type PersistedEvent,
+} from '@openanalytics/contracts'
+import {
+  ClickHouseInsertError,
+  toCrawlerHitRow,
+  toEventsRawRow,
+  type CrawlerHitRow,
+  type EventsRawRow,
+} from '@openanalytics/clickhouse'
 import { recoveryActionFor, retryDelayMs, type IngestBatchState } from '@openanalytics/domain'
 import {
   applyBatchUsage,
@@ -53,6 +65,16 @@ export type BatchOutcome =
 interface LoadedBatch {
   /** In manifest order, which is the insert's row order. */
   readonly events: readonly PersistedEvent[]
+  /**
+   * The batch's AI crawler hits, in manifest order among themselves.
+   *
+   * They ride the same stream as visitor events (`POST /v1/server/crawler-hits`
+   * enqueues through the same script), so they get the same dedup, manifest and
+   * deletion fence for free. They are a separate list from the moment they are
+   * parsed, and only ever become rows in `crawler_hits`: nothing below can put
+   * one in `events_raw`, bill it, or count it as a site's first event.
+   */
+  readonly crawlerHits: readonly PersistedCrawlerHit[]
   readonly messages: readonly StreamMessage[]
   /** Manifest message ids with no stream entry left (D-210 deletion). */
   readonly missingIds: readonly string[]
@@ -83,6 +105,7 @@ async function loadBatch(deps: IngestDeps, manifest: Manifest): Promise<LoadedBa
   const byId = new Map(messages.map((message) => [message.id, message]))
 
   const events: PersistedEvent[] = []
+  const crawlerHits: PersistedCrawlerHit[] = []
   const ordered: StreamMessage[] = []
   const invalidIds: string[] = []
 
@@ -95,6 +118,24 @@ async function loadBatch(deps: IngestDeps, manifest: Manifest): Promise<LoadedBa
       parsed = JSON.parse(message.payload)
     } catch {
       invalidIds.push(id)
+      continue
+    }
+
+    // `kind` is the discriminator, and a visitor event has none: the envelope
+    // schema is a strict object, so a hit can never parse as an event and an
+    // event can never parse as a hit.
+    if (
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      (parsed as { kind?: unknown }).kind === CRAWLER_HIT_KIND
+    ) {
+      const hit = persistedCrawlerHitSchema.safeParse(parsed)
+      if (!hit.success) {
+        invalidIds.push(id)
+        continue
+      }
+      crawlerHits.push(hit.data)
+      ordered.push(message)
       continue
     }
 
@@ -129,12 +170,15 @@ async function loadBatch(deps: IngestDeps, manifest: Manifest): Promise<LoadedBa
     })
   }
 
-  return { events, messages: ordered, missingIds, invalidIds }
+  return { events, crawlerHits, messages: ordered, missingIds, invalidIds }
 }
+
+/** What the fence needs of a row, whichever table it is bound for. */
+type Fenced = Pick<PersistedEvent, 'site_id' | 'ingest_generation'>
 
 /** Distinct (site, generation) pairs a batch would write, with their row counts. */
 function fenceRegistrationsFor(
-  events: readonly PersistedEvent[],
+  events: readonly Fenced[],
 ): { siteId: string; ingestGeneration: number; rowCount: number }[] {
   const counts = new Map<string, { siteId: string; ingestGeneration: number; rowCount: number }>()
 
@@ -166,10 +210,13 @@ function fenceRegistrationsFor(
 async function applyFence(
   deps: IngestDeps,
   manifest: Manifest,
-  events: readonly PersistedEvent[],
-): Promise<PersistedEvent[]> {
-  const registrations = fenceRegistrationsFor(events)
-  if (registrations.length === 0) return []
+  batch: Pick<LoadedBatch, 'events' | 'crawlerHits'>,
+): Promise<{ events: PersistedEvent[]; crawlerHits: PersistedCrawlerHit[] }> {
+  // One registration for both kinds: the fence is about a site's generation,
+  // not about which table a row lands in, and a deleted site's crawler hits
+  // must be dropped by exactly the decision that drops its events.
+  const registrations = fenceRegistrationsFor([...batch.events, ...batch.crawlerHits])
+  if (registrations.length === 0) return { events: [], crawlerHits: [] }
 
   const decisions = await registerBatchSites(deps.db, {
     batchId: manifest.batchId,
@@ -198,7 +245,10 @@ async function applyFence(
     })
   }
 
-  return events.filter((event) => !dropped.has(event.site_id))
+  return {
+    events: batch.events.filter((event) => !dropped.has(event.site_id)),
+    crawlerHits: batch.crawlerHits.filter((hit) => !dropped.has(hit.site_id)),
+  }
 }
 
 function recordFreshness(deps: IngestDeps, events: readonly PersistedEvent[]): void {
@@ -239,7 +289,8 @@ export async function runManifest(deps: IngestDeps, manifest: Manifest): Promise
     // that returns the same answers. Computed once here and reused below rather
     // than recomputed per step, because a second fetch of the same payloads on
     // the happy path is pure latency in the freshness budget.
-    const writable = await applyFence(deps, manifest, batch.events)
+    const fenced = await applyFence(deps, manifest, batch)
+    const writable = fenced.events
 
     if (action === 'insert') {
       const rows: EventsRawRow[] = writable.map((event) =>
@@ -260,6 +311,27 @@ export async function runManifest(deps: IngestDeps, manifest: Manifest): Promise
           const ambiguous = error instanceof ClickHouseInsertError ? error.ambiguous : true
           deps.metrics.increment(WORKER_METRICS.insertError, { ambiguous: String(ambiguous) })
           deps.metrics.increment(WORKER_METRICS.insertMs, {}, Date.now() - started)
+          throw error
+        }
+      }
+
+      // The crawler hits, into their own table under the same token. Tokens are
+      // tracked per destination table, so sharing the batch id is safe: a
+      // retry after either insert is a no-op for whichever already landed.
+      // Before `markInserted`, so `inserted` keeps meaning "every row of this
+      // batch is durable" and recovery from it never has rows left to write.
+      const crawlerRows: CrawlerHitRow[] = fenced.crawlerHits.map((hit) =>
+        toCrawlerHitRow(hit, { batchId: manifest.batchId }),
+      )
+      if (crawlerRows.length > 0) {
+        try {
+          const result = await deps.clickhouse.insertCrawlerHits(crawlerRows, {
+            token: manifest.batchId,
+          })
+          deps.metrics.increment(WORKER_METRICS.crawlerHitRows, {}, result.rows)
+        } catch (error) {
+          const ambiguous = error instanceof ClickHouseInsertError ? error.ambiguous : true
+          deps.metrics.increment(WORKER_METRICS.insertError, { ambiguous: String(ambiguous) })
           throw error
         }
       }

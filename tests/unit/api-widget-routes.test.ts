@@ -579,7 +579,7 @@ describe('the published fixture is what the route actually returns', () => {
   })
 })
 
-describe('the deletion registry, at 75 after ClickHouse 0030/0031 and Postgres 0047/0048/0049/0050/0052', () => {
+describe('the deletion registry, at 77 after ClickHouse 0030/0031/0032 and Postgres 0047/0048/0049/0050/0052', () => {
   /**
    * Pinned here as well as in the migration suite because that suite needs a
    * database and therefore only runs in CI: a widget table that is not a
@@ -599,8 +599,9 @@ describe('the deletion registry, at 75 after ClickHouse 0030/0031 and Postgres 0
     // Postgres tables (0048), 71 became 72 when the mention authors'
     // pictures added one more (0049), 72 became 73 when chart notes
     // added one more (0050), and 73 became 75 when Meta Ads added its
-    // connection and daily spend tables (0052).
-    expect(SITE_DELETION_TARGETS).toHaveLength(75)
+    // connection and daily spend tables (0052), and 75 became 77 when AI
+    // crawler tracking added its two ClickHouse tables (0032).
+    expect(SITE_DELETION_TARGETS).toHaveLength(77)
     expect(SITE_DELETION_TARGETS.filter((t) => t.store === 'postgres')).toHaveLength(31)
     expect(SITE_DELETION_TARGETS).toContainEqual({ store: 'postgres', target: 'widgets' })
     expect(SITE_DELETION_TARGETS).toContainEqual({

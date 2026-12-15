@@ -640,3 +640,46 @@ export function compileIngestExclusions(exclusions: IngestExclusions): CompiledI
     },
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* A bare range matcher, for callers that are not a site's exclusions  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A list of addresses and CIDR ranges compiled for membership tests.
+ *
+ * The same parser and the same address reading as the exclusion matcher above
+ * (ports and brackets stripped, IPv4-mapped IPv6 read as IPv4), exported for
+ * the crawler verifier: a vendor's published range file is the same kind of
+ * list as a site's `ipRanges`, and a second CIDR parser beside this one would
+ * be a second answer to "is this address in that range".
+ */
+export interface IpRangeMatcher {
+  /** Ranges that parsed. An entry that did not is dropped, not an error. */
+  readonly size: number
+  /**
+   * Whether the address is inside any range, or `null` when the text is not an
+   * address at all: "not in the list" and "could not be read" are different
+   * answers to whoever asked.
+   */
+  matches(rawAddress: string): boolean | null
+}
+
+export function createIpRangeMatcher(entries: readonly string[]): IpRangeMatcher {
+  const ranges = entries
+    .map((entry) => parseRange(entry))
+    .filter((range): range is CidrRange => range !== null)
+  return {
+    size: ranges.length,
+    matches(rawAddress: string): boolean | null {
+      const address = parseClientAddress(rawAddress)
+      if (address === null) return null
+      const bits = address.version === 4 ? IPV4_BITS : IPV6_BITS
+      return ranges.some(
+        (range) =>
+          range.version === address.version &&
+          (address.value & maskOf(bits, range.prefix)) === range.network,
+      )
+    },
+  }
+}

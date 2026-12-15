@@ -38,6 +38,7 @@ import { startLifecycleSweeper } from './lifecycle/sweeper.ts'
 import { startOutboxDispatcher } from './outbox-dispatcher.ts'
 import { startRealtimeRevocationDrain } from './realtime-revocation-drain.ts'
 import { startCurrencyRates } from './revenue/currency-rates.ts'
+import { startCrawlerRangeRefresh } from './crawlers/range-refresh.ts'
 import { startRevenueAttribution } from './revenue/attribute.ts'
 import { startRevenueProjection } from './revenue/project.ts'
 import { startLifecycleProjection } from './revenue/project-lifecycle.ts'
@@ -416,6 +417,18 @@ if (env.DATABASE_URL) {
       })
     : undefined
 
+  // The published AI crawler ranges (Postgres migration 0053). Needs Postgres
+  // and nothing else, and fetches nothing until a site holds a server ingest
+  // key; CRAWLER_RANGE_REFRESH_ENABLED=false is the operator's off switch.
+  const crawlerRanges = env.CRAWLER_RANGE_REFRESH_ENABLED
+    ? startCrawlerRangeRefresh({ db, logger, metrics: serviceMetrics.metrics })
+    : undefined
+  if (crawlerRanges === undefined) {
+    logger.info('crawler_range_refresh_not_started', {
+      reason: 'CRAWLER_RANGE_REFRESH_ENABLED=false',
+    })
+  }
+
   /**
    * The revenue projection loop (ADR-0033, D5; ClickHouse migration 0016). CP3.
    *
@@ -686,6 +699,7 @@ if (env.DATABASE_URL) {
     // a set of jobs nothing is still adding provider traffic beside.
     await revenueReconcile?.stop()
     await currencyRates?.stop()
+    await crawlerRanges?.stop()
     // After the sweep, for the sweep's own reason one level down: the sweep is
     // what produces new object heads, so stopping it first means the projection
     // drains a set nothing is still adding to.

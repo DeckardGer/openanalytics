@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto'
 import {
   DEFAULT_API_KEY_HOLDER,
+  INGEST_SCOPES,
   MINIMUM_READ_SCOPES,
   apiKeyHolderFrom,
   readScopesFrom,
   type ApiKeyHolder,
+  type IngestScope,
   type ReadScope,
 } from '@openanalytics/domain'
 import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm'
@@ -32,6 +34,7 @@ export type { ApiKeyType }
 const SCHEME_PREFIXES: Readonly<Record<ApiKeyType, string>> = {
   tracking_write: 'oa_pk_',
   private_read: 'oa_sk_',
+  server_ingest: 'oa_ik_',
 }
 
 function sha256Hex(value: string): string {
@@ -40,7 +43,7 @@ function sha256Hex(value: string): string {
 
 function generateToken(type: ApiKeyType): { raw: string; prefix: string } {
   const scheme = SCHEME_PREFIXES[type]
-  const random = randomBytes(type === 'private_read' ? 32 : 24).toString('base64url')
+  const random = randomBytes(type === 'tracking_write' ? 24 : 32).toString('base64url')
   const raw = `${scheme}${random}`
   // A non-secret display prefix: the scheme plus a few identifying characters,
   // enough to recognize a key in the UI without revealing it.
@@ -106,11 +109,24 @@ export async function insertApiKey(
   // it by type before scopes are consulted, and the ingest path never consults
   // them — so writing one would state a grant nothing honours. A private key
   // always states its own, defaulting to the minimum (ADR-0042, D3).
-  const scopes = isPublic ? null : [...(input.scopes ?? MINIMUM_READ_SCOPES)]
+  //
+  // A server ingest key states the one grant it can have (migration 0053). It
+  // never takes a read scope from the caller: the type is what keeps it off
+  // the read surface, and a read scope written beside it would be a grant
+  // nothing honours.
+  const scopes = isPublic
+    ? null
+    : input.type === 'server_ingest'
+      ? [...INGEST_SCOPES]
+      : [...(input.scopes ?? MINIMUM_READ_SCOPES)]
   // A tracking key is the site's whatever the caller asks for: it ships in the
   // HTML of every page and outlives everybody who ever touched the dashboard.
   // A private key is the person's unless they say otherwise (ADR-0043, D8).
-  const heldBy: ApiKeyHolder = isPublic ? 'site' : (input.heldBy ?? DEFAULT_API_KEY_HOLDER)
+  // A server ingest key is the site's too: it exists to be installed in a
+  // backend or an edge worker, so a member leaving flags it for rotation
+  // rather than taking the site's ingest down (`applyDepartureToApiKeys`).
+  const heldBy: ApiKeyHolder =
+    isPublic || input.type === 'server_ingest' ? 'site' : (input.heldBy ?? DEFAULT_API_KEY_HOLDER)
 
   const [row] = await executor
     .insert(apiKeys)
@@ -190,6 +206,22 @@ export async function resolveReadApiKey(
 ): Promise<ResolvedApiKey | null> {
   const resolved = await resolveApiKey(db, rawToken)
   return resolved && resolved.type === 'private_read' ? resolved : null
+}
+
+/**
+ * Whether any site on this install can send server ingest at all: one live
+ * `server_ingest` key anywhere (migration 0053).
+ *
+ * The worker asks before fetching the vendors' crawler range files, so an
+ * install where nobody uses the feature makes no outbound request for it.
+ */
+export async function hasLiveServerIngestKey(db: Database): Promise<boolean> {
+  const rows = await db
+    .select({ id: apiKeys.id })
+    .from(apiKeys)
+    .where(and(eq(apiKeys.type, 'server_ingest'), isNull(apiKeys.revokedAt)))
+    .limit(1)
+  return rows.length > 0
 }
 
 /** Resolves a key for the collector ingest path — only a `tracking_write` key. */
@@ -299,11 +331,11 @@ export interface ApiKeySummary {
   /** Present only for the public tracking key; null for a private key. */
   readonly publicToken: string | null
   /**
-   * What a private key may do; `null` for a tracking key, which carries none
-   * (ADR-0042, D3). A private row stored before scopes existed reads as
+   * What a private read key may do; `null` for a tracking key, which carries
+   * none (ADR-0042, D3); `['ingest:write']` for a server ingest key, always. A private row stored before scopes existed reads as
    * `['site:read']` rather than as an absence the UI would have to interpret.
    */
-  readonly scopes: readonly ReadScope[] | null
+  readonly scopes: readonly (ReadScope | IngestScope)[] | null
   /**
    * Who holds this key's secret (ADR-0043, D8). Always stated, for both types:
    * a tracking key reads `site` whatever the column says, and a private key
@@ -350,7 +382,12 @@ export async function listApiKeys(db: Database, siteId: string): Promise<ApiKeyS
     ...row,
     // The same reading the resolver applies, so the page shows the grant the
     // key actually has rather than the column's spelling of it.
-    scopes: row.type === 'tracking_write' ? null : readScopesFrom(row.scopes),
+    scopes:
+      row.type === 'private_read'
+        ? readScopesFrom(row.scopes)
+        : row.type === 'server_ingest'
+          ? [...INGEST_SCOPES]
+          : null,
     // Likewise: a tracking key is the site's whatever the column holds, which
     // matters for a row inserted by an older build during the 0044 window.
     heldBy: apiKeyHolderFrom(row.type, row.heldBy),
@@ -403,7 +440,10 @@ export async function applyDepartureToApiKeys(
 ): Promise<{ revoked: number; flagged: number }> {
   const scope = [
     eq(apiKeys.createdByUserId, input.userId),
-    eq(apiKeys.type, 'private_read'),
+    // Every secret key: the read keys §19 was written about, and the server
+    // ingest keys (migration 0053), which are always `held_by = 'site'` and so
+    // always take the flag-for-rotation branch below.
+    ne(apiKeys.type, 'tracking_write'),
     isNull(apiKeys.revokedAt),
     ...(input.siteId === undefined ? [] : [eq(apiKeys.siteId, input.siteId)]),
   ]

@@ -134,6 +134,15 @@ cat >"$TARGET" <<XML
         <query>GRANT INSERT ON analytics.subscription_invoices</query>
         <query>GRANT SELECT ON analytics.subscription_invoices</query>
 
+        <!-- AI crawler hits (migration 0032). The worker inserts them from the
+             same ingest batch as visitor events. SELECT because the table is
+             the source of the crawler_hits_15m materialized view, and
+             ClickHouse checks the inserting user's SELECT on a view's source
+             while pushing. The view's target needs no grant. A recreate, not
+             a restart, picks these up. -->
+        <query>GRANT INSERT ON analytics.crawler_hits</query>
+        <query>GRANT SELECT ON analytics.crawler_hits</query>
+
       </grants>
     </oa_ingest>
 

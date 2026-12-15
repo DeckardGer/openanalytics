@@ -712,11 +712,11 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
         deletionRequestId: started.deletionRequestId,
       })
 
-      expect(SITE_DELETION_TARGETS).toHaveLength(75)
+      expect(SITE_DELETION_TARGETS).toHaveLength(77)
       // 75, not 76 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050 and the two Meta Ads tables of Postgres 0052): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
-      expect(targets).toHaveLength(75)
+      expect(targets).toHaveLength(77)
       const clickhouse = targets.filter((t) => t.store === 'clickhouse').map((t) => t.target)
-      expect(clickhouse).toHaveLength(38)
+      expect(clickhouse).toHaveLength(40)
       // A vocabulary name with no purge statement verifies silently at
       // `deleted: 0`, so the names are asserted rather than only the count.
       // `revenue_1h` left with ClickHouse migration 0029 (v0.8.0).

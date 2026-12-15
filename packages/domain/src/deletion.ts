@@ -187,6 +187,18 @@ export const DELETION_CLICKHOUSE_TARGETS = [
   // nothing else points at. Listed as literals, per this list's standing rule.
   'custom_event_properties_15m',
   'custom_event_properties_1d',
+  // AI crawler hits and their fifteen-minute rollup (ClickHouse migration
+  // 0032).
+  //
+  // Site-scoped, so the existing delete-by-site statement covers them
+  // unchanged. They hold no visitor data -- a path, a crawler key, a verdict
+  // and a status -- but they are a site's bytes all the same: which of its
+  // pages were fetched, by whom and how often. The rollup is a target in its
+  // own right for the reason every rollup is: it outlives the raw rows it came
+  // from and nothing recomputes a bucket whose hits are gone. Listed as
+  // literals, per this list's standing rule.
+  'crawler_hits',
+  'crawler_hits_15m',
 ] as const
 export type DeletionClickhouseTarget = (typeof DELETION_CLICKHOUSE_TARGETS)[number]
 
@@ -525,7 +537,13 @@ export interface DeletionTargetName {
  *   (Postgres migration 0052), so Postgres 29 became **31** and the site total
  *   73 became **75** (74 became **76** on hosted). Spend is a Postgres row and
  *   nothing else, and neither table references `users`, so account deletion
- *   did not move.
+ *   did not move;
+ * - AI crawler tracking added `crawler_hits` and `crawler_hits_15m`
+ *   (ClickHouse migration 0032), so ClickHouse 38 became **40** and the site
+ *   total 75 became **77** (76 became **78** on hosted). Postgres did not
+ *   move: `crawler_ip_ranges` (migration 0053) is global reference data with
+ *   no `site_id`, on the argument given for `currency_rates` below, and a
+ *   `server_ingest` key is an `api_keys` row, already a target.
  *
  * `currency_rates` (migration 0034) is deliberately **not** here and never will
  * be. It is global reference data — one row per `(rate_date, currency)`, with no

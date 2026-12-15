@@ -208,3 +208,10 @@ export {
   type StoredSessionFact,
   type WindowEventsPage,
 } from './session-facts.ts'
+
+export {
+  CRAWLER_HITS_15M_TABLE,
+  CRAWLER_HITS_TABLE,
+  toCrawlerHitRow,
+  type CrawlerHitRow,
+} from './crawler-hits.ts'

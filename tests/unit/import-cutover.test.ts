@@ -231,8 +231,11 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     // them since 0027, and the 15m backfill's gate reads `events_raw` now.
     // ClickHouse migration 0030 books the two custom-event
     // property breakdowns, and 0031 (gap 7) the subscription lifecycle and
-    // invoice tables, taking ClickHouse 34 -> 38.
-    expect(DELETION_CLICKHOUSE_TARGETS).toHaveLength(38)
+    // invoice tables, taking ClickHouse 34 -> 38. ClickHouse migration 0032
+    // books the AI crawler hits and their 15m rollup, 38 -> 40.
+    expect(DELETION_CLICKHOUSE_TARGETS).toHaveLength(40)
+    expect(DELETION_CLICKHOUSE_TARGETS).toContain('crawler_hits')
+    expect(DELETION_CLICKHOUSE_TARGETS).toContain('crawler_hits_15m')
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('custom_event_properties_15m')
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('custom_event_properties_1d')
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('subscription_lifecycle')
@@ -294,7 +297,7 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     // the `sites` cascade.
     expect(DELETION_POSTGRES_TARGETS).toContain('widgets')
     expect(DELETION_POSTGRES_TARGETS).toHaveLength(31)
-    expect(SITE_DELETION_TARGETS).toHaveLength(75)
+    expect(SITE_DELETION_TARGETS).toHaveLength(77)
   })
 })
 

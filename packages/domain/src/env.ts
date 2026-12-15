@@ -501,6 +501,20 @@ const serviceSchemas = {
       .enum(['true', 'false'])
       .default('true')
       .transform((value) => value === 'true'),
+
+    /**
+     * The operator's kill switch for the crawler range refresh
+     * (`apps/worker/src/crawlers/range-refresh.ts`): one anonymous GET a day
+     * to each AI vendor's published address-range file. `false` stops every
+     * such request, and every crawler hit is then recorded `unknown` rather
+     * than verified or unverified. The loop also stays idle on its own until
+     * a site has a server ingest key. The two-literal enum for the reason
+     * SMTP_SECURE gives.
+     */
+    CRAWLER_RANGE_REFRESH_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
   }),
 
   'query-gateway': baseSchema.extend({

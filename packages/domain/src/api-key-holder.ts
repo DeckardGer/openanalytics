@@ -56,9 +56,11 @@ export function isApiKeyHolder(value: unknown): value is ApiKeyHolder {
  * alive on the strength of a value we cannot interpret.
  */
 export function apiKeyHolderFrom(
-  type: 'tracking_write' | 'private_read',
+  type: 'tracking_write' | 'private_read' | 'server_ingest',
   stored: string | null | undefined,
 ): ApiKeyHolder {
-  if (type === 'tracking_write') return 'site'
+  // A server ingest key is minted `site` and means `site` (migration 0053): it
+  // lives in a backend, not in a person's head.
+  if (type === 'tracking_write' || type === 'server_ingest') return 'site'
   return isApiKeyHolder(stored) ? stored : DEFAULT_API_KEY_HOLDER
 }

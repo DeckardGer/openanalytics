@@ -1,0 +1,962 @@
+import {
+  createApp,
+  createFallbackLimiter,
+  storedIdFor,
+  type CollectorDeps,
+} from '../../apps/collector/src/index.ts'
+import {
+  eventIdSchema,
+  persistedCrawlerHitSchema,
+  persistedEventSchema,
+  type PersistedCrawlerHit,
+  type PersistedEvent,
+} from '@openanalytics/contracts'
+import {
+  DEFAULT_TRACKER_SETTINGS,
+  EMPTY_INGEST_EXCLUSIONS,
+  compileIngestExclusions,
+  createCrawlerVerifier,
+  deriveVisitorContext,
+  loadPolicy,
+  type IngestExclusions,
+  type SiteIngestConfig,
+  type StoredCrawlerRanges,
+} from '@openanalytics/domain'
+import {
+  createLogger,
+  createRecordingMetrics,
+  createServiceMetadata,
+  type Metrics,
+} from '@openanalytics/observability'
+import type {
+  EnqueueBatchResult,
+  EnqueueInput,
+  EventStreamQueue,
+  ExcludedEnqueueInput,
+  PresenceTouchInput,
+  RealtimeCache,
+} from '@openanalytics/redis'
+import { describe, expect, it } from 'vitest'
+
+/**
+ * `POST /v1/server/events` and `POST /v1/server/crawler-hits`, against fakes.
+ *
+ * The questions a second ingest surface raises are mostly about what it must
+ * *not* do: accept the public tracking key, keep a forwarded address, let a
+ * crawler become a visitor, or answer 202 for something it did not queue. The
+ * doubles record every call, so each of those is checked as an absence in what
+ * reached the queue, the logs, the metrics and the response.
+ */
+
+const POLICY = loadPolicy({})
+const NOW = new Date('2026-12-15T12:00:00.000Z')
+const INGEST_KEY = 'oa_ik_test_key_0000000000000000000000000000000000'
+const TRACKING_KEY = 'oa_pk_testkey_000000'
+const IDENTITY_KEY = { keyVersion: 1, secret: 'identity-secret-for-tests-0000' }
+
+/** Documentation addresses and one real published range, for the verifier. */
+const VISITOR_IP = '203.0.113.77'
+const OTHER_VISITOR_IP = '198.51.100.23'
+const GPTBOT_RANGE = '132.196.86.0/24'
+const GENUINE_GPTBOT_IP = '132.196.86.17'
+
+const CHROME =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'
+const GPTBOT =
+  'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.4; +https://openai.com/gptbot'
+const CLAUDE_USER =
+  'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)'
+
+const siteConfig = (overrides: Partial<SiteIngestConfig> = {}): SiteIngestConfig => ({
+  siteId: 'site-1',
+  status: 'active',
+  ingestGeneration: 3,
+  configVersion: 1,
+  billingUserId: 'user-1',
+  billingAssignmentVersion: 2,
+  keyExpiresAt: null,
+  allowedDomains: ['shop.example.com'],
+  ...overrides,
+})
+
+class FakeQueue implements EventStreamQueue {
+  /** Every batch handed over, retries and excluded records included. */
+  readonly batches: (EnqueueInput | ExcludedEnqueueInput)[][] = []
+  /** What actually became a stream entry: a duplicate adds nothing here. */
+  readonly stream: EnqueueInput[] = []
+  private readonly accepted = new Map<string, { hash: string; streamId: string; at: string }>()
+  failWith: Error | null = null
+  private sequence = 0
+
+  get enqueued(): EnqueueInput[] {
+    return this.stream
+  }
+
+  get excludedRecords(): ExcludedEnqueueInput[] {
+    return this.batches
+      .flat()
+      .filter((input): input is ExcludedEnqueueInput => input.excluded === true)
+  }
+
+  async enqueueBatch(
+    inputs: readonly (EnqueueInput | ExcludedEnqueueInput)[],
+  ): Promise<EnqueueBatchResult> {
+    if (this.failWith) throw this.failWith
+    for (const [index, input] of inputs.entries()) {
+      const prior = this.accepted.get(`${input.siteId}:${input.eventId}`)
+      if (prior && prior.hash !== input.payloadHash) {
+        return {
+          outcome: 'idempotency_conflict',
+          index,
+          conflictingStreamId: prior.streamId,
+          firstAcceptedAt: prior.at,
+        }
+      }
+    }
+    const results = inputs.map((input) => {
+      const key = `${input.siteId}:${input.eventId}`
+      const prior = this.accepted.get(key)
+      if (prior) {
+        return {
+          outcome: 'duplicate' as const,
+          enqueued: false as const,
+          streamId: prior.streamId,
+          firstAcceptedAt: prior.at,
+        }
+      }
+      if (input.excluded === true) {
+        this.accepted.set(key, { hash: input.payloadHash, streamId: '', at: input.acceptedAt })
+        return {
+          outcome: 'excluded' as const,
+          enqueued: false as const,
+          streamId: '',
+          firstAcceptedAt: input.acceptedAt,
+        }
+      }
+      this.sequence += 1
+      const streamId = `${this.sequence}-0`
+      this.stream.push(input)
+      this.accepted.set(key, { hash: input.payloadHash, streamId, at: input.acceptedAt })
+      return {
+        outcome: 'enqueued' as const,
+        enqueued: true as const,
+        streamId,
+        firstAcceptedAt: input.acceptedAt,
+      }
+    })
+    this.batches.push([...inputs])
+    return { outcome: 'accepted', results }
+  }
+
+  async enqueue(): Promise<never> {
+    throw new Error('the server routes enqueue whole batches')
+  }
+}
+
+/**
+ * Only the four calls the server routes make. Anything else on the port is
+ * absent, so a route that reached for it would throw rather than pass.
+ */
+class FakeRealtime {
+  site = 0
+  siteDaily = 0
+  readonly charges: { ipHash: string; identityHash: string; cost: number }[] = []
+  readonly touches: PresenceTouchInput[] = []
+  readonly bots: { siteId: string; signature: string; cost: number }[] = []
+  failTouch: Error | null = null
+
+  async chargeRateLimits(input: { ipHash: string; identityHash: string; cost: number }) {
+    this.charges.push({
+      ipHash: input.ipHash,
+      identityHash: input.identityHash,
+      cost: input.cost,
+    })
+    this.site += input.cost
+    this.siteDaily += input.cost
+    // The per-address and per-identity counters are reported far over their
+    // ceilings on purpose: the server path must not be judged by them.
+    return { ipSite: 1_000_000, identity: 1_000_000, site: this.site, siteDaily: this.siteDaily }
+  }
+
+  async touchVisitor(input: PresenceTouchInput) {
+    if (this.failTouch) throw this.failTouch
+    this.touches.push(input)
+  }
+
+  async countBot(input: { siteId: string; signature: string; cost: number }) {
+    this.bots.push(input)
+  }
+
+  async markGeoResolved(): Promise<void> {}
+}
+
+interface Harness {
+  readonly app: ReturnType<typeof createApp>
+  readonly queue: FakeQueue
+  readonly realtime: FakeRealtime
+  readonly metrics: ReturnType<typeof createRecordingMetrics>
+  readonly logs: string[]
+  post(path: string, body: unknown, headers?: Record<string, string>): Promise<Response>
+  events(): PersistedEvent[]
+  hits(): PersistedCrawlerHit[]
+}
+
+function harness(
+  options: {
+    config?: SiteIngestConfig
+    exclusions?: IngestExclusions
+    ranges?: readonly StoredCrawlerRanges[]
+    geo?: CollectorDeps['geo']
+    /** Leave `/v1/server/*` unwired, as a config-only deployment does. */
+    withoutServer?: boolean
+  } = {},
+): Harness {
+  const queue = new FakeQueue()
+  const realtime = new FakeRealtime()
+  const metrics = createRecordingMetrics()
+  const logs: string[] = []
+  const resolved = {
+    config: options.config ?? siteConfig(),
+    settings: DEFAULT_TRACKER_SETTINGS,
+    slug: 'shop',
+    noCodeRules: [],
+    exclusions: compileIngestExclusions(options.exclusions ?? EMPTY_INGEST_EXCLUSIONS),
+  }
+  const verifier = createCrawlerVerifier(
+    options.ranges ?? [{ source: 'openai-gptbot', prefixes: [GPTBOT_RANGE], fetchedAt: NOW }],
+    { now: NOW },
+  )
+
+  const ingest: CollectorDeps = {
+    // The browser path's store knows the public key and nothing else.
+    configStore: {
+      resolve: async (key: string) => (key === TRACKING_KEY ? resolved : null),
+      invalidate: () => undefined,
+    },
+    queue,
+    realtime: realtime as unknown as RealtimeCache,
+    policy: POLICY,
+    identityKey: IDENTITY_KEY,
+    metrics: metrics as Metrics,
+    fallbackLimiter: createFallbackLimiter({ perMinute: 120, maxEntries: 100 }),
+    now: () => NOW,
+    ...(options.geo ? { geo: options.geo } : {}),
+    ...(options.withoutServer
+      ? {}
+      : {
+          server: {
+            // And the server path's store knows the secret key and nothing else.
+            keyStore: {
+              resolve: async (key: string) =>
+                key === INGEST_KEY ? { ...resolved, keyId: 'key-1' } : null,
+              invalidate: () => undefined,
+            },
+            crawlerRanges: { current: async () => verifier },
+          },
+        }),
+  }
+
+  const service = createServiceMetadata({
+    name: 'collector',
+    version: '0.0.0',
+    commit: 'test',
+    environment: 'test',
+  })
+  const app = createApp({
+    service,
+    logger: createLogger({ service, sink: (line) => logs.push(line) }),
+    env: { ...POLICY, PORT: 0 } as never,
+    ingest,
+  })
+
+  const payloads = () => queue.enqueued.map((input) => JSON.parse(input.payload) as unknown)
+
+  return {
+    app,
+    queue,
+    realtime,
+    metrics,
+    logs,
+    post: async (path, body, headers = {}) =>
+      app.request(path, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${INGEST_KEY}`,
+          // The backend's own client. It is the *forwarded* user agent that is
+          // judged, never this one, which the bot ruleset would call a bot.
+          'user-agent': 'node-fetch/3.3',
+          ...headers,
+        },
+        body: JSON.stringify(body),
+      }),
+    events: () =>
+      payloads()
+        .filter((payload) => (payload as { kind?: unknown }).kind === undefined)
+        .map((payload) => persistedEventSchema.parse(payload)),
+    hits: () =>
+      payloads()
+        .filter((payload) => (payload as { kind?: unknown }).kind === 'crawler_hit')
+        .map((payload) => persistedCrawlerHitSchema.parse(payload)),
+  }
+}
+
+const pageView = (overrides: Record<string, unknown> = {}) => ({
+  event_id: 'req-1001',
+  type: 'page_view',
+  url: 'https://shop.example.com/pricing?plan=pro',
+  user_agent: CHROME,
+  ip: VISITOR_IP,
+  ...overrides,
+})
+
+/** Everything that left the process, as one string to search. */
+function everythingWritten(h: Harness, responseBody: string): string {
+  return [
+    responseBody,
+    ...h.logs,
+    JSON.stringify(h.queue.batches),
+    JSON.stringify(h.metrics.recorded),
+    JSON.stringify(h.realtime.touches),
+    JSON.stringify(h.realtime.charges),
+    JSON.stringify(h.realtime.bots),
+  ].join('\n')
+}
+
+describe('POST /v1/server/events — who may call it', () => {
+  it('accepts a batch under a server ingest key', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', { events: [pageView()] })
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, bot: 0 })
+    expect(h.events()).toHaveLength(1)
+  })
+
+  it.each([
+    ['no Authorization header', {}],
+    ['the public tracking key', { authorization: `Bearer ${TRACKING_KEY}` }],
+    ['an unknown key', { authorization: 'Bearer oa_ik_nobody' }],
+    ['a scheme that is not Bearer', { authorization: `Basic ${INGEST_KEY}` }],
+    ['an empty bearer', { authorization: 'Bearer ' }],
+  ])('answers 401 for %s, and queues nothing', async (_label, headers) => {
+    const h = harness()
+    const response = await h.app.request('/v1/server/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ events: [pageView()] }),
+    })
+    expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toBe('Bearer')
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+      'UNAUTHENTICATED',
+    )
+    expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('does not let a tracking key in the body stand in for the header', async () => {
+    const h = harness()
+    const response = await h.app.request('/v1/server/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tracking_key: TRACKING_KEY, events: [pageView()] }),
+    })
+    expect(response.status).toBe(401)
+  })
+
+  it('does not accept the secret key on the browser route either', async () => {
+    const h = harness()
+    const response = await h.app.request('/v1/events', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', 'user-agent': CHROME },
+      body: JSON.stringify({
+        schema_version: 1,
+        tracking_key: INGEST_KEY,
+        sent_at: NOW.toISOString(),
+        context: { sdk: 'web', sdk_version: '1.0.0' },
+        events: [
+          {
+            event_id: '01938e9c-0000-7000-8000-000000000001',
+            type: 'page_view',
+            occurred_at: NOW.toISOString(),
+            page: { url: 'https://shop.example.com/' },
+          },
+        ],
+      }),
+    })
+    expect(response.status).toBe(404)
+    expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('is not mounted at all when the key store is not wired', async () => {
+    const h = harness({ withoutServer: true })
+    const response = await h.post('/v1/server/events', { events: [pageView()] })
+    expect(response.status).toBe(404)
+  })
+
+  it('refuses a deleting site exactly as the browser route does', async () => {
+    const h = harness({ config: siteConfig({ status: 'deleting' }) })
+    const response = await h.post('/v1/server/events', { events: [pageView()] })
+    expect(response.status).toBe(404)
+    expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('refuses a key past its expiry even when a cache still holds it', async () => {
+    const h = harness({
+      config: siteConfig({ keyExpiresAt: new Date(NOW.getTime() - 1_000) }),
+    })
+    const response = await h.post('/v1/server/events', { events: [pageView()] })
+    expect(response.status).toBe(404)
+  })
+})
+
+describe('POST /v1/server/events — what is stored', () => {
+  it('builds the same envelope the browser route builds', async () => {
+    const h = harness()
+    await h.post('/v1/server/events', {
+      events: [
+        pageView({
+          title: 'Pricing',
+          referrer: 'https://www.chatgpt.com/c/abc',
+          occurred_at: '2026-12-15T11:59:00.000Z',
+        }),
+      ],
+    })
+    const [event] = h.events()
+    expect(event).toMatchObject({
+      site_id: 'site-1',
+      type: 'page_view',
+      occurred_at: '2026-12-15T11:59:00.000Z',
+      accepted_at: NOW.toISOString(),
+      ingest_generation: 3,
+      billable: true,
+      page: { path: '/pricing', title: 'Pricing' },
+      source: { referrer_domain: 'chatgpt.com' },
+      context: { sdk: 'server', device_type: 'desktop', browser: 'chrome', os: 'windows' },
+    })
+    expect(eventIdSchema.safeParse(event?.event_id).success).toBe(true)
+  })
+
+  it('stamps the acceptance time when the caller gives none', async () => {
+    const h = harness()
+    await h.post('/v1/server/events', { events: [pageView()] })
+    expect(h.events()[0]?.occurred_at).toBe(NOW.toISOString())
+  })
+
+  it('takes a custom event with properties and no page', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: [
+        {
+          event_id: 'order-88',
+          type: 'custom_event',
+          name: 'purchase',
+          properties: { plan: 'pro', seats: 3, annual: true },
+        },
+      ],
+    })
+    expect(response.status).toBe(202)
+    expect(h.events()[0]).toMatchObject({
+      type: 'custom_event',
+      name: 'purchase',
+      page: null,
+      properties: { plan: 'pro', seats: 3, annual: true },
+      context: { device_type: 'unknown' },
+    })
+  })
+
+  it('never keeps the forwarded address or the raw user agent, anywhere', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: [pageView(), pageView({ event_id: 'req-1002', ip: OTHER_VISITOR_IP })],
+    })
+    const written = everythingWritten(h, await response.text())
+    expect(written).not.toContain(VISITOR_IP)
+    expect(written).not.toContain(OTHER_VISITOR_IP)
+    expect(written).not.toContain(CHROME)
+    expect(written).not.toContain(INGEST_KEY)
+  })
+
+  it('never echoes a forwarded value in a validation error', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: [pageView({ ip: VISITOR_IP, user_agent: CHROME, surprise: true })],
+    })
+    expect(response.status).toBe(400)
+    const body = await response.text()
+    expect(body).toContain('VALIDATION_FAILED')
+    expect(everythingWritten(h, body)).not.toContain(VISITOR_IP)
+    expect(everythingWritten(h, body)).not.toContain(CHROME)
+  })
+
+  it('resolves the country from the forwarded address, not the caller’s', async () => {
+    const seen: string[] = []
+    const h = harness({
+      geo: (address) => {
+        seen.push(address)
+        return address === VISITOR_IP ? { country: 'NL', city: 'Utrecht' } : null
+      },
+    })
+    await h.post(
+      '/v1/server/events',
+      { events: [pageView()] },
+      // The backend's own address and its platform's guess, both ignored.
+      { 'x-real-ip': '192.0.2.1', 'cf-ipcountry': 'US' },
+    )
+    expect(seen).toEqual([VISITOR_IP])
+    expect(h.events()[0]?.context).toMatchObject({ country: 'NL', city: 'Utrecht' })
+  })
+
+  it('keeps an event whose forwarded address does not parse, without geo', async () => {
+    const h = harness({ geo: () => ({ country: 'NL', city: null }) })
+    const response = await h.post('/v1/server/events', {
+      events: [pageView({ ip: '999.999.1.1' })],
+    })
+    expect(response.status).toBe(202)
+    expect(h.events()[0]?.context.country).toBeNull()
+  })
+})
+
+describe('POST /v1/server/events — identity', () => {
+  const visitorOf = (ip: string, userAgent: string | null) =>
+    deriveVisitorContext({
+      ip,
+      userAgent,
+      siteId: 'site-1',
+      occurredAt: NOW,
+      key: IDENTITY_KEY,
+    }).anonymousId
+
+  it('gives a forwarded address and user agent the browser path’s visitor', async () => {
+    const h = harness()
+    await h.post('/v1/server/events', { events: [pageView()] })
+    // The same person seen by the tracker on the same day is this id.
+    expect(h.events()[0]?.anonymous_id).toBe(visitorOf(VISITOR_IP, CHROME))
+  })
+
+  it('does not read visitor_id when an address is present', async () => {
+    const h = harness()
+    await h.post('/v1/server/events', {
+      events: [
+        pageView({ visitor_id: 'cookie-a' }),
+        pageView({ event_id: 'req-1002', visitor_id: 'cookie-b' }),
+      ],
+    })
+    const [first, second] = h.events()
+    expect(first?.anonymous_id).toBe(second?.anonymous_id)
+    expect(first?.anonymous_id).toBe(visitorOf(VISITOR_IP, CHROME))
+  })
+
+  it('lets visitor_id tell address-less events apart, inside the same derivation', async () => {
+    const h = harness()
+    const event = (id: string, visitorId?: string) => ({
+      event_id: id,
+      type: 'custom_event',
+      name: 'job_done',
+      ...(visitorId === undefined ? {} : { visitor_id: visitorId }),
+    })
+    await h.post('/v1/server/events', {
+      events: [event('a', 'cookie-a'), event('b', 'cookie-b'), event('c', 'cookie-a'), event('d')],
+    })
+    const [a, b, c, d] = h.events().map((persisted) => persisted.anonymous_id)
+    expect(a).toBe(c)
+    expect(a).not.toBe(b)
+    // With neither, the shared bucket an address-less browser event lands in.
+    expect(d).toBe(visitorOf('unknown', null))
+    expect(a).not.toBe(d)
+  })
+
+  it('never stores the forwarded visitor_id itself', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: [
+        { event_id: 'a', type: 'custom_event', name: 'job_done', visitor_id: 'cookie-secret-42' },
+      ],
+    })
+    expect(everythingWritten(h, await response.text())).not.toContain('cookie-secret-42')
+  })
+})
+
+describe('POST /v1/server/events — idempotency', () => {
+  it('maps a caller id to one stored id per site', () => {
+    const stored = storedIdFor('site-1', 'order-1001')
+    expect(eventIdSchema.safeParse(stored).success).toBe(true)
+    expect(storedIdFor('site-1', 'order-1001')).toBe(stored)
+    expect(storedIdFor('site-2', 'order-1001')).not.toBe(stored)
+    expect(storedIdFor('site-1', 'order-1002')).not.toBe(stored)
+    // An event and a crawler hit numbered alike are two different units.
+    expect(storedIdFor('site-1', 'order-1001', 'crawler_hit')).not.toBe(stored)
+    // A caller that already mints UUIDv7s keeps them.
+    const own = '01938e9c-0000-7000-8000-000000000001'
+    expect(storedIdFor('site-1', own)).toBe(own)
+  })
+
+  it('answers duplicate for a retry and stores it once', async () => {
+    const h = harness()
+    const first = await h.post('/v1/server/events', { events: [pageView()] })
+    const retry = await h.post('/v1/server/events', { events: [pageView()] })
+    expect(await first.json()).toEqual({ accepted: 1, duplicate: 0, bot: 0 })
+    expect(retry.status).toBe(202)
+    expect(await retry.json()).toEqual({ accepted: 0, duplicate: 1, bot: 0 })
+    expect(h.events()).toHaveLength(1)
+  })
+
+  it('answers 409 for the same id with different content, and queues none of the batch', async () => {
+    const h = harness()
+    await h.post('/v1/server/events', { events: [pageView()] })
+    const response = await h.post('/v1/server/events', {
+      events: [
+        pageView({ event_id: 'req-2000' }),
+        pageView({ url: 'https://shop.example.com/changed' }),
+      ],
+    })
+    expect(response.status).toBe(409)
+    const body = (await response.json()) as { error: { code: string; details: { index: number } } }
+    expect(body.error.code).toBe('IDEMPOTENCY_CONFLICT')
+    expect(body.error.details.index).toBe(1)
+    expect(h.events()).toHaveLength(1)
+  })
+
+  it('refuses a batch that repeats an id', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', { events: [pageView(), pageView()] })
+    expect(response.status).toBe(400)
+    expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('refuses the whole batch when one event is older than 24 hours', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: [pageView(), pageView({ event_id: 'old', occurred_at: '2026-12-13T00:00:00.000Z' })],
+    })
+    expect(response.status).toBe(400)
+    expect(((await response.json()) as { error: { details: unknown } }).error.details).toEqual({
+      reason: 'too_old',
+      index: 1,
+    })
+    expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('answers 503 with Retry-After when the queue write fails, never 202', async () => {
+    const h = harness()
+    h.queue.failWith = new Error('valkey is down')
+    const response = await h.post('/v1/server/events', { events: [pageView()] })
+    expect(response.status).toBe(503)
+    expect(response.headers.get('retry-after')).not.toBeNull()
+  })
+})
+
+describe('POST /v1/server/events — bots, exclusions and limits', () => {
+  it('drops an event whose forwarded user agent is a crawler, and says so', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: [
+        pageView(),
+        pageView({ event_id: 'bot-1', user_agent: GPTBOT }),
+        // A user-triggered fetcher: not a visitor either (bot ruleset v2).
+        pageView({ event_id: 'bot-2', user_agent: CLAUDE_USER }),
+      ],
+    })
+    expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, bot: 2 })
+    expect(h.events()).toHaveLength(1)
+    expect(h.realtime.bots.map((bot) => bot.signature).sort()).toEqual(['claude-user', 'gptbot'])
+  })
+
+  it('does not judge the backend’s own user agent', async () => {
+    // `node-fetch` is a bot signature; the request header is not the visitor.
+    const h = harness()
+    const response = await h.post('/v1/server/events', { events: [pageView()] })
+    expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, bot: 0 })
+  })
+
+  it('keeps an event with no user agent: a backend has no browser to quote', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: [{ event_id: 'hook-1', type: 'custom_event', name: 'invoice_paid' }],
+    })
+    expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, bot: 0 })
+  })
+
+  it('answers 202 and queues nothing when every event is a bot', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: [pageView({ user_agent: GPTBOT })],
+    })
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ accepted: 0, duplicate: 0, bot: 1 })
+    expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('applies the site’s exclusions to the forwarded address and page', async () => {
+    const h = harness({
+      exclusions: {
+        ...EMPTY_INGEST_EXCLUSIONS,
+        ipRanges: ['203.0.113.0/24'],
+        paths: ['/admin/*'],
+      },
+    })
+    const response = await h.post('/v1/server/events', {
+      events: [
+        pageView(),
+        pageView({
+          event_id: 'admin',
+          ip: OTHER_VISITOR_IP,
+          url: 'https://shop.example.com/admin/users',
+        }),
+        pageView({ event_id: 'counted', ip: OTHER_VISITOR_IP }),
+      ],
+    })
+    // Excluded events answer as accepted and are remembered as hashes only.
+    expect(await response.json()).toEqual({ accepted: 3, duplicate: 0, bot: 0 })
+    expect(h.events()).toHaveLength(1)
+    expect(h.queue.excludedRecords).toHaveLength(2)
+    expect(JSON.stringify(h.queue.excludedRecords)).not.toContain('admin/users')
+  })
+
+  it('is not throttled by the per-address ceilings, only the site’s', async () => {
+    const h = harness()
+    // The double reports a million events already charged to this "address".
+    const response = await h.post('/v1/server/events', { events: [pageView()] })
+    expect(response.status).toBe(202)
+    expect(h.realtime.charges).toHaveLength(1)
+    expect(h.realtime.charges[0]?.cost).toBe(1)
+  })
+
+  it('answers 429 with Retry-After at the site’s per-minute ceiling', async () => {
+    const h = harness()
+    h.realtime.site = POLICY.RATE_LIMIT_SITE_PER_MINUTE
+    const response = await h.post('/v1/server/events', { events: [pageView()] })
+    expect(response.status).toBe(429)
+    expect(response.headers.get('retry-after')).not.toBeNull()
+    expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('refuses a body over the batch limit', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: Array.from({ length: 101 }, (_, index) => pageView({ event_id: `e-${index}` })),
+    })
+    expect(response.status).toBe(400)
+  })
+
+  it('refreshes presence for a page view and survives a realtime outage', async () => {
+    const h = harness()
+    await h.post('/v1/server/events', { events: [pageView()] })
+    expect(h.realtime.touches).toHaveLength(1)
+    expect(h.realtime.touches[0]?.page).toEqual({ path: '/pricing' })
+
+    const down = harness()
+    down.realtime.failTouch = new Error('realtime is down')
+    const response = await down.post('/v1/server/events', { events: [pageView()] })
+    expect(response.status).toBe(202)
+    expect(down.events()).toHaveLength(1)
+  })
+})
+
+describe('POST /v1/server/crawler-hits', () => {
+  const hit = (overrides: Record<string, unknown> = {}) => ({
+    hit_id: 'hit-1',
+    path: '/pricing',
+    user_agent: GPTBOT,
+    ip: GENUINE_GPTBOT_IP,
+    status: 200,
+    ...overrides,
+  })
+
+  it('classifies, verifies and queues a hit from a documented crawler', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/crawler-hits', { hits: [hit()] })
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, ignored: 0 })
+    expect(h.hits()).toEqual([
+      {
+        kind: 'crawler_hit',
+        schema_version: 1,
+        event_id: storedIdFor('site-1', 'hit-1', 'crawler_hit'),
+        site_id: 'site-1',
+        ingest_generation: 3,
+        occurred_at: NOW.toISOString(),
+        accepted_at: NOW.toISOString(),
+        path: '/pricing',
+        crawler: 'gptbot',
+        company: 'openai',
+        purpose: 'train',
+        verdict: 'verified',
+        status: 200,
+        directory_version: 1,
+      },
+    ])
+  })
+
+  it('marks a hit from outside the published range unverified', async () => {
+    const h = harness()
+    await h.post('/v1/server/crawler-hits', { hits: [hit({ ip: VISITOR_IP })] })
+    expect(h.hits()[0]?.verdict).toBe('unverified')
+  })
+
+  it('marks a hit unknown with no address, or for a vendor with no loaded list', async () => {
+    const h = harness()
+    await h.post('/v1/server/crawler-hits', {
+      hits: [
+        hit({ hit_id: 'no-ip', ip: undefined }),
+        // Anthropic publishes a list; this harness never loaded it.
+        hit({ hit_id: 'claude', user_agent: CLAUDE_USER, ip: VISITOR_IP }),
+      ],
+    })
+    expect(h.hits().map((stored) => [stored.crawler, stored.purpose, stored.verdict])).toEqual([
+      ['gptbot', 'train', 'unknown'],
+      ['claude-user', 'answer', 'unknown'],
+    ])
+  })
+
+  it('stores the verdict and nothing it was computed from', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/crawler-hits', {
+      hits: [hit(), hit({ hit_id: 'spoof', ip: VISITOR_IP })],
+    })
+    const written = everythingWritten(h, await response.text())
+    expect(written).not.toContain(GENUINE_GPTBOT_IP)
+    expect(written).not.toContain(VISITOR_IP)
+    // The user agent is reduced to its directory key.
+    expect(written).not.toContain('AppleWebKit')
+    expect(Object.keys(h.hits()[0] ?? {}).sort()).toEqual([
+      'accepted_at',
+      'company',
+      'crawler',
+      'directory_version',
+      'event_id',
+      'ingest_generation',
+      'kind',
+      'occurred_at',
+      'path',
+      'purpose',
+      'schema_version',
+      'site_id',
+      'status',
+      'verdict',
+    ])
+  })
+
+  it('ignores a user agent the directory does not name, without storing it', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/crawler-hits', {
+      hits: [
+        hit(),
+        hit({ hit_id: 'browser', user_agent: CHROME }),
+        hit({ hit_id: 'seo', user_agent: 'Mozilla/5.0 (compatible; AhrefsBot/7.0)' }),
+      ],
+    })
+    expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, ignored: 2 })
+    expect(h.hits()).toHaveLength(1)
+    expect(JSON.stringify(h.queue.batches)).not.toContain('Ahrefs')
+  })
+
+  it('answers 202 and queues nothing when no hit is from a known crawler', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/crawler-hits', {
+      hits: [hit({ user_agent: CHROME })],
+    })
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ accepted: 0, duplicate: 0, ignored: 1 })
+    expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('keeps the path and drops the query string', async () => {
+    const h = harness()
+    await h.post('/v1/server/crawler-hits', {
+      hits: [
+        hit({ path: '/reset?token=abc123' }),
+        hit({
+          hit_id: 'by-url',
+          path: undefined,
+          url: 'https://shop.example.com/docs/setup?utm_source=x#top',
+        }),
+      ],
+    })
+    expect(h.hits().map((stored) => stored.path)).toEqual(['/reset', '/docs/setup'])
+    expect(JSON.stringify(h.queue.enqueued.map((input) => input.payload))).not.toContain('abc123')
+  })
+
+  it('records 0 for a hit with no status', async () => {
+    const h = harness()
+    await h.post('/v1/server/crawler-hits', { hits: [hit({ status: undefined })] })
+    expect(h.hits()[0]?.status).toBe(0)
+  })
+
+  it('deduplicates on hit_id and stores an id-less hit every time', async () => {
+    const h = harness()
+    await h.post('/v1/server/crawler-hits', { hits: [hit()] })
+    const retry = await h.post('/v1/server/crawler-hits', { hits: [hit()] })
+    expect(await retry.json()).toEqual({ accepted: 0, duplicate: 1, ignored: 0 })
+
+    const anonymous = { hits: [hit({ hit_id: undefined })] }
+    await h.post('/v1/server/crawler-hits', anonymous)
+    await h.post('/v1/server/crawler-hits', anonymous)
+    expect(h.hits()).toHaveLength(3)
+  })
+
+  it('applies the site’s path and address exclusions', async () => {
+    const h = harness({
+      exclusions: {
+        ...EMPTY_INGEST_EXCLUSIONS,
+        paths: ['/internal/*'],
+        ipRanges: ['198.51.100.0/24'],
+      },
+    })
+    const response = await h.post('/v1/server/crawler-hits', {
+      hits: [
+        hit(),
+        hit({ hit_id: 'internal', path: '/internal/health' }),
+        hit({ hit_id: 'office', ip: OTHER_VISITOR_IP }),
+      ],
+    })
+    expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, ignored: 2 })
+  })
+
+  it('never makes a crawler hit a visitor event, a presence touch or a bot count', async () => {
+    const h = harness()
+    await h.post('/v1/server/crawler-hits', { hits: [hit()] })
+    expect(h.events()).toHaveLength(0)
+    expect(h.realtime.touches).toHaveLength(0)
+    expect(h.realtime.bots).toHaveLength(0)
+    // And the payload cannot be read as an event envelope by the worker.
+    const payload = JSON.parse(h.queue.enqueued[0]?.payload ?? '{}') as unknown
+    expect(persistedEventSchema.safeParse(payload).success).toBe(false)
+  })
+
+  it('requires the server ingest key, like the events route', async () => {
+    const h = harness()
+    const response = await h.app.request('/v1/server/crawler-hits', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TRACKING_KEY}` },
+      body: JSON.stringify({ hits: [hit()] }),
+    })
+    expect(response.status).toBe(401)
+  })
+
+  it.each([
+    ['neither path nor url', { path: undefined }],
+    ['a path that is not absolute', { path: 'pricing' }],
+    ['no user agent', { user_agent: undefined }],
+    ['a status that is not one', { status: 42 }],
+    ['an unknown field', { country: 'NL' }],
+  ])('refuses a hit with %s', async (_label, overrides) => {
+    const h = harness()
+    const response = await h.post('/v1/server/crawler-hits', { hits: [hit(overrides)] })
+    expect(response.status).toBe(400)
+    expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('takes up to 500 hits and refuses 501', async () => {
+    const h = harness()
+    const many = (count: number) => ({
+      hits: Array.from({ length: count }, (_, index) => ({
+        hit_id: `h-${index}`,
+        path: `/p/${index}`,
+        user_agent: 'GPTBot/1.4',
+      })),
+    })
+    expect((await h.post('/v1/server/crawler-hits', many(500))).status).toBe(202)
+    expect(h.hits()).toHaveLength(500)
+    expect((await h.post('/v1/server/crawler-hits', many(501))).status).toBe(400)
+  })
+})

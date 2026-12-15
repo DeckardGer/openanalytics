@@ -143,3 +143,22 @@ describe('bot ruleset v1', () => {
     expect(() => loadPolicy({ BOT_RULESET_VERSION: String(BOT_RULESET_VERSION + 1) })).toThrow()
   })
 })
+
+describe('ruleset v2: the crawler directory is part of the filter', () => {
+  it.each([
+    ['Claude-User', 'claude-user'],
+    ['Amzn-User', 'amzn-user'],
+    ['MistralAI-User', 'mistralai-user'],
+    ['Google-Agent', 'google-agent'],
+    ['Google-GeminiNotebook', 'google-gemininotebook'],
+  ])('filters %s, which v1 let through as a visitor', (token, signature) => {
+    const verdict = classifyUserAgent(
+      `Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ${token}/1.0)`,
+    )
+    expect(verdict).toMatchObject({ bot: true, reason: 'known_bot', signature })
+  })
+
+  it('keeps the label a v1 signature already gave a crawler', () => {
+    expect(classifyUserAgent('Mozilla/5.0 (compatible; GPTBot/1.4)').signature).toBe('gptbot')
+  })
+})

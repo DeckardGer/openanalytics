@@ -1,4 +1,5 @@
 import { createClient, type ClickHouseClient } from '@clickhouse/client'
+import { CRAWLER_HITS_TABLE, type CrawlerHitRow } from './crawler-hits.ts'
 import { EVENTS_RAW_TABLE, type EventsRawRow } from './events-raw.ts'
 
 /**
@@ -102,6 +103,16 @@ export interface EventsIngest {
     options: { readonly token: string },
   ): Promise<InsertEventsResult>
   /**
+   * Inserts a batch's crawler hits into `crawler_hits` under the same stable
+   * token. Deduplication tokens are tracked per destination table, so the
+   * events insert and this one share a batch id without shadowing each other:
+   * a retry of either is a no-op for whichever half already landed.
+   */
+  insertCrawlerHits(
+    rows: readonly CrawlerHitRow[],
+    options: { readonly token: string },
+  ): Promise<InsertEventsResult>
+  /**
    * Billable row counts per batch, for the reconciliation job (plan Milestone 6
    * item 11).
    *
@@ -189,6 +200,10 @@ export function createEventsIngest(options: EventsIngestOptions): EventsIngest {
   return {
     async insertEvents(rows, { token }): Promise<InsertEventsResult> {
       return insertInto(table, rows, token)
+    },
+
+    async insertCrawlerHits(rows, { token }): Promise<InsertEventsResult> {
+      return insertInto(CRAWLER_HITS_TABLE, rows, token)
     },
 
     async countBillableByBatch(batchIds: readonly string[]): Promise<Map<string, number>> {
