@@ -88,6 +88,8 @@ interface CachedConfig {
 
 export function toRuntimeConfig(response: TrackerConfigResponse): TrackerConfigPatch {
   const runtime: {
+    cookie: boolean
+    disabled: boolean
     allowedDomains?: readonly string[]
     redactQueryKeys?: readonly string[]
     interactionSampling?: number
@@ -95,17 +97,15 @@ export function toRuntimeConfig(response: TrackerConfigResponse): TrackerConfigP
     features?: TrackerRuntimeConfig['features']
     attributedRevenue?: boolean
     noCodeRules?: TrackerRuntimeConfig['noCodeRules']
-  } = {}
-
-  // Carried through as the server spells them: the verdict lowercases and trims
-  // each entry itself, and the console line quotes them back to the person who
-  // typed them into the dashboard.
-  //
-  // Absent — an older cached body, or a deployment that does not send the field
-  // — leaves the runtime value alone, and the runtime default is the empty list,
-  // which admits every host. That is the direction this has to fail in: a
-  // missing list must never silence a tracker that the server would have
-  // counted.
+  } = {
+    cookie: response.visitor_identity === 'cookie',
+    // Set on every response, in both directions (ADR-0074, amendment 2): the
+    // paused light must clear the moment a configuration without it arrives,
+    // and "absent means leave it alone" — the rule for every other field —
+    // would leave a tracker paused after the window reopened. The server only
+    // emits `true`; absence IS the resume signal.
+    disabled: response.collection_paused === true,
+  }
   if (Array.isArray(response.allowed_domains)) {
     runtime.allowedDomains = response.allowed_domains.filter(
       (domain): domain is string => typeof domain === 'string',
@@ -126,19 +126,10 @@ export function toRuntimeConfig(response: TrackerConfigResponse): TrackerConfigP
     )
   }
   if (Array.isArray(response.no_code_rules)) {
-    // Passed through as received. Every rule was validated server-side at save
-    // time (ADR-0034, D2), and a second, smaller validator in the bundle would
-    // be a second opinion that could disagree with the first — the direction
-    // that disagreement fails in is a rule the dashboard shows as live and the
-    // browser silently ignores.
     runtime.noCodeRules = response.no_code_rules
   }
-  // `=== true` rather than `!== false`, which is how every flag in `features` is
-  // read. The difference is the default a malformed or older response falls back
-  // to, and for this one that has to be off: a cached body from before the field
-  // existed must not read as an opt-in nobody made.
   if (typeof response.attributed_revenue === 'boolean') {
-    runtime.attributedRevenue = response.attributed_revenue === true
+    runtime.attributedRevenue = response.attributed_revenue
   }
   if (response.features) {
     runtime.features = {
@@ -149,16 +140,7 @@ export function toRuntimeConfig(response: TrackerConfigResponse): TrackerConfigP
     }
   }
 
-  return {
-    ...runtime,
-    cookie: response.visitor_identity === 'cookie',
-    // Set on every response, in both directions (ADR-0074, amendment 2): the
-    // paused light must clear the moment a configuration without it arrives,
-    // and "absent means leave it alone" — the rule for every other field —
-    // would leave a tracker paused after the window reopened. The server only
-    // emits `true`; absence IS the resume signal.
-    disabled: response.collection_paused === true,
-  } as TrackerConfigPatch
+  return runtime
 }
 
 export interface ConfigLoaderDeps {
@@ -173,9 +155,8 @@ function readCache(storage: SafeStorage, trackingKey?: string): CachedConfig | n
   const raw = storage.get(CONFIG_KEY)
   if (!raw) return null
   try {
-    const parsed: unknown = JSON.parse(raw)
-    if (parsed && typeof parsed === 'object' && typeof (parsed as CachedConfig).at === 'number') {
-      const entry = parsed as CachedConfig
+    const entry = JSON.parse(raw) as CachedConfig | null
+    if (typeof entry?.at === 'number') {
       return trackingKey && entry.key && entry.key !== trackingKey ? null : entry
     }
   } catch {
@@ -220,6 +201,8 @@ export async function loadTrackerConfig(
     `/v1/tracker/config?key=${encodeURIComponent(deps.trackingKey)}`,
   )
 
+  const save = (entry: CachedConfig): void => deps.storage.set(CONFIG_KEY, JSON.stringify(entry))
+
   try {
     const response = await fetchImpl(url, {
       method: 'GET',
@@ -229,40 +212,24 @@ export async function loadTrackerConfig(
     })
 
     if (response.status === 304 && cached) {
-      deps.storage.set(CONFIG_KEY, JSON.stringify({ ...cached, at: deps.now() }))
+      save({ ...cached, at: deps.now() })
       return toRuntimeConfig(cached.body)
     }
 
-    // 404 is the one failure with a defined meaning — `SITE_NOT_FOUND`, the
-    // endpoint's only 404 — and the one that must not fall back to the last
-    // known good configuration: that configuration is what keeps a dead site
-    // sending. Arm the marker and stand down (ADR-0074).
     if (response.status === 404) {
-      deps.storage.set(
-        CONFIG_KEY,
-        JSON.stringify({
-          key: deps.trackingKey,
-          etag: null,
-          at: deps.now(),
-          body: {},
-          gone: true,
-        } satisfies CachedConfig),
-      )
+      save({ key: deps.trackingKey, etag: null, at: deps.now(), body: {}, gone: true })
       return DISABLED_PATCH
     }
 
     if (!response.ok) return offline()
 
     const body = (await response.json()) as TrackerConfigResponse
-    deps.storage.set(
-      CONFIG_KEY,
-      JSON.stringify({
-        key: deps.trackingKey,
-        etag: response.headers.get('etag'),
-        at: deps.now(),
-        body,
-      }),
-    )
+    save({
+      key: deps.trackingKey,
+      etag: response.headers.get('etag'),
+      at: deps.now(),
+      body,
+    })
     return toRuntimeConfig(body)
   } catch {
     // Offline, blocked or malformed: the tracker keeps working on defaults or
