@@ -115,6 +115,19 @@ describe('operation registry', () => {
       'analytics.imported_os',
       'analytics.imported_pages',
       'analytics.imported_sources',
+      // Customer lifetime value (Perier fork): the summary, one acquisition
+      // read per first-touch dimension, the touch tuples the api folds into
+      // channels, and the cohorts.
+      'analytics.lifetime_value_acquisition_country',
+      'analytics.lifetime_value_acquisition_device',
+      'analytics.lifetime_value_acquisition_entry_page',
+      'analytics.lifetime_value_acquisition_referrer_domain',
+      'analytics.lifetime_value_acquisition_touch_tuples',
+      'analytics.lifetime_value_acquisition_utm_campaign',
+      'analytics.lifetime_value_acquisition_utm_medium',
+      'analytics.lifetime_value_acquisition_utm_source',
+      'analytics.lifetime_value_cohorts',
+      'analytics.lifetime_value_summary',
       'analytics.overview_day',
       'analytics.overview_hour',
       // Entry/exit/bounce per path (ADR-0075, D-E1): a decoration of the pages
@@ -1210,6 +1223,8 @@ describe('timezone binding', () => {
       'analytics.imported_os',
       'analytics.imported_pages',
       'analytics.imported_sources',
+      // Lifetime value cohorts: the site's local calendar month.
+      'analytics.lifetime_value_cohorts',
       'analytics.overview_day',
       'analytics.overview_hour',
       'analytics.pages_day',
