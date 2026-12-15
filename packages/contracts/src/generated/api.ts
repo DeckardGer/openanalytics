@@ -9145,9 +9145,12 @@ export interface components {
              * Format: int64
              * @description Resolved visitors (the `identify()` hash where one was paired in the
              *     range, else the anonymous id) who reached at least this step and have
-             *     at least one attributed, converted charge in the range. Counted per
-             *     visitor in both scopes, because a charge is attributed to a visitor,
-             *     not to a session. The charge need not come after the step.
+             *     at least one attributed, converted **conversion** in the range: the
+             *     first payment of a subscription or a one-off purchase. A visitor
+             *     whose only charge in the range is a subscription renewal or a plan
+             *     change is not a buyer, the rule `RevenueBySource` follows. Counted
+             *     per visitor in both scopes, because a charge is attributed to a
+             *     visitor, not to a session. The charge need not come after the step.
              *
              *     **Owner-only, like `VisitorRevenue`:** present only for a caller
              *     holding `revenue:read` (on `/v1/read`, also as a granted scope);
@@ -9156,9 +9159,11 @@ export interface components {
             buyers?: number;
             /**
              * Format: int64
-             * @description Gross amount of those buyers' attributed, converted charges in the
-             *     range, in the site's reporting currency (`currency` on the response),
-             *     minor units. Present exactly when `buyers` is.
+             * @description Gross amount of the attributed, converted charges in the range of
+             *     the visitors who reached at least this step, in the site's reporting
+             *     currency (`currency` on the response), minor units. Every charge
+             *     counts, renewals and plan changes included, so this can be above
+             *     zero where `buyers` is `0`. Present exactly when `buyers` is.
              */
             revenue_minor?: number;
         };

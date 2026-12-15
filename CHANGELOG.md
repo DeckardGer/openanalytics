@@ -8,6 +8,18 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Changed
+
+- **A renewal is not a funnel buyer (Stripe and Polar).** A funnel step's
+  `buyers` now counts visitors with a new subscription or a one-off purchase
+  in the range. A visitor whose only payment in the range was a renewal or a
+  plan change used to count; they no longer do. The step's `revenue_minor`
+  still includes every attributed payment, so it can be above zero where
+  `buyers` is zero. Funnels on sites with recurring revenue will show fewer
+  buyers than before.
+
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
 **Upgrade notes: none.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics

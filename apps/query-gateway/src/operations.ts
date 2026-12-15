@@ -1908,8 +1908,10 @@ function defineFunnel(definition: {
     'SELECT',
     funnelStepOutputs(),
     // One currency per site by construction (the projection writes every fact
-    // in the site's reporting currency); empty when no buyer was found.
-    '  anyIf(v.currency, v.orders > 0) AS currency',
+    // in the site's reporting currency); empty when no attributed charge was
+    // found. Not gated on a buyer: a step whose only money is a renewal has
+    // revenue and no buyer, and its amount still needs its currency.
+    "  anyIf(v.currency, v.currency != '') AS currency",
     'FROM (',
     '  SELECT',
     '    units.vkey AS vkey,',
@@ -1942,11 +1944,16 @@ function defineFunnel(definition: {
     // `{with_revenue}` so a caller who may not see money never has it read:
     // the api binds it only for an owner whose credential carries
     // revenue:read, and every other caller gets zeros it then drops.
+    //
+    // `orders` counts CONVERSIONS — a new subscription or a one-off purchase —
+    // by the same invoice join revenue by source uses, so a visitor whose only
+    // charge in the range is a renewal or a plan change is not a buyer. Their
+    // money is still revenue: `revenue_minor` keeps every charge.
     '  LEFT JOIN (',
     '    SELECT',
     '      att.visitor_id AS visitor_key,',
     '      sum(cur.reporting_gross_minor) AS revenue_minor,',
-    '      count() AS orders,',
+    `      countIf(${purchaseKindExpr('cur.object_kind')} IN ('new', 'one_off')) AS orders,`,
     '      any(cur.reporting_currency) AS currency',
     '    FROM (',
     VISITOR_REVENUE_FACTS,
@@ -1954,6 +1961,7 @@ function defineFunnel(definition: {
     '    INNER JOIN (',
     VISITOR_REVENUE_ATTRIBUTIONS,
     '    ) AS att ON att.object_id = cur.object_id',
+    ...purchaseKindJoins('cur.object_id', 'cur.order_id').map((line) => `    ${line}`),
     VISITOR_REVENUE_ELIGIBLE,
     "      AND cur.conversion_source != 'unavailable'",
     '      AND {with_revenue:UInt8} = 1',
@@ -2282,6 +2290,9 @@ const VISITOR_REVENUE_FACTS = [
   '    argMax(re.object_kind, re.version) AS object_kind,',
   "    toDateTime64(argMax(re.occurred_at, re.version), 3, 'UTC') AS occurred_at,",
   '    argMax(re.status, re.version) AS status,',
+  // The second key of the purchase-kind join (a Stripe PaymentIntent, a Polar
+  // order), which the funnel's buyer count reads.
+  '    argMax(re.order_id, re.version) AS order_id,',
   '    argMax(re.currency, re.version) AS currency,',
   '    argMax(re.gross_minor, re.version) AS gross_minor,',
   '    argMax(re.reporting_currency, re.version) AS reporting_currency,',
