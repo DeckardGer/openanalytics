@@ -503,29 +503,6 @@ export function createTracker(options: TrackerOptions): Tracker {
     transport.flush({ beacon: true })
   }
 
-  const start = (): void => {
-    if (config.features.engagement) engagement.start()
-    if (config.features.web_vitals) vitals.start()
-    if (config.features.interactions) interactions.start()
-    rules.start()
-    if (options.outboundLinks !== false) outbound.start()
-    scroll.start()
-
-    patchHistory()
-    cleanups.push(
-      on(win, 'popstate', onRouteChange),
-      on(win, 'pagehide', leave),
-      on(doc, 'visibilitychange', onVisibility),
-    )
-
-    emitPageview(sanitizeReferrer(doc?.referrer ?? '', config.redactQueryKeys))
-
-    if (config.features.heartbeat) heartbeat.start()
-
-    // Anything stranded by a previous page load goes out with this one.
-    transport.flush()
-  }
-
   const visitorConsent = (allow: boolean) => {
     // Drain older events without attaching the new permission to them.
     if (!granted && allow === true) transport.flush()
@@ -544,7 +521,27 @@ export function createTracker(options: TrackerOptions): Tracker {
     transport.flush()
     heartbeat.ping()
   }
-  start()
+
+  if (config.features.engagement) engagement.start()
+  if (config.features.web_vitals) vitals.start()
+  if (config.features.interactions) interactions.start()
+  rules.start()
+  if (options.outboundLinks !== false) outbound.start()
+  scroll.start()
+
+  patchHistory()
+  cleanups.push(
+    on(win, 'popstate', onRouteChange),
+    on(win, 'pagehide', leave),
+    on(doc, 'visibilitychange', onVisibility),
+  )
+
+  emitPageview(sanitizeReferrer(doc?.referrer ?? '', config.redactQueryKeys))
+
+  if (config.features.heartbeat) heartbeat.start()
+
+  // Anything stranded by a previous page load goes out with this one.
+  transport.flush()
   if (waiting) win.setTimeout(resume, 1500)
 
   return {

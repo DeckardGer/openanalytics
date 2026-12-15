@@ -62,11 +62,10 @@ const REGEX_ESCAPE_PATTERN = /[.*+?^${}()|[\]\\]/g
 export function redactQueryKeyValues(value: string, extraKeys: readonly string[] = []): string {
   if (!value.includes('=')) return value
 
-  const keys = DEFAULT_REDACT_QUERY_KEYS.concat(
-    extraKeys.map((key) => key.toLowerCase()).filter(Boolean),
+  const keys = DEFAULT_REDACT_QUERY_KEYS.concat(extraKeys.filter(Boolean)).map((key) =>
+    key.replace(REGEX_ESCAPE_PATTERN, '\\$&'),
   )
-  const escaped = keys.map((key) => key.replace(REGEX_ESCAPE_PATTERN, '\\$&'))
-  const pattern = new RegExp(`\\b(${escaped.join('|')})=[^&#\\s]*`, 'gi')
+  const pattern = new RegExp(`\\b(${keys.join('|')})=[^&#\\s]*`, 'gi')
   return value.replace(pattern, `$1=${REDACTED}`)
 }
 
@@ -93,7 +92,7 @@ export function sanitizeUrl(rawUrl: string, redactQueryKeys: readonly string[] =
     return ''
   }
 
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+  if (!/^https?:$/.test(parsed.protocol)) return ''
 
   parsed.hash = ''
   parsed.username = ''
@@ -139,10 +138,14 @@ export function sanitizeProperties(
 
   for (const key of Object.keys(properties)) {
     if (count >= MAX_PROPERTIES_PER_EVENT) break
-    if (key.length === 0 || key.length > PROPERTY_KEY_MAX_LENGTH) continue
-    if (key.toLowerCase().startsWith('oa_')) continue
-    if (!/^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(key)) continue
-    if (isRedactedKey(key, redactQueryKeys)) continue
+    if (
+      key.length > PROPERTY_KEY_MAX_LENGTH ||
+      /^oa_/i.test(key) ||
+      !/^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(key) ||
+      isRedactedKey(key, redactQueryKeys)
+    ) {
+      continue
+    }
 
     const value = properties[key]
 
@@ -175,7 +178,6 @@ export function sanitizeProperties(
 export function isValidEventName(name: unknown): name is string {
   return (
     typeof name === 'string' &&
-    name.length > 0 &&
     name.length <= EVENT_NAME_MAX_LENGTH &&
     /^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(name) &&
     !/^oa:/i.test(name)

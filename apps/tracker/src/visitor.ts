@@ -12,6 +12,7 @@ export function visitorToken(
   clear = false,
 ): string | undefined {
   const name = 'oa_v_' + encodeURIComponent(key)
+  const prefix = name + '='
   const valid = (id: string) => /^[a-f0-9]{32}$/.test(id)
   const mint = () => hex(win.crypto.getRandomValues(new Uint8Array(16)))
   const doc = win.document
@@ -20,8 +21,8 @@ export function visitorToken(
     const read = () =>
       doc.cookie
         .split('; ')
-        .find((c) => c.startsWith(name + '='))
-        ?.slice(name.length + 1) ?? ''
+        .find((c) => c.startsWith(prefix))
+        ?.slice(prefix.length) ?? ''
     const current = read()
     if (clear && !current) return
     if (!clear && valid(current)) return current
@@ -31,8 +32,7 @@ export function visitorToken(
     for (let i = 2; i <= labels.length + 1; i++) {
       const domain = i > labels.length ? '' : ';Domain=' + labels.slice(-i).join('.')
       doc.cookie =
-        name +
-        '=' +
+        prefix +
         id +
         ';Path=/;SameSite=Lax;Max-Age=' +
         (clear ? -1 : 31536000) +
@@ -50,7 +50,7 @@ export function visitorToken(
   try {
     const raw = storage.get(name) ?? ''
     const saved = raw.slice(0, 32)
-    const age = now - Number(raw.slice(32))
+    const age = now - +raw.slice(32)
     if (valid(saved) && age >= 0 && age < 31536000000) return saved
     const id = mint()
     storage.set(name, id + now)
