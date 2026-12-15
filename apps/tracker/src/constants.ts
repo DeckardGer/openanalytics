@@ -31,24 +31,6 @@ export const ACTION_ID_MAX_LENGTH = 64
 export const MAX_EVENTS_PER_BATCH = 100
 export const MAX_BATCH_BYTES = 262_144
 
-/** Mirrors `EVENT_LIMITS`. Enforced client-side so a bad call fails locally. */
-export const LIMITS = {
-  eventNameMaxLength: EVENT_NAME_MAX_LENGTH,
-  propertyKeyMaxLength: PROPERTY_KEY_MAX_LENGTH,
-  propertyValueMaxLength: PROPERTY_VALUE_MAX_LENGTH,
-  maxPropertiesPerEvent: MAX_PROPERTIES_PER_EVENT,
-  urlMaxLength: URL_MAX_LENGTH,
-  referrerMaxLength: REFERRER_MAX_LENGTH,
-  pageTitleMaxLength: PAGE_TITLE_MAX_LENGTH,
-  selectorMaxLength: SELECTOR_MAX_LENGTH,
-  elementTextMaxLength: ELEMENT_TEXT_MAX_LENGTH,
-  externalUserIdMaxLength: EXTERNAL_USER_ID_MAX_LENGTH,
-  clientSessionIdMaxLength: CLIENT_SESSION_ID_MAX_LENGTH,
-  actionIdMaxLength: ACTION_ID_MAX_LENGTH,
-  maxEventsPerBatch: MAX_EVENTS_PER_BATCH,
-  maxBatchBytes: MAX_BATCH_BYTES,
-} as const
-
 /**
  * Retry horizon. Docs snapshot 02 §7.3: the offline queue is bounded and TTL'd,
  * and it never outlives the server's 24h acceptance boundary — an event the
@@ -84,6 +66,24 @@ export const ACTIVITY_WINDOW_MS = 5_000
 export const VIEWPORT_MOBILE_MAX = 640
 export const VIEWPORT_TABLET_MAX = 1024
 export const VIEWPORT_DESKTOP_MAX = 1600
+
+/** Mirrors `EVENT_LIMITS`. Enforced client-side so a bad call fails locally. */
+export const LIMITS = {
+  eventNameMaxLength: EVENT_NAME_MAX_LENGTH,
+  propertyKeyMaxLength: PROPERTY_KEY_MAX_LENGTH,
+  propertyValueMaxLength: PROPERTY_VALUE_MAX_LENGTH,
+  maxPropertiesPerEvent: MAX_PROPERTIES_PER_EVENT,
+  urlMaxLength: URL_MAX_LENGTH,
+  referrerMaxLength: REFERRER_MAX_LENGTH,
+  pageTitleMaxLength: PAGE_TITLE_MAX_LENGTH,
+  selectorMaxLength: SELECTOR_MAX_LENGTH,
+  elementTextMaxLength: ELEMENT_TEXT_MAX_LENGTH,
+  externalUserIdMaxLength: EXTERNAL_USER_ID_MAX_LENGTH,
+  clientSessionIdMaxLength: CLIENT_SESSION_ID_MAX_LENGTH,
+  actionIdMaxLength: ACTION_ID_MAX_LENGTH,
+  maxEventsPerBatch: MAX_EVENTS_PER_BATCH,
+  maxBatchBytes: MAX_BATCH_BYTES,
+} as const
 
 /** Viewport class breakpoints, in CSS pixels. */
 export const VIEWPORT_BREAKPOINTS = {
