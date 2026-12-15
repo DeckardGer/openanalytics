@@ -274,6 +274,34 @@ describe('applying configuration to a running tracker', () => {
     harness.stop()
   })
 
+  it('honours features.interactions=false applied asynchronously after boot', () => {
+    document.body.innerHTML = '<button class="cta">Buy</button>'
+    const harness = createHarness()
+    harness.tracker.applyConfig({ features: { interactions: false } })
+
+    document
+      .querySelector('button')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 40, clientY: 90 }))
+    harness.runTimers()
+
+    expect(harness.eventsOfType('interaction')).toHaveLength(0)
+    harness.stop()
+    document.body.innerHTML = ''
+  })
+
+  it('restarts heartbeats when a disabled site resumes via applyConfig', () => {
+    const harness = createHarness()
+    harness.tracker.applyConfig({ disabled: true })
+    const paused = harness.heartbeats().length
+    harness.fireHeartbeatInterval()
+    expect(harness.heartbeats().length).toBe(paused)
+
+    harness.tracker.applyConfig({ disabled: false })
+    harness.fireHeartbeatInterval()
+    expect(harness.heartbeats().length).toBeGreaterThan(paused)
+    harness.stop()
+  })
+
   it('disabled drops every signal at the emit gate (ADR-0074)', () => {
     const harness = createHarness()
     harness.tracker.applyConfig({ disabled: true })

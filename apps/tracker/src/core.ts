@@ -269,7 +269,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     return title === '' ? { url } : { url, title: truncate(title, LIMITS.pageTitleMaxLength) }
   }
 
-  let lastPageUrl = ''
+  let lastPage: TrackerPage | undefined
 
   const emit = (
     type: TrackerEventType,
@@ -314,7 +314,7 @@ export function createTracker(options: TrackerOptions): Tracker {
   const emitPageview = (referrer: string): void => {
     const page = currentPage()
     if (!page) return
-    lastPageUrl = page.url
+    lastPage = page
 
     emit(
       'page_view',
@@ -340,7 +340,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     window: win,
     now,
     random,
-    sampling: () => config.interactionSampling,
+    sampling: () => (config.features.interactions ? config.interactionSampling : 0),
     redactQueryKeys: () => config.redactQueryKeys,
     emit: (payload: InteractionPayload) => emit('interaction', { interaction: payload }),
   })
@@ -408,22 +408,22 @@ export function createTracker(options: TrackerOptions): Tracker {
     clearIntervalImpl: options.clearIntervalImpl,
   })
 
-  const collectEngagement = (): void => {
+  const collectEngagement = (page?: TrackerPage): void => {
     if (!config.features.engagement) return
     const payload: EngagementPayload | null = engagement.collect()
-    if (payload) emit('engagement', { engagement: payload })
+    if (payload) emit('engagement', { page: page ?? currentPage(), engagement: payload })
   }
 
   const onRouteChange = (): void => {
     const page = currentPage()
-    if (!page || page.url === lastPageUrl) return
+    if (!page || page.url === lastPage?.url) return
 
     // Duration belongs to the route it was spent on, so the previous route's
     // engagement closes before the new pageview opens.
-    collectEngagement()
+    collectEngagement(lastPage)
     interactions.onRouteChange()
 
-    const previous = lastPageUrl
+    const previous = lastPage?.url ?? ''
     emitPageview(previous)
 
     // After the pageview, never before it: a revalidation that arrived first
@@ -601,17 +601,9 @@ export function createTracker(options: TrackerOptions): Tracker {
         ...next,
         features: { ...config.features, ...next.features },
       }
-      if (config.features.heartbeat && config.heartbeatIntervalSeconds !== previousInterval) {
-        heartbeat.restart()
-      }
-      if (!config.features.heartbeat) heartbeat.stop()
-      // The heartbeat is the one signal that fires on a timer with no visitor
-      // action behind it; a disabled tracker stopping it is what turns "drops
-      // every event" into "does no periodic work either". The other signals go
-      // quiet through the `emit` gate. Not a full `stop()`: that tears down
-      // listeners this page could never re-arm, and the next page load skips
-      // installation entirely while the marker holds.
-      if (config.disabled) heartbeat.stop()
+      if (!config.features.heartbeat || config.disabled) heartbeat.stop()
+      else if (config.heartbeatIntervalSeconds !== previousInterval) heartbeat.restart()
+      else heartbeat.start()
       resume()
     },
 
