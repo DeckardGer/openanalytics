@@ -348,11 +348,7 @@ export function createTracker(options: TrackerOptions): Tracker {
    */
   const rules = createRules({
     document: doc,
-    location: () => ({
-      href: win.location?.href ?? '',
-      pathname: win.location?.pathname ?? '',
-      search: win.location?.search ?? '',
-    }),
+    location: () => win.location ?? { href: '', pathname: '', search: '' },
     rules: () => config.noCodeRules,
     redactQueryKeys: () => config.redactQueryKeys,
     // `performance.now()` in production -- monotonic and sub-millisecond, which

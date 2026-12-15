@@ -67,7 +67,7 @@ export function createEngagement(deps: EngagementDeps) {
     start(): void {
       visibleSince = isVisible() ? deps.now() : null
       for (const type of ACTIVITY_EVENTS) {
-        deps.window.addEventListener(type, onActivity, { passive: true, capture: true })
+        deps.window.addEventListener(type, onActivity, { capture: true, passive: true })
       }
       deps.document.addEventListener('visibilitychange', onVisibilityChange)
     },

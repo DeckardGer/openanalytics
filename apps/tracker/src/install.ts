@@ -68,7 +68,7 @@ export function installTracker(
   const conflict = isForeign(existing)
 
   const tracker = createTracker({ ...options, window: win })
-  Object.defineProperty(tracker, BRAND, { value: true, enumerable: false })
+  Object.defineProperty(tracker, BRAND, { value: true })
 
   if (isOurStub(existing)) {
     applyQueued(tracker, existing.q ?? [])
