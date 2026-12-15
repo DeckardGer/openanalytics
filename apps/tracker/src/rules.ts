@@ -1,5 +1,7 @@
-import { PROPERTY_VALUE_MAX_LENGTH } from './constants.ts'
+import { PROPERTY_VALUE_MAX_LENGTH, RULE_BUDGET_MS } from './constants.ts'
 import { CAPTURE_PASSIVE, on } from './dom.ts'
+
+export { RULE_BUDGET_MS }
 import { elementText } from './interaction.ts'
 import {
   isRedactedKey,
@@ -37,9 +39,6 @@ import type { PropertyValue } from './sanitize.ts'
  * re-checks them. What it does do is **fail closed per rule** — a selector the
  * browser rejects disables that rule for the page and leaves the others running.
  */
-
-/** Milliseconds of rule evaluation one browser action may cost. */
-export const RULE_BUDGET_MS = 2
 
 export type RuleTrigger = 'click' | 'submit' | 'url_pattern'
 

@@ -32,18 +32,8 @@
  * (`[::1]`), while a hand-written entry or a test may not, so both spellings
  * are here.
  */
-const LOCAL_HOSTS: readonly string[] = 'localhost,127.0.0.1,::1,[::1]'.split(',')
-
-/**
- * Whether this host can only ever be the developer's own machine.
- *
- * A local host cannot be put on a site's allowlist at all — the domain rule
- * requires a dot, so `localhost` is not a domain — which is why its message
- * says "open the deployed site" instead of "add it under Settings".
- */
 export function isLocalHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase()
-  return LOCAL_HOSTS.includes(host) || host.endsWith('.localhost')
+  return /^(?:(.*\.)?localhost|127\.0\.0\.1|::1|\[::1\])$/i.test(hostname.trim())
 }
 
 /**

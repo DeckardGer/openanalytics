@@ -63,6 +63,10 @@ export const HEARTBEAT_INTERVAL_SECONDS = 15
  */
 export const ACTIVITY_WINDOW_MS = 5_000
 
+export const CONFIG_CACHE_TTL_MS = 300_000
+export const SITE_GONE_TTL_MS = 3_600_000
+export const RULE_BUDGET_MS = 2
+
 export const VIEWPORT_MOBILE_MAX = 640
 export const VIEWPORT_TABLET_MAX = 1024
 export const VIEWPORT_DESKTOP_MAX = 1600

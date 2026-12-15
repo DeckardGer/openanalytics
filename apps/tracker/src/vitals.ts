@@ -34,22 +34,6 @@ export interface WebVitalsDeps {
   readonly emit: (payload: WebVitalPayload) => void
 }
 
-/** Google's published thresholds; the server stores the rating, not a verdict. */
-const THRESHOLDS: Record<string, readonly [number, number]> = {
-  LCP: [2_500, 4_000],
-  CLS: [0.1, 0.25],
-  INP: [200, 500],
-  FCP: [1_800, 3_000],
-  TTFB: [800, 1_800],
-}
-
-function rate(metric: string, value: number): WebVitalPayload['rating'] {
-  const threshold = THRESHOLDS[metric]
-  if (!threshold) return undefined
-  if (value <= threshold[0]) return 'good'
-  return value <= threshold[1] ? 'needs-improvement' : 'poor'
-}
-
 export function createWebVitals(deps: WebVitalsDeps) {
   const observers: { disconnect(): void }[] = []
   const measured = new Map<string, number>()
@@ -140,14 +124,26 @@ export function createWebVitals(deps: WebVitalsDeps) {
       if (reported) return
       reported = true
 
+      const thresholds: Record<string, readonly [number, number]> = {
+        LCP: [2_500, 4_000],
+        CLS: [0.1, 0.25],
+        INP: [200, 500],
+        FCP: [1_800, 3_000],
+        TTFB: [800, 1_800],
+      }
       for (const [metric, value] of measured) {
-        const rating = rate(metric, value)
-        const payload: WebVitalPayload = {
+        const threshold = thresholds[metric]
+        deps.emit({
           metric: metric as WebVitalPayload['metric'],
           value: metric === 'CLS' ? Math.round(value * 10_000) / 10_000 : Math.round(value),
-          rating,
-        }
-        deps.emit(payload)
+          rating: threshold
+            ? value <= threshold[0]
+              ? 'good'
+              : value <= threshold[1]
+                ? 'needs-improvement'
+                : 'poor'
+            : undefined,
+        })
       }
     },
 

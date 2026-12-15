@@ -1,6 +1,9 @@
+import { CONFIG_CACHE_TTL_MS, SITE_GONE_TTL_MS } from './constants.ts'
 import type { TrackerConfigPatch, TrackerRuntimeConfig } from './core.ts'
 import type { SafeStorage } from './storage.ts'
 import { endpoint } from './transport.ts'
+
+export { CONFIG_CACHE_TTL_MS, SITE_GONE_TTL_MS }
 
 /**
  * Tracker configuration fetch (docs snapshot 02 §11).
@@ -18,41 +21,6 @@ import { endpoint } from './transport.ts'
  */
 
 const CONFIG_KEY = 'oa.config'
-
-/**
- * Skip the network entirely for this long after a successful fetch.
- *
- * Five minutes, aligned with the endpoint's own `max-age=300` (ADR-0034, D4).
- * It was six hours, which made this a second and much longer staleness layer
- * stacked on the HTTP cache: a rule published in the dashboard reached an
- * already-cached browser up to six hours later, and a publish a customer cannot
- * observe is not a publish. At five minutes the `localStorage` copy is what it
- * is actually useful as — a de-dupe across rapid page loads — and the worst case
- * from Publish to a browser evaluating the rule is the ~600 s D4 states.
- *
- * The cost is at most one conditional `GET` per visitor per five minutes,
- * answered `304` with no body. A session shorter than five minutes — most of
- * them — makes no extra request at all.
- */
-export const CONFIG_CACHE_TTL_MS = 300_000
-
-/**
- * How long a `404` on the config endpoint silences this browser (ADR-0074).
- *
- * A 404 there has exactly one meaning — no live site matches the key: the site
- * was deleted, or its tracking key was expired by an operator block. Unknown,
- * revoked and expired are deliberately indistinguishable on the wire, and the
- * tracker needs no distinction either: in every one of those states each event
- * it sends will be refused, so sending is only load. The first large blocked
- * customer kept ~66 requests/second of refused batches coming for days, enough
- * to OOM the edge proxy — the fix is that the tracker itself stands down.
- *
- * One hour, matching the `oa.js` asset cache: after a block, a visitor costs at
- * most one config probe per hour instead of a batch per pageview. Kept finite so
- * a site that comes back — a key rotation, an unblock, a config-store blip that
- * answered 404 for a moment — resumes within the hour on its own.
- */
-export const SITE_GONE_TTL_MS = 3_600_000
 
 /** The whole configuration a gone site needs: send nothing. */
 const DISABLED_PATCH: TrackerConfigPatch = { disabled: true }

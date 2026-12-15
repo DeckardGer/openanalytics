@@ -44,19 +44,9 @@ export function viewportClass(width: number): ViewportClass {
   return 'wide'
 }
 
-const VALUE_BEARING_TAGS: readonly string[] = 'input,textarea,select,option'.split(',')
-
-/**
- * Whether this element holds something a person typed.
- *
- * Exported because the no-code rule runtime (`rules.ts`) must apply exactly the
- * same test: two copies of "what counts as a form field" would eventually
- * disagree, and the direction that disagreement fails in is a captured input
- * value. One definition, two callers.
- */
 export function bearsUserInput(element: Element): boolean {
   return (
-    VALUE_BEARING_TAGS.includes(element.tagName.toLowerCase()) ||
+    /^(?:input|textarea|select|option)$/i.test(element.tagName) ||
     element.getAttribute('contenteditable') !== null
   )
 }
@@ -74,10 +64,7 @@ export function bearsUserInput(element: Element): boolean {
 export function elementText(element: Element, extraKeys: readonly string[]): string | undefined {
   if (bearsUserInput(element)) return undefined
   const raw = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
-  const text = truncate(
-    redactText(redactQueryKeyValues(raw, extraKeys)),
-    ELEMENT_TEXT_MAX_LENGTH,
-  )
+  const text = truncate(redactText(redactQueryKeyValues(raw, extraKeys)), ELEMENT_TEXT_MAX_LENGTH)
   return text === '' ? undefined : text
 }
 
