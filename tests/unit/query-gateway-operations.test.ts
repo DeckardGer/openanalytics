@@ -502,6 +502,53 @@ describe('operation registry', () => {
     expect(sessions['session_from']).toBe('2026-07-01 00:00:00.000')
   })
 
+  it('gives the filtered outbound read the same filter grammar as every other card', () => {
+    // The outbound card sits under the same chips, so its filtered twin takes
+    // the family's own clause schema and slots: a resolved channel
+    // (`source_tuple`), every operator, and event-scoped clauses — the
+    // tracker's own `oa:` events included, with a property condition.
+    const outbound = findOperation('analytics.filtered_outbound_links')!
+    const bound = outbound.bindParams({
+      site_id: SITE,
+      ...DAY_RANGE,
+      host: 'github.com',
+      filters: [
+        { dimension: 'source_tuple', operator: 'is', values: ['google.com\u001fgoogle\u001fcpc'] },
+        { dimension: 'city', operator: 'contains', values: ['berl'] },
+        { dimension: 'event', operator: 'is_not', values: ['oa:scroll_50'] },
+        {
+          dimension: 'event',
+          operator: 'is',
+          values: ['oa:outbound_link'],
+          where: { key: 'host', value: 'docs.stripe.com' },
+        },
+      ],
+    })
+    expect(bound).toMatchObject({
+      event_name: 'oa:outbound_link',
+      host: 'github.com',
+      s1_dim: 'source_tuple',
+      s2_dim: 'city',
+      s2_sub: 1,
+      e1_on: 1,
+      e1_dim: 'event',
+      e1_neg: 1,
+      e1_vals: JSON.stringify(['oa:scroll_50']),
+      e2_on: 1,
+      e2_pk: 'host',
+      e2_pv: 'docs.stripe.com',
+      // A read that counts events: its sessions may have begun a cap earlier.
+      session_from: '2026-06-30 00:00:00.000',
+    })
+    for (const value of ['oa:scroll_50', 'docs.stripe.com', 'berl']) {
+      expect(outbound.sql, value).not.toContain(value)
+    }
+    // And an empty filter set is refused, as on every filtered operation.
+    expect(() => outbound.bindParams({ site_id: SITE, ...DAY_RANGE, filters: [] })).toThrow(
+      ApiError,
+    )
+  })
+
   it('joins events to sessions through every hint, not just the entry one', () => {
     // The measured bug this shape exists to prevent: the sessionizer partitions
     // by resolved identity rather than by hint, so one session owns every tab's

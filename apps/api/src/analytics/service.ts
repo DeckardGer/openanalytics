@@ -1735,8 +1735,11 @@ export class AnalyticsService {
    *
    * Unfiltered it reads the custom-event property rollup, at the grain and
    * span every other breakdown has. A filter set routes to the raw-event twin,
-   * held to the filtered family's 92-day cap and refused by name past it, so
-   * the card under a chip describes the same sessions every other card does.
+   * held to the filtered family's 92-day cap and refused by name past it, and
+   * resolved by `#gatewayFilters` like every other filtered read (a channel
+   * becomes entry tuples), so the card under a chip describes the same
+   * sessions every other card does — every dimension, the event-scoped ones
+   * and the tracker's own `oa:` events included.
    * Imported days carry no clicks, so a filtered range reaching them is
    * `partial` as everywhere else.
    *
@@ -1783,7 +1786,13 @@ export class AnalyticsService {
           ...effective,
           host: host ?? '',
           limit: req.limit,
-          ...(filters.length > 0 ? { filters } : {}),
+          // Through the same resolution every filtered card takes: a channel
+          // clause becomes the range's entry tuples, everything else passes.
+          ...(filters.length > 0
+            ? {
+                filters: await this.#gatewayFilters(req.siteId, filters, effective, req.cacheEpoch),
+              }
+            : {}),
         },
         { cacheEpoch: req.cacheEpoch },
       ),

@@ -377,6 +377,14 @@ invalid name. Rename the event if you use one.
   from any address, and its `session_id` bridges the same way. The token is
   hashed like the browser's and never stored. Any other `visitor_id`, and any
   on a cookieless site, keeps today's cookieless derivation.
+- **Outbound links take every filter.** The Outbound links card, read and MCP
+  tool accept every filter the other breakdowns do (a channel, the UTM tags,
+  page, hostname, event with a property, is / is not / contains / does not
+  contain), under the same 92-day cap; a channel is resolved to the range's
+  entry sources first, as on every other card. An `event` filter can name the
+  tracker's own events, `oa:outbound_link` (with a property such as
+  `host = github.com`) or `oa:scroll_50`, and its chip reads in words
+  ("Scrolled 50%"), as the Custom events row it came from does.
 
 ## [0.12.0] - 2026-12-15
 

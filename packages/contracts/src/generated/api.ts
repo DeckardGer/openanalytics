@@ -6825,9 +6825,12 @@ export interface paths {
          *
          *     Unfiltered, it reads the custom-event property rollup and takes any
          *     range the other breakdowns take. With filters it reads the raw events
-         *     of the matching sessions, like every filtered breakdown: at most 92
-         *     days. Imported days carry no outbound clicks, so the read is live data
-         *     only.
+         *     of the matching sessions, like every filtered breakdown: every filter
+         *     dimension and operator applies, a `channel` is resolved to the range's
+         *     entry sources first, and an `event` filter may name the tracker's own
+         *     events (`oa:outbound_link`, `oa:scroll_50`, …). At most 92 days; a
+         *     wider filtered range is `RANGE_TOO_LARGE`. Imported days carry no
+         *     outbound clicks, so the read is live data only.
          */
         get: operations["getAnalyticsOutboundLinks"];
         put?: never;

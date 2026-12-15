@@ -134,6 +134,9 @@ describeIfClickHouse('outbound links over the property rollup and events_raw', (
         click(siteA, gh('/elsewhere'), 'v6', '', 'github_click'),
         // Another site's click.
         click(siteB, gh('/other-site'), 'w1'),
+        // The US session also scrolled halfway down a page: the tracker's own
+        // scroll-depth event, which an `event` filter selects by name.
+        { ...click(siteA, gh(''), 'v2', 'hint-us', 'oa:scroll_50'), properties: '{}' },
       ],
       format: 'JSONEachRow',
       clickhouse_settings: { insert_deduplication_token: 'outbound-1' },
@@ -212,5 +215,63 @@ describeIfClickHouse('outbound links over the property rollup and events_raw', (
       ['github.com/openlabs', 1, 1],
       ['github.com/openlabs/openanalytics', 1, 1],
     ])
+  })
+
+  it('selects sessions by the tracker’s own events, as every filtered card does', async () => {
+    // `event is oa:scroll_50`: the sessions that scrolled halfway — the US one.
+    expect(
+      await run('analytics.filtered_outbound_links', {
+        site_id: siteA,
+        ...RANGE,
+        filters: [{ dimension: 'event', operator: 'is', values: ['oa:scroll_50'] }],
+      }),
+    ).toEqual([['github.com', 2, 2]])
+    // `is_not`: the sessions that never did — the German one.
+    expect(
+      await run('analytics.filtered_outbound_links', {
+        site_id: siteA,
+        ...RANGE,
+        filters: [{ dimension: 'event', operator: 'is_not', values: ['oa:scroll_50'] }],
+      }),
+    ).toEqual([['github.com', 2, 1]])
+    // An outbound click with a property condition: the sessions that went to
+    // one particular URL, and every other link those sessions followed.
+    expect(
+      await run('analytics.filtered_outbound_links', {
+        site_id: siteA,
+        ...RANGE,
+        host: 'github.com',
+        filters: [
+          {
+            dimension: 'event',
+            operator: 'is',
+            values: ['oa:outbound_link'],
+            where: { key: 'url', value: 'github.com/openlabs/openanalytics' },
+          },
+        ],
+      }),
+    ).toEqual([
+      ['github.com/openlabs', 1, 1],
+      ['github.com/openlabs/openanalytics', 1, 1],
+    ])
+  })
+
+  it('takes a resolved channel as entry source tuples', async () => {
+    // Neither session arrived from anywhere, so the direct tuple holds both.
+    const direct = ['\u001f\u001f']
+    expect(
+      await run('analytics.filtered_outbound_links', {
+        site_id: siteA,
+        ...RANGE,
+        filters: [{ dimension: 'source_tuple', operator: 'is', values: direct }],
+      }),
+    ).toEqual([['github.com', 4, 3]])
+    expect(
+      await run('analytics.filtered_outbound_links', {
+        site_id: siteA,
+        ...RANGE,
+        filters: [{ dimension: 'source_tuple', operator: 'is_not', values: direct }],
+      }),
+    ).toEqual([])
   })
 })

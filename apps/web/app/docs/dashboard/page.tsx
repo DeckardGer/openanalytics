@@ -207,7 +207,7 @@ export default function DashboardDocsPage() {
             "Source, channel, the UTM tags, country, city, device, browser, operating system, entry page and exit page are one value per visit, taken where the visit began. A filter compares that value.",
             "Page, hostname and event are things that happened during a visit, and a visit has many. “Page is /pricing” keeps the visits that viewed /pricing at least once, and the Pages card then still lists every other page those visits viewed.",
             "“Page is not /pricing” keeps the visits that never viewed /pricing. It does not mean “viewed some other page”, which is nearly every visit. The same goes for “never fired signup”.",
-            "An event filter matches any custom event or conversion by its name, and can also ask for one property: signup with plan = pro.",
+            "An event filter matches any custom event or conversion by its name, and can also ask for one property: signup with plan = pro. The tracker's own events are names too: oa:outbound_link keeps the visits that left by a link (with host = github.com, the ones that left for GitHub), and oa:scroll_50 the visits that scrolled at least halfway down a page.",
             "“Is” and “is not” compare exactly. “Contains” and “does not contain” look for the text anywhere in the value and ignore case. The text is taken literally: % and _ and * are ordinary characters.",
             "Several values in one filter mean any of them (Germany or France). Several filters mean all of them (Germany and mobile and never viewed /pricing). Two “viewed” filters on Page mean the visit viewed both.",
           ]}
