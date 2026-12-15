@@ -172,7 +172,7 @@ export type SearchConsoleStatus = (typeof SEARCH_CONSOLE_STATUSES)[number]
 
 /** The errors that stop polling until the owner acts. */
 export function searchConsoleErrorStopsSync(error: SearchConsoleError): boolean {
-  return error === 'unauthorized' || error === 'forbidden'
+  return error === 'unauthorized' || error === 'forbidden' || error === 'scope_missing'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

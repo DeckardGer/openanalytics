@@ -7,6 +7,7 @@ import {
   createRevenueAttributionsStore,
   createRevenueEventsStore,
   createRevenueRollupsStore,
+  createSearchConsoleStore,
   createSubscriptionLifecycleStore,
 } from '@openanalytics/clickhouse'
 import {
@@ -20,6 +21,7 @@ import {
   createCredentialVault,
   createFxTwitterClient,
   createMentionAvatarClient,
+  createGoogleSearchConsoleClient,
   createMetaAdsClient,
   createS3ObjectStorage,
   createPolarRevenueAdapter,
@@ -45,6 +47,7 @@ import { startRevenueReconcile } from './revenue/reconcile.ts'
 import { consumerNameFor, startIngest } from './ingest/index.ts'
 import { startMentionsPoller } from './mentions/poll.ts'
 import { startMetaAdsSync } from './ads/meta-sync.ts'
+import { startSearchConsoleSync } from './search-console/sync.ts'
 
 /**
  * Worker entrypoint.
@@ -659,6 +662,59 @@ if (env.DATABASE_URL) {
     })
   }
 
+  // The Google Search Console sync (Postgres 0053, ClickHouse 0032). It
+  // decrypts each connected site's refresh token, so it needs the keyring; it
+  // refreshes the token with this install's OAuth client, so it needs both
+  // halves of that; and it writes through `oa_ingest`. Missing any of them,
+  // it does not start, and nothing is sent to Google.
+  //
+  // Deploy note: `oa_ingest` needs INSERT on `search_console_rows`
+  // (oa-entrypoint.sh) and a container recreate. Until then each sync logs
+  // `search_console_sync_store_failed` and the stored range does not move.
+  const searchConsoleStore =
+    revenue &&
+    env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID &&
+    env.GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET &&
+    env.CLICKHOUSE_URL &&
+    env.CLICKHOUSE_INGEST_USER &&
+    env.CLICKHOUSE_INGEST_PASSWORD
+      ? createSearchConsoleStore({
+          url: env.CLICKHOUSE_URL,
+          database: env.CLICKHOUSE_DB,
+          username: env.CLICKHOUSE_INGEST_USER,
+          password: env.CLICKHOUSE_INGEST_PASSWORD,
+        })
+      : undefined
+  const searchConsoleSync =
+    revenue &&
+    searchConsoleStore &&
+    env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID &&
+    env.GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET
+      ? startSearchConsoleSync({
+          db,
+          logger,
+          metrics: serviceMetrics.metrics,
+          client: createGoogleSearchConsoleClient({
+            clientId: env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID,
+            clientSecret: env.GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET,
+            version: env.SERVICE_VERSION,
+          }),
+          store: searchConsoleStore,
+          vault: revenue.vault,
+        })
+      : null
+  if (searchConsoleSync) {
+    logger.info('search_console_sync_started', {})
+  } else {
+    logger.info('search_console_sync_not_started', {
+      reason: !revenue
+        ? 'OA_CREDENTIAL_KEYRING missing or unusable'
+        : !env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID || !env.GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET
+          ? 'GOOGLE_SEARCH_CONSOLE_CLIENT_ID or _SECRET not set'
+          : 'CLICKHOUSE_URL or the ingest credential not set',
+    })
+  }
+
   // Batch ingest is the worker's other half (docs snapshot 02 §7.5). It needs
   // the queue and ClickHouse as well as the database, and returns null without
   // them rather than starting a consumer that could take delivery of events it
@@ -705,6 +761,8 @@ if (env.DATABASE_URL) {
     await mentionsPoller?.stop()
     // The same: it reads Meta and writes spend rows, and nothing waits on it.
     await metaAdsSync?.stop()
+    // The same: it reads Google and writes Search Console rows.
+    await searchConsoleSync?.stop()
     // Observes only; nothing waits on it, so it stops wherever it is.
     await backupWatch?.stop()
     // After every job, so the last tick's counters make the final push.
@@ -715,6 +773,7 @@ if (env.DATABASE_URL) {
     await exportReader?.close()
     await revenueEventsStore?.close()
     await subscriptionLifecycleStore?.close()
+    await searchConsoleStore?.close()
     await revenueAttributionsStore?.close()
     await revenueRollupsStore?.close()
     await deletionQueueClient?.quit()

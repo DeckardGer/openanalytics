@@ -505,4 +505,21 @@ export const WORKER_METRICS = {
   metaAdsSync: 'worker_meta_ads_sync',
   /** Campaign-day spend rows written (new and restated). */
   metaAdsSpendRows: 'worker_meta_ads_spend_rows',
+
+  // ---------------------------------------------------------------------------
+  // Google Search Console (Postgres 0053, ClickHouse 0032).
+  // ---------------------------------------------------------------------------
+  /** One per connection sync, by `status`: `ok`, `backfilling` (a sync that
+   * read its days and has more history to read), `superseded` (the owner
+   * reconnected, changed property or disconnected mid-sync; the range was not
+   * moved), `unauthorized` (Google refused the refresh token: revoked, expired,
+   * or seven days old on a Testing app; the site stops syncing until its owner
+   * reconnects), `forbidden` (the account cannot read the property any more),
+   * `scope_missing`, `misconfigured` (Google refused this install's OAuth
+   * client), `credential_undecryptable`, `rate_limited`, `unavailable`,
+   * `invalid_response`, `store_failed` (the ClickHouse insert failed: usually
+   * the `oa_ingest` grant), or `error` (a database failure inside the sync). */
+  searchConsoleSync: 'worker_search_console_sync',
+  /** Rows written to `search_console_rows`, by `dataset`. */
+  searchConsoleRows: 'worker_search_console_rows',
 } as const

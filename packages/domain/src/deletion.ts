@@ -187,6 +187,14 @@ export const DELETION_CLICKHOUSE_TARGETS = [
   // nothing else points at. Listed as literals, per this list's standing rule.
   'custom_event_properties_15m',
   'custom_event_properties_1d',
+  // Google Search Console rows (ClickHouse migration 0032): what the worker
+  // read from Search Analytics, keyed by `site_id` like every target here, so
+  // the existing delete-by-site statement covers it unchanged. A target in its
+  // own right because nothing else points at it: a disconnect only hides the
+  // rows (reads are keyed by the connection's property), so the site's
+  // deletion is what erases them, and they hold the queries people searched
+  // for to find the site.
+  'search_console_rows',
 ] as const
 export type DeletionClickhouseTarget = (typeof DELETION_CLICKHOUSE_TARGETS)[number]
 
@@ -391,6 +399,10 @@ export const DELETION_POSTGRES_TARGETS = [
   // standing rule.
   'meta_ads_connections',
   'meta_ads_daily_spend',
+  // Google Search Console (migration 0053): the connection, whose refresh
+  // token is already gone, dropped when the deletion started. References only
+  // `sites`; named for the same standing rule.
+  'search_console_connections',
 ] as const
 export type DeletionPostgresTarget = (typeof DELETION_POSTGRES_TARGETS)[number]
 
@@ -418,8 +430,8 @@ export interface DeletionTargetName {
 }
 
 /**
- * The full snapshot a site deletion writes: 38 ClickHouse + 5 Redis + 31
- * Postgres + 1 object target, in that order. **75**, and the number changes on
+ * The full snapshot a site deletion writes: 39 ClickHouse + 5 Redis + 32
+ * Postgres + 1 object target, in that order. **77**, and the number changes on
  * purpose as stores are added — the assertions that name it are the contract.
  *
  * How it got here, kept because each step is a decision somebody can check:
@@ -525,7 +537,12 @@ export interface DeletionTargetName {
  *   (Postgres migration 0052), so Postgres 29 became **31** and the site total
  *   73 became **75** (74 became **76** on hosted). Spend is a Postgres row and
  *   nothing else, and neither table references `users`, so account deletion
- *   did not move.
+ *   did not move;
+ * - Google Search Console added `search_console_connections` (Postgres
+ *   migration 0053) and `search_console_rows` (ClickHouse migration 0032), so
+ *   Postgres 31 became **32**, ClickHouse 38 became **39** and the site total
+ *   75 became **77** (76 became **78** on hosted). The connection references
+ *   only `sites`, so account deletion did not move.
  *
  * `currency_rates` (migration 0034) is deliberately **not** here and never will
  * be. It is global reference data — one row per `(rate_date, currency)`, with no
