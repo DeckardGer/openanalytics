@@ -63,20 +63,19 @@ export function installTracker(
   const tracker = createTracker({ ...options, window: win })
   Object.defineProperty(tracker, BRAND, { value: true })
 
+  let namespace: 'oa' | 'openanalytics' = 'oa'
+  let outcome: InstallOutcome = 'installed'
   if (isOurStub(existing)) {
     applyQueued(tracker, existing.q ?? [])
-    globals['oa'] = tracker
-    return { tracker, namespace: 'oa', outcome: 'drained_stub' }
-  }
-
-  if (existing != null && (existing as Record<string, unknown>)[BRAND] !== true) {
-    globals['openanalytics'] = tracker
+    outcome = 'drained_stub'
+  } else if (existing != null && (existing as Record<string, unknown>)[BRAND] !== true) {
+    namespace = 'openanalytics'
+    outcome = 'namespace_conflict'
     win.console?.warn?.('[oa] window.oa is taken by another script; using window.openanalytics')
-    return { tracker, namespace: 'openanalytics', outcome: 'namespace_conflict' }
   }
 
-  globals['oa'] = tracker
-  return { tracker, namespace: 'oa', outcome: 'installed' }
+  globals[namespace] = tracker
+  return { tracker, namespace, outcome }
 }
 
 /**

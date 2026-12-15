@@ -34,7 +34,7 @@ const CONFIG_KEY = 'oa.config'
  * answered `304` with no body. A session shorter than five minutes — most of
  * them — makes no extra request at all.
  */
-export const CONFIG_CACHE_TTL_MS = 5 * 60 * 1000
+export const CONFIG_CACHE_TTL_MS = 300_000
 
 /**
  * How long a `404` on the config endpoint silences this browser (ADR-0074).
@@ -52,7 +52,7 @@ export const CONFIG_CACHE_TTL_MS = 5 * 60 * 1000
  * a site that comes back — a key rotation, an unblock, a config-store blip that
  * answered 404 for a moment — resumes within the hour on its own.
  */
-export const SITE_GONE_TTL_MS = 60 * 60 * 1000
+export const SITE_GONE_TTL_MS = 3_600_000
 
 /** The whole configuration a gone site needs: send nothing. */
 const DISABLED_PATCH: TrackerConfigPatch = { disabled: true }

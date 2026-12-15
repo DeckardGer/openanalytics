@@ -172,8 +172,5 @@ export function stripLinkingHints(
   }
   if (!removed) return extras
 
-  // An event whose only property was the hint sends no property bag at all,
-  // rather than an empty object the server would have to interpret.
-  const { properties: _hint, ...rest } = extras
-  return Object.keys(kept).length === 0 ? rest : { ...rest, properties: kept }
+  return { ...extras, properties: Object.keys(kept).length ? kept : undefined }
 }

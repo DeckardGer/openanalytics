@@ -14,6 +14,7 @@ import { OUTBOUND_EVENT, createOutbound } from './outbound.ts'
 import {
   DEFAULT_PRIVACY_POLICY,
   createPrivacyGate,
+  readGpc,
   stripLinkingHints,
   type PrivacyPolicy,
 } from './privacy.ts'
@@ -248,7 +249,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear)
   const blocked = () => config.disabled || !privacy.mayCollect()
   const visitorId = () =>
-    granted && config.cookie && !blocked() && !privacy.signals().gpc ? token() : undefined
+    granted && config.cookie && !blocked() && !readGpc(win) ? token() : undefined
   const transport = createTransport({
     blocked,
     waiting: () => waiting,
