@@ -125,48 +125,38 @@ export function matchesPattern(pattern: string, path: string): boolean {
 /** Attributes a rule may read. Mirrors the server grammar; `value` is absent. */
 const ATTRIBUTE_ALLOWED = /^(?:data-[a-z0-9-]+|id|class|name|type|role|aria-label|href|title|alt)$/
 
-export interface ExtractContext {
-  readonly path: string
-  readonly url: string
-  readonly title: string
-  readonly search: URLSearchParams | null
-  /** The site's `redact_query_keys`, for element text (ADR-0057 D7). */
-  readonly queryKeys: readonly string[]
-}
+type ExtractContext = readonly [
+  path: string,
+  url: string,
+  title: string,
+  search: URLSearchParams | null,
+  queryKeys: readonly string[],
+]
 
-/**
- * Reads one mapped property off a matched element.
- *
- * Every branch returns structure the site's own author put in their markup, or
- * page context the tracker has already sanitized. There is no branch that
- * reaches a value a person typed, and `attribute` is bounded by an allowlist
- * that cannot spell `value` — the second of the three layers ADR-0034 D8
- * requires, after the server grammar and before the contract's own schema.
- */
 function extract(
   rule: RuleProperty,
   element: Element | null,
-  context: ExtractContext,
+  [path, url, title, search, queryKeys]: ExtractContext,
 ): string | undefined {
   const arg = rule.argument ?? ''
   switch (rule.source) {
     case 'text':
-      return element ? elementText(element, context.queryKeys) : undefined
+      return element ? elementText(element, queryKeys) : undefined
     case 'element_tag':
       return element?.tagName.toLowerCase()
     case 'page_path':
-      return redactText(context.path)
+      return redactText(path)
     case 'page_url':
-      return context.url || undefined
+      return url || undefined
     case 'page_title':
-      return redactText(context.title) || undefined
+      return redactText(title) || undefined
     case 'attribute': {
       if (!element || !ATTRIBUTE_ALLOWED.test(arg)) return undefined
       const value = element.getAttribute(arg)
-      return value === null ? undefined : redactText(redactQueryKeyValues(value, context.queryKeys))
+      return value === null ? undefined : redactText(redactQueryKeyValues(value, queryKeys))
     }
     case 'url_param': {
-      const value = isRedactedKey(arg, context.queryKeys) ? null : context.search?.get(arg)
+      const value = isRedactedKey(arg, queryKeys) ? null : search?.get(arg)
       return value == null ? undefined : redactText(value)
     }
     case 'constant':
@@ -235,13 +225,13 @@ export function createRules(deps: RulesDeps) {
       /* a malformed query string is no query string */
     }
     const queryKeys = deps.redactQueryKeys()
-    return {
-      path: location.pathname,
-      url: sanitizeUrl(location.href, queryKeys),
-      title: deps.document.title ?? '',
+    return [
+      location.pathname,
+      sanitizeUrl(location.href, queryKeys),
+      deps.document.title ?? '',
       search,
       queryKeys,
-    }
+    ]
   }
 
   const runElementRules = (
@@ -253,7 +243,7 @@ export function createRules(deps: RulesDeps) {
     if (disabled) return
 
     const startedAt = deps.now()
-    const matches: { rule: NoCodeRule; element: Element }[] = []
+    const matches: [NoCodeRule, Element][] = []
 
     if (!attributeOnly) {
       for (const rule of deps.rules()) {
@@ -266,7 +256,7 @@ export function createRules(deps: RulesDeps) {
           // grammar. That rule is dead for this page; the rest keep working.
           continue
         }
-        if (matched) matches.push({ rule, element: matched })
+        if (matched) matches.push([rule, matched])
       }
     }
 
@@ -283,7 +273,7 @@ export function createRules(deps: RulesDeps) {
     const marked = target.closest(`[${EVENT_ATTRIBUTE}]`)
     if (marked && (marked.tagName === 'FORM') === (trigger === 'submit')) {
       const value = marked.getAttribute(EVENT_ATTRIBUTE)
-      if (isValidEventName(value) && !matches.some(({ rule }) => rule.name === value)) {
+      if (isValidEventName(value) && !matches.some(([rule]) => rule.name === value)) {
         // Read off the marked element alone (ADR-0038, D1): a property on an
         // ancestor would make one marker's meaning depend on markup the author
         // is not looking at, and would cost a walk to the document root.
@@ -300,7 +290,7 @@ export function createRules(deps: RulesDeps) {
 
     const context = contextFor()
     const actionId = currentActionId!
-    for (const { rule, element } of matches) {
+    for (const [rule, element] of matches) {
       const properties = propertiesFor(rule, element, context)
       deps.emit({ ruleId: rule.rule_id, name: rule.name, properties }, actionId)
     }
@@ -384,7 +374,7 @@ export function createRules(deps: RulesDeps) {
       const context = contextFor()
       for (const rule of rules) {
         if (rule.trigger !== 'url_pattern' || !rule.url_pattern) continue
-        if (!matchesPattern(rule.url_pattern, context.path)) continue
+        if (!matchesPattern(rule.url_pattern, context[0])) continue
         const properties = propertiesFor(rule, null, context)
         deps.emit({ ruleId: rule.rule_id, name: rule.name, properties }, deps.newActionId())
       }
