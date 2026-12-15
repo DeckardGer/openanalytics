@@ -48,9 +48,7 @@ export function resolveIgnore(storage: SafeStorage, hash: string): IgnoreDecisio
 export function showIgnoreNotice(doc: Document, changed: 'ignored' | 'unignored'): void {
   const note = doc.createElement('div')
   note.textContent =
-    changed === 'ignored'
-      ? 'Open Analytics: this browser is now excluded from analytics'
-      : 'Open Analytics: this browser is being counted again'
+    'Open Analytics: this browser is ' + (changed === 'ignored' ? 'now excluded' : 'counted again')
   note.setAttribute(
     'style',
     'position:fixed;bottom:16px;left:16px;z-index:2147483647;background:#111;color:#fff;' +

@@ -45,8 +45,8 @@ describe('oa_ignore — a site excludes its own browsers', () => {
 
   it('shows and then removes the on-screen confirmation', () => {
     showIgnoreNotice(document, 'ignored')
-    const note = Array.from(document.body.children).find((el) =>
-      el.textContent?.includes('excluded from analytics'),
+    const note = Array.from(document.body.children).find(
+      (el) => el.textContent === 'Open Analytics: this browser is now excluded',
     )
     expect(note).toBeDefined()
     note?.remove()

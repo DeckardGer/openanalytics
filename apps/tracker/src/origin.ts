@@ -94,17 +94,11 @@ export function unallowedHostMessage(input: {
   readonly hostname: string
   readonly allowedDomains: readonly string[]
 }): string {
-  const domains = input.allowedDomains.join(', ')
-
-  if (isLocalHost(input.hostname)) {
-    return (
-      `[oa] Tag loaded on ${input.host}, but visits are only counted from ${domains}. ` +
-      `A local host cannot be allowed; open the deployed site to see data.`
-    )
-  }
-
-  return (
-    `[oa] Tag loaded on ${input.host}, which is not on this site's allowed domains ` +
-    `(${domains}). Add it under Settings → Domains, or open the site at ${input.allowedDomains[0] ?? ''}.`
-  )
+  // One sentence with two endings: what is wrong (this host is not counted,
+  // these are), then what to do about it.
+  return `[oa] ${input.host} is not counted, only ${input.allowedDomains.join(', ')}; ${
+    isLocalHost(input.hostname)
+      ? 'a local host cannot be allowed, so open the deployed site'
+      : `add it under Settings → Domains, or open ${input.allowedDomains[0] ?? ''}`
+  }.`
 }

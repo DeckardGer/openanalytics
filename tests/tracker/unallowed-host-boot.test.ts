@@ -102,8 +102,8 @@ describe('boot on a host the allowlist excludes (ADR-0081 D1)', () => {
 
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn.mock.calls[0]?.[0]).toBe(
-      "[oa] Tag loaded on shop.example.com, which is not on this site's allowed domains " +
-        '(example.org). Add it under Settings → Domains, or open the site at example.org.',
+      '[oa] shop.example.com is not counted, only example.org; ' +
+        'add it under Settings → Domains, or open example.org.',
     )
 
     // A route change re-applies configuration (ADR-0034 D4). The patch is

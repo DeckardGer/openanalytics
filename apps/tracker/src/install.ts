@@ -78,9 +78,7 @@ export function installTracker(
 
   if (conflict) {
     ;(win as unknown as Record<string, unknown>)['openanalytics'] = tracker
-    win.console?.warn?.(
-      '[oa] window.oa already belongs to another script; Open Analytics installed as window.openanalytics',
-    )
+    win.console?.warn?.('[oa] window.oa is taken by another script; using window.openanalytics')
     return { tracker, namespace: 'openanalytics', outcome: 'namespace_conflict' }
   }
 
