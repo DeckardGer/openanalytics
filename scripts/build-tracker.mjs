@@ -20,6 +20,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { spreadInOptionalChain } from './tracker-syntax.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ENTRY = join(ROOT, 'apps', 'tracker', 'src', 'browser.ts')
@@ -71,13 +72,29 @@ const result = await build({
   minify: true,
   // Only names internal to this IIFE. Never mangle wire/storage fields,
   // DOM properties, tracker methods, track options or public config patches.
+  //
+  // A name here is renamed on *every* object it is read from, browser objects
+  // included, so it must also be a name no module will ever read off a DOM or
+  // built-in object. That is why short common names (`start`, `size`, `send`,
+  // `current`, `pending`) are left alone even though the tracker's own uses of
+  // them are internal: `new Set().size` or `xhr.send` in a future module would
+  // break silently, and nothing would catch it before a customer did.
   mangleProps:
-    /^(?:(?:eventName|propertyKey|propertyValue|url|referrer|pageTitle|selector|elementText|externalUserId|clientSessionId|actionId)MaxLength|maxPropertiesPerEvent|maxEventsPerBatch|maxBatchBytes|trackingKey|collectorUrl|setIntervalImpl|clearIntervalImpl|fetchImpl|beaconImpl|intervalSeconds|onRouteChange|mayCollect|setConsent|privacyPolicy|respectGpc|respectDnt|requireConsent|newActionId|sendHeartbeat|visitorId|onPageView|onError|ruleId|randomBytes|waiting|blocked|transient|signals|enqueue)$/,
+    /^(?:(?:eventName|propertyKey|propertyValue|url|referrer|pageTitle|selector|elementText|externalUserId|clientSessionId|actionId)MaxLength|maxPropertiesPerEvent|maxEventsPerBatch|maxBatchBytes|trackingKey|collectorUrl|setIntervalImpl|clearIntervalImpl|fetchImpl|beaconImpl|intervalSeconds|onRouteChange|mayCollect|setConsent|privacyPolicy|respectGpc|respectDnt|requireConsent|newActionId|sendHeartbeat|visitorId|onPageView|onError|ruleId|randomBytes|waiting|blocked|transient|signals|enqueue|storage|emit|tracker|namespace|outcome|ignored|changed|sampling|report|collect|ping|restart|take|setPolicy|policy|immediate|beacon|gpc|dnt|schedule|rules|rule|element|config)$/,
 
   format: 'iife',
   // Wide enough for the browsers a customer's visitors actually use, without
   // dragging in transpiler helpers for syntax we do not write.
   target: ['es2020', 'chrome80', 'firefox78', 'safari14', 'edge88'],
+  // esbuild dates `?.` to Chrome/Edge 91 and would otherwise rewrite every one
+  // as `(_a = x) == null ? void 0 : _a.y`, which cost 932 raw and 295 gzipped
+  // bytes in 2026-12. The date comes from one compat-table subtest, "spread
+  // parameters after optional chaining" — `f?.(...a)`, `o?.m(...a)` — which V8
+  // got wrong until 91. Every other form of `?.` works from Chrome 80, Firefox
+  // 74 and Safari 13.1, all inside the targets above. So the tracker declares
+  // the feature supported and `spreadInOptionalChain` (tracker-syntax.mjs) refuses a bundle
+  // that contains the one form that is not.
+  supported: { 'optional-chain': true },
   legalComments: 'none',
   banner: { js: TRACKER_BANNER },
   write: false,
@@ -90,6 +107,14 @@ if (!output) {
 }
 if (!output.text.startsWith(TRACKER_BANNER)) {
   console.error('[tracker] the bundle does not open with its licence line')
+  process.exit(1)
+}
+const spread = spreadInOptionalChain(output.text)
+if (spread !== null) {
+  console.error(
+    `[tracker] spread arguments in an optional chain break Chrome/Edge 80-90: ${spread}\n` +
+      'Call through a plain reference instead (see `supported` in scripts/build-tracker.mjs).',
+  )
   process.exit(1)
 }
 
