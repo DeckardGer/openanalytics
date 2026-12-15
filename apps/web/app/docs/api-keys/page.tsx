@@ -15,7 +15,7 @@ export const metadata = docsMetadata(page);
 export default function ApiKeysDocsPage() {
   return (
     <DocArticle page={page}>
-      <DocSection title="Two kinds of key">
+      <DocSection title="Three kinds of key">
         <DocTable
           head={["Key", "Looks like", "Can"]}
           rows={[
@@ -29,12 +29,20 @@ export default function ApiKeysDocsPage() {
               "Shown once at creation",
               "Read the site and its analytics over the read API. A secret: server-side code and scripts only, never a web page.",
             ],
+            [
+              "Server ingest key",
+              <Code key="b">oa_ik_…</Code>,
+              "Send events and AI crawler hits from your own server. A secret, shown once. It can forward a visitor's address and user agent, so it must never reach a browser, and it can never read anything.",
+            ],
           ]}
         />
         <p>
-          Both live under your site&apos;s Settings, API tab. Keys are
-          stored hashed; a read key&apos;s value exists in your clipboard
-          once and nowhere else afterwards.
+          All three live under your site&apos;s Settings, API tab. Keys are
+          stored hashed; a read or server ingest key&apos;s value exists in
+          your clipboard once and nowhere else afterwards. See{" "}
+          <DocLink slug="server-events">server-side events</DocLink> and{" "}
+          <DocLink slug="crawlers">AI crawlers</DocLink> for what the server
+          ingest key sends.
         </p>
       </DocSection>
 

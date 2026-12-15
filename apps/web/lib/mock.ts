@@ -12,8 +12,6 @@ import {
 import type {
   AdCampaignRow,
   AdCampaignsResponse,
-  MetaAdsConnection,
-  MetaAdsConnectionState,
   AnalyticsCustomEventsResponse,
   AnalyticsDevicesResponse,
   AnalyticsGeographyResponse,
@@ -22,33 +20,38 @@ import type {
   AnalyticsPerformanceResponse,
   AnalyticsSessionsResponse,
   AnalyticsSourcesResponse,
-  ReferrerPathsResponse,
-  SourceRow,
   ApiKeySummary,
+  ChartNote,
   ConnectedApp,
+  CrawlerPagesResponse,
+  CrawlerReferralsResponse,
+  CrawlersResponse,
   CreatedSite,
   ExportRun,
   ImportProvider,
   ImportRun,
-  PublicDashboardSettings,
-  RevenueSummaryResponse,
-  SiteInvite,
-  SiteMember,
-  SiteListItem,
-  SiteSummary,
   Mention,
+  MetaAdsConnection,
+  MetaAdsConnectionState,
+  PublicDashboardSettings,
   RecentVisitor,
-  RevenueTransaction,
-  RevenueTimeseriesPoint,
-  RevenueTimeseriesResponse,
+  ReferrerPathsResponse,
   RevenueAttributionDimension,
   RevenueAttributionResponse,
   RevenueAttributionRow,
   RevenueSegment,
   RevenueSegmentsResponse,
+  RevenueSummaryResponse,
+  RevenueTimeseriesPoint,
+  RevenueTimeseriesResponse,
+  RevenueTransaction,
   SiteIngestSettings,
+  SiteInvite,
+  SiteListItem,
+  SiteMember,
   SiteMentionSettings,
-  ChartNote,
+  SiteSummary,
+  SourceRow,
 } from "@/lib/api";
 
 /**
@@ -1325,4 +1328,159 @@ export const MOCK_REVENUE_SEGMENTS_INSUFFICIENT: RevenueSegmentsResponse = {
   hidden_segments: 0,
   thresholds: MOCK_SEGMENT_THRESHOLDS,
   prior: { k: MOCK_SEGMENT_K },
+};
+
+/* -------------------------------------------------------------------------
+   AI crawlers. Hits the site reported from its own server, never visitors.
+   A week of hourly-to-daily traffic for the three tabs, one spoofed GPTBot,
+   and two vendors whose crawlers cannot be verified.
+   ------------------------------------------------------------------------- */
+
+const MOCK_CRAWLER_META: CrawlersResponse["meta"] = {
+  requested_range: {
+    from: "2026-07-19T00:00:00.000Z",
+    to: "2026-07-26T00:00:00.000Z",
+  },
+  effective_range: {
+    from: "2026-07-19T00:00:00.000Z",
+    to: "2026-07-26T00:00:00.000Z",
+  },
+  timezone: "UTC",
+  resolution: "day",
+  verdicts: ["verified", "unknown"],
+  directory_version: 1,
+  truncated: false,
+  cached: false,
+};
+
+const mockCrawler = (
+  crawler: string,
+  token: string,
+  company: string,
+  companyName: string,
+  companyDomain: string,
+  product: string,
+  purpose: CrawlersResponse["crawlers"][number]["purpose"],
+  verified: number,
+  unknown: number,
+  spoofed: number,
+  errors: number,
+  verifiable = true
+): CrawlersResponse["crawlers"][number] => ({
+  crawler,
+  token,
+  company,
+  company_name: companyName,
+  company_domain: companyDomain,
+  product,
+  purpose,
+  hits: verified + unknown,
+  verified_hits: verified,
+  unknown_hits: unknown,
+  spoofed_hits: spoofed,
+  error_hits: errors,
+  verifiable,
+  docs_url: null,
+  note: null,
+});
+
+const MOCK_CRAWLER_ROWS: CrawlersResponse["crawlers"] = [
+  mockCrawler("gptbot", "GPTBot", "openai", "OpenAI", "chatgpt.com", "OpenAI model training", "train", 1840, 0, 212, 31),
+  mockCrawler("claudebot", "ClaudeBot", "anthropic", "Anthropic", "claude.ai", "Anthropic model training", "train", 1206, 14, 0, 9),
+  mockCrawler("meta-externalagent", "meta-externalagent", "meta", "Meta", "meta.ai", "Meta model training", "train", 0, 640, 0, 4, false),
+  mockCrawler("ccbot", "CCBot", "commoncrawl", "Common Crawl", "commoncrawl.org", "Common Crawl corpus", "train", 388, 0, 0, 0),
+  mockCrawler("bytespider", "Bytespider", "bytedance", "ByteDance", "bytedance.com", "ByteDance", "train", 0, 301, 0, 57, false),
+  mockCrawler("oai-searchbot", "OAI-SearchBot", "openai", "OpenAI", "chatgpt.com", "ChatGPT search", "index", 912, 0, 0, 6),
+  mockCrawler("perplexitybot", "PerplexityBot", "perplexity", "Perplexity", "perplexity.ai", "Perplexity search", "index", 604, 0, 0, 2),
+  mockCrawler("claude-searchbot", "Claude-SearchBot", "anthropic", "Anthropic", "claude.ai", "Claude search", "index", 351, 0, 0, 0),
+  mockCrawler("applebot", "Applebot", "apple", "Apple", "apple.com", "Siri, Spotlight and Safari search", "index", 190, 0, 0, 0),
+  mockCrawler("chatgpt-user", "ChatGPT-User", "openai", "OpenAI", "chatgpt.com", "ChatGPT", "answer", 486, 0, 0, 3),
+  mockCrawler("perplexity-user", "Perplexity-User", "perplexity", "Perplexity", "perplexity.ai", "Perplexity", "answer", 203, 0, 0, 0),
+  mockCrawler("claude-user", "Claude-User", "anthropic", "Anthropic", "claude.ai", "Claude", "answer", 144, 0, 0, 1),
+  mockCrawler("duckassistbot", "DuckAssistBot", "duckduckgo", "DuckDuckGo", "duck.ai", "DuckDuckGo AI-assisted answers", "answer", 38, 0, 0, 0),
+  mockCrawler("googlebot", "Googlebot", "google", "Google", "gemini.google.com", "Google Search", "other", 2210, 0, 0, 12),
+];
+
+/** Seven days, each crawler's week spread by a fixed shape so the bars move. */
+const MOCK_CRAWLER_SHAPE = [0.11, 0.13, 0.16, 0.14, 0.17, 0.15, 0.14];
+
+export const MOCK_CRAWLERS: CrawlersResponse = {
+  meta: MOCK_CRAWLER_META,
+  totals: {
+    hits: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.hits, 0),
+    by_purpose: {
+      answer: MOCK_CRAWLER_ROWS.filter((row) => row.purpose === "answer").reduce((sum, row) => sum + row.hits, 0),
+      index: MOCK_CRAWLER_ROWS.filter((row) => row.purpose === "index").reduce((sum, row) => sum + row.hits, 0),
+      train: MOCK_CRAWLER_ROWS.filter((row) => row.purpose === "train").reduce((sum, row) => sum + row.hits, 0),
+      other: MOCK_CRAWLER_ROWS.filter((row) => row.purpose === "other").reduce((sum, row) => sum + row.hits, 0),
+    },
+    by_verdict: {
+      verified: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.verified_hits, 0),
+      unknown: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.unknown_hits, 0),
+      unverified: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.spoofed_hits, 0),
+    },
+    spoofed_hits: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.spoofed_hits, 0),
+  },
+  crawlers: MOCK_CRAWLER_ROWS,
+  series: MOCK_CRAWLER_ROWS.flatMap((row) =>
+    MOCK_CRAWLER_SHAPE.map((share, day) => ({
+      bucket_start: `2026-07-${String(19 + day).padStart(2, "0")}T00:00:00.000Z`,
+      crawler: row.crawler,
+      hits: Math.round(row.hits * share),
+    }))
+  ),
+  control_tokens: [
+    {
+      token: "Google-Extended",
+      company: "google",
+      company_name: "Google",
+      company_domain: "gemini.google.com",
+      governs:
+        "Whether content Google crawled may train Gemini models and ground their answers.",
+      crawled_by: "googlebot",
+      docs_url:
+        "https://developers.google.com/search/docs/crawling-indexing/google-common-crawlers",
+    },
+    {
+      token: "Applebot-Extended",
+      company: "apple",
+      company_name: "Apple",
+      company_domain: "apple.com",
+      governs:
+        "Whether content Applebot crawled may train Apple’s foundation models.",
+      crawled_by: "applebot",
+      docs_url: "https://support.apple.com/en-us/119829",
+    },
+  ],
+};
+
+export const MOCK_CRAWLER_PAGES: CrawlerPagesResponse = {
+  meta: MOCK_CRAWLER_META,
+  items: [
+    { path: "/", hits: 1612, crawlers: 11, error_hits: 0 },
+    { path: "/pricing", hits: 1204, crawlers: 9, error_hits: 0 },
+    { path: "/docs", hits: 988, crawlers: 10, error_hits: 0 },
+    { path: "/blog/why-we-left-ga", hits: 871, crawlers: 8, error_hits: 0 },
+    { path: "/docs/install", hits: 640, crawlers: 7, error_hits: 0 },
+    { path: "/changelog", hits: 402, crawlers: 6, error_hits: 0 },
+    { path: "/blog/old-post", hits: 96, crawlers: 3, error_hits: 96 },
+  ],
+};
+
+export const MOCK_CRAWLER_REFERRALS: CrawlerReferralsResponse = {
+  meta: MOCK_CRAWLER_META,
+  companies: [
+    { company: "openai", company_name: "OpenAI", company_domain: "chatgpt.com", crawler_hits: 3238, referred_visitors: 412 },
+    { company: "anthropic", company_name: "Anthropic", company_domain: "claude.ai", crawler_hits: 1715, referred_visitors: 96 },
+    { company: "perplexity", company_name: "Perplexity", company_domain: "perplexity.ai", crawler_hits: 807, referred_visitors: 141 },
+  ],
+  items: [
+    { path: "/pricing", company: "openai", company_name: "OpenAI", company_domain: "chatgpt.com", crawler_hits: 604, referred_visitors: 188, referred_views: 241 },
+    { path: "/docs", company: "openai", company_name: "OpenAI", company_domain: "chatgpt.com", crawler_hits: 512, referred_visitors: 71, referred_views: 104 },
+    { path: "/blog/why-we-left-ga", company: "anthropic", company_name: "Anthropic", company_domain: "claude.ai", crawler_hits: 388, referred_visitors: 52, referred_views: 60 },
+    { path: "/docs/install", company: "perplexity", company_name: "Perplexity", company_domain: "perplexity.ai", crawler_hits: 301, referred_visitors: 93, referred_views: 120 },
+    { path: "/", company: "openai", company_name: "OpenAI", company_domain: "chatgpt.com", crawler_hits: 290, referred_visitors: 153, referred_views: 190 },
+    { path: "/changelog", company: "anthropic", company_name: "Anthropic", company_domain: "claude.ai", crawler_hits: 140, referred_visitors: 0, referred_views: 0 },
+    { path: "/blog/launch", company: "perplexity", company_name: "Perplexity", company_domain: "perplexity.ai", crawler_hits: 0, referred_visitors: 48, referred_views: 51 },
+  ],
 };

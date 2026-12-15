@@ -135,6 +135,21 @@ export default function DashboardDocsPage() {
           Google AI Overviews arrive as <Code>google.com</Code> and cannot be
           separated from search.
         </p>
+        <DocHeading>AI crawlers</DocHeading>
+        <p>
+          The requests AI crawlers made to your site, as your own server
+          reported them: crawlers run no JavaScript, so the tracker never
+          sees one. Three tabs split them by what the fetch was for: AI
+          answers (somebody asked an assistant and it opened your page),
+          Indexing and Training. These are hits, not visitors, and they are
+          in no other number on this screen. Hits whose address is outside
+          the range the vendor publishes are left out and counted separately
+          as spoofed. See all adds the hits over time per crawler, the pages
+          crawled most, and each page&apos;s crawler hits beside the visitors
+          the same company&apos;s assistant sent. The card stays empty, with
+          setup steps, until your site reports hits; see{" "}
+          <DocLink slug="crawlers">AI crawlers</DocLink>.
+        </p>
         <DocHeading>Geography and technology</DocHeading>
         <p>
           Country-level geography from a privacy-preserving lookup, and one

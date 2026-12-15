@@ -1,5 +1,6 @@
 import { Activity01Icon } from "hugeicons-react";
 import { AdCampaignsCard } from "@/components/dashboard/ad-campaigns-card";
+import { AiCrawlersCard } from "@/components/dashboard/ai-crawlers-card";
 import { AiReferralsCard } from "@/components/dashboard/ai-referrals-card";
 import { AwaitingEventsBadge } from "@/components/dashboard/awaiting-events";
 import { CustomEventsCard } from "@/components/dashboard/custom-events-card";
@@ -134,6 +135,12 @@ export default async function OverviewPage({
         {/* the visits AI assistants sent, cut from the shared sources read;
             it took this slot from Devices on 2026-09-10 */}
         <AiReferralsCard />
+
+        {/* the requests AI crawlers made, as the site's own server reported
+            them: hits in a table of their own, never visitors. Beside AI
+            referrals because the two are the halves of one question: who
+            read the site, and who sent somebody back */}
+        <AiCrawlersCard />
 
         {/* brings its own SquircleCard: the header carries the cut picker
             (Browsers / OS / Devices), which needs the card state */}
