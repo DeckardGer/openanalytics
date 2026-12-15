@@ -122,9 +122,6 @@ export function matchesPattern(pattern: string, path: string): boolean {
   return i === t.length
 }
 
-/** Attributes a rule may read. Mirrors the server grammar; `value` is absent. */
-const ATTRIBUTE_ALLOWED = /^(?:data-[a-z0-9-]+|id|class|name|type|role|aria-label|href|title|alt)$/
-
 type ExtractContext = readonly [
   path: string,
   url: string,
@@ -151,7 +148,12 @@ function extract(
     case 'page_title':
       return redactText(title) || undefined
     case 'attribute': {
-      if (!element || !ATTRIBUTE_ALLOWED.test(arg)) return undefined
+      if (
+        !element ||
+        !/^(?:data-[a-z0-9-]+|id|class|name|type|role|aria-label|href|title|alt)$/.test(arg)
+      ) {
+        return undefined
+      }
       const value = element.getAttribute(arg)
       return value === null ? undefined : redactText(redactQueryKeyValues(value, queryKeys))
     }

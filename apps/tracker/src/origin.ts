@@ -34,12 +34,6 @@
  */
 const LOCAL_HOSTS: readonly string[] = 'localhost,127.0.0.1,::1,[::1]'.split(',')
 
-/** `*.localhost` resolves to the loopback by RFC 6761 and is used as such. */
-const LOCAL_SUFFIX = '.localhost'
-
-/** A leading wildcard label in a configured entry; the server strips it too. */
-const WILDCARD_PREFIX = /^\*\./
-
 /**
  * Whether this host can only ever be the developer's own machine.
  *
@@ -49,7 +43,7 @@ const WILDCARD_PREFIX = /^\*\./
  */
 export function isLocalHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase()
-  return LOCAL_HOSTS.includes(host) || host.endsWith(LOCAL_SUFFIX)
+  return LOCAL_HOSTS.includes(host) || host.endsWith('.localhost')
 }
 
 /**
@@ -69,7 +63,7 @@ export function isHostAllowed(hostname: string, allowedDomains: readonly string[
   if (host === '') return false
 
   return allowedDomains.some((configured) => {
-    const domain = configured.trim().toLowerCase().replace(WILDCARD_PREFIX, '')
+    const domain = configured.trim().toLowerCase().replace(/^\*\./, '')
     // An empty entry would otherwise match `host.endsWith('.')` on nothing and
     // turn a stray comma in the dashboard into an open door.
     if (domain === '') return false

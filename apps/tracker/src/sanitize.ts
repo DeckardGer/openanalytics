@@ -32,10 +32,6 @@ export const DEFAULT_REDACT_QUERY_KEYS: readonly string[] =
     ',',
   )
 
-const SENSITIVE_KEY_PATTERN = /(pass(word|wd)?|secret|token|auth|session|email|phone|credential)/i
-const EMAIL_PATTERN = /[\w.+-]+@[\w-]+\.[\w.-]{2,}/g
-const DIGIT_RUN_PATTERN = /\d[\d\s().+-]{6,}\d/g
-
 /** `slice` already returns the string whole when it fits; no length check needed. */
 export function truncate(value: string, max: number): string {
   return value.slice(0, max)
@@ -44,13 +40,11 @@ export function truncate(value: string, max: number): string {
 /** Redact values that look like an email address, a phone/card number or a token. */
 export function redactText(value: string): string {
   return value
-    .replace(EMAIL_PATTERN, REDACTED)
-    .replace(DIGIT_RUN_PATTERN, (match) =>
+    .replace(/[\w.+-]+@[\w-]+\.[\w.-]{2,}/g, REDACTED)
+    .replace(/\d[\d\s().+-]{6,}\d/g, (match) =>
       match.replace(/\D/g, '').length >= 9 ? REDACTED : match,
     )
 }
-
-const REGEX_ESCAPE_PATTERN = /[.*+?^${}()|[\]\\]/g
 
 /**
  * Redact the VALUE of any sensitive query key appearing as `key=value` inside
@@ -63,7 +57,7 @@ export function redactQueryKeyValues(value: string, extraKeys: readonly string[]
   if (!value.includes('=')) return value
 
   const keys = DEFAULT_REDACT_QUERY_KEYS.concat(extraKeys.filter(Boolean)).map((key) =>
-    key.replace(REGEX_ESCAPE_PATTERN, '\\$&'),
+    key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
   )
   const pattern = new RegExp(`\\b(${keys.join('|')})=[^&#\\s]*`, 'gi')
   return value.replace(pattern, `$1=${REDACTED}`)
@@ -74,7 +68,7 @@ export function isRedactedKey(key: string, extra: readonly string[]): boolean {
   return (
     DEFAULT_REDACT_QUERY_KEYS.includes(normalized) ||
     extra.includes(normalized) ||
-    SENSITIVE_KEY_PATTERN.test(normalized)
+    /(pass(word|wd)?|secret|token|auth|session|email|phone|credential)/i.test(normalized)
   )
 }
 

@@ -22,8 +22,6 @@ export interface EngagementDeps {
   readonly now: () => number
 }
 
-const ACTIVITY_EVENTS = 'pointerdown keydown scroll touchstart wheel'
-
 export function createEngagement(deps: EngagementDeps) {
   let visibleSince: number | null = null
   let visibleMs = 0
@@ -69,7 +67,12 @@ export function createEngagement(deps: EngagementDeps) {
   return {
     start(): void {
       visibleSince = isVisible() ? deps.now() : null
-      offActivity = on(deps.window, ACTIVITY_EVENTS, onActivity, CAPTURE_PASSIVE)
+      offActivity = on(
+        deps.window,
+        'pointerdown keydown scroll touchstart wheel',
+        onActivity,
+        CAPTURE_PASSIVE,
+      )
       offVisibility = on(deps.document, 'visibilitychange', onVisibilityChange)
     },
 
