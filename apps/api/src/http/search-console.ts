@@ -33,7 +33,7 @@ import {
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { AnalyticsService } from '../analytics/service.ts'
 import type { SearchConsoleReadConnection } from '../analytics/search-console.ts'
-import { parseCompare, parseLimit, parseRange } from './analytics.ts'
+import { parseCompare, parseLimit, parseRange, refuseFilters } from './analytics.ts'
 import { requireAnalyticsAccess, siteMembership, type ApiVariables } from './middleware.ts'
 
 /**
@@ -391,6 +391,15 @@ export function createSearchConsoleRoutes(deps: SearchConsoleRoutesDeps): Hono<E
     const service = deps.analytics
     app.use(`${BASE}/report`, siteMembership(db), requireAnalyticsAccess(db))
     app.use(`${BASE}/landing-pages`, siteMembership(db), requireAnalyticsAccess(db))
+    // Google's rows are per query, page, country and device, not per visit, so
+    // neither read can apply a session filter, and neither ignores one: both
+    // refuse it by name, after the membership check.
+    for (const path of ['report', 'landing-pages']) {
+      app.use(`${BASE}/${path}`, async (c, next) => {
+        refuseFilters(c.req.query(), 'Search Console')
+        await next()
+      })
+    }
 
     app.get(`${BASE}/report`, async (c) => {
       const { siteId } = c.get('membership')

@@ -57,7 +57,7 @@ function serviceWith(responder: Responder) {
 }
 
 const base = { siteId: SITE, timezone: 'UTC', limit: 100, ...RANGE }
-const US = [{ dimension: 'country' as const, operator: 'eq' as const, values: ['US'] }]
+const US = [{ dimension: 'country' as const, operator: 'is' as const, values: ['US'] }]
 
 const tuple = (
   referrer_domain: string,
@@ -384,9 +384,9 @@ describe('the referrer-paths operation', () => {
     expect(() => filtered().bindParams(params)).toThrow(ApiError)
     const bound = filtered().bindParams({
       ...params,
-      filters: [{ dimension: 'country', operator: 'eq', values: ['US'] }],
+      filters: [{ dimension: 'country', operator: 'is', values: ['US'] }],
     })
-    expect(bound['f_country_on']).toBe(1)
+    expect(bound['s1_dim']).toBe('country')
   })
 })
 

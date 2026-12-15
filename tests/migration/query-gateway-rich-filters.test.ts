@@ -1,0 +1,821 @@
+import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { createClient } from '@clickhouse/client'
+import { migrateClickHouse } from '@openanalytics/clickhouse'
+import {
+  FILTER_DIMENSIONS,
+  MAX_SOURCE_TUPLES,
+  normalizeFilters,
+  operatorsFor,
+  resolveChannelFilters,
+  sessionMatchesFilters,
+  type AnalyticsFilter,
+  type FilterDimension,
+  type FilterSubject,
+  type FilterSubjectEvent,
+  type SessionColumnDimension,
+} from '@openanalytics/domain'
+import { createCapturedLogger } from '@openanalytics/testkit'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createHttpClickHouseReader } from '../../apps/query-gateway/src/clickhouse-http.ts'
+import { findOperation } from '../../apps/query-gateway/src/operations.ts'
+import type { QueryParameterValue } from '../../apps/query-gateway/src/clickhouse.ts'
+
+/**
+ * The rich filter grammar, proven with data.
+ *
+ * One small site is seeded with sessions chosen to disagree with each other on
+ * every dimension, and every clause the grammar can spell is then asked of the
+ * real statements on a real ClickHouse. The expected answer is never written
+ * by hand: it is `sessionMatchesFilters` — the domain's executable definition
+ * of what a clause means — applied to the same sessions. So this suite fails
+ * when the SQL and the rule disagree, in either direction, for any dimension
+ * and operator.
+ *
+ * What it proves that the in-process suites cannot:
+ *
+ *   1. **Every dimension × operator selects the sessions the rule says.**
+ *   2. **A filter selects sessions and the report counts everything they did**
+ *      — for the event-scoped dimensions too: `page is /pricing` returns the
+ *      other pages those sessions viewed, and `page is not /pricing` returns
+ *      only sessions that never viewed it.
+ *   3. **The selection is per canonical session, not per tab**: a page viewed
+ *      in one tab qualifies the events of the other.
+ *   4. **A value is data.** `%`, `_`, a quote and a backslash in a `contains`
+ *      value match themselves and nothing else.
+ *   5. **Retracted sessions, other sites and hintless events stay out.**
+ *
+ * Skipped without TEST_CLICKHOUSE_URL; CI always provides one.
+ */
+
+const URL_ = process.env['TEST_CLICKHOUSE_URL']
+const USERNAME = process.env['TEST_CLICKHOUSE_USER'] ?? 'default'
+const PASSWORD = process.env['TEST_CLICKHOUSE_PASSWORD'] ?? ''
+
+const describeIfClickHouse = URL_ ? describe : describe.skip
+
+const MIGRATIONS_DIR = fileURLToPath(
+  new URL('../../packages/clickhouse/migrations/', import.meta.url),
+)
+
+const FROM = '2026-08-10T00:00:00.000Z'
+const TO = '2026-08-11T00:00:00.000Z'
+
+interface SeedEvent extends FilterSubjectEvent {
+  /** `YYYY-MM-DD HH:MM:SS.mmm`, UTC. */
+  readonly at: string
+  /** Which of the session's hints the event was sent under. */
+  readonly hint: string
+  readonly visitor?: string
+}
+
+interface SeedSession {
+  readonly id: string
+  readonly start: string
+  readonly hints: readonly string[]
+  readonly engaged: 0 | 1
+  readonly attributes: Readonly<Partial<Record<SessionColumnDimension, string>>>
+  readonly events: readonly SeedEvent[]
+}
+
+const pv = (at: string, hint: string, pagePath: string, hostname = 'example.com'): SeedEvent => ({
+  type: 'page_view',
+  at,
+  hint,
+  pagePath,
+  hostname,
+})
+
+const ev = (
+  at: string,
+  hint: string,
+  name: string,
+  properties: Record<string, unknown> = {},
+  type: 'custom_event' | 'conversion' = 'custom_event',
+): SeedEvent => ({ type, at, hint, name, properties })
+
+/**
+ * The sessions. Each one exists to make at least one clause true that is false
+ * for most of the others.
+ */
+const SESSIONS: readonly SeedSession[] = [
+  {
+    id: 'organic',
+    start: '2026-08-10 09:00:00.000',
+    hints: ['h-organic'],
+    engaged: 1,
+    attributes: {
+      referrer_domain: 'google.com',
+      country: 'US',
+      city: 'New York',
+      device_type: 'desktop',
+      browser: 'Chrome',
+      os: 'macOS',
+      entry_page: '/',
+      exit_page: '/pricing',
+    },
+    events: [
+      pv('2026-08-10 09:00:00.000', 'h-organic', '/'),
+      pv('2026-08-10 09:01:00.000', 'h-organic', '/pricing'),
+      ev('2026-08-10 09:02:00.000', 'h-organic', 'signup', { plan: 'pro', seats: 3 }),
+    ],
+  },
+  {
+    id: 'direct',
+    start: '2026-08-10 10:00:00.000',
+    hints: ['h-direct'],
+    engaged: 0,
+    attributes: {
+      country: 'DE',
+      city: 'Berlin',
+      device_type: 'mobile',
+      browser: 'Safari',
+      os: 'iOS',
+      entry_page: '/blog/launch',
+      exit_page: '/blog/launch',
+    },
+    events: [pv('2026-08-10 10:00:00.000', 'h-direct', '/blog/launch', 'blog.example.com')],
+  },
+  {
+    id: 'newsletter',
+    start: '2026-08-10 11:00:00.000',
+    hints: ['h-news'],
+    engaged: 1,
+    attributes: {
+      utm_source: 'Newsletter',
+      utm_medium: 'email',
+      utm_campaign: 'spring-2026',
+      utm_term: 'analytics',
+      utm_content: 'hero-button',
+      country: 'GB',
+      city: 'London',
+      device_type: 'desktop',
+      browser: 'Firefox',
+      os: 'Windows',
+      entry_page: '/',
+      exit_page: '/pricing',
+    },
+    events: [
+      pv('2026-08-10 11:00:00.000', 'h-news', '/'),
+      pv('2026-08-10 11:01:00.000', 'h-news', '/docs/install'),
+      pv('2026-08-10 11:02:00.000', 'h-news', '/pricing'),
+      ev('2026-08-10 11:03:00.000', 'h-news', 'signup', { plan: 'free' }),
+      ev('2026-08-10 11:04:00.000', 'h-news', 'purchase', { amount: 49 }, 'conversion'),
+    ],
+  },
+  {
+    id: 'social',
+    start: '2026-08-10 12:00:00.000',
+    hints: ['h-social'],
+    engaged: 0,
+    attributes: {
+      referrer_domain: 'x.com',
+      country: 'US',
+      city: 'San Francisco',
+      device_type: 'mobile',
+      browser: 'Chrome',
+      os: 'Android',
+      entry_page: '/pricing',
+      exit_page: '/pricing',
+    },
+    events: [pv('2026-08-10 12:00:00.000', 'h-social', '/pricing')],
+  },
+  {
+    id: 'paid',
+    start: '2026-08-10 13:00:00.000',
+    hints: ['h-paid'],
+    engaged: 1,
+    attributes: {
+      referrer_domain: 'google.com',
+      utm_source: 'google',
+      utm_medium: 'cpc',
+      utm_campaign: 'Brand_Search',
+      country: 'FR',
+      city: 'Paris',
+      device_type: 'tablet',
+      browser: 'Safari',
+      os: 'iOS',
+      entry_page: '/',
+      exit_page: '/signup',
+    },
+    events: [
+      pv('2026-08-10 13:00:00.000', 'h-paid', '/'),
+      pv('2026-08-10 13:01:00.000', 'h-paid', '/signup', 'app.example.com'),
+      ev('2026-08-10 13:02:00.000', 'h-paid', 'signup', { plan: 'pro' }),
+      // The shape another feature's events arrive in: any custom event name
+      // is a filter value, with no list of them anywhere.
+      ev('2026-08-10 13:03:00.000', 'h-paid', 'outbound_click', { href: 'https://x.test/a_b' }),
+    ],
+  },
+  {
+    // Two tabs, one session: /pricing was viewed in the second tab only.
+    id: 'two-tabs',
+    start: '2026-08-10 14:00:00.000',
+    hints: ['h-tab-a', 'h-tab-b'],
+    engaged: 1,
+    attributes: {
+      referrer_domain: 'news.ycombinator.com',
+      country: 'DE',
+      city: 'Munich',
+      device_type: 'desktop',
+      browser: 'Edge',
+      os: 'Windows',
+      entry_page: '/a',
+      exit_page: '/pricing',
+    },
+    events: [
+      pv('2026-08-10 14:00:00.000', 'h-tab-a', '/a'),
+      pv('2026-08-10 14:01:00.000', 'h-tab-b', '/pricing'),
+      pv('2026-08-10 14:02:00.000', 'h-tab-a', '/100%_off'),
+    ],
+  },
+  {
+    // Began the day before the range and has one event inside it. It is not a
+    // session OF the range, but its in-range events belong to it.
+    id: 'carried-in',
+    start: '2026-08-09 23:50:00.000',
+    hints: ['h-carried'],
+    engaged: 1,
+    attributes: {
+      referrer_domain: 'duckduckgo.com',
+      country: 'CA',
+      city: 'Toronto',
+      device_type: 'desktop',
+      browser: 'Firefox',
+      os: 'Linux',
+      entry_page: '/before',
+      exit_page: '/late',
+    },
+    events: [
+      pv('2026-08-09 23:50:00.000', 'h-carried', '/before'),
+      pv('2026-08-10 00:05:00.000', 'h-carried', '/late'),
+    ],
+  },
+  {
+    // Begins inside the range and views the page that qualifies it AFTER the
+    // range ends. It is a session of the range, and it viewed /after-midnight.
+    id: 'carried-out',
+    start: '2026-08-10 23:55:00.000',
+    hints: ['h-out'],
+    engaged: 1,
+    attributes: {
+      referrer_domain: 'bing.com',
+      country: 'JP',
+      city: 'Tokyo',
+      device_type: 'desktop',
+      browser: 'Chrome',
+      os: 'Windows',
+      entry_page: '/x',
+      exit_page: '/after-midnight',
+    },
+    events: [
+      pv('2026-08-10 23:55:00.000', 'h-out', '/x'),
+      pv('2026-08-11 00:10:00.000', 'h-out', '/after-midnight'),
+    ],
+  },
+]
+
+const inRange = (at: string): boolean => {
+  const iso = `${at.replace(' ', 'T')}Z`
+  return iso >= FROM && iso < TO
+}
+
+const subjectOf = (session: SeedSession): FilterSubject => ({
+  attributes: session.attributes,
+  events: session.events,
+})
+
+/** The sessions a filter set selects, by the domain's rule. */
+function selected(filters: readonly AnalyticsFilter[]): readonly SeedSession[] {
+  return SESSIONS.filter((session) => sessionMatchesFilters(subjectOf(session), filters))
+}
+
+/** What every filtered read should then report, derived from the seed. */
+function expectation(filters: readonly AnalyticsFilter[]) {
+  const sessions = selected(filters)
+  const events = sessions.flatMap((session) => session.events.filter((event) => inRange(event.at)))
+  const pages = new Map<string, number>()
+  for (const event of events) {
+    if (event.type !== 'page_view') continue
+    pages.set(event.pagePath ?? '', (pages.get(event.pagePath ?? '') ?? 0) + 1)
+  }
+  return {
+    // A session read counts the sessions that BEGAN in the range.
+    sessionsStarted: sessions.filter((session) => inRange(session.start)).map((s) => s.id),
+    events: events.length,
+    pageviews: events.filter((event) => event.type === 'page_view').length,
+    pages,
+  }
+}
+
+/** One probe per dimension: a value some session has, and a fragment of one. */
+const PROBES: Record<FilterDimension, { is: string[]; contains: string[] }> = {
+  referrer_domain: { is: ['google.com'], contains: ['GOOGLE', 'ycombinator'] },
+  channel: { is: ['organic_search', 'paid'], contains: [] },
+  utm_source: { is: ['Newsletter'], contains: ['newsl'] },
+  utm_medium: { is: ['cpc', 'email'], contains: ['MAIL'] },
+  utm_campaign: { is: ['spring-2026'], contains: ['brand_'] },
+  utm_term: { is: ['analytics'], contains: ['lytic'] },
+  utm_content: { is: ['hero-button'], contains: ['HERO'] },
+  country: { is: ['DE', 'FR'], contains: ['u'] },
+  city: { is: ['New York'], contains: ['san ', 'new'] },
+  device_type: { is: ['mobile'], contains: ['top'] },
+  browser: { is: ['Safari'], contains: ['fire'] },
+  os: { is: ['iOS', 'Android'], contains: ['win'] },
+  entry_page: { is: ['/'], contains: ['/BLOG'] },
+  exit_page: { is: ['/pricing'], contains: ['sign'] },
+  page: { is: ['/pricing'], contains: ['/DOCS', '/blog'] },
+  hostname: { is: ['app.example.com'], contains: ['BLOG.'] },
+  event: { is: ['signup'], contains: ['OUTBOUND'] },
+}
+
+describeIfClickHouse('rich filters on the gateway', () => {
+  const url = URL_ as string
+  const database = `richflt_${Date.now()}_${Math.floor(Math.random() * 1e6)}`
+  let client: ReturnType<typeof createClient>
+  const site = randomUUID()
+  const otherSite = randomUUID()
+
+  const reader = createHttpClickHouseReader({
+    url,
+    database,
+    username: USERNAME,
+    password: PASSWORD,
+  })
+
+  const run = async (
+    operationId: string,
+    input: Record<string, unknown>,
+  ): Promise<Record<string, unknown>[]> => {
+    const operation = findOperation(operationId)
+    if (!operation) throw new Error(`no such operation ${operationId}`)
+    const parameters = operation.bindParams(input) as Record<string, QueryParameterValue>
+    const result = await reader.query({
+      sql: operation.sql,
+      parameters,
+      signal: new AbortController().signal,
+      queryId: randomUUID(),
+      settings: { max_execution_time: 20, max_result_rows: 200_000, result_overflow_mode: 'throw' },
+    })
+    return [...result.rows]
+  }
+
+  /** A filter set as the api would hand it over: normalized, channels resolved. */
+  const resolve = async (filters: readonly AnalyticsFilter[]) => {
+    const rows = await run('analytics.session_source_tuples', {
+      site_id: site,
+      from: '2026-08-09T00:00:00.000Z',
+      to: TO,
+    })
+    expect(rows.length).toBeLessThanOrEqual(MAX_SOURCE_TUPLES)
+    return resolveChannelFilters(
+      normalizeFilters(filters),
+      rows.map((row) => ({
+        referrerDomain: String(row['referrer_domain']),
+        utmSource: String(row['utm_source']),
+        utmMedium: String(row['utm_medium']),
+      })),
+    )
+  }
+
+  const read = async (filters: readonly AnalyticsFilter[]) => {
+    const bound = await resolve(filters)
+    const params = { site_id: site, from: FROM, to: TO, filters: bound }
+    const [sessions, overview, pages] = await Promise.all([
+      run('analytics.filtered_sessions_hour', { ...params, timezone: 'UTC' }),
+      run('analytics.filtered_overview_hour', params),
+      run('analytics.filtered_pages_hour', { ...params, limit: 100 }),
+    ])
+    return {
+      sessions: sessions.reduce((sum, row) => sum + Number(row['sessions']), 0),
+      events: Number(overview[0]?.['events'] ?? 0),
+      pageviews: Number(overview[0]?.['pageviews'] ?? 0),
+      pages: new Map(pages.map((row) => [String(row['page_path']), Number(row['views'])])),
+    }
+  }
+
+  const check = async (filters: readonly AnalyticsFilter[]) => {
+    const want = expectation(filters)
+    const got = await read(filters)
+    const label = JSON.stringify(filters)
+    expect(got.sessions, `sessions for ${label}`).toBe(want.sessionsStarted.length)
+    expect(got.events, `events for ${label}`).toBe(want.events)
+    expect(got.pageviews, `pageviews for ${label}`).toBe(want.pageviews)
+    expect(got.pages, `pages for ${label}`).toEqual(want.pages)
+    return want
+  }
+
+  const factRow = (siteId: string, session: SeedSession, over: Record<string, unknown> = {}) => ({
+    site_id: siteId,
+    session_id: `sess-${session.id}`,
+    version: 1,
+    visitor_id: `v-${session.id}`,
+    user_id: '',
+    anonymous_id: `v-${session.id}`,
+    session_hint: session.hints[0] ?? '',
+    midnight_bridged: 0,
+    session_start: session.start,
+    session_end: session.events.at(-1)?.at ?? session.start,
+    pageviews: session.events.filter((event) => event.type === 'page_view').length,
+    engaged: session.engaged,
+    active_duration_ms: 1000,
+    session_duration_ms: 60_000,
+    entry_page_path: session.attributes.entry_page ?? '',
+    exit_page_path: session.attributes.exit_page ?? '',
+    referrer_domain: session.attributes.referrer_domain ?? '',
+    utm_source: session.attributes.utm_source ?? '',
+    utm_medium: session.attributes.utm_medium ?? '',
+    utm_campaign: session.attributes.utm_campaign ?? '',
+    utm_term: session.attributes.utm_term ?? '',
+    utm_content: session.attributes.utm_content ?? '',
+    device_type: session.attributes.device_type ?? '',
+    browser: session.attributes.browser ?? '',
+    os: session.attributes.os ?? '',
+    country: session.attributes.country ?? '',
+    city: session.attributes.city ?? '',
+    session_hints: session.hints,
+    finalized: 0,
+    retracted: 0,
+    computed_at: '2026-08-11 01:00:00.000',
+    ...over,
+  })
+
+  const rawRow = (siteId: string, session: SeedSession, event: SeedEvent) => ({
+    schema_version: 1,
+    site_id: siteId,
+    event_id: randomUUID(),
+    batch_id: 'b',
+    type: event.type,
+    name: event.type === 'page_view' ? '' : (event.name ?? ''),
+    origin: 'live',
+    occurred_at: event.at,
+    received_at: event.at,
+    accepted_at: event.at,
+    clock_skewed: 0,
+    ingest_generation: 1,
+    billing_user_id: randomUUID(),
+    billing_assignment_version: 1,
+    usage_window_start: '2026-08-01 00:00:00.000',
+    billing_grace: 0,
+    billable: 1,
+    anonymous_id: event.visitor ?? `v-${session.id}`,
+    session_id: event.hint,
+    user_id: '',
+    page_url:
+      event.type === 'page_view'
+        ? `https://${event.hostname ?? 'example.com'}${event.pagePath}`
+        : '',
+    page_path: event.pagePath ?? '',
+    referrer_domain: session.attributes.referrer_domain ?? '',
+    utm_source: session.attributes.utm_source ?? '',
+    utm_medium: session.attributes.utm_medium ?? '',
+    utm_campaign: session.attributes.utm_campaign ?? '',
+    country: session.attributes.country ?? '',
+    city: session.attributes.city ?? '',
+    device_type: session.attributes.device_type ?? '',
+    browser: session.attributes.browser ?? '',
+    os: session.attributes.os ?? '',
+    properties: JSON.stringify(event.properties ?? {}),
+  })
+
+  beforeAll(async () => {
+    const { logger } = createCapturedLogger()
+    await migrateClickHouse({
+      url,
+      username: USERNAME,
+      password: PASSWORD,
+      database,
+      directory: MIGRATIONS_DIR,
+      logger,
+    })
+    client = createClient({
+      url,
+      username: USERNAME,
+      password: PASSWORD,
+      database,
+      clickhouse_settings: { async_insert: 0, wait_for_async_insert: 1 },
+    })
+
+    const ghost: SeedSession = {
+      id: 'ghost',
+      start: '2026-08-10 15:00:00.000',
+      hints: ['h-ghost'],
+      engaged: 1,
+      attributes: { referrer_domain: 'google.com', country: 'US', entry_page: '/', exit_page: '/' },
+      events: [pv('2026-08-10 15:00:00.000', 'h-ghost', '/pricing')],
+    }
+    // The same hint string on another site: a site-scoped HMAC cannot collide
+    // in production, so this is the harshest version of the isolation check.
+    const stranger: SeedSession = { ...SESSIONS[0]!, id: 'stranger' }
+
+    await client.insert({
+      table: 'session_facts_versions',
+      values: [
+        ...SESSIONS.map((session) => factRow(site, session)),
+        // Live, then retracted by a later version. argMax-then-filter drops it,
+        // a pre-filter would resurrect version 1.
+        factRow(site, ghost),
+        factRow(site, ghost, { version: 2, retracted: 1 }),
+        factRow(otherSite, stranger),
+      ],
+      format: 'JSONEachRow',
+    })
+    await client.insert({
+      table: 'events_raw',
+      values: [
+        ...SESSIONS.flatMap((session) => session.events.map((e) => rawRow(site, session, e))),
+        ...ghost.events.map((e) => rawRow(site, ghost, e)),
+        ...stranger.events.map((e) => rawRow(otherSite, stranger, e)),
+        // No hint: a server-side write. It is in no session, so in no filter.
+        rawRow(site, { ...ghost, id: 'hintless' }, pv('2026-08-10 16:00:00.000', '', '/pricing')),
+      ],
+      format: 'JSONEachRow',
+    })
+  }, 120_000)
+
+  afterAll(async () => {
+    if (client) {
+      await client.command({ query: `DROP DATABASE IF EXISTS ${database}` })
+      await client.close()
+    }
+  })
+
+  it('answers every dimension with every operator it takes, as the rule defines it', async () => {
+    let checked = 0
+    for (const dimension of FILTER_DIMENSIONS) {
+      for (const operator of operatorsFor(dimension)) {
+        const values =
+          operator === 'is' || operator === 'is_not'
+            ? PROBES[dimension].is
+            : PROBES[dimension].contains
+        const want = await check([{ dimension, operator, values }])
+        // A probe that selected everything or nothing would pass against a
+        // statement that ignored the clause. Each one must actually divide
+        // the seed.
+        const all = selected([]).length
+        const some = selected([{ dimension, operator, values }]).length
+        expect(some, `${dimension} ${operator} divides the seed`).toBeGreaterThan(0)
+        expect(some, `${dimension} ${operator} divides the seed`).toBeLessThan(all)
+        expect(want.events).toBeGreaterThan(0)
+        checked += 1
+      }
+    }
+    // 16 dimensions × 4 operators, and channel × 2.
+    expect(checked).toBe(66)
+  })
+
+  it('reports everything the selected sessions did, not just the matching page', async () => {
+    const want = await check([{ dimension: 'page', operator: 'is', values: ['/pricing'] }])
+    expect(want.sessionsStarted.sort()).toEqual(['newsletter', 'organic', 'social', 'two-tabs'])
+    // The pages those sessions ALSO viewed are rows of the report.
+    expect(want.pages.get('/docs/install')).toBe(1)
+    expect(want.pages.get('/a')).toBe(1)
+  })
+
+  it('reads page is not as never viewed', async () => {
+    const want = await check([{ dimension: 'page', operator: 'is_not', values: ['/pricing'] }])
+    expect(want.sessionsStarted.sort()).toEqual(['carried-out', 'direct', 'paid'])
+    expect(want.pages.has('/pricing')).toBe(false)
+  })
+
+  it('selects per session, not per tab', async () => {
+    // /pricing was viewed under h-tab-b. The /a and /100%_off views were sent
+    // under h-tab-a and must still be counted: it is one visit.
+    const want = await check([
+      { dimension: 'page', operator: 'is', values: ['/pricing'] },
+      { dimension: 'city', operator: 'is', values: ['Munich'] },
+    ])
+    expect(want.pages).toEqual(
+      new Map([
+        ['/a', 1],
+        ['/pricing', 1],
+        ['/100%_off', 1],
+      ]),
+    )
+  })
+
+  it('requires both of two positive page clauses, and either of two values', async () => {
+    const both = await check([
+      { dimension: 'page', operator: 'is', values: ['/pricing'] },
+      { dimension: 'page', operator: 'is', values: ['/docs/install'] },
+    ])
+    expect(both.sessionsStarted).toEqual(['newsletter'])
+    const either = await check([
+      { dimension: 'page', operator: 'is', values: ['/signup', '/docs/install'] },
+    ])
+    expect(either.sessionsStarted.sort()).toEqual(['newsletter', 'paid'])
+  })
+
+  it('matches an event by name with one property condition, compared as text', async () => {
+    const pro = await check([
+      {
+        dimension: 'event',
+        operator: 'is',
+        values: ['signup'],
+        where: { key: 'plan', value: 'pro' },
+      },
+    ])
+    expect(pro.sessionsStarted.sort()).toEqual(['organic', 'paid'])
+    // A number is compared as its JSON text, the way a funnel step compares it.
+    const seats = await check([
+      {
+        dimension: 'event',
+        operator: 'is',
+        values: ['signup'],
+        where: { key: 'seats', value: '3' },
+      },
+    ])
+    expect(seats.sessionsStarted).toEqual(['organic'])
+    // Signed up, but never on the free plan.
+    const notFree = await check([
+      { dimension: 'event', operator: 'is', values: ['signup'] },
+      {
+        dimension: 'event',
+        operator: 'is_not',
+        values: ['signup'],
+        where: { key: 'plan', value: 'free' },
+      },
+    ])
+    expect(notFree.sessionsStarted.sort()).toEqual(['organic', 'paid'])
+  })
+
+  it('never matches a page view as an event, or an event as a page', async () => {
+    expect(
+      (await check([{ dimension: 'event', operator: 'is', values: ['/pricing'] }])).events,
+    ).toBe(0)
+    expect((await check([{ dimension: 'page', operator: 'is', values: ['signup'] }])).events).toBe(
+      0,
+    )
+  })
+
+  it('qualifies a session on a page it viewed just outside the range', async () => {
+    const after = await check([{ dimension: 'page', operator: 'is', values: ['/after-midnight'] }])
+    expect(after.sessionsStarted).toEqual(['carried-out'])
+    // Only its in-range page view is counted.
+    expect(after.pages).toEqual(new Map([['/x', 1]]))
+
+    // The carried-in session is not a session OF the range, but its in-range
+    // event is the range's, and the page that qualifies it is before `from`.
+    const before = await check([{ dimension: 'page', operator: 'is', values: ['/before'] }])
+    expect(before.sessionsStarted).toEqual([])
+    expect(before.pages).toEqual(new Map([['/late', 1]]))
+  })
+
+  it('treats %, _, a quote and a backslash in a value as themselves', async () => {
+    const literal = await check([{ dimension: 'page', operator: 'contains', values: ['100%_off'] }])
+    expect(literal.sessionsStarted).toEqual(['two-tabs'])
+    // As LIKE patterns these would match almost every path.
+    for (const value of ['%', '_ricing', "' OR '1'='1", '\\', '"]}); DROP']) {
+      const want = await check([{ dimension: 'page', operator: 'contains', values: [value] }])
+      expect(want.sessionsStarted.length, value).toBeLessThanOrEqual(1)
+    }
+    await check([{ dimension: 'city', operator: 'is', values: ["N'Djamena", 'New York'] }])
+    // An underscore is a literal in a session attribute too.
+    const campaign = await check([
+      { dimension: 'utm_campaign', operator: 'contains', values: ['d_s'] },
+    ])
+    expect(campaign.sessionsStarted).toEqual(['paid'])
+  })
+
+  it('combines ten clauses with AND, across both kinds of dimension', async () => {
+    const want = await check([
+      { dimension: 'referrer_domain', operator: 'contains', values: ['google'] },
+      { dimension: 'channel', operator: 'is_not', values: ['organic_search'] },
+      { dimension: 'utm_medium', operator: 'is', values: ['cpc'] },
+      { dimension: 'country', operator: 'is_not', values: ['US', 'DE'] },
+      { dimension: 'device_type', operator: 'not_contains', values: ['desk'] },
+      { dimension: 'entry_page', operator: 'is', values: ['/'] },
+      { dimension: 'page', operator: 'is', values: ['/signup'] },
+      { dimension: 'page', operator: 'not_contains', values: ['/docs'] },
+      { dimension: 'hostname', operator: 'contains', values: ['app.'] },
+      { dimension: 'event', operator: 'is', values: ['outbound_click'] },
+    ])
+    expect(want.sessionsStarted).toEqual(['paid'])
+  })
+
+  it('answers a channel no session belongs to with nothing, and its negation with everything', async () => {
+    const none = await check([{ dimension: 'channel', operator: 'is', values: ['affiliate'] }])
+    expect(none.events).toBe(0)
+    const all = await check([{ dimension: 'channel', operator: 'is_not', values: ['affiliate'] }])
+    expect(all.sessionsStarted).toHaveLength(SESSIONS.filter((s) => inRange(s.start)).length)
+  })
+
+  it('carries a channel that resolved to the cap of source tuples in one request', async () => {
+    // The bound values travel to ClickHouse in the query string, and a channel
+    // over a busy range is the one clause that can be a thousand of them. The
+    // api refuses past `MAX_SOURCE_TUPLES`, so the cap is the largest request
+    // there is, and it has to be one ClickHouse accepts.
+    const real = 'google.com\u001f\u001f'
+    const filler = Array.from(
+      { length: MAX_SOURCE_TUPLES - 1 },
+      (_, index) =>
+        `a-rather-long-referring-host-${index}.example.com\u001fsome_source_${index}\u001fsome_medium`,
+    )
+    const rows = await run('analytics.filtered_overview_hour', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+      filters: [{ dimension: 'source_tuple', operator: 'is', values: [...filler, real] }],
+    })
+    // Only the organic session has that exact entry tuple.
+    expect(Number(rows[0]?.['events'])).toBe(3)
+  })
+
+  it('answers the other filtered reads from the same selection', async () => {
+    const filters = await resolve([{ dimension: 'page', operator: 'is', values: ['/pricing'] }])
+    const params = { site_id: site, from: FROM, to: TO, filters }
+
+    const events = await run('analytics.filtered_custom_events_hour', { ...params, limit: 50 })
+    expect(
+      events.map((row) => [row['event_name'], row['event_type'], Number(row['events'])]).sort(),
+    ).toEqual([
+      ['purchase', 'conversion', 1],
+      ['signup', 'custom_event', 2],
+    ])
+
+    const properties = await run('analytics.filtered_custom_event_properties_hour', {
+      ...params,
+      event_name: 'signup',
+      all_keys: true,
+      keys: [],
+      limit: 10,
+    })
+    expect(
+      properties
+        .map((row) => `${String(row['property_key'])}=${String(row['property_value'])}`)
+        .sort(),
+    ).toEqual(['plan=free', 'plan=pro', 'seats=3'])
+
+    const pageSessions = await run('analytics.filtered_page_sessions_hour', {
+      ...params,
+      limit: 50,
+    })
+    const entries = new Map(
+      pageSessions.map((row) => [String(row['page_path']), Number(row['entrances'])]),
+    )
+    // organic and newsletter entered at /, social at /pricing, two-tabs at /a.
+    expect(entries.get('/')).toBe(2)
+    expect(entries.get('/pricing')).toBe(1)
+    expect(entries.get('/a')).toBe(1)
+    expect(entries.has('/blog/launch')).toBe(false)
+
+    const series = await run('analytics.filtered_timeseries_hour', { ...params, timezone: 'UTC' })
+    expect(series.reduce((sum, row) => sum + Number(row['pageviews']), 0)).toBe(
+      expectation([{ dimension: 'page', operator: 'is', values: ['/pricing'] }]).pageviews,
+    )
+  })
+
+  it('computes a funnel over the selected sessions only', async () => {
+    const steps = ['/', '/pricing']
+    const funnel = async (filters: readonly AnalyticsFilter[]) => {
+      const rows = await run('analytics.filtered_funnel_session', {
+        site_id: site,
+        from: FROM,
+        to: TO,
+        steps,
+        window_ms: 3_600_000,
+        filters: await resolve(filters),
+      })
+      return [Number(rows[0]?.['step_1']), Number(rows[0]?.['step_2'])]
+    }
+    const unfiltered = await run('analytics.funnel_session', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+      steps,
+      window_ms: 3_600_000,
+    })
+    // organic, newsletter and paid begin at /. organic and newsletter go on.
+    expect([Number(unfiltered[0]?.['step_1']), Number(unfiltered[0]?.['step_2'])]).toEqual([3, 2])
+    expect(await funnel([{ dimension: 'country', operator: 'is_not', values: ['US'] }])).toEqual([
+      2, 1,
+    ])
+    expect(await funnel([{ dimension: 'event', operator: 'is', values: ['purchase'] }])).toEqual([
+      1, 1,
+    ])
+  })
+
+  it('refuses a filter set the statement has no slot for, before any query', () => {
+    const operation = findOperation('analytics.filtered_overview_hour')!
+    const bind = (filters: unknown) => () =>
+      operation.bindParams({ site_id: site, from: FROM, to: TO, filters })
+    expect(bind([])).toThrow()
+    expect(bind([{ dimension: 'channel', operator: 'is', values: ['paid'] }])).toThrow()
+    expect(bind([{ dimension: 'page', operator: 'contains', values: [''] }])).toThrow()
+    expect(
+      bind(
+        Array.from({ length: 5 }, (_, index) => ({
+          dimension: 'page',
+          operator: 'is',
+          values: [`/p${index}`],
+        })),
+      ),
+    ).toThrow()
+    expect(bind([{ dimension: 'source_tuple', operator: 'contains', values: ['a'] }])).toThrow()
+    expect(
+      bind([
+        { dimension: 'page', operator: 'is', values: ['/a'], where: { key: 'k', value: 'v' } },
+      ]),
+    ).toThrow()
+  })
+})

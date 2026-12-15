@@ -4,20 +4,25 @@ import * as React from "react";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { Button } from "@/components/ui/button";
 import {
+  FILTER_DIMENSIONS,
+  hasFilterValue,
   parseFilters,
+  restrictClauses,
   serializeFilters,
+  withClause,
   withFilterValue,
-  withoutFilterDimension,
+  withoutClause,
   withoutFilterValues,
   type FilterClause,
   type FilterDimension,
+  type FilterOperator,
 } from "@/lib/analytics-filters";
 import { cn } from "@/lib/utils";
 
 /**
- * The overview screen's active session filter (ADR-0075): one provider per
- * screen, the same shape as the interval: every filtered card reads the
- * same clauses, so adding a chip refetches them together.
+ * A screen's active session filter: one provider per screen, the same shape
+ * as the interval: every filtered card reads the same clauses, so adding a
+ * chip refetches them together.
  *
  * **The URL is the durable copy.** The serialized `filters` value is written
  * into the page URL verbatim, so a filtered view survives a reload and can
@@ -33,33 +38,58 @@ import { cn } from "@/lib/utils";
  * which is why the provider sits in the site layout: the cards and the bar
  * are different trees, and this is the one ancestor both share.
  *
- * Screens without the provider (the share board) get the inert fallback:
- * no chips, `addFilter` refuses, and the rows that would add one render as
- * plain rows. Filtering is a capability the screen declares, not a default
- * every list inherits.
+ * A clause is added two ways. A row press (`addFilter`) says "this one too":
+ * the value joins the chip its dimension already has, and with the exclude
+ * modifier it joins the "is not" chip instead. The builder (`addClause`)
+ * states a whole clause, which is the only way to say `contains` and the
+ * only way to require two pages of one visit.
+ *
+ * `dimensions` is what the screen may filter by. The dashboard takes the
+ * whole vocabulary; a public share takes only the dimensions of the surfaces
+ * it publishes, and a clause outside them is dropped on the way in rather
+ * than sent to be refused.
+ *
+ * Screens without the provider get the inert fallback: no chips, `addFilter`
+ * refuses, and the rows that would add one render as plain rows. Filtering is
+ * a capability the screen declares, not a default every list inherits.
  */
 
 type FilterContextValue = {
   clauses: readonly FilterClause[];
-  /** The wire value for the six filtered reads; `undefined` = unfiltered. */
+  /** The wire value for the filtered reads; `undefined` = unfiltered. */
   filtersParam: string | undefined;
   /** Whether anything is active: the empty-state and chip-row switch. */
   active: boolean;
   /** Whether this screen filters at all; rows read it to become clickable. */
   enabled: boolean;
+  /** The dimensions this screen may filter by. */
+  dimensions: readonly FilterDimension[];
+  /** Whether rows of `dimension` are filter doors on this screen. */
+  filters: (dimension: FilterDimension) => boolean;
   /**
-   * Whether a value is already in its dimension's clause. A row asks before
+   * Whether a value is already in its dimension's chip. A row asks before
    * offering itself: adding what is already there is a no-op, and a row that
    * underlines and takes the press anyway claims to do something it will not.
    * Under an active filter the card is redrawn from the filtered read, so the
    * rows still standing are largely the ones already selected, which is
    * exactly where the empty press would land.
    */
-  hasValue: (dimension: FilterDimension, value: string) => boolean;
-  addFilter: (dimension: FilterDimension, value: string) => void;
-  /** One chip's remove: the values it stands for, the dimension kept. */
-  removeValues: (dimension: FilterDimension, values: readonly string[]) => void;
-  removeDimension: (dimension: FilterDimension) => void;
+  hasValue: (
+    dimension: FilterDimension,
+    value: string,
+    operator?: FilterOperator
+  ) => boolean;
+  /** A row press: the value joins its dimension's chip. */
+  addFilter: (
+    dimension: FilterDimension,
+    value: string,
+    operator?: FilterOperator
+  ) => void;
+  /** The builder's add: one whole clause. */
+  addClause: (clause: FilterClause) => void;
+  /** One chip's remove: the values it stands for, the clause kept. */
+  removeValues: (index: number, values: readonly string[]) => void;
+  removeClause: (index: number) => void;
   clearFilters: () => void;
 };
 
@@ -68,10 +98,13 @@ const INERT: FilterContextValue = {
   filtersParam: undefined,
   active: false,
   enabled: false,
+  dimensions: [],
+  filters: () => false,
   hasValue: () => false,
   addFilter: () => {},
+  addClause: () => {},
   removeValues: () => {},
-  removeDimension: () => {},
+  removeClause: () => {},
   clearFilters: () => {},
 };
 
@@ -81,9 +114,37 @@ export function useAnalyticsFilters(): FilterContextValue {
   return React.useContext(FilterContext);
 }
 
+/**
+ * A row's press handler for `dimension`, or `undefined` when the row is not
+ * a filter door: the screen does not filter by it, or the value is already
+ * in both chips it could join. The modifier (`exclude`) is the Alt key on
+ * the press, and it puts the value in the "is not" chip.
+ */
+export function useRowFilter(): (
+  dimension: FilterDimension,
+  value: string
+) => ((modifiers: { exclude: boolean }) => void) | undefined {
+  const { filters, hasValue, addFilter } = useAnalyticsFilters();
+  return React.useCallback(
+    (dimension, value) => {
+      if (!filters(dimension)) return undefined;
+      if (hasValue(dimension, value, "is")) return undefined;
+      return ({ exclude }) =>
+        addFilter(dimension, value, exclude ? "is_not" : "is");
+    },
+    [filters, hasValue, addFilter]
+  );
+}
+
 const subscribeNever = () => () => {};
 
-export function FilterProvider({ children }: { children: React.ReactNode }) {
+export function FilterProvider({
+  children,
+  dimensions = FILTER_DIMENSIONS,
+}: {
+  children: React.ReactNode;
+  dimensions?: readonly FilterDimension[];
+}) {
   /**
    * The URL's filters, read once. Cached in a ref so the snapshot stays
    * identical across renders, because our own `replaceState` writes would
@@ -117,7 +178,13 @@ export function FilterProvider({ children }: { children: React.ReactNode }) {
   const [edited, setEdited] = React.useState<readonly FilterClause[] | null>(
     null
   );
-  const clauses = edited ?? fromUrl;
+  // Restricted on every read rather than once: a share's published surfaces
+  // arrive after the first render, and a clause they do not cover must stop
+  // being sent the moment that is known.
+  const clauses = React.useMemo(
+    () => restrictClauses(edited ?? fromUrl, dimensions),
+    [edited, fromUrl, dimensions]
+  );
   const filtersParam = React.useMemo(
     () => serializeFilters(clauses),
     [clauses]
@@ -131,79 +198,153 @@ export function FilterProvider({ children }: { children: React.ReactNode }) {
     window.history.replaceState(window.history.state, "", url);
   }, []);
 
+  /**
+   * One edit: the next set from the current one, mirrored into the URL.
+   *
+   * "Current" is read from a ref rather than from the render's closure,
+   * because one press can be several edits: a Sources row folds every host
+   * it stands for, and adds them one after another before React has rendered
+   * the first. From the closure each would start from the same set and only
+   * the last host would survive.
+   */
+  const latest = React.useRef(clauses);
+  React.useEffect(() => {
+    latest.current = clauses;
+  }, [clauses]);
+  const edit = React.useCallback(
+    (change: (current: readonly FilterClause[]) => readonly FilterClause[]) => {
+      const current = latest.current;
+      const next = change(current);
+      if (next === current) return;
+      latest.current = next;
+      writeUrl(next);
+      setEdited(next);
+    },
+    [writeUrl]
+  );
+
+  const filters = React.useCallback(
+    (dimension: FilterDimension) => dimensions.includes(dimension),
+    [dimensions]
+  );
+
   const hasValue = React.useCallback(
-    (dimension: FilterDimension, value: string) =>
-      clauses.some(
-        (clause) =>
-          clause.dimension === dimension && clause.values.includes(value)
-      ),
+    (dimension: FilterDimension, value: string, operator: FilterOperator = "is") =>
+      hasFilterValue(clauses, dimension, value, operator),
     [clauses]
   );
 
   const addFilter = React.useCallback(
-    (dimension: FilterDimension, value: string) => {
-      setEdited((current) => {
-        const base = current ?? fromUrl;
-        const next = withFilterValue(base, dimension, value);
-        if (next !== base) writeUrl(next);
-        return next;
-      });
+    (dimension: FilterDimension, value: string, operator: FilterOperator = "is") => {
+      if (!dimensions.includes(dimension)) return;
+      edit((current) => withFilterValue(current, dimension, value, operator));
     },
-    [fromUrl, writeUrl]
+    [dimensions, edit]
+  );
+
+  const addClause = React.useCallback(
+    (clause: FilterClause) => {
+      if (!dimensions.includes(clause.dimension)) return;
+      edit((current) => withClause(current, clause));
+    },
+    [dimensions, edit]
   );
 
   const removeValues = React.useCallback(
-    (dimension: FilterDimension, values: readonly string[]) => {
-      setEdited((current) => {
-        const next = withoutFilterValues(current ?? fromUrl, dimension, values);
-        writeUrl(next);
-        return next;
-      });
+    (index: number, values: readonly string[]) => {
+      edit((current) => withoutFilterValues(current, index, values));
     },
-    [fromUrl, writeUrl]
+    [edit]
   );
 
-  const removeDimension = React.useCallback(
-    (dimension: FilterDimension) => {
-      setEdited((current) => {
-        const next = withoutFilterDimension(current ?? fromUrl, dimension);
-        writeUrl(next);
-        return next;
-      });
+  const removeClause = React.useCallback(
+    (index: number) => {
+      edit((current) => withoutClause(current, index));
     },
-    [fromUrl, writeUrl]
+    [edit]
   );
 
   const clearFilters = React.useCallback(() => {
-    setEdited([]);
-    writeUrl([]);
-  }, [writeUrl]);
+    edit(() => []);
+  }, [edit]);
 
   const value = React.useMemo(
     () => ({
       clauses,
       filtersParam,
       active: clauses.length > 0,
-      enabled: true,
+      enabled: dimensions.length > 0,
+      dimensions,
+      filters,
       hasValue,
       addFilter,
+      addClause,
       removeValues,
-      removeDimension,
+      removeClause,
       clearFilters,
     }),
     [
       clauses,
       filtersParam,
+      dimensions,
+      filters,
       hasValue,
       addFilter,
+      addClause,
       removeValues,
-      removeDimension,
+      removeClause,
       clearFilters,
     ]
   );
 
   return (
     <FilterContext.Provider value={value}>{children}</FilterContext.Provider>
+  );
+}
+
+/* --------------------------------------------------------------------- */
+/* The cards a filter cannot reach                                       */
+/* --------------------------------------------------------------------- */
+
+/**
+ * The mark a card wears while the screen is filtered and the card is not.
+ *
+ * A filter is never ignored silently: the reads that cannot apply one
+ * (revenue, web vitals, ad spend, the realtime feed) refuse it on the
+ * server, and their cards never send it. That leaves a card showing the
+ * whole site beside cards showing a slice of it, which is honest only if it
+ * says so. `why` is the one-line reason, on hover.
+ */
+export function UnfilteredBadge({ why }: { why: string }) {
+  const { active } = useAnalyticsFilters();
+  if (!active) return null;
+  return (
+    <span
+      className="cursor-help whitespace-nowrap rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-normal leading-4 text-muted-foreground"
+      title={why}
+    >
+      not filtered
+    </span>
+  );
+}
+
+/**
+ * Greys an unfiltered card's body while a filter is on, so the eye reads it
+ * as a different statement from the filtered cards around it before it reads
+ * the badge. The content stays live and readable: it is still true, it is
+ * just about everybody.
+ */
+export function UnfilteredBody({ children }: { children: React.ReactNode }) {
+  const { active } = useAnalyticsFilters();
+  return (
+    <div
+      className={cn(
+        "h-full transition-[opacity,filter] duration-200",
+        active && "opacity-55 grayscale"
+      )}
+    >
+      {children}
+    </div>
   );
 }
 

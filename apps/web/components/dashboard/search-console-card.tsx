@@ -4,6 +4,7 @@ import { ArrowDown01Icon, Search01Icon } from "hugeicons-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
+import { UnfilteredBadge } from "@/components/dashboard/filter-context";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useOverviewView } from "@/components/dashboard/overview-view";
 import {
@@ -180,6 +181,9 @@ export function SearchConsoleCard() {
               </span>
             ) : null}
           </span>
+        }
+        titleAside={
+          <UnfilteredBadge why="These are Google's numbers, per query and page, not visits, so a filter cannot select them. This is the whole site's." />
         }
       >
         <SkeletonReveal

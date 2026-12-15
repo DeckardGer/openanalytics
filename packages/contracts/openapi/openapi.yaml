@@ -2282,6 +2282,7 @@ paths:
       - $ref: '#/components/parameters/RangeFrom'
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/AnalyticsFilters'
     get:
       operationId: readAnalyticsSessions
       tags: [read-key]
@@ -2323,6 +2324,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/AnalyticsFilters'
     get:
       operationId: readAnalyticsCustomEvents
       tags: [read-key]
@@ -2330,8 +2332,7 @@ paths:
       description: |
         The same response as `GET /v1/sites/{site_id}/analytics/custom-events`,
         including `display_name` and the unrendered `display_template` of every
-        event that has a dashboard definition. No `filters`: custom events have
-        no filtered operation (ADR-0075, D-F2).
+        event that has a dashboard definition.
 
         **A person's read, not a key's.** ADR-0042 D4 kept this report off the
         site-bound key surface, and it stays off it: a private key gets `403`.
@@ -2370,6 +2371,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/CustomEventName'
       - $ref: '#/components/parameters/PropertyValueLimit'
+      - $ref: '#/components/parameters/AnalyticsFilters'
     get:
       operationId: readAnalyticsCustomEventProperties
       tags: [read-key]
@@ -2503,6 +2505,7 @@ paths:
           minimum: 1
           maximum: 2592000000
       - $ref: '#/components/parameters/FunnelScope'
+      - $ref: '#/components/parameters/AnalyticsFilters'
     get:
       operationId: readAnalyticsFunnel
       tags: [read-key]
@@ -3856,10 +3859,16 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/AnalyticsFilters'
     get:
       operationId: getAnalyticsCustomEvents
       tags: [analytics]
       summary: Top custom events and conversions by count.
+      description: |
+        With `filters`, the events fired inside the sessions the filter
+        selects. The `last_seen_at`, `sample_page_path` and `sample_properties`
+        fields are then `null`: a sample is stored per event name with no
+        session in it, so there is no "last one among the filtered sessions".
       responses:
         '200':
           description: Top custom events.
@@ -3886,6 +3895,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/CustomEventName'
       - $ref: '#/components/parameters/PropertyValueLimit'
+      - $ref: '#/components/parameters/AnalyticsFilters'
     get:
       operationId: getAnalyticsCustomEventProperties
       tags: [analytics]
@@ -3934,6 +3944,10 @@ paths:
       operationId: getAnalyticsPerformance
       tags: [analytics]
       summary: Web-vital percentiles (merged t-digest), mean and rating distribution per metric.
+      description: |
+        Takes no `filters`, and refuses one with `VALIDATION_FAILED` rather
+        than ignoring it: a web-vital sample is stored per metric and device
+        type and belongs to no session a filter could select.
       responses:
         '200':
           description: Performance metrics.
@@ -3958,6 +3972,7 @@ paths:
       - $ref: '#/components/parameters/RangeFrom'
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/AnalyticsFilters'
     get:
       operationId: getAnalyticsSessions
       tags: [analytics]
@@ -3970,7 +3985,10 @@ paths:
         so no session is double-counted. Bounce rate and the averages are derived
         at read from additive totals, never stored. `layering` carries
         `finalized_through` (beyond which results no longer change) and
-        `provisional_through` (the leading edge of revisable data). Session
+        `provisional_through` (the leading edge of revisable data). With
+        `filters` the read is one layer, not two: the session rollups are keyed
+        by bucket alone and carry nothing a filter can select on, so the whole
+        range is answered from `session_facts_versions`, capped at 92 days. Session
         metrics have no minute grain, so a short range is served at hour grain,
         composed from the fifteen-minute session rollup in any timezone.
       responses:
@@ -4000,6 +4018,7 @@ paths:
       - $ref: '#/components/parameters/FunnelSteps'
       - $ref: '#/components/parameters/FunnelWindowMs'
       - $ref: '#/components/parameters/FunnelScope'
+      - $ref: '#/components/parameters/AnalyticsFilters'
     get:
       operationId: getAnalyticsFunnel
       tags: [analytics]
@@ -4012,7 +4031,9 @@ paths:
         although the anonymous id rotates at UTC midnight. With `scope=session`
         it is the anonymous id paired with the client session hint. Steps are
         plain keys or JSON step objects (see the `steps` parameter) and are
-        ordered by `(occurred_at, event_id)` — a deterministic tie-break. The
+        ordered by `(occurred_at, event_id)` — a deterministic tie-break. With
+        `filters` the funnel is computed over the events of the sessions the
+        filter selects, so an event with no session hint is outside it. The
         synchronous range is bounded; a larger range is an async job (a
         documented follow-up).
 
@@ -4140,6 +4161,7 @@ paths:
       - $ref: '#/components/parameters/RangeFrom'
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/PublicAnalyticsFilters'
     get:
       operationId: getPublicOverview
       tags: [public]
@@ -4176,6 +4198,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/PublicAnalyticsFilters'
     get:
       operationId: getPublicGeography
       tags: [public]
@@ -4209,6 +4232,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TimeseriesResolution'
+      - $ref: '#/components/parameters/PublicAnalyticsFilters'
     get:
       operationId: getPublicTimeseries
       tags: [public]
@@ -4271,6 +4295,7 @@ paths:
       - $ref: '#/components/parameters/RangeFrom'
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/PublicAnalyticsFilters'
     get:
       operationId: getPublicSessions
       tags: [public]
@@ -4305,6 +4330,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/PublicAnalyticsFilters'
     get:
       operationId: getPublicPages
       tags: [public]
@@ -4345,6 +4371,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/PublicAnalyticsFilters'
     get:
       operationId: getPublicSources
       tags: [public]
@@ -4382,6 +4409,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/PublicAnalyticsFilters'
     get:
       operationId: getPublicDevices
       tags: [public]
@@ -17957,8 +17985,8 @@ components:
       in: query
       required: false
       description: |
-        A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-        of `{dimension, operator, values}`.
+        A **session-scoped** filter set, as a URL-encoded JSON array of
+        `{dimension, operator, values}`.
 
         ## The grain rule, in one sentence
 
@@ -17970,24 +17998,96 @@ components:
         the referrer, so filtering pageviews instead would report that YouTube
         sends people who bounce — the opposite of the truth. The same rule holds
         on every surface: this parameter means the same thing on the dashboard,
-        on `/v1/read` and through MCP.
+        on `/v1/read`, through MCP and on a public share.
 
-        ## Grammar
+        ## Dimensions
 
-        - `dimension` — one of `referrer_domain`, `country`, `city`,
-          `device_type`. The vocabulary is **closed**: an unknown dimension is a
-          `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-          ignored clause.
-        - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-          `in`.
-        - `values` — strings, at most 128 characters each. Matched exactly, on
-          the value the SESSION ENTRY carried.
+        The vocabulary is **closed**: an unknown dimension is a
+        `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+        list in `details.supported`, never a silently ignored clause.
 
-        Clauses are combined with **AND only**. There is no OR across
-        dimensions, no negation, no regex and no free text in v1. Within one
-        dimension the values are an OR, which is what `in` is; two clauses on
-        the same dimension are merged into one rather than intersected to
-        nothing.
+        **Session attributes** — one value per session, the one its entry
+        carried:
+
+        | Dimension | Compared against |
+        | --- | --- |
+        | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+        | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+        | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+        | `country` | ISO 3166-1 alpha-2 code. |
+        | `city` | City name. Empty for sessions finalized before the column existed. |
+        | `device_type`, `browser`, `os` | As the devices report spells them. |
+        | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+
+        There is no region dimension: the pipeline resolves a country and a
+        city and stores nothing in between.
+
+        **Event-scoped dimensions** — matched against what happened inside the
+        session:
+
+        | Dimension | Selects sessions that… |
+        | --- | --- |
+        | `page` | viewed a page with this path. |
+        | `hostname` | viewed a page on this host (lower-case, no port). |
+        | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+
+        An `event` clause may carry one property condition,
+        `"where": {"plan": "pro"}`: the event must also have that property with
+        exactly that value, compared as text the way a funnel step compares it
+        (a string as itself, a number or boolean as its JSON text).
+
+        There is no separate goal dimension. A goal here is a custom event or a
+        conversion, and `event` selects on either by name.
+
+        ## Operators
+
+        | Operator | Meaning |
+        | --- | --- |
+        | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+        | `is_not` | Equals none of `values`. |
+        | `contains` | Contains one of `values` as a substring, case-insensitively. |
+        | `not_contains` | Contains none of `values`. |
+
+        `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+        earlier version used, are still read as `is`.
+
+        A value is always literal text. `%`, `_` and `*` are not wildcards.
+
+        ## What a clause means on an event-scoped dimension
+
+        `page is /pricing` selects the sessions that viewed `/pricing` **at
+        least once** — and the report then lists every page those sessions
+        viewed, not only `/pricing`.
+
+        `page is_not /pricing` selects the sessions that **never** viewed
+        `/pricing`. It does not mean "viewed some other page", which is nearly
+        every session. `event is_not signup` is likewise the sessions that never
+        fired `signup`, and `not_contains` follows the same rule.
+
+        A page or event that qualifies a session may fall just outside the
+        requested range: a session is matched on everything it did, including
+        up to 24 hours before the range for a session that began earlier and up
+        to 24 hours after it for one still running at its end. What is
+        *counted* is always the range.
+
+        ## Combination
+
+        Values within one clause are **OR**. Clauses are combined with **AND**,
+        and there is no OR across clauses.
+
+        Two clauses on one dimension are both required — `page is /pricing` and
+        `page is /signup` is a session that viewed both — with one exception: a
+        session attribute has a single value, so two `is` clauses on one of them
+        could match nothing, and they are merged into one OR instead. Two
+        negative clauses on one dimension are merged too, because "neither" is
+        the same answer either way.
+
+        ## Limits
+
+        At most **10** clauses, of which at most **4** on `page`, `hostname` and
+        `event` together. At most **20** values per clause (after merging),
+        **256** characters per value, **4096** characters across all values. An
+        empty value is accepted only with `is` / `is_not` on a session attribute.
 
         ## What a filtered read costs and cannot do
 
@@ -18003,11 +18103,48 @@ components:
         filtered read by construction, which is why a filtered total can sit
         below the unfiltered one by more than the filter alone explains.
 
-        Custom events and performance do not accept a filter yet; sending one is
-        `VALIDATION_FAILED` naming the report.
+        A `channel` clause is resolved over the distinct sources of the range.
+        A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+        an answer from the largest 1000.
+
+        A filter is never ignored. The reads that cannot apply one refuse it
+        with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+        every revenue read, the recent-visitor feed and a visitor trail. The
+        realtime stream takes no parameters at all and is always unfiltered.
+        Under a filter the custom-events report's `last_*` sample fields are
+        `null`.
       schema:
         type: string
-      example: '[{"dimension":"country","operator":"in","values":["US","CA"]}]'
+      example: '[{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]'
+    PublicAnalyticsFilters:
+      name: filters
+      in: query
+      required: false
+      description: |
+        The session filter of `AnalyticsFilters` — same grammar, same
+        semantics, same limits — on a public share, where it is narrower in one
+        way: **a share can be filtered only by what it already publishes.**
+
+        A filter is a question, and `referrer_domain is example.com` on the
+        overview is the sources report with one row. So a clause is accepted
+        only when the owner has opted in to the surface that shows its
+        dimension:
+
+        | Dimensions | Needs the share to publish |
+        | --- | --- |
+        | `referrer_domain`, `channel`, `utm_*` | `sources` |
+        | `country` | `geography` |
+        | `device_type`, `browser`, `os` | `devices` |
+        | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+
+        `city` and `event` are never accepted here: public geography hides a
+        city below a visitor threshold, which a city filter would read around,
+        and no public surface shows custom events.
+
+        Anything else is `400 VALIDATION_FAILED` naming the dimension.
+      schema:
+        type: string
+      example: '[{"dimension":"country","operator":"is","values":["US"]}]'
     SourcesGroupBy:
       name: group_by
       in: query

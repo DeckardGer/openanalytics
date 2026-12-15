@@ -1687,8 +1687,8 @@ export interface paths {
                  */
                 resolution?: components["parameters"]["OverviewResolution"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -1700,24 +1700,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -1733,9 +1805,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -1819,8 +1899,8 @@ export interface paths {
                  */
                 resolution?: components["parameters"]["TimeseriesResolution"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -1832,24 +1912,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -1865,9 +2017,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -1949,8 +2109,8 @@ export interface paths {
                  */
                 sort?: components["parameters"]["PagesSort"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -1962,24 +2122,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -1995,9 +2227,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -2245,8 +2485,8 @@ export interface paths {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -2258,24 +2498,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -2291,9 +2603,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
                 /**
@@ -2373,8 +2693,8 @@ export interface paths {
                 /** @description The most paths returned per host, 1 to 20. */
                 limit?: components["parameters"]["ReferrerPathsLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -2386,24 +2706,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -2419,9 +2811,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -2486,8 +2886,8 @@ export interface paths {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -2499,24 +2899,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -2532,9 +3004,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -2599,8 +3079,8 @@ export interface paths {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -2612,24 +3092,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -2645,9 +3197,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -2704,6 +3264,138 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: {
                 /**
@@ -2765,6 +3457,138 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: {
                 /**
@@ -2801,8 +3625,7 @@ export interface paths {
          * Top custom events by count, with their dashboard labels. Session or OAuth.
          * @description The same response as `GET /v1/sites/{site_id}/analytics/custom-events`,
          *     including `display_name` and the unrendered `display_template` of every
-         *     event that has a dashboard definition. No `filters`: custom events have
-         *     no filtered operation (ADR-0075, D-F2).
+         *     event that has a dashboard definition.
          *
          *     **A person's read, not a key's.** ADR-0042 D4 kept this report off the
          *     site-bound key surface, and it stays off it: a private key gets `403`.
@@ -2833,6 +3656,138 @@ export interface paths {
                 event_name: components["parameters"]["CustomEventName"];
                 /** @description Values per property key before the `other` row. */
                 limit?: components["parameters"]["PropertyValueLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: {
                 /**
@@ -2984,6 +3939,138 @@ export interface paths {
                 window_ms?: number;
                 /** @description The aggregation unit — resolved visitor identity, or that identity plus the client session hint. */
                 scope?: components["parameters"]["FunnelScope"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: {
                 /**
@@ -3696,8 +4783,8 @@ export interface paths {
                  */
                 resolution?: components["parameters"]["OverviewResolution"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -3709,24 +4796,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -3742,9 +4901,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -3799,8 +4966,8 @@ export interface paths {
                  */
                 resolution?: components["parameters"]["TimeseriesResolution"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -3812,24 +4979,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -3845,9 +5084,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -3910,8 +5157,8 @@ export interface paths {
                  */
                 sort?: components["parameters"]["PagesSort"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -3923,24 +5170,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -3956,9 +5275,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -4121,8 +5448,8 @@ export interface paths {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -4134,24 +5461,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -4167,9 +5566,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
                 /**
@@ -4221,8 +5628,8 @@ export interface paths {
                 /** @description The most paths returned per host, 1 to 20. */
                 limit?: components["parameters"]["ReferrerPathsLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -4234,24 +5641,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -4267,9 +5746,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -4314,8 +5801,8 @@ export interface paths {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -4327,24 +5814,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -4360,9 +5919,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -4398,8 +5965,8 @@ export interface paths {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -4411,24 +5978,96 @@ export interface paths {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -4444,9 +6083,17 @@ export interface paths {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -4477,6 +6124,138 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -4484,7 +6263,13 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Top custom events and conversions by count. */
+        /**
+         * Top custom events and conversions by count.
+         * @description With `filters`, the events fired inside the sessions the filter
+         *     selects. The `last_seen_at`, `sample_page_path` and `sample_properties`
+         *     fields are then `null`: a sample is stored per event name with no
+         *     session in it, so there is no "last one among the filtered sessions".
+         */
         get: operations["getAnalyticsCustomEvents"];
         put?: never;
         post?: never;
@@ -4507,6 +6292,138 @@ export interface paths {
                 event_name: components["parameters"]["CustomEventName"];
                 /** @description Values per property key before the `other` row. */
                 limit?: components["parameters"]["PropertyValueLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -4558,7 +6475,12 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Web-vital percentiles (merged t-digest), mean and rating distribution per metric. */
+        /**
+         * Web-vital percentiles (merged t-digest), mean and rating distribution per metric.
+         * @description Takes no `filters`, and refuses one with `VALIDATION_FAILED` rather
+         *     than ignoring it: a web-vital sample is stored per metric and device
+         *     type and belongs to no session a filter could select.
+         */
         get: operations["getAnalyticsPerformance"];
         put?: never;
         post?: never;
@@ -4577,6 +6499,138 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -4593,7 +6647,10 @@ export interface paths {
          *     so no session is double-counted. Bounce rate and the averages are derived
          *     at read from additive totals, never stored. `layering` carries
          *     `finalized_through` (beyond which results no longer change) and
-         *     `provisional_through` (the leading edge of revisable data). Session
+         *     `provisional_through` (the leading edge of revisable data). With
+         *     `filters` the read is one layer, not two: the session rollups are keyed
+         *     by bucket alone and carry nothing a filter can select on, so the whole
+         *     range is answered from `session_facts_versions`, capped at 92 days. Session
          *     metrics have no minute grain, so a short range is served at hour grain,
          *     composed from the fifteen-minute session rollup in any timezone.
          */
@@ -4631,6 +6688,138 @@ export interface paths {
                 window_ms: components["parameters"]["FunnelWindowMs"];
                 /** @description The aggregation unit — resolved visitor identity, or that identity plus the client session hint. */
                 scope?: components["parameters"]["FunnelScope"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -4647,7 +6836,9 @@ export interface paths {
          *     although the anonymous id rotates at UTC midnight. With `scope=session`
          *     it is the anonymous id paired with the client session hint. Steps are
          *     plain keys or JSON step objects (see the `steps` parameter) and are
-         *     ordered by `(occurred_at, event_id)` — a deterministic tie-break. The
+         *     ordered by `(occurred_at, event_id)` — a deterministic tie-break. With
+         *     `filters` the funnel is computed over the events of the sessions the
+         *     filter selects, so an event with no session hint is outside it. The
          *     synchronous range is bounded; a larger range is an async job (a
          *     documented follow-up).
          *
@@ -4780,6 +6971,31 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -4818,6 +7034,31 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -4857,6 +7098,31 @@ export interface paths {
                  *     `RESOLUTION_NOT_AVAILABLE`.
                  */
                 resolution?: components["parameters"]["TimeseriesResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -4912,6 +7178,31 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -4948,6 +7239,31 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -4990,6 +7306,31 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -5029,6 +7370,31 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -14125,8 +16491,8 @@ export interface components {
         /** @description Maximum event rows, 1–200. Defaults to 50. */
         EventsBeforePurchaseLimit: number;
         /**
-         * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-         *     of `{dimension, operator, values}`.
+         * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+         *     `{dimension, operator, values}`.
          *
          *     ## The grain rule, in one sentence
          *
@@ -14138,24 +16504,96 @@ export interface components {
          *     the referrer, so filtering pageviews instead would report that YouTube
          *     sends people who bounce — the opposite of the truth. The same rule holds
          *     on every surface: this parameter means the same thing on the dashboard,
-         *     on `/v1/read` and through MCP.
+         *     on `/v1/read`, through MCP and on a public share.
          *
-         *     ## Grammar
+         *     ## Dimensions
          *
-         *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-         *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-         *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-         *       ignored clause.
-         *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-         *       `in`.
-         *     - `values` — strings, at most 128 characters each. Matched exactly, on
-         *       the value the SESSION ENTRY carried.
+         *     The vocabulary is **closed**: an unknown dimension is a
+         *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+         *     list in `details.supported`, never a silently ignored clause.
          *
-         *     Clauses are combined with **AND only**. There is no OR across
-         *     dimensions, no negation, no regex and no free text in v1. Within one
-         *     dimension the values are an OR, which is what `in` is; two clauses on
-         *     the same dimension are merged into one rather than intersected to
-         *     nothing.
+         *     **Session attributes** — one value per session, the one its entry
+         *     carried:
+         *
+         *     | Dimension | Compared against |
+         *     | --- | --- |
+         *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+         *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+         *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+         *     | `country` | ISO 3166-1 alpha-2 code. |
+         *     | `city` | City name. Empty for sessions finalized before the column existed. |
+         *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+         *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+         *
+         *     There is no region dimension: the pipeline resolves a country and a
+         *     city and stores nothing in between.
+         *
+         *     **Event-scoped dimensions** — matched against what happened inside the
+         *     session:
+         *
+         *     | Dimension | Selects sessions that… |
+         *     | --- | --- |
+         *     | `page` | viewed a page with this path. |
+         *     | `hostname` | viewed a page on this host (lower-case, no port). |
+         *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+         *
+         *     An `event` clause may carry one property condition,
+         *     `"where": {"plan": "pro"}`: the event must also have that property with
+         *     exactly that value, compared as text the way a funnel step compares it
+         *     (a string as itself, a number or boolean as its JSON text).
+         *
+         *     There is no separate goal dimension. A goal here is a custom event or a
+         *     conversion, and `event` selects on either by name.
+         *
+         *     ## Operators
+         *
+         *     | Operator | Meaning |
+         *     | --- | --- |
+         *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+         *     | `is_not` | Equals none of `values`. |
+         *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+         *     | `not_contains` | Contains none of `values`. |
+         *
+         *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+         *     earlier version used, are still read as `is`.
+         *
+         *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+         *
+         *     ## What a clause means on an event-scoped dimension
+         *
+         *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+         *     least once** — and the report then lists every page those sessions
+         *     viewed, not only `/pricing`.
+         *
+         *     `page is_not /pricing` selects the sessions that **never** viewed
+         *     `/pricing`. It does not mean "viewed some other page", which is nearly
+         *     every session. `event is_not signup` is likewise the sessions that never
+         *     fired `signup`, and `not_contains` follows the same rule.
+         *
+         *     A page or event that qualifies a session may fall just outside the
+         *     requested range: a session is matched on everything it did, including
+         *     up to 24 hours before the range for a session that began earlier and up
+         *     to 24 hours after it for one still running at its end. What is
+         *     *counted* is always the range.
+         *
+         *     ## Combination
+         *
+         *     Values within one clause are **OR**. Clauses are combined with **AND**,
+         *     and there is no OR across clauses.
+         *
+         *     Two clauses on one dimension are both required — `page is /pricing` and
+         *     `page is /signup` is a session that viewed both — with one exception: a
+         *     session attribute has a single value, so two `is` clauses on one of them
+         *     could match nothing, and they are merged into one OR instead. Two
+         *     negative clauses on one dimension are merged too, because "neither" is
+         *     the same answer either way.
+         *
+         *     ## Limits
+         *
+         *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+         *     `event` together. At most **20** values per clause (after merging),
+         *     **256** characters per value, **4096** characters across all values. An
+         *     empty value is accepted only with `is` / `is_not` on a session attribute.
          *
          *     ## What a filtered read costs and cannot do
          *
@@ -14171,11 +16609,44 @@ export interface components {
          *     filtered read by construction, which is why a filtered total can sit
          *     below the unfiltered one by more than the filter alone explains.
          *
-         *     Custom events and performance do not accept a filter yet; sending one is
-         *     `VALIDATION_FAILED` naming the report.
-         * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+         *     A `channel` clause is resolved over the distinct sources of the range.
+         *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+         *     an answer from the largest 1000.
+         *
+         *     A filter is never ignored. The reads that cannot apply one refuse it
+         *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+         *     every revenue read, the recent-visitor feed and a visitor trail. The
+         *     realtime stream takes no parameters at all and is always unfiltered.
+         *     Under a filter the custom-events report's `last_*` sample fields are
+         *     `null`.
+         * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
          */
         AnalyticsFilters: string;
+        /**
+         * @description The session filter of `AnalyticsFilters` — same grammar, same
+         *     semantics, same limits — on a public share, where it is narrower in one
+         *     way: **a share can be filtered only by what it already publishes.**
+         *
+         *     A filter is a question, and `referrer_domain is example.com` on the
+         *     overview is the sources report with one row. So a clause is accepted
+         *     only when the owner has opted in to the surface that shows its
+         *     dimension:
+         *
+         *     | Dimensions | Needs the share to publish |
+         *     | --- | --- |
+         *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+         *     | `country` | `geography` |
+         *     | `device_type`, `browser`, `os` | `devices` |
+         *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+         *
+         *     `city` and `event` are never accepted here: public geography hides a
+         *     city below a visitor threshold, which a city filter would read around,
+         *     and no public surface shows custom events.
+         *
+         *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+         * @example [{"dimension":"country","operator":"is","values":["US"]}]
+         */
+        PublicAnalyticsFilters: string;
         /**
          * @description `channel` collapses the source tuples into one row per channel
          *     (`SourceRow.channel`), with the referrer and utm fields empty and
@@ -16190,8 +18661,8 @@ export interface operations {
                  */
                 resolution?: components["parameters"]["OverviewResolution"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -16203,24 +18674,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -16236,9 +18779,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -16322,8 +18873,8 @@ export interface operations {
                  */
                 resolution?: components["parameters"]["TimeseriesResolution"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -16335,24 +18886,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -16368,9 +18991,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -16452,8 +19083,8 @@ export interface operations {
                  */
                 sort?: components["parameters"]["PagesSort"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -16465,24 +19096,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -16498,9 +19201,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -16772,8 +19483,8 @@ export interface operations {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -16785,24 +19496,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -16818,9 +19601,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
                 /**
@@ -16906,8 +19697,8 @@ export interface operations {
                 /** @description The most paths returned per host, 1 to 20. */
                 limit?: components["parameters"]["ReferrerPathsLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -16919,24 +19710,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -16952,9 +19815,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -17020,8 +19891,8 @@ export interface operations {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -17033,24 +19904,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -17066,9 +20009,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -17134,8 +20085,8 @@ export interface operations {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -17147,24 +20098,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -17180,9 +20203,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -17245,6 +20276,138 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: {
                 /**
@@ -17307,6 +20470,138 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: {
                 /**
@@ -17371,6 +20666,138 @@ export interface operations {
                 event_name: components["parameters"]["CustomEventName"];
                 /** @description Values per property key before the `other` row. */
                 limit?: components["parameters"]["PropertyValueLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: {
                 /**
@@ -17509,6 +20936,138 @@ export interface operations {
                 window_ms?: number;
                 /** @description The aggregation unit — resolved visitor identity, or that identity plus the client session hint. */
                 scope?: components["parameters"]["FunnelScope"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: {
                 /**
@@ -18423,8 +21982,8 @@ export interface operations {
                  */
                 resolution?: components["parameters"]["OverviewResolution"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -18436,24 +21995,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -18469,9 +22100,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -18529,8 +22168,8 @@ export interface operations {
                  */
                 resolution?: components["parameters"]["TimeseriesResolution"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -18542,24 +22181,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -18575,9 +22286,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -18633,8 +22352,8 @@ export interface operations {
                  */
                 sort?: components["parameters"]["PagesSort"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -18646,24 +22365,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -18679,9 +22470,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -18849,8 +22648,8 @@ export interface operations {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -18862,24 +22661,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -18895,9 +22766,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
                 /**
@@ -18957,8 +22836,8 @@ export interface operations {
                 /** @description The most paths returned per host, 1 to 20. */
                 limit?: components["parameters"]["ReferrerPathsLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -18970,24 +22849,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -19003,9 +22954,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -19045,8 +23004,8 @@ export interface operations {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -19058,24 +23017,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -19091,9 +23122,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -19133,8 +23172,8 @@ export interface operations {
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
                 /**
-                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
-                 *     of `{dimension, operator, values}`.
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
                  *
                  *     ## The grain rule, in one sentence
                  *
@@ -19146,24 +23185,96 @@ export interface operations {
                  *     the referrer, so filtering pageviews instead would report that YouTube
                  *     sends people who bounce — the opposite of the truth. The same rule holds
                  *     on every surface: this parameter means the same thing on the dashboard,
-                 *     on `/v1/read` and through MCP.
+                 *     on `/v1/read`, through MCP and on a public share.
                  *
-                 *     ## Grammar
+                 *     ## Dimensions
                  *
-                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
-                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
-                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
-                 *       ignored clause.
-                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
-                 *       `in`.
-                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
-                 *       the value the SESSION ENTRY carried.
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
                  *
-                 *     Clauses are combined with **AND only**. There is no OR across
-                 *     dimensions, no negation, no regex and no free text in v1. Within one
-                 *     dimension the values are an OR, which is what `in` is; two clauses on
-                 *     the same dimension are merged into one rather than intersected to
-                 *     nothing.
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
                  *     ## What a filtered read costs and cannot do
                  *
@@ -19179,9 +23290,17 @@ export interface operations {
                  *     filtered read by construction, which is why a filtered total can sit
                  *     below the unfiltered one by more than the filter alone explains.
                  *
-                 *     Custom events and performance do not accept a filter yet; sending one is
-                 *     `VALIDATION_FAILED` naming the report.
-                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
             };
@@ -19220,6 +23339,138 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19258,6 +23509,138 @@ export interface operations {
                 event_name: components["parameters"]["CustomEventName"];
                 /** @description Values per property key before the `other` row. */
                 limit?: components["parameters"]["PropertyValueLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19328,6 +23711,138 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19378,6 +23893,138 @@ export interface operations {
                 window_ms: components["parameters"]["FunnelWindowMs"];
                 /** @description The aggregation unit — resolved visitor identity, or that identity plus the client session hint. */
                 scope?: components["parameters"]["FunnelScope"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19492,6 +24139,31 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19528,6 +24200,31 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19568,6 +24265,31 @@ export interface operations {
                  *     `RESOLUTION_NOT_AVAILABLE`.
                  */
                 resolution?: components["parameters"]["TimeseriesResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19615,6 +24337,31 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19651,6 +24398,31 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19687,6 +24459,31 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {
@@ -19723,6 +24520,31 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     semantics, same limits — on a public share, where it is narrower in one
+                 *     way: **a share can be filtered only by what it already publishes.**
+                 *
+                 *     A filter is a question, and `referrer_domain is example.com` on the
+                 *     overview is the sources report with one row. So a clause is accepted
+                 *     only when the owner has opted in to the surface that shows its
+                 *     dimension:
+                 *
+                 *     | Dimensions | Needs the share to publish |
+                 *     | --- | --- |
+                 *     | `referrer_domain`, `channel`, `utm_*` | `sources` |
+                 *     | `country` | `geography` |
+                 *     | `device_type`, `browser`, `os` | `devices` |
+                 *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
+                 *
+                 *     `city` and `event` are never accepted here: public geography hides a
+                 *     city below a visitor threshold, which a city filter would read around,
+                 *     and no public surface shows custom events.
+                 *
+                 *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["PublicAnalyticsFilters"];
             };
             header?: never;
             path: {

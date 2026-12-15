@@ -8,6 +8,10 @@ import {
   AnalyticsCardBody,
   useSiteAnalytics,
 } from "@/components/dashboard/analytics-card";
+import {
+  UnfilteredBadge,
+  UnfilteredBody,
+} from "@/components/dashboard/filter-context";
 import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import {
   SeeAllModal,
@@ -76,7 +80,11 @@ export function WebVitalsCard() {
       title="Web vitals"
       icon={<Pulse01Icon aria-hidden="true" />}
       onSeeAll={() => setOpen(true)}
+      titleAside={
+        <UnfilteredBadge why="A web-vital sample belongs to no visit, so there is nothing for a filter to select. These are the whole site's." />
+      }
     >
+    <UnfilteredBody>
     <AnalyticsCardBody
       emptyBody="No web-vital samples in this range yet. The tracker reports them automatically."
       isEmpty={(data) => data.items.length === 0}
@@ -122,6 +130,7 @@ export function WebVitalsCard() {
         </SquircleCardScroll>
       )}
     </AnalyticsCardBody>
+    </UnfilteredBody>
     </SquircleCard>
 
     <AnimatePresence>

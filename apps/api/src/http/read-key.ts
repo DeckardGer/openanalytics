@@ -47,6 +47,7 @@ import {
   type FunnelQuery,
   crawlerRequest,
   parseFilters,
+  refuseFilters,
   parseLimit,
   parsePagesSort,
   parseRange,
@@ -972,8 +973,6 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
           importPointer: c.get('siteImportPointer'),
           ...parseRange(query),
           limit: parseLimit(query),
-          // Every report reachable through `report` is filterable (ADR-0075,
-          // D-F2) — custom events and performance are not mounted here.
           filters: parseFilters(query),
         }),
       )
@@ -1017,16 +1016,20 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
   })
   // The Crawlers report: AI crawler hits and nothing about any visitor, so it
   // is open to a key as well as to a person (the same reads the dashboard's
-  // routes serve, through the same parser).
+  // routes serve, through the same parser). A crawler hit belongs to no
+  // session, so each route refuses a filter by name rather than ignore it.
   reads.get('/crawlers', async (c) => {
+    const query = c.req.query()
+    refuseFilters(query, 'The Crawlers report')
     return c.json(
       await analytics().crawlers(
-        crawlerRequest(c.get('readPrincipal').siteId, c.get('siteCacheEpoch'), c.req.query()),
+        crawlerRequest(c.get('readPrincipal').siteId, c.get('siteCacheEpoch'), query),
       ),
     )
   })
   reads.get('/crawlers/pages', async (c) => {
     const query = c.req.query()
+    refuseFilters(query, 'The Crawlers report')
     return c.json(
       await analytics().crawlerPages({
         ...crawlerRequest(c.get('readPrincipal').siteId, c.get('siteCacheEpoch'), query),
@@ -1038,6 +1041,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
   })
   reads.get('/crawlers/referrals', async (c) => {
     const query = c.req.query()
+    refuseFilters(query, 'The Crawlers report')
     return c.json(
       await analytics().crawlerReferrals({
         ...crawlerRequest(c.get('readPrincipal').siteId, c.get('siteCacheEpoch'), query),
@@ -1072,21 +1076,24 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
    */
   reads.get('/sessions', async (c) => {
     const { siteId } = c.get('readPrincipal')
+    const query = c.req.query()
+    const filters = parseFilters(query)
     const state = await getFinalizerState(db, siteId)
     return c.json(
       await analytics().sessions({
         siteId,
         cacheEpoch: c.get('siteCacheEpoch'),
         importPointer: c.get('siteImportPointer'),
-        ...parseRange(c.req.query()),
+        ...parseRange(query),
+        filters,
         finalizedThrough: state ? state.finalizedThrough : null,
       }),
     )
   })
 
   // Custom events with their dashboard labels, and web vitals. Person-only
-  // (see `PERSON_ONLY_ANALYTICS_READS`); neither takes `filters`, because
-  // neither has a filtered operation (ADR-0075, D-F2).
+  // (see `PERSON_ONLY_ANALYTICS_READS`). Custom events take `filters`. Web
+  // vitals read it and refuse it by name: a sample has no session to select.
   reads.get('/custom-events', async (c) => {
     const query = c.req.query()
     return c.json(
@@ -1096,6 +1103,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         importPointer: c.get('siteImportPointer'),
         ...parseRange(query),
         limit: parseLimit(query),
+        filters: parseFilters(query),
       }),
     )
   })
@@ -1111,6 +1119,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         importPointer: c.get('siteImportPointer'),
         ...parseRange(query),
         ...parseCustomEventPropertiesQuery(query),
+        filters: parseFilters(query),
       }),
     )
   })
@@ -1124,6 +1133,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         importPointer: c.get('siteImportPointer'),
         ...parseRange(query),
         limit: parseLimit(query),
+        filters: parseFilters(query),
       }),
     )
   })
@@ -1178,6 +1188,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         importPointer: c.get('siteImportPointer'),
         ...range,
         ...funnel,
+        filters: parseFilters(query),
         // Buyers and revenue per step follow the visitor reads' revenue rule.
         withRevenue: servesVisitorRevenue(principal),
       }),
@@ -1209,6 +1220,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
   reads.get('/recent-visitors', async (c) => {
     const principal = c.get('readPrincipal')
     const query = c.req.query()
+    refuseFilters(query, 'The recent-visitor feed')
     const timezone = parseTimezone(query)
     const window = recentWindow(parseRecentHours(query), new Date())
     return c.json(
@@ -1227,6 +1239,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
   reads.get('/visitor', async (c) => {
     const principal = c.get('readPrincipal')
     const query = c.req.query()
+    refuseFilters(query, 'A visitor trail')
     const timezone = parseTimezone(query)
     const window = recentWindow(parseRecentHours(query), new Date())
     const { revenue_events: _journeyEntries, ...trail } = await analytics().visitorTrail({
@@ -1304,6 +1317,8 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
       if (principal.kind === 'api_key' || !roleHasCapability(principal.role, 'revenue:read')) {
         throw new ApiError('FORBIDDEN', 'Revenue is available to a site owner only')
       }
+      // No revenue read can apply a session filter, and none ignores one.
+      refuseFilters(c.req.query(), 'Revenue')
       await next()
     },
   )
@@ -1478,6 +1493,13 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
       selectSite,
       requireSiteReadable,
       costGate,
+      // Google's rows are per query, page, country and device, not per visit,
+      // so no Search Console read can apply a session filter, and none
+      // ignores one.
+      async (c, next) => {
+        refuseFilters(c.req.query(), 'Search Console')
+        await next()
+      },
     )
     const rejectBadRange = (range: { from: string; to: string }) => {
       if (Date.parse(range.to) <= Date.parse(range.from)) {

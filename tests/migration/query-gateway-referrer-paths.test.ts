@@ -204,7 +204,7 @@ describeIfClickHouse('referring pages over events_raw', () => {
       site_id: siteA,
       ...RANGE,
       referrer_domains: ['lobste.rs'],
-      filters: [{ dimension: 'country', operator: 'eq', values: ['US'] }],
+      filters: [{ dimension: 'country', operator: 'is', values: ['US'] }],
     })
     expect(rows).toEqual([])
   })

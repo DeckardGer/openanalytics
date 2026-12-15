@@ -1786,12 +1786,13 @@ function analyticsGet<T>(
 }
 
 /**
- * `filters` on the six reads below is the ADR-0075 session filter, passed as
- * the serialized JSON the chip row produced (`serializeFilters`). It is
- * accepted on overview, timeseries, pages, sources, geography and devices,
- * and deliberately NOT plumbed into custom events, performance or sessions,
- * where sending one is a `400 VALIDATION_FAILED`: the absence of the option
- * on those fetchers is the guard.
+ * `filters` on the reads below is the session filter, passed as the
+ * serialized JSON the chip row produced (`serializeFilters`). Overview,
+ * timeseries, sessions, pages, sources, referring pages, geography, devices,
+ * custom events and funnels all take it. Performance and every revenue read
+ * refuse it with `400 VALIDATION_FAILED` rather than ignore it, so those
+ * fetchers have no such option: the absence is the guard, and the cards that
+ * use them say they are unfiltered instead of sending one.
  */
 export function getAnalyticsOverview(
   siteId: string,
@@ -1860,13 +1861,15 @@ export function getAnalyticsTimeseries(
 export function getAnalyticsSessions(
   siteId: string,
   range: AnalyticsRange,
-  options?: RequestOptions
+  options?: RequestOptions & { filters?: string }
 ): Promise<AnalyticsSessionsResponse> {
+  const { filters, ...rest } = options ?? {};
   return analyticsGet<AnalyticsSessionsResponse>(
     siteId,
     "sessions",
     range,
-    options
+    rest,
+    filters ? { filters } : undefined
   );
 }
 
@@ -1878,7 +1881,13 @@ export function getAnalyticsSessions(
 export function getAnalyticsFunnel(
   siteId: string,
   range: AnalyticsRange,
-  input: { steps: string[]; window_ms: number; scope?: FunnelScope },
+  input: {
+    steps: string[];
+    window_ms: number;
+    scope?: FunnelScope;
+    /** The session filter: the funnel over the visits it selects. */
+    filters?: string;
+  },
   options?: RequestOptions
 ): Promise<AnalyticsFunnelResponse> {
   const query = new URLSearchParams({
@@ -1888,6 +1897,7 @@ export function getAnalyticsFunnel(
     window_ms: String(input.window_ms),
   });
   if (input.scope) query.set("scope", input.scope);
+  if (input.filters) query.set("filters", input.filters);
   for (const step of input.steps) query.append("steps", step);
   return api.get<AnalyticsFunnelResponse>(
     `/v1/sites/${encodeURIComponent(siteId)}/analytics/funnel?${query}`,
@@ -2106,13 +2116,15 @@ export function getAnalyticsCrawlerReferrals(
 export function getAnalyticsCustomEvents(
   siteId: string,
   range: AnalyticsRange,
-  options?: RequestOptions
+  options?: RequestOptions & { filters?: string }
 ): Promise<AnalyticsCustomEventsResponse> {
+  const { filters, ...rest } = options ?? {};
   return analyticsGet<AnalyticsCustomEventsResponse>(
     siteId,
     "custom-events",
     range,
-    options
+    rest,
+    filters ? { filters } : undefined
   );
 }
 

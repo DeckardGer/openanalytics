@@ -44,12 +44,11 @@ export function useSiteAnalytics<T>(
   ) => Promise<T>,
   mock: T,
   /**
-   * Per-read query state beyond the range. `filters` is the ADR-0075 chip
-   * row's serialized value and belongs only on the six reads that accept it
-   * (overview, timeseries, pages, sources, geography, devices); a card
-   * whose endpoint refuses filters simply never passes it, which is what
-   * keeps the chip row from 400-ing custom events and performance. `sort`
-   * is the pages ranking (a column header is a request change, ADR-0075 §3).
+   * Per-read query state beyond the range. `filters` is the chip row's
+   * serialized value and belongs only on the reads that accept it; a card
+   * whose endpoint refuses filters (web vitals) never passes it and says it
+   * is unfiltered instead, which is what keeps the chip row from 400-ing it.
+   * `sort` is the pages ranking (a column header is a request change).
    * `enabled: false` holds the read (it stays loading and fires nothing) for
    * a card that only needs it once a cut that uses it is picked.
    */

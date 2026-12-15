@@ -82,7 +82,7 @@ export function OverviewStats() {
   const params = useParams<{ site: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
   const { range, rangePending } = useAnalyticsInterval();
-  const { active: filtersActive, filtersParam } = useAnalyticsFilters();
+  const { filtersParam } = useAnalyticsFilters();
   const view = useOverviewView();
   const { compare } = view;
 
@@ -237,35 +237,28 @@ export function OverviewStats() {
       info: STAT_DEFINITIONS.pageviews,
       comparison: countComparison("pageviews"),
     },
-    /* Under an active filter these two go dark on purpose. They ride the
-       sessions read, which does not take a filter in v1, so the number in
-       hand is the unfiltered site, and printing it beside filtered visitor
-       counts would present two populations as one row of facts. A dash is
-       not measured-zero here; it is "not measurable on this view". */
+    /* Both ride the sessions read, which takes the screen's filter like
+       the overview read does, so all five tiles describe the same visits. */
     {
       tile: "bounce_rate",
       label: "Bounce rate",
-      display: filtersActive
-        ? "–"
-        : sessionData
-          ? percentLabel(sessionData.totals.bounce_rate)
-          : sessionsSettled
-            ? "–"
-            : null,
-      info: filtersActive ? FILTERED_SESSION_INFO : BOUNCE_INFO,
+      display: sessionData
+        ? percentLabel(sessionData.totals.bounce_rate)
+        : sessionsSettled
+          ? "–"
+          : null,
+      info: BOUNCE_INFO,
       comparison: sessionComparison("bounce_rate"),
     },
     {
       tile: "avg_visit",
       label: "Avg. visit",
-      display: filtersActive
-        ? "–"
-        : sessionData
-          ? durationLabel(sessionData.totals.avg_session_duration_ms)
-          : sessionsSettled
-            ? "–"
-            : null,
-      info: filtersActive ? FILTERED_SESSION_INFO : AVG_VISIT_INFO,
+      display: sessionData
+        ? durationLabel(sessionData.totals.avg_session_duration_ms)
+        : sessionsSettled
+          ? "–"
+          : null,
+      info: AVG_VISIT_INFO,
       comparison: sessionComparison("avg_visit"),
     },
   ];
@@ -275,7 +268,7 @@ export function OverviewStats() {
    * chart says it draws (`view.chart`), so a tile is pressed only while its
    * line is the one on the chart, and a button only where pressing it would
    * put one there. Revenue without bars, a session tile whose series cannot
-   * be drawn (a filter, a grain it cannot fold into) are simply numbers.
+   * be drawn (a grain it cannot fold into) are simply numbers.
    */
   const chartControl = (tile: StatTile): StatChartControl | undefined => {
     if (!view.enabled) return undefined;
@@ -292,9 +285,7 @@ export function OverviewStats() {
           tile shows a dash). */}
       {publisher}
       <PosterStatsPublisher
-        bounceRate={
-          filtersActive || !sessionData ? null : sessionData.totals.bounce_rate
-        }
+        bounceRate={sessionData ? sessionData.totals.bounce_rate : null}
         data={data}
         posterKey={posterKey(slug, range, filtersParam)}
       />
@@ -426,11 +417,6 @@ function RevenueCard({
     </StatFrame>
   );
 }
-
-/** Why the two session tiles are dashes while a filter is on. */
-const FILTERED_SESSION_INFO =
-  "Session metrics cannot be filtered yet, so this tile pauses while filters are active rather than showing the whole site's number next to filtered ones.";
-
 
 function StatGrid({ children }: { children: React.ReactNode }) {
   return (

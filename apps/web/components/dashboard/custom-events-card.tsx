@@ -11,6 +11,10 @@ import {
   useSiteAnalytics,
 } from "@/components/dashboard/analytics-card";
 import { CustomEventsModal } from "@/components/dashboard/custom-events-modal";
+import {
+  useAnalyticsFilters,
+  useRowFilter,
+} from "@/components/dashboard/filter-context";
 import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { RowBar } from "@/components/dashboard/row-bar";
 import {
@@ -22,6 +26,50 @@ import { MOCK_CUSTOM_EVENTS } from "@/lib/mock";
 import { trafficBars } from "@/lib/row-bars";
 
 /**
+ * An event's name, and its filter door when the screen filters by events.
+ *
+ * The press keeps the visits that fired this event; with Alt held, the
+ * visits that never did. The filter takes the tracked name, never the
+ * definition's label: the label is how the dashboard spells the event, and
+ * the name is what the event is.
+ */
+function EventName({
+  label,
+  name,
+  onSelect,
+}: {
+  label: string;
+  name: string;
+  onSelect: ((modifiers: { exclude: boolean }) => void) | undefined;
+}) {
+  // The raw tracked name is a title away rather than a second line the
+  // five-row panel has no room for.
+  const title = label === name ? undefined : name;
+  if (onSelect === undefined) {
+    return (
+      <span className="truncate text-sm" title={title}>
+        {label}
+      </span>
+    );
+  }
+  return (
+    <button
+      aria-label={`Filter by ${label}. Hold Alt to exclude it.`}
+      className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={(event) => onSelect({ exclude: event.altKey })}
+      title={
+        title === undefined
+          ? "Click to filter · Alt-click to exclude"
+          : `${title} · Click to filter · Alt-click to exclude`
+      }
+      type="button"
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
  * Custom events, from `GET /v1/sites/{site_id}/analytics/custom-events`.
  * One row per event name; conversions get a quiet marker so they read apart
  * from plain custom events without a second list.
@@ -31,9 +79,13 @@ import { trafficBars } from "@/lib/row-bars";
  * a page, so the header needs a click handler, not a href.
  */
 export function CustomEventsCard() {
+  // Under a filter these are the events fired inside the visits it selects.
+  const { filtersParam } = useAnalyticsFilters();
+  const rowFilter = useRowFilter();
   const resource = useSiteAnalytics(
     getAnalyticsCustomEvents,
-    MOCK_CUSTOM_EVENTS
+    MOCK_CUSTOM_EVENTS,
+    { filters: filtersParam }
   );
   const params = useParams<{ site: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
@@ -78,19 +130,11 @@ export function CustomEventsCard() {
                   >
                     <div className="flex items-center justify-between gap-4 px-5 py-1.5">
                       <span className="flex min-w-0 flex-1 items-center gap-2">
-                        {/* The definition's label when one exists; the raw
-                            tracked name is a title away rather than a second
-                            line the five-row panel has no room for. */}
-                        <span
-                          className="truncate text-sm"
-                          title={
-                            row.display_name === null
-                              ? undefined
-                              : row.event_name
-                          }
-                        >
-                          {row.display_name ?? row.event_name}
-                        </span>
+                        <EventName
+                          label={row.display_name ?? row.event_name}
+                          name={row.event_name}
+                          onSelect={rowFilter("event", row.event_name)}
+                        />
                         {row.event_type === "conversion" ? (
                           <Badge
                             className="shrink-0"

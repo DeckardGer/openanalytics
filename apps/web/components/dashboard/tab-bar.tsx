@@ -6,15 +6,22 @@ import {
   ArrowRight02Icon,
   AtIcon,
   Cancel01Icon,
+  File01Icon,
   InternetIcon,
+  Link01Icon,
   Location01Icon,
+  Login01Icon,
+  Logout01Icon,
+  Megaphone01Icon,
   Message01Icon,
   MoreHorizontalCircle02Icon,
   PipelineIcon,
   PuzzleIcon,
   SentIcon,
   Settings01Icon,
+  Tag01Icon,
   Tap01Icon,
+  Target01Icon,
   UserStoryIcon
 } from "hugeicons-react";
 import { AnimatePresence, motion, useSpring } from "motion/react";
@@ -51,7 +58,10 @@ import { assistant, errorCodeOf, LIVE_API, presentError } from "@/lib/api";
 import { useSession } from "@/lib/auth-client";
 import {
   DIMENSION_LABEL,
+  describeClause,
   filterValueLabel,
+  isEventDimension,
+  isSubstring,
   type FilterClause,
 } from "@/lib/analytics-filters";
 import { resolveReferrer } from "@/lib/referrers";
@@ -125,36 +135,111 @@ const SPRING = { type: "spring", stiffness: 550, damping: 40 } as const;
 /**
  * One filter value's mark, in the bar's own dark spelling: the favicon for
  * a source (the direct arrow for Direct), the flag for a country, the pin
- * for a city, the device glyph for a device. The same vocabulary the cards'
- * rows wear, so the chip is recognisably the row that was clicked.
+ * for a city, the device, browser or OS glyph, and a plain glyph for the
+ * dimensions that have no picture of their own. The same vocabulary the
+ * cards' rows wear, so the chip is recognisably the row that was clicked.
+ *
+ * A `contains` value is a fragment somebody typed, not a thing with a face:
+ * `de` is not Germany and `goo` has no favicon, so a substring clause wears
+ * its dimension's plain glyph whatever the dimension.
  */
 function filterMark(clause: FilterClause, value: string): React.ReactNode {
+  const plain = "size-3.5 text-white/70";
+  const exact = !isSubstring(clause.operator);
   switch (clause.dimension) {
     case "referrer_domain":
+      if (!exact) return <Link01Icon className={plain} />;
       return value === "" ? (
-        <ArrowRight02Icon className="size-3.5 text-white/70" />
+        <ArrowRight02Icon className={plain} />
       ) : (
         <Favicon
           className="size-3.5 rounded-full object-cover"
           domain={resolveReferrer(value).domain}
         />
       );
+    case "channel":
+      return <Megaphone01Icon className={plain} />;
+    case "utm_source":
+    case "utm_medium":
+    case "utm_campaign":
+    case "utm_term":
+    case "utm_content":
+      return <Tag01Icon className={plain} />;
     case "country":
-      return <FlagIcon className="size-3.5" code={value} />;
+      return exact ? (
+        <FlagIcon className="size-3.5" code={value} />
+      ) : (
+        <Location01Icon className={plain} />
+      );
     case "city":
-      return <Location01Icon className="size-3.5 text-white/70" />;
+      return <Location01Icon className={plain} />;
     case "device_type":
-      return <DeviceGlyph className="size-3.5 text-white/70" deviceType={value} />;
+      return <DeviceGlyph className={plain} deviceType={exact ? value : ""} />;
+    case "browser":
+      return exact ? (
+        <BrowserIcon className="size-3.5" family={value} />
+      ) : (
+        <InternetIcon className={plain} />
+      );
+    case "os":
+      return exact ? (
+        <OSIcon className="size-3.5" family={value} />
+      ) : (
+        <InternetIcon className={plain} />
+      );
+    case "entry_page":
+      return <Login01Icon className={plain} />;
+    case "exit_page":
+      return <Logout01Icon className={plain} />;
+    case "page":
+      return <File01Icon className={plain} />;
+    case "hostname":
+      return <InternetIcon className={plain} />;
+    case "event":
+      return <Target01Icon className={plain} />;
   }
 }
 
 /** How the chip spells one value; the source name is the resolved one, so
  *  the chip says what the Sources row it came from said. */
 function filterLabel(clause: FilterClause, value: string): string {
-  if (clause.dimension === "referrer_domain" && value !== "") {
+  const exact = !isSubstring(clause.operator);
+  if (exact && clause.dimension === "referrer_domain" && value !== "") {
     return resolveReferrer(value).name;
   }
-  return filterValueLabel(clause.dimension, value);
+  return filterValueLabel(clause.dimension, value, exact);
+}
+
+/**
+ * What a chip prints before its value when the clause is anything but a
+ * plain "is": the operator, in a word. A chip that only showed the value
+ * would draw "is Germany" and "is not Germany" identically, which is the
+ * one difference the chip exists to show. An event-scoped negative says
+ * "never", because that is what it means (see `describeClause`).
+ */
+function operatorPrefix(clause: FilterClause): string {
+  const never = isEventDimension(clause.dimension);
+  switch (clause.operator) {
+    case "is":
+      return "";
+    case "is_not":
+      return never ? "never " : "not ";
+    case "contains":
+      return "contains ";
+    case "not_contains":
+      return never ? "never contains " : "excludes ";
+  }
+}
+
+/** A stable key for a clause's chips: what it says, not where it sits. */
+function clauseKey(clause: FilterClause): string {
+  return [
+    clause.dimension,
+    clause.operator,
+    clause.where?.key ?? "",
+    clause.where?.value ?? "",
+    clause.values.join("\u0000"),
+  ].join("\u0001");
 }
 
 /**
@@ -200,11 +285,14 @@ function FilterChip({
   ref,
   removeLabel,
   showLabel,
+  text,
 }: {
   /** The mark, or the marks, drawn in the bar's own dark spelling. */
   children: React.ReactNode;
-  /** The full spelling: printed when `showLabel`, always in the title. */
+  /** The clause as a sentence: the hover title and the screen reader's. */
   label: string;
+  /** What the chip prints beside its marks when `showLabel`. */
+  text: string;
   onRemove: () => void;
   /**
    * Handed straight to the root, and not optional in spirit: the tray's
@@ -231,7 +319,7 @@ function FilterChip({
         {children}
       </span>
       {showLabel ? (
-        <span className="max-w-32 truncate">{label}</span>
+        <span className="max-w-40 truncate">{text}</span>
       ) : (
         <span className="sr-only">{label}</span>
       )}
@@ -266,7 +354,7 @@ function FilterChip({
  * span.
  */
 function FilterTray() {
-  const { clauses, removeDimension, removeValues } = useAnalyticsFilters();
+  const { clauses, removeClause, removeValues } = useAnalyticsFilters();
   return (
     <div>
       {/* `justify-center`, because the block stretches to the capsule's
@@ -286,17 +374,28 @@ function FilterTray() {
             end at. `relative` on the row is what the popped chips are
             positioned against. */}
         <AnimatePresence initial={false} mode="popLayout">
-          {clauses.flatMap((clause) => {
+          {clauses.flatMap((clause, index) => {
             const marks = filterMarks(clause);
-            if (marks.length > 2) {
-              const spelled = marks.map((mark) => mark.label).join(", ");
+            const prefix = operatorPrefix(clause);
+            const name = DIMENSION_LABEL[clause.dimension];
+            // A property condition belongs to the whole clause, so a clause
+            // that has one is one chip however few values it holds.
+            if (marks.length > 2 || clause.where !== undefined) {
               return [
                 <FilterChip
-                  key={clause.dimension}
-                  label={spelled}
-                  onRemove={() => removeDimension(clause.dimension)}
-                  removeLabel={`Remove the ${DIMENSION_LABEL[clause.dimension]} filter`}
-                  showLabel={false}
+                  key={clauseKey(clause)}
+                  label={describeClause(clause)}
+                  onRemove={() => removeClause(index)}
+                  removeLabel={`Remove the filter: ${describeClause(clause)}`}
+                  // Marks alone say "these three" for a plain `is`. Anything
+                  // else needs its words, or the chip is three flags that
+                  // could mean either "only" or "except".
+                  showLabel={prefix !== "" || clause.where !== undefined}
+                  text={
+                    clause.where !== undefined
+                      ? `${prefix}${marks.map((mark) => mark.label).join(", ")} · ${clause.where.key} = ${clause.where.value}`
+                      : `${prefix}${marks.length} ${name.toLowerCase()} values`
+                  }
                 >
                   {marks.map((mark) => (
                     <span className="flex items-center" key={mark.label}>
@@ -308,11 +407,12 @@ function FilterTray() {
             }
             return marks.map((mark) => (
               <FilterChip
-                key={`${clause.dimension}:${mark.label}`}
-                label={mark.label}
-                onRemove={() => removeValues(clause.dimension, mark.values)}
-                removeLabel={`Remove ${mark.label} from the ${DIMENSION_LABEL[clause.dimension]} filter`}
+                key={`${clauseKey(clause)}:${mark.label}`}
+                label={describeClause({ ...clause, values: mark.values.slice(0, 1) })}
+                onRemove={() => removeValues(index, mark.values)}
+                removeLabel={`Remove ${prefix}${mark.label} from the ${name} filter`}
                 showLabel
+                text={`${prefix}${mark.label}`}
               >
                 {filterMark(clause, mark.value)}
               </FilterChip>

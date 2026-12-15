@@ -12,6 +12,7 @@ import {
   useSiteAnalytics,
 } from "@/components/dashboard/analytics-card";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import type { FilterDimension } from "@/lib/analytics-filters";
 import { HoverList } from "@/components/dashboard/hover-list";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useApiResource } from "@/hooks/use-api-resource";
@@ -150,6 +151,52 @@ const VIEWS: {
   },
 ];
 
+/**
+ * What pressing a row of a cut filters by: every host a referrer row folded
+ * (`google.com`, `www.google.com` and `m.google.com` are one row and three
+ * session values), the channel the server put on a channel row, or the tag a
+ * utm row is.
+ */
+function sourceRowTarget(
+  view: SourceView,
+  row: FoldedRow
+): { dimension: FilterDimension; values: readonly string[] } | null {
+  if (view === "referrers") {
+    return { dimension: "referrer_domain", values: row.raw };
+  }
+  if (view === "channels") {
+    return row.channel === undefined
+      ? null
+      : { dimension: "channel", values: [row.channel] };
+  }
+  return { dimension: view, values: [row.label] };
+}
+
+/** A source row's press, or `undefined` when it has nothing left to add. */
+function sourceRowFilter(
+  view: SourceView,
+  row: FoldedRow,
+  filter: Pick<
+    ReturnType<typeof useAnalyticsFilters>,
+    "filters" | "hasValue" | "addFilter"
+  >
+): ((modifiers: { exclude: boolean }) => void) | undefined {
+  const target = sourceRowTarget(view, row);
+  if (target === null || target.values.length === 0) return undefined;
+  if (!filter.filters(target.dimension)) return undefined;
+  // Already filtered by every value this row folds: the press would add
+  // nothing, so the row does not offer one. Under a source filter this is
+  // most of the rows left standing.
+  if (target.values.every((value) => filter.hasValue(target.dimension, value))) {
+    return undefined;
+  }
+  return ({ exclude }) => {
+    for (const value of target.values) {
+      filter.addFilter(target.dimension, value, exclude ? "is_not" : "is");
+    }
+  };
+}
+
 /** One cut of the tuple list, ranked by visitors. */
 function foldView(items: SourceRow[], view: SourceView): FoldedRow[] {
   if (view === "referrers") return foldReferrers(items);
@@ -195,7 +242,7 @@ function shownRevenue(
 }
 
 export function TopSourcesCard() {
-  const { enabled, active, addFilter, hasValue, filtersParam } =
+  const { active, filters, addFilter, hasValue, filtersParam } =
     useAnalyticsFilters();
   const tuples = useSourcesResource();
   const [view, setView] = React.useState<SourceView>("referrers");
@@ -343,25 +390,11 @@ export function TopSourcesCard() {
                           icon={sourceMark(row)}
                           key={row.label}
                           name={row.label}
-                          // Referrers only: the utm cuts have no filter
-                          // dimension in v1, so their rows stay plain rows.
-                          onSelect={
-                            enabled &&
-                            view === "referrers" &&
-                            // Already filtered by every host this row folds:
-                            // the press would add nothing, so the row does not
-                            // offer one. Under a source filter this is most of
-                            // the rows left standing.
-                            !row.raw.every((domain) =>
-                              hasValue("referrer_domain", domain)
-                            )
-                              ? () => {
-                                  for (const domain of row.raw) {
-                                    addFilter("referrer_domain", domain);
-                                  }
-                                }
-                              : undefined
-                          }
+                          onSelect={sourceRowFilter(view, row, {
+                            filters,
+                            hasValue,
+                            addFilter,
+                          })}
                           pct={share(row.visitors)}
                           value={row.visitors.toLocaleString("en-US")}
                         />

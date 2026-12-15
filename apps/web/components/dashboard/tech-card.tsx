@@ -11,6 +11,7 @@ import {
 } from "@/components/dashboard/analytics-card";
 import { ImportedGapNote } from "@/components/dashboard/data-state";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import type { FilterDimension } from "@/lib/analytics-filters";
 import { HoverList } from "@/components/dashboard/hover-list";
 import {
   SeeAllModal,
@@ -132,8 +133,43 @@ function rowName(view: TechView, label: string): string {
   return view === "devices" ? (DEVICE_LABEL[label] ?? label) : familyLabel(label);
 }
 
+const TECH_DIMENSION: Record<TechView, FilterDimension> = {
+  devices: "device_type",
+  browsers: "browser",
+  os: "os",
+};
+
+/**
+ * A tech row's press, or `undefined` when it has nothing left to add.
+ *
+ * The browser and OS cuts fold the stored `"unknown"` and `""` into one
+ * "Other" row, so that row's filter is both values: filtering by one of them
+ * would show a number smaller than the row that was pressed.
+ */
+function techRowFilter(
+  view: TechView,
+  label: string,
+  filter: Pick<
+    ReturnType<typeof useAnalyticsFilters>,
+    "filters" | "hasValue" | "addFilter"
+  >
+): ((modifiers: { exclude: boolean }) => void) | undefined {
+  const dimension = TECH_DIMENSION[view];
+  if (!filter.filters(dimension)) return undefined;
+  const values =
+    view !== "devices" && label === "unknown" ? ["unknown", ""] : [label];
+  if (values.every((value) => filter.hasValue(dimension, value))) {
+    return undefined;
+  }
+  return ({ exclude }) => {
+    for (const value of values) {
+      filter.addFilter(dimension, value, exclude ? "is_not" : "is");
+    }
+  };
+}
+
 export function TechCard() {
-  const { enabled, active, filtersParam, addFilter, hasValue } =
+  const { active, filtersParam, filters, hasValue, addFilter } =
     useAnalyticsFilters();
   const resource = useSiteAnalytics(getAnalyticsDevices, MOCK_DEVICES, {
     filters: filtersParam,
@@ -230,18 +266,15 @@ export function TechCard() {
                           icon={rowMark(view, row.label)}
                           key={row.label}
                           name={rowName(view, row.label)}
-                          // Device type is the one filter dimension on this
-                          // card; browser and OS have none in v1, so those
-                          // rows stay plain. The value is the raw stored
-                          // token ("mobile"), which is what the session entry
-                          // carries and the filter matches.
-                          onSelect={
-                            view === "devices" &&
-                            enabled &&
-                            !hasValue("device_type", row.label)
-                              ? () => addFilter("device_type", row.label)
-                              : undefined
-                          }
+                          // Each cut is its own dimension. The value is
+                          // the raw stored token ("mobile", "chrome"), which
+                          // is what the session entry carries and the filter
+                          // matches, never the label printed beside it.
+                          onSelect={techRowFilter(view, row.label, {
+                            filters,
+                            hasValue,
+                            addFilter,
+                          })}
                           bar={bar(row.visitors)}
                           pct={share(row.visitors)}
                           value={row.visitors.toLocaleString("en-US")}

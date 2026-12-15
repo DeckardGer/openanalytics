@@ -10,7 +10,10 @@ import {
   useSiteAnalytics,
 } from "@/components/dashboard/analytics-card";
 import { ImportedGapNote } from "@/components/dashboard/data-state";
-import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import {
+  useAnalyticsFilters,
+  useRowFilter,
+} from "@/components/dashboard/filter-context";
 import { usePublishPosterCountries } from "@/components/dashboard/poster-publishers";
 import { HoverList } from "@/components/dashboard/hover-list";
 import {
@@ -118,8 +121,8 @@ function countryName(code: string): string {
 }
 
 export function LocationsCard() {
-  const { enabled, active, filtersParam, addFilter, hasValue } =
-    useAnalyticsFilters();
+  const { active, filtersParam } = useAnalyticsFilters();
+  const rowFilter = useRowFilter();
   const resource = useSiteAnalytics(getAnalyticsGeography, MOCK_GEOGRAPHY, {
     filters: filtersParam,
   });
@@ -248,23 +251,10 @@ export function LocationsCard() {
                           // The filter takes what the session entry stores:
                           // the ISO code for a country, the raw city string
                           // for a city, never the display name.
-                          onSelect={
-                            enabled &&
-                            // Nothing to add when this place is already in the
-                            // clause, so the row stops offering the press.
-                            !hasValue(
-                              view === "countries" ? "country" : "city",
-                              view === "countries" ? place.country : place.label
-                            )
-                              ? () =>
-                                  addFilter(
-                                    view === "countries" ? "country" : "city",
-                                    view === "countries"
-                                      ? place.country
-                                      : place.label
-                                  )
-                              : undefined
-                          }
+                          onSelect={rowFilter(
+                            view === "countries" ? "country" : "city",
+                            view === "countries" ? place.country : place.label
+                          )}
                           bar={bar(place.visitors)}
                           pct={share(place.visitors)}
                           value={place.visitors.toLocaleString("en-US")}

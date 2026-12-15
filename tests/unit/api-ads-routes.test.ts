@@ -724,6 +724,23 @@ describe('GET /marketing/campaigns', () => {
     expect(res.status).toBe(200)
   })
 
+  it('refuses a session filter by name rather than answer unfiltered', async () => {
+    // Spend is the ad platform's, per campaign and day, and revenue is per
+    // charge: neither is a visit, so a filter has nothing to select. The owner
+    // check still comes first, so a non-owner learns nothing but the 403.
+    world.connection = storedConnection()
+    const filters = encodeURIComponent(
+      JSON.stringify([{ dimension: 'country', operator: 'is', values: ['US'] }]),
+    )
+    const res = await send('GET', `${CAMPAIGNS}&filters=${filters}`, OWNER)
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as { error: { code: string; message: string } }
+    expect(body.error.code).toBe('VALIDATION_FAILED')
+    expect(body.error.message).toBe('Ad campaigns does not take a filter')
+    expect(world.gatewayCalls).toHaveLength(0)
+    expect((await send('GET', `${CAMPAIGNS}&filters=${filters}`, VIEWER)).status).toBe(403)
+  })
+
   it('refuses a malformed range', async () => {
     const res = await send(
       'GET',

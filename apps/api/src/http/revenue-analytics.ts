@@ -17,7 +17,7 @@ import {
 import { Hono } from 'hono'
 import type { AnalyticsService, RevenueConnectionInput } from '../analytics/service.ts'
 import { decodeRevenueCursor, type RevenueCursor } from '../analytics/revenue-cursor.ts'
-import { parseCompare, parseRange, parseResolution } from './analytics.ts'
+import { parseCompare, parseRange, parseResolution, refuseFilters } from './analytics.ts'
 import {
   requireAnalyticsAccess,
   requireCapability,
@@ -231,6 +231,14 @@ export function createRevenueAnalyticsRoutes(deps: {
       requireCapability('revenue:read'),
     )
   }
+
+  // Revenue is read per charge and joined to a visitor, not to the sessions a
+  // filter selects, so no revenue read can apply one. Refused after the owner
+  // check above, so a non-owner still learns nothing but the 403.
+  app.use(`${base}/*`, async (c, next) => {
+    refuseFilters(c.req.query(), 'Revenue')
+    await next()
+  })
 
   app.get(`${base}/summary`, async (c) => {
     const { siteId } = c.get('membership')

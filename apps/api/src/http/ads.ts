@@ -31,7 +31,7 @@ import {
 } from '@openanalytics/postgres'
 import { Hono, type Handler } from 'hono'
 import type { AnalyticsService } from '../analytics/service.ts'
-import { parseRange } from './analytics.ts'
+import { parseRange, refuseFilters } from './analytics.ts'
 import {
   requireAnalyticsAccess,
   requireCapability,
@@ -403,6 +403,13 @@ export function createAdsRoutes(deps: AdsRoutesDeps): Hono<Env> {
         siteMembership(db),
         requireAnalyticsAccess(db),
         requireCapability('revenue:read'),
+        // Spend is the ad platform's, per campaign and day, and revenue is per
+        // charge: neither is a visit, so a session filter cannot select them
+        // and the read refuses one by name rather than answer unfiltered.
+        async (c, next) => {
+          refuseFilters(c.req.query(), 'Ad campaigns')
+          await next()
+        },
       )
       app.get(path, readCampaigns)
     }

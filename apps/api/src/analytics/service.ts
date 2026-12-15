@@ -18,7 +18,10 @@ import {
   type LifetimeValueTouchTuple,
   coarsenPublicGeography,
   derivePreviousPeriod,
+  MAX_SOURCE_TUPLES,
   hasActiveFilters,
+  hasChannelFilter,
+  resolveChannelFilters,
   MAX_FUNNEL_RANGE_MS,
   mergeImportedRows,
   rankRevenueSegments,
@@ -31,6 +34,7 @@ import {
   revenueSiteRates,
   withholdBesideLoneHidden,
   normalizeFilters,
+  type ResolvedAnalyticsFilter,
   mergeSessionLayers,
   referrerPathForDisplay,
   resolveAnalyticsSources,
@@ -374,6 +378,12 @@ export interface AnalyticsFunnelRequest extends CacheEpochScoped, ImportScoped {
    * never zero, and the gateway never reads the revenue facts.
    */
   readonly withRevenue: boolean
+  /**
+   * The session filter, already parsed. With one, the funnel is computed over
+   * the events of the sessions it selects; absent or empty is the funnel as it
+   * always was.
+   */
+  readonly filters?: readonly AnalyticsFilter[] | undefined
 }
 
 /** Every event one property breakdown counts: its kept values and its `other` row. */
@@ -671,6 +681,61 @@ export class AnalyticsService {
     return classifyImportedRange(range, pointer, req.timezone) !== 'live_only'
   }
 
+  /**
+   * The filter set as the gateway takes it, for one range.
+   *
+   * Every clause passes through unchanged but a channel: a channel is computed
+   * by `classifyChannel` and stored nowhere, so the clause is resolved to the
+   * entry `(referrer, utm_source, utm_medium)` tuples of the range's sessions
+   * that classify to it — with the one function the Sources card uses, so the
+   * filter and the card cannot disagree about what Paid is.
+   *
+   * Per range, not per request: a comparison period has its own sessions and
+   * therefore its own tuples.
+   *
+   * A range with more distinct tuples than `MAX_SOURCE_TUPLES` is refused by
+   * name. Resolving over the head of the list would silently drop the long
+   * tail, and a channel made of many small sources is exactly where the tail
+   * is the answer.
+   */
+  async #gatewayFilters(
+    siteId: string,
+    filters: readonly AnalyticsFilter[],
+    range: { from: string; to: string },
+    cacheEpoch: number | undefined,
+  ): Promise<readonly ResolvedAnalyticsFilter[]> {
+    if (!hasChannelFilter(filters)) return filters as readonly ResolvedAnalyticsFilter[]
+    const result = await this.#gateway.query<Record<string, unknown>>(
+      'analytics.session_source_tuples',
+      {
+        site_id: siteId,
+        // A session that began up to a session cap before the range can own
+        // events inside it, and the filtered reads select it.
+        from: new Date(Date.parse(range.from) - 86_400_000).toISOString(),
+        to: range.to,
+      },
+      { cacheEpoch },
+    )
+    if (result.rows.length > MAX_SOURCE_TUPLES) {
+      const message = `this range has more than ${MAX_SOURCE_TUPLES} distinct sources, which is too many to filter by channel — narrow the range or filter by source instead`
+      throw new ApiError('VALIDATION_FAILED', message, {
+        details: {
+          dimension: 'channel',
+          max_sources: MAX_SOURCE_TUPLES,
+          issues: [{ path: 'filters', message }],
+        },
+      })
+    }
+    return resolveChannelFilters(
+      filters,
+      result.rows.map((row) => ({
+        referrerDomain: str(row['referrer_domain']),
+        utmSource: str(row['utm_source']),
+        utmMedium: str(row['utm_medium']),
+      })),
+    )
+  }
+
   // ---- Overview ---------------------------------------------------------
 
   async overview(req: AnalyticsOverviewRequest): Promise<Schemas['AnalyticsOverviewResponse']> {
@@ -797,7 +862,12 @@ export class AnalyticsService {
     const result = await this.#gateway.query<Record<string, unknown>>(
       target,
       filtered
-        ? { site_id: siteId, from, to, filters }
+        ? {
+            site_id: siteId,
+            from,
+            to,
+            filters: await this.#gatewayFilters(siteId, filters, { from, to }, cacheEpoch),
+          }
         : // The zone is bound even though a total has no bucket to label: it decides
           // which provider days the window contains, and the chart of this window
           // decides the same thing the same way.
@@ -947,7 +1017,7 @@ export class AnalyticsService {
           site_id: siteId,
           from,
           to,
-          filters,
+          filters: await this.#gatewayFilters(siteId, filters, { from, to }, cacheEpoch),
           // The filtered chart re-buckets `occurred_at` itself, so it takes the
           // zone wherever the unfiltered one does and never takes a cutover.
           ...(TIMEZONE_OPERATIONS.has(operation) ? { timezone } : {}),
@@ -1118,7 +1188,7 @@ export class AnalyticsService {
           // for. A `views` sort takes the caller's own limit, so a filtered read
           // with no sort issues exactly the rows it returns.
           limit: (req.sort ?? 'views') === 'views' ? req.limit : mergeFetchLimit(req.limit),
-          filters,
+          filters: await this.#gatewayFilters(req.siteId, filters, effective, req.cacheEpoch),
         },
         { cacheEpoch: req.cacheEpoch },
       ),
@@ -1282,7 +1352,9 @@ export class AnalyticsService {
         site_id: req.siteId,
         ...range,
         limit: fetchLimit,
-        ...(filters.length > 0 ? { filters } : {}),
+        ...(filters.length > 0
+          ? { filters: await this.#gatewayFilters(req.siteId, filters, range, req.cacheEpoch) }
+          : {}),
       },
       { cacheEpoch: req.cacheEpoch },
     )
@@ -1373,7 +1445,11 @@ export class AnalyticsService {
           ...effective,
           referrer_domains: hosts,
           limit: req.limit,
-          ...(filters.length > 0 ? { filters } : {}),
+          ...(filters.length > 0
+            ? {
+                filters: await this.#gatewayFilters(req.siteId, filters, effective, req.cacheEpoch),
+              }
+            : {}),
         },
         { cacheEpoch: req.cacheEpoch },
       ),
@@ -1547,6 +1623,11 @@ export class AnalyticsService {
   ): Promise<ReadonlyMap<string, Record<string, unknown>>> {
     const resolved = resolveAggregate(req)
     if (!resolved.servable) return new Map()
+    // The samples are stored per event name with no session in them, so there
+    // is no "last signup of the filtered sessions" to read. Under a filter the
+    // three fields are null — the contract's own "nothing to say" — rather
+    // than a sample of traffic the row beside it has just excluded.
+    if (this.#filtersOf(req).length > 0) return new Map()
 
     const result = await this.#gateway.query<Record<string, unknown>>(
       customEventSamplesOperationFor(resolved.sourceRollup),
@@ -1582,9 +1663,11 @@ export class AnalyticsService {
     if (!resolved.servable) this.#notServable(resolved.reason)
     const effective = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
 
+    const filters = this.#filtersOf(req)
+    const base = customEventPropertiesOperationFor(resolved.sourceRollup)
     const [result, freshness] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
-        customEventPropertiesOperationFor(resolved.sourceRollup),
+        filters.length > 0 ? this.#filteredOperation(base, effective) : base,
         {
           site_id: req.siteId,
           from: effective.from,
@@ -1593,6 +1676,11 @@ export class AnalyticsService {
           all_keys: req.allowedKeys === null,
           keys: req.allowedKeys ?? [],
           limit: req.limit,
+          ...(filters.length > 0
+            ? {
+                filters: await this.#gatewayFilters(req.siteId, filters, effective, req.cacheEpoch),
+              }
+            : {}),
         },
         { cacheEpoch: req.cacheEpoch },
       ),
@@ -1668,6 +1756,10 @@ export class AnalyticsService {
     if (!resolved.servable) this.#notServable(resolved.reason)
 
     const finalizedThroughIso = req.finalizedThrough ? req.finalizedThrough.toISOString() : null
+    const filters = this.#filtersOf(req)
+    if (filters.length > 0) {
+      return this.#filteredSessions(req, resolved, filters, finalizedThroughIso)
+    }
     const split = splitSessionRange({
       effectiveFrom: resolved.effectiveFrom,
       effectiveTo: resolved.effectiveTo,
@@ -1716,6 +1808,62 @@ export class AnalyticsService {
         // provisional_through is the leading edge of the data we have, reported
         // from the freshness watermark so a client can bound the revisable window
         // [finalized_through, provisional_through] (docs snapshot 02 §10, §15).
+        finalized_through: finalizedThroughIso,
+        provisional_through: freshness.watermark,
+      },
+      totals: mapSessionMetrics(merged.totals),
+      series: merged.series.map((point) => ({
+        bucket: point.bucket,
+        ...mapSessionMetrics(point),
+      })),
+    }
+  }
+
+  /**
+   * Session metrics for the sessions a filter set selects.
+   *
+   * One read over the session facts for the whole range, where the unfiltered
+   * read splits it into a finalized rollup layer and a provisional facts
+   * layer: the session rollups are keyed by bucket alone and carry nothing a
+   * filter could select on, so there is no finalized layer to read. The
+   * measures are the provisional layer's own, and `layering` still reports the
+   * finalizer's watermark — sessions after it can still be revised, filtered
+   * or not.
+   */
+  async #filteredSessions(
+    req: AnalyticsSessionsRequest,
+    resolved: Extract<ReturnType<typeof resolveSession>, { servable: true }>,
+    filters: readonly AnalyticsFilter[],
+    finalizedThroughIso: string | null,
+  ): Promise<Schemas['AnalyticsSessionsResponse']> {
+    const range = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
+    const operation = this.#filteredOperation(resolved.provisionalOperation, range)
+    const [layer, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        operation,
+        {
+          site_id: req.siteId,
+          ...range,
+          ...(resolved.withTimezone ? { timezone: req.timezone } : {}),
+          filters: await this.#gatewayFilters(req.siteId, filters, range, req.cacheEpoch),
+        },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+    const merged = mergeSessionLayers(layer.rows.map(sessionLayerRow), [])
+    return {
+      meta: this.#meta({
+        requested: { from: req.from, to: req.to },
+        effective: range,
+        timezone: req.timezone,
+        resolution: resolved.grain,
+        freshness,
+        comparisonRange: null,
+        truncated: layer.meta.truncated,
+        cached: layer.meta.cached,
+      }),
+      layering: {
         finalized_through: finalizedThroughIso,
         provisional_through: freshness.watermark,
       },
@@ -1844,15 +1992,7 @@ export class AnalyticsService {
       cacheEpoch,
     })
     return {
-      rows: result.rows.map((row) => ({
-        bucket: bucketToIso(row['bucket']),
-        sessions: num(row['sessions']),
-        engagedSessions: num(row['engaged_sessions']),
-        bouncedSessions: num(row['bounced_sessions']),
-        pageviews: num(row['pageviews']),
-        totalSessionDurationMs: num(row['total_session_duration_ms']),
-        totalActiveDurationMs: num(row['total_active_duration_ms']),
-      })),
+      rows: result.rows.map(sessionLayerRow),
       truncated: result.meta.truncated,
       cached: result.meta.cached,
     }
@@ -1874,8 +2014,13 @@ export class AnalyticsService {
       )
     }
 
-    const operation =
-      req.scope === 'session' ? 'analytics.funnel_session' : 'analytics.funnel_visitor'
+    const filters = normalizeFilters(req.filters ?? [])
+    const range = { from: req.from, to: req.to }
+    const base = req.scope === 'session' ? 'analytics.funnel_session' : 'analytics.funnel_visitor'
+    // A filtered funnel is the same funnel over the events of the sessions the
+    // filter selects, on its own operation so an unfiltered funnel issues the
+    // statement it always issued.
+    const operation = filters.length > 0 ? this.#filteredOperation(base, range) : base
     const [result, freshness] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
         operation,
@@ -1886,6 +2031,9 @@ export class AnalyticsService {
           steps: req.steps,
           window_ms: req.windowMs,
           with_revenue: req.withRevenue,
+          ...(filters.length > 0
+            ? { filters: await this.#gatewayFilters(req.siteId, filters, range, req.cacheEpoch) }
+            : {}),
         },
         { cacheEpoch: req.cacheEpoch },
       ),
@@ -3306,6 +3454,19 @@ function groupVisitorSessions(
         ? 1
         : -1,
   )
+}
+
+/** One row of a session read, in the layer merge's own names. */
+function sessionLayerRow(row: Record<string, unknown>): SessionMeasures & { bucket: string } {
+  return {
+    bucket: bucketToIso(row['bucket']),
+    sessions: num(row['sessions']),
+    engagedSessions: num(row['engaged_sessions']),
+    bouncedSessions: num(row['bounced_sessions']),
+    pageviews: num(row['pageviews']),
+    totalSessionDurationMs: num(row['total_session_duration_ms']),
+    totalActiveDurationMs: num(row['total_active_duration_ms']),
+  }
 }
 
 const EMPTY_LAYER = {

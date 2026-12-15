@@ -458,8 +458,8 @@ export const FILTERED_MAX_SPAN_DAYS = 92
  * Every filtered operation the gateway registers.
  *
  * Written out rather than derived by string surgery alone, because the surgery
- * is what decides whether a report is filterable at all: `custom_events` and
- * `performance` have no filtered counterpart in v1, and mapping their ids by
+ * is what decides whether a report is filterable at all: `performance` has no
+ * filtered counterpart, and mapping its id by
  * pattern would produce an operation name the gateway rejects as unknown —
  * a 400 that says nothing, where the api should say "this report does not take
  * a filter yet".
@@ -483,14 +483,30 @@ const FILTERED_OPERATIONS: ReadonlySet<string> = new Set([
   'analytics.filtered_devices_day',
   'analytics.filtered_page_sessions_hour',
   'analytics.filtered_page_sessions_day',
+  'analytics.filtered_custom_events_hour',
+  'analytics.filtered_custom_events_day',
+  'analytics.filtered_custom_event_properties_hour',
+  'analytics.filtered_custom_event_properties_day',
+  'analytics.filtered_sessions_hour',
+  'analytics.filtered_sessions_day',
+  'analytics.filtered_sessions_day_local',
+  'analytics.filtered_funnel_visitor',
+  'analytics.filtered_funnel_session',
 ])
 
-/** The reports a filter may be applied to in v1 (ADR-0075, D-F2). */
+/**
+ * The breakdown reports a filter may be applied to.
+ *
+ * `performance` is the one that is not: a web-vital sample is stored per
+ * metric and device with no session in it (`performance_events`), so there is
+ * nothing for a session filter to select and the read is refused by name.
+ */
 export const FILTERABLE_REPORT_SLUGS: readonly ReportSlug[] = [
   'pages',
   'sources',
   'geography',
   'devices',
+  'custom_events',
 ]
 
 /**
@@ -503,7 +519,12 @@ export const FILTERABLE_REPORT_SLUGS: readonly ReportSlug[] = [
  * disagree about what "today" means.
  */
 export function filteredOperationFor(operation: string): string | null {
-  const candidate = operation.replace(/^analytics\./, 'analytics.filtered_')
+  // The session read's filtered twin is named for what it is rather than for
+  // the layer it borrows its measures from: there is one filtered session
+  // read per grain, not a finalized and a provisional one.
+  const candidate = operation
+    .replace(/^analytics\./, 'analytics.filtered_')
+    .replace('filtered_sessions_provisional_', 'filtered_sessions_')
   return FILTERED_OPERATIONS.has(candidate) ? candidate : null
 }
 
@@ -663,6 +684,10 @@ export const TIMEZONE_OPERATIONS: ReadonlySet<string> = new Set([
   // The crawler totals and page lists have no bucket and take no zone.
   'analytics.crawler_timeseries_hour',
   'analytics.crawler_timeseries_day',
+  // The filtered session read buckets `session_start` in local time at the
+  // same two grains the provisional layer does.
+  'analytics.filtered_sessions_hour',
+  'analytics.filtered_sessions_day_local',
 ])
 
 /**

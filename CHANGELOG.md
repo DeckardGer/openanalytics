@@ -244,6 +244,76 @@ safe to run ahead of the code. Nothing to do by hand.
 - **`/v1/read` refuses a tracking key or a server ingest key by its prefix**,
   before any lookup. Both were already refused; this only makes it cheaper.
 
+### Filters on every dimension
+
+**Upgrade notes: none for filters.** No migration, no new environment variable
+and no backfill: every filter dimension reads a column the session facts and
+raw events already carry. Deploy the query gateway before (or with) the API —
+the API asks for operations only the new gateway registers.
+
+### Added
+
+- **Filters on every dimension, with is / is not / contains / does not
+  contain.** A filter can now name the source, channel, any UTM tag (source,
+  medium, campaign, term, content), country, city, device, browser, OS, entry
+  page, exit page, a page viewed, a hostname viewed, or a custom event fired —
+  optionally with one property condition (`event is signup where plan = pro`).
+  Values within one filter are OR, filters combine with AND, up to 10 filters
+  (4 of them on page, hostname and event together) and 20 values each.
+- **The rule is unchanged and now covers pages and events: a filter selects
+  sessions, and the report shows everything those sessions did.** `page is
+/pricing` is the sessions that viewed `/pricing` at least once, with every
+  other page they viewed still listed. `page is not /pricing` is the sessions
+  that **never** viewed it. `contains` is a case-insensitive substring; `%` and
+  `_` in a value are ordinary characters.
+- **More reports take a filter:** session totals (bounce rate, visit
+  duration), custom events, a custom event's property breakdown and funnels,
+  on the dashboard, `/v1/sites/{site_id}/analytics/*`, `/v1/read/analytics/*`
+  and the MCP tools. The overview, chart, comparison, pages, sources,
+  referring pages, locations and devices reports already did.
+- **A Filter button on the overview, and Alt-click to exclude.** Clicking a
+  breakdown row still keeps the visits that match it; Alt-click (Option-click)
+  now leaves them out instead. The Filter button beside the date range builds
+  what a row cannot say: a value that is not on screen, `contains`, a second
+  page the same visit must have viewed, an event with a property. Rows of
+  every cut are now filter doors — pages, entry and exit pages, channels,
+  campaigns, UTM source and medium, browsers, operating systems and custom
+  events, as well as sources, countries, cities and devices.
+- **Bounce rate and average visit follow the filter.** Those two tiles, their
+  comparison and their chart lines used to go blank while a filter was on.
+- **Cards a filter cannot reach say so.** Revenue, most valuable traffic, ad
+  campaigns, AI crawlers, Google Search Console, web vitals and realtime are
+  marked "not filtered" while a filter is on, and web vitals and realtime grey
+  out.
+- **A public share can be filtered by what it publishes.** A share accepts a
+  filter on a dimension only when its owner has opted in to the surface that
+  shows that dimension (sources, geography, devices or pages), and never by
+  city or by custom event.
+
+### Changed
+
+- **The filter operators are `is`, `is_not`, `contains` and `not_contains`.**
+  `eq` and `in` are still read, as `is`, so a link or an integration written
+  before this release keeps working.
+- **A filter is refused where it cannot be applied, never ignored.** Web
+  vitals, every revenue read (subscriptions and lifetime value included), ad
+  campaigns, the AI crawler reports, Google Search Console, the recent-visitor
+  feed and a visitor trail answer `400 VALIDATION_FAILED` to a `filters`
+  parameter. Web vitals, custom events and ad campaigns used to ignore one. The realtime stream takes no parameters
+  and stays unfiltered.
+- **Under a filter the custom-events report's `last_seen_at`,
+  `sample_page_path` and `sample_properties` are `null`**: a sample is stored
+  per event name with no session in it.
+- A filter value may be 256 characters (was 128), and all the values of one
+  request together at most 4096.
+
+### Known limits
+
+- A filtered read still covers at most 92 days and live data only.
+- A `channel` filter is refused over a range with more than 1000 distinct
+  source / UTM-source / UTM-medium combinations; filter by source instead.
+- There is no region dimension: the pipeline stores a country and a city.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

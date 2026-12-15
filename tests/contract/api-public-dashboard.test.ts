@@ -832,3 +832,70 @@ describe('the public surface carries no pipeline metadata (ADR-0039, D10)', () =
     }
   })
 })
+
+describe('filters on a public share', () => {
+  const filtered = (path: string, clauses: unknown) =>
+    `${url(path)}&filters=${encodeURIComponent(JSON.stringify(clauses))}`
+
+  it('applies a filter on a dimension whose own surface the share publishes', async () => {
+    share.value = { ...sharedWith('shareOverview'), shareSources: true }
+    const res = await buildApp().fetch(
+      new Request(filtered('overview', [{ dimension: 'referrer_domain', values: ['google.com'] }])),
+    )
+    expect(res.status).toBe(200)
+  })
+
+  it('refuses a filter that would read a surface the share does not publish', async () => {
+    // `referrer_domain is competitor.com` on the overview is the sources report
+    // with one row. A share that keeps its sources private keeps that row too.
+    share.value = sharedWith('shareOverview')
+    const res = await buildApp().fetch(
+      new Request(filtered('overview', [{ dimension: 'referrer_domain', values: ['google.com'] }])),
+    )
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as { error: { code: string; message: string } }
+    expect(body.error.code).toBe('VALIDATION_FAILED')
+    expect(body.error.message).toBe('this dashboard cannot be filtered by referrer_domain')
+  })
+
+  it('never filters by city or by event, whatever the share publishes', async () => {
+    // The public geography report hides a city under a visitor threshold, and a
+    // city filter on the overview would read exactly the count it withholds.
+    // No public surface shows custom events at all.
+    share.value = {
+      siteId: SITE,
+      siteStatus: 'active',
+      enabled: true,
+      shareOverview: true,
+      shareGeography: true,
+      shareRealtime: true,
+      shareTimeseries: true,
+      shareSessions: true,
+      sharePages: true,
+      shareSources: true,
+      shareDevices: true,
+      shareIdentity: true,
+    }
+    for (const dimension of ['city', 'event']) {
+      const res = await buildApp().fetch(
+        new Request(filtered('overview', [{ dimension, values: ['x'] }])),
+      )
+      expect(res.status, dimension).toBe(400)
+    }
+    // Every other dimension is answered on a fully published share.
+    for (const dimension of ['country', 'browser', 'page', 'utm_campaign', 'entry_page']) {
+      for (const surface of ['overview', 'timeseries', 'sessions', 'pages', 'sources', 'devices']) {
+        const res = await buildApp().fetch(
+          new Request(filtered(surface, [{ dimension, operator: 'is_not', values: ['x'] }])),
+        )
+        expect(res.status, `${surface} by ${dimension}`).toBe(200)
+      }
+    }
+  })
+
+  it('refuses a malformed filter rather than answering unfiltered', async () => {
+    share.value = sharedWith('shareOverview')
+    const res = await buildApp().fetch(new Request(`${overviewUrl}&filters=not-json`))
+    expect(res.status).toBe(400)
+  })
+})

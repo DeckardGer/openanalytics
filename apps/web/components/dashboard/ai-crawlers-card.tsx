@@ -9,6 +9,7 @@ import {
   useSiteAnalytics,
 } from "@/components/dashboard/analytics-card";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
+import { UnfilteredBadge } from "@/components/dashboard/filter-context";
 import { HoverList } from "@/components/dashboard/hover-list";
 import {
   SeeAllModal,
@@ -372,7 +373,12 @@ export function AiCrawlersCard() {
             ) : null}
           </span>
         }
-        titleAside={<InfoTip text={AI_CRAWLERS_CAVEAT} width="w-72" />}
+        titleAside={
+          <>
+            <UnfilteredBadge why="A crawler hit is reported by the site's server and belongs to no visit, so a filter cannot select it. These are the whole site's." />
+            <InfoTip text={AI_CRAWLERS_CAVEAT} width="w-72" />
+          </>
+        }
       >
         {resource.status === "error" ? (
           <ApiErrorPanel

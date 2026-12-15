@@ -210,13 +210,27 @@ const FILTERS_PARAM = {
   name: 'filters',
   description:
     'Optional session filter, as a JSON array of {dimension, operator, values}. ' +
-    'Dimensions: referrer_domain, country, city, device_type. Operators: eq, in. ' +
-    'Clauses combine with AND; values within one clause are OR. ' +
-    'It selects SESSIONS whose ENTRY carried the value and then reports everything ' +
-    'those sessions did — so a visit that arrived from youtube.com and read five ' +
-    'pages contributes all five, not just the landing one. ' +
+    'It selects SESSIONS and then reports everything those sessions did — so a visit ' +
+    'that arrived from youtube.com and read five pages contributes all five, not just ' +
+    'the landing one. ' +
+    'Session attributes (one value per session, taken at its entry): referrer_domain ' +
+    '("" is Direct), channel (paid, email, affiliate, ai, organic_search, social, ' +
+    'referral, direct), utm_source, utm_medium, utm_campaign, utm_term, utm_content, ' +
+    'country (ISO code), city, device_type, browser, os, entry_page, exit_page. ' +
+    'Event-scoped dimensions match what happened inside the session: page (a path it ' +
+    'viewed), hostname (a host it viewed a page on), event (a custom event or ' +
+    'conversion it fired, by name; add "where":{"key":"value"} for one property ' +
+    'condition). ' +
+    'Operators: is, is_not (exact, case-sensitive), contains, not_contains ' +
+    '(case-insensitive substring). channel takes is and is_not only. ' +
+    'Values within one clause are OR; clauses combine with AND. ' +
+    'On an event-scoped dimension is means "at least once" and is_not means "never": ' +
+    '{"dimension":"page","operator":"is_not","values":["/pricing"]} is the sessions ' +
+    'that never viewed /pricing. ' +
+    'At most 10 clauses (4 event-scoped) and 20 values per clause. ' +
     'A filtered read covers at most 92 days and reads live data only. ' +
-    'Example: [{"dimension":"country","operator":"in","values":["US","CA"]}]',
+    'Example: [{"dimension":"country","operator":"is","values":["US","CA"]},' +
+    '{"dimension":"event","operator":"is","values":["signup"],"where":{"plan":"pro"}}]',
   required: false,
 } as const
 
@@ -575,7 +589,7 @@ const mcpTools: McpToolDefinition[] = [
     description:
       'Session counts and durations, with the finalizer watermark that says how much of the range can still be revised.',
     path: '/read/analytics/sessions',
-    params: [...RANGE_PARAMS],
+    params: [...RANGE_PARAMS, FILTERS_PARAM],
     needsSite: true,
     scope: 'analytics:read',
   },
@@ -583,9 +597,9 @@ const mcpTools: McpToolDefinition[] = [
     name: 'custom_events',
     title: 'Custom Events',
     description:
-      'Custom events on one site over a range, by count: event name and type, events, billable events and unique visitors, plus `display_name` and the unrendered `display_template` where the event has a dashboard definition (null where it has none). Use it to read conversions and other tracked actions. Takes no filters. Needs a person’s credential: a site API key is refused.',
+      'Custom events on one site over a range, by count: event name and type, events, billable events and unique visitors, plus `display_name` and the unrendered `display_template` where the event has a dashboard definition (null where it has none). Use it to read conversions and other tracked actions. Under a filter the last-seen sample fields are null. Needs a person’s credential: a site API key is refused.',
     path: '/read/analytics/custom-events',
-    params: [...RANGE_PARAMS, LIMIT_PARAM],
+    params: [...RANGE_PARAMS, LIMIT_PARAM, FILTERS_PARAM],
     needsSite: true,
     scope: 'analytics:read',
   },
@@ -593,7 +607,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'custom_event_properties',
     title: 'Custom Event Properties',
     description:
-      'One custom event’s properties broken down by value over a range: for each property key, the values with the most events (with unique visitors) and an `other` row for the rest (null when nothing was cut). Use it for questions like which plan people picked or which trigger opened a paywall. A number or boolean value reads as its JSON text. Keys an event definition does not declare are left out when it declares any; order_id and the reserved oa_ keys never appear. Takes no filters. Needs a person’s credential: a site API key is refused.',
+      'One custom event’s properties broken down by value over a range: for each property key, the values with the most events (with unique visitors) and an `other` row for the rest (null when nothing was cut). Use it for questions like which plan people picked or which trigger opened a paywall. A number or boolean value reads as its JSON text. Keys an event definition does not declare are left out when it declares any; order_id and the reserved oa_ keys never appear. Needs a person’s credential: a site API key is refused.',
     path: '/read/analytics/custom-events/properties',
     params: [
       ...RANGE_PARAMS,
@@ -607,6 +621,7 @@ const mcpTools: McpToolDefinition[] = [
         description: 'Values per property key before the other row, 1 to 50. Defaults to 10.',
         required: false,
       },
+      FILTERS_PARAM,
     ],
     needsSite: true,
     scope: 'analytics:read',
@@ -615,7 +630,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'performance',
     title: 'Web Vitals',
     description:
-      'Web-vital measurements per metric and device type over a range: sample count, mean, p50/p75/p90/p95/p99 and the good / needs-improvement / poor split. Takes no filters. Needs a person’s credential: a site API key is refused.',
+      'Web-vital measurements per metric and device type over a range: sample count, mean, p50/p75/p90/p95/p99 and the good / needs-improvement / poor split. Takes no filters: a web-vital sample belongs to no session. Needs a person’s credential: a site API key is refused.',
     path: '/read/analytics/performance',
     params: [...RANGE_PARAMS, LIMIT_PARAM],
     needsSite: true,
@@ -625,7 +640,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'funnel_results',
     title: 'Funnel Results',
     description:
-      'Run a funnel over a range and return, per step, the units that reached it and the conversion rate from the first step. Either name a stored funnel with funnel_id (from list_funnels), which runs its own steps, scope and window, or give ad-hoc steps with window_ms and optionally scope — never both. A step is a page path or custom event name matched exactly, or a JSON step object: {"page":"/discount/*"} for a path pattern where * matches anything, or {"event":"plan_selected","where":{"plan":"yearly"}} for an event whose properties equal the given text (up to 3 conditions). With scope "visitor" a signed-in person’s days count as one unit through identify(). For an owner whose grant includes revenue:read each step also carries buyers (visitors who reached it and have an attributed new subscription or one-off purchase in the range; a renewal or plan change alone does not make a buyer) and revenue_minor (every attributed charge of the visitors who reached it, renewals included), with the response’s currency; otherwise those fields are absent, never zero. The range is at most 92 days. Needs a person’s credential: a site API key is refused.',
+      'Run a funnel over a range and return, per step, the units that reached it and the conversion rate from the first step. Either name a stored funnel with funnel_id (from list_funnels), which runs its own steps, scope and window, or give ad-hoc steps with window_ms and optionally scope — never both. A step is a page path or custom event name matched exactly, or a JSON step object: {"page":"/discount/*"} for a path pattern where * matches anything, or {"event":"plan_selected","where":{"plan":"yearly"}} for an event whose properties equal the given text (up to 3 conditions). With scope "visitor" a signed-in person’s days count as one unit through identify(). For an owner whose grant includes revenue:read each step also carries buyers (visitors who reached it and have an attributed new subscription or one-off purchase in the range; a renewal or plan change alone does not make a buyer) and revenue_minor (every attributed charge of the visitors who reached it, renewals included), with the response’s currency; otherwise those fields are absent, never zero. With filters the funnel is computed over the events of the sessions the filter selects. The range is at most 92 days. Needs a person’s credential: a site API key is refused.',
     path: '/read/analytics/funnel',
     params: [
       ...RANGE_PARAMS,
@@ -653,6 +668,7 @@ const mcpTools: McpToolDefinition[] = [
           'Ad-hoc unit: "visitor" (default) or "session", the visitor plus the client session hint.',
         required: false,
       },
+      FILTERS_PARAM,
     ],
     needsSite: true,
     scope: 'analytics:read',

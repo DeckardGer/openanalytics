@@ -779,6 +779,47 @@ describe('the landing pages', () => {
   })
 })
 
+describe('a session filter', () => {
+  // Google's rows are per query, page, country and device, not per visit, so
+  // there is nothing for a session filter to select. A read that answered as if
+  // one had been applied would put Google's whole-site numbers under a filtered
+  // heading, so both reads, on both doors, refuse it by name.
+  const FILTERS = encodeURIComponent(
+    JSON.stringify([{ dimension: 'country', operator: 'is', values: ['US'] }]),
+  )
+
+  it('is refused by name on the dashboard reads, never ignored', async () => {
+    world.connection = stored()
+    for (const path of ['report', 'landing-pages']) {
+      const res = await send('GET', `${BASE}/${path}?${RANGE}&filters=${FILTERS}`, OWNER)
+      expect(res.status, path).toBe(400)
+      const body = (await res.json()) as { error: { code: string; message: string } }
+      expect(body.error.code).toBe('VALIDATION_FAILED')
+      expect(body.error.message).toBe('Search Console does not take a filter')
+    }
+    expect(world.gatewayCalls).toEqual([])
+  })
+
+  it('is refused by name on the read door', async () => {
+    world.connection = stored()
+    world.apiKey = true
+    for (const path of ['report', 'landing-pages']) {
+      const res = await send(
+        'GET',
+        `/v1/read/search-console/${path}?${RANGE}&filters=${FILTERS}`,
+        undefined,
+        undefined,
+        app,
+        { authorization: `Bearer ${API_KEY}` },
+      )
+      expect(res.status, path).toBe(400)
+      const body = (await res.json()) as { error: { code: string; message: string } }
+      expect(body.error.message).toBe('Search Console does not take a filter')
+    }
+    expect(world.gatewayCalls).toEqual([])
+  })
+})
+
 describe('secrecy', () => {
   it('never put a token, the code or the client secret in a log line', () => {
     noSecret(JSON.stringify(captured.lines))

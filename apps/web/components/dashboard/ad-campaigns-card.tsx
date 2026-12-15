@@ -3,6 +3,7 @@
 import { Megaphone01Icon } from "hugeicons-react";
 import { AnimatePresence } from "motion/react";
 import * as React from "react";
+import { UnfilteredBadge } from "@/components/dashboard/filter-context";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import {
   AdCampaignList,
@@ -121,6 +122,9 @@ export function AdCampaignsCard() {
               </span>
             ) : null}
           </span>
+        }
+        titleAside={
+          <UnfilteredBadge why="Ad spend comes from the ad platform per campaign, not from visits, so a filter cannot select it." />
         }
       >
         <SkeletonReveal

@@ -90,6 +90,14 @@ const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
   'analytics.crawler_pages': { verdicts: ['verified', 'unknown'] },
   'analytics.crawler_page_companies': { verdicts: ['verified', 'unknown'] },
   'analytics.ai_referral_landings': { needles: ['chatgpt.com', 'claude'] },
+  'analytics.filtered_custom_event_properties_hour': { event_name: 'e', all_keys: true, keys: [] },
+  'analytics.filtered_custom_event_properties_day': {
+    event_name: 'e',
+    all_keys: false,
+    keys: ['plan'],
+  },
+  'analytics.filtered_funnel_visitor': { steps: ['/a', '/b'], window_ms: 1_000 },
+  'analytics.filtered_funnel_session': { steps: ['/a', '/b'], window_ms: 1_000 },
 }
 
 /**
@@ -220,7 +228,7 @@ describe('operation parameters resolve from the operation id alone', () => {
           const params = operation.id.startsWith('analytics.filtered_')
             ? {
                 ...withLimit,
-                filters: [{ dimension: 'country', operator: 'eq', values: ['US'] }],
+                filters: [{ dimension: 'country', operator: 'is', values: ['US'] }],
               }
             : withLimit
           const label = `${operation.id} tz=${timezone} import=${pointer === null ? 'none' : 'published'}`

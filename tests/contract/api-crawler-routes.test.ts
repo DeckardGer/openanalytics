@@ -465,6 +465,48 @@ describe('GET …/analytics/crawlers/pages and /referrals', () => {
   })
 })
 
+describe('a session filter on a crawler read', () => {
+  // A crawler hit belongs to no session, so there is nothing for a filter to
+  // select. Answering as if one had been applied would put the whole site's
+  // crawler traffic under a filtered heading, so every read refuses it by name
+  // before the gateway is asked anything.
+  const FILTERS = encodeURIComponent(
+    JSON.stringify([{ dimension: 'country', operator: 'is', values: ['US'] }]),
+  )
+
+  it('is refused by name on all three dashboard reads, never ignored', async () => {
+    const app = buildApp()
+    for (const path of ['crawlers', 'crawlers/pages', 'crawlers/referrals']) {
+      const res = await app.fetch(new Request(sitePath(`${path}?${RANGE}&filters=${FILTERS}`)))
+      expect(res.status, path).toBe(400)
+      const body = (await res.json()) as { error: { code: string; message: string } }
+      expect(body.error.code).toBe('VALIDATION_FAILED')
+      expect(body.error.message).toBe('The Crawlers report does not take a filter')
+    }
+    expect(gatewayCalls).toHaveLength(0)
+  })
+
+  it('is refused by name on all three /v1/read reads', async () => {
+    resolvedKey.value = {
+      id: 'key-1',
+      siteId: SITE,
+      type: 'private_read',
+      scopes: ['site:read', 'analytics:read'],
+    }
+    for (const path of ['crawlers', 'crawlers/pages', 'crawlers/referrals']) {
+      const res = await buildApp(false).fetch(
+        new Request(`http://api.test/v1/read/analytics/${path}?${RANGE}&filters=${FILTERS}`, {
+          headers: { authorization: `Bearer ${READ_KEY}` },
+        }),
+      )
+      expect(res.status, path).toBe(400)
+      const body = (await res.json()) as { error: { code: string; message: string } }
+      expect(body.error.message).toBe('The Crawlers report does not take a filter')
+    }
+    expect(gatewayCalls).toHaveLength(0)
+  })
+})
+
 describe('GET /v1/read/analytics/crawlers…', () => {
   const get = (path: string) =>
     buildApp(false).fetch(
