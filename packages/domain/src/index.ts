@@ -388,6 +388,14 @@ export {
   type ReferrerContext,
 } from './referrer.ts'
 
+export {
+  OUTBOUND_LINKS_MAX_ROWS,
+  OUTBOUND_URL_MAX_LENGTH,
+  normalizeOutboundProperties,
+  outboundDestination,
+  sanitizeEventProperties,
+} from './outbound.ts'
+
 export { CLICK_ID_SOURCES, clickIdSourceOf, type ClickIdSource } from './click-id.ts'
 
 export { REF_SOURCE_ALIASES, refSourceOf, type RefSource } from './ref-source.ts'

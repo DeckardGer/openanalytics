@@ -538,6 +538,46 @@ describe('POST /v1/events', () => {
     expect(payload).toContain('[redacted]')
   })
 
+  describe('the tracker’s reserved events', () => {
+    const custom = (name: string, properties?: Record<string, unknown>) => ({
+      event_id: uuidV7(),
+      type: 'custom_event' as const,
+      name,
+      occurred_at: NOW.toISOString(),
+      page: { url: 'https://shop.example.com/pricing' },
+      ...(properties ? { properties } : {}),
+    })
+    const stored = (h: Harness): Record<string, unknown> =>
+      persistedEventSchema.parse(JSON.parse(h.queue.enqueued[0]?.payload ?? '{}')).properties
+
+    it('stores an outbound click as canonical host and redacted path', async () => {
+      const response = await h.post(
+        '/v1/events',
+        batchOf([
+          custom('oa:outbound_link', {
+            url: 'www.github.com/reset/9f8e7d6c5b4a39281706f5e4d3c2b1a0/openanalytics2/',
+            host: 'spoofed.example',
+          }),
+        ]),
+      )
+
+      expect(response.status).toBe(202)
+      // Not `[redacted]` whole, which is what the generic pass makes of any
+      // long, spaceless, mixed value — most of the web's URLs among them.
+      expect(stored(h)).toEqual({
+        host: 'github.com',
+        url: 'github.com/reset/[redacted]/openanalytics2',
+      })
+    })
+
+    it('refuses an oa: name the tracker does not emit', async () => {
+      const response = await h.post('/v1/events', batchOf([custom('oa:signup')]))
+
+      expect(response.status).toBe(400)
+      expect(h.queue.enqueued).toHaveLength(0)
+    })
+  })
+
   describe('the linking hint, server-side (ADR-0064 D4a)', () => {
     const conversion = (properties: Record<string, unknown>) => ({
       event_id: uuidV7(),

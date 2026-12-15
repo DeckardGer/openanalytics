@@ -8,6 +8,26 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+**Upgrade notes: none to do by hand.** No migration and no new setting.
+
+**Event names starting with `oa:` are now refused** (in any case), except the
+ones the tracker emits itself: `oa:outbound_link`, `oa:scroll_25`,
+`oa:scroll_50`, `oa:scroll_75` and `oa:scroll_100`. A server-side or custom
+client that sends another `oa:` name gets `400` for that batch, as for any
+invalid name. Rename the event if you use one.
+
+### Added
+
+- **The collector stores an outbound click as host and path only.** The host
+  is spelled like a referrer (`www.` and the port dropped); the path loses
+  its query string, fragment and `;` parameters, and any segment shaped like
+  a token, an email address or a long number becomes `[redacted]`. It has
+  its own pass because the generic property rule stores any long value that
+  mixes letters and digits as `[redacted]` whole, which is most URLs; every
+  other event keeps that rule.
+
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
 **Upgrade notes: none.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics

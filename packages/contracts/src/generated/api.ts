@@ -7931,6 +7931,12 @@ export interface components {
              */
             type: "interaction";
         };
+        /**
+         * @description A site's own event name. The `oa:` prefix, in any case, is reserved for
+         *     the events the tracker emits itself — `oa:outbound_link` and the opt-in
+         *     scroll-depth milestones `oa:scroll_25`, `oa:scroll_50`, `oa:scroll_75`
+         *     and `oa:scroll_100` — and any other `oa:` name is refused.
+         */
         EventName: string;
         /**
          * @description Historical batch body. At most 100 events and 256 KiB decoded (64 KiB

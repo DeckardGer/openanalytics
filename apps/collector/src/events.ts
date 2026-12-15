@@ -19,7 +19,7 @@ import {
   resolveEventTime,
   resolveReferrer,
   sanitizeInteraction,
-  sanitizeProperties,
+  sanitizeEventProperties,
   sanitizeUrl,
   stripLinkingHints,
   type ClassificationCandidate,
@@ -550,8 +550,13 @@ function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent {
   // server half) — the tracker already strips it, and this is the half that
   // holds when the client is not the tracker. The counter is per site because a
   // sustained rate names the site running a stale bundle.
+  // The tracker's outbound-link event has a pass of its own: its one property
+  // is a URL, which the generic opaque-token rule would store as `[redacted]`
+  // (`packages/domain/src/outbound.ts`).
   const sanitized = event.properties
-    ? sanitizeProperties(event.properties, { redactQueryKeys }).properties
+    ? sanitizeEventProperties('name' in event ? event.name : null, event.properties, {
+        redactQueryKeys,
+      })
     : {}
   const linking = stripLinkingHints(sanitized, input.attributedRevenue)
   if (linking.dropped.length > 0) {
