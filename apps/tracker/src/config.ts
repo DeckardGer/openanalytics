@@ -148,7 +148,7 @@ export interface ConfigLoaderDeps {
   readonly trackingKey: string
   readonly storage: SafeStorage
   readonly now: () => number
-  readonly fetchImpl?: (url: string, init: RequestInit) => Promise<Response>
+  readonly fetchImpl?: ((url: string, init: RequestInit) => Promise<Response>) | undefined
 }
 
 function readCache(storage: SafeStorage, trackingKey?: string): CachedConfig | null {

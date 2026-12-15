@@ -41,12 +41,6 @@ function isOurStub(candidate: unknown): candidate is StubFunction {
   return typeof candidate === 'function' && Array.isArray((candidate as StubFunction).q)
 }
 
-function isForeign(candidate: unknown): boolean {
-  if (candidate === undefined || candidate === null) return false
-  if (isOurStub(candidate)) return false
-  return (candidate as Record<string, unknown>)[BRAND] !== true
-}
-
 function applyQueued(tracker: Tracker, queued: readonly QueuedCall[]): void {
   for (const call of queued) {
     const [method, ...args] = call as [string, ...unknown[]]
@@ -64,25 +58,24 @@ export function installTracker(
   win: Window & typeof globalThis,
   options: TrackerOptions,
 ): InstallResult {
-  const existing = (win as unknown as Record<string, unknown>)['oa']
-  const conflict = isForeign(existing)
-
+  const globals = win as unknown as Record<string, unknown>
+  const existing = globals['oa']
   const tracker = createTracker({ ...options, window: win })
   Object.defineProperty(tracker, BRAND, { value: true })
 
   if (isOurStub(existing)) {
     applyQueued(tracker, existing.q ?? [])
-    ;(win as unknown as Record<string, unknown>)['oa'] = tracker
+    globals['oa'] = tracker
     return { tracker, namespace: 'oa', outcome: 'drained_stub' }
   }
 
-  if (conflict) {
-    ;(win as unknown as Record<string, unknown>)['openanalytics'] = tracker
+  if (existing != null && (existing as Record<string, unknown>)[BRAND] !== true) {
+    globals['openanalytics'] = tracker
     win.console?.warn?.('[oa] window.oa is taken by another script; using window.openanalytics')
     return { tracker, namespace: 'openanalytics', outcome: 'namespace_conflict' }
   }
 
-  ;(win as unknown as Record<string, unknown>)['oa'] = tracker
+  globals['oa'] = tracker
   return { tracker, namespace: 'oa', outcome: 'installed' }
 }
 
@@ -118,7 +111,7 @@ export function optionsFromScript(
 > & {
   privacyPolicy: Partial<PrivacyPolicy>
 } {
-  const attribute = (name: string): string | null => script?.getAttribute(name) ?? null
+  const attribute = (name: string): string | null => script?.getAttribute('data-' + name) ?? null
   const flag = (name: string): boolean | undefined => {
     const value = attribute(name)
     if (value === null) return undefined
@@ -126,35 +119,21 @@ export function optionsFromScript(
   }
 
   const privacyPolicy: { respectGpc?: boolean; respectDnt?: boolean; requireConsent?: boolean } = {}
-  const gpc = flag('data-respect-gpc')
-  const dnt = flag('data-respect-dnt')
-  const consent = flag('data-require-consent')
+  const gpc = flag('respect-gpc')
+  const dnt = flag('respect-dnt')
+  const consent = flag('require-consent')
   if (gpc !== undefined) privacyPolicy.respectGpc = gpc
   if (dnt !== undefined) privacyPolicy.respectDnt = dnt
   if (consent !== undefined) privacyPolicy.requireConsent = consent
 
-  const debug = flag('data-debug')
-  // `data-test-mode` is intentionally not read: the attribute is retired
-  // (ADR-0068) and a snippet still carrying it gets ordinary, visible traffic.
-  // `data-storage="none"` and nothing else. Read as an exact value rather than
-  // through `flag()`, because the other attributes are booleans whose default is
-  // the interesting half — this one names a mode, and a typo must fall back to
-  // the ordinary behaviour rather than to an unintended strictness.
-  const storage = attribute('data-storage') === 'none' ? ('none' as const) : undefined
-  // Outbound links are on unless switched off; scroll depth is off unless
-  // switched on. Both are ordinary flags, so `data-scroll-depth` with no value
-  // reads as on.
-  const outboundLinks = flag('data-outbound-links')
-  const scrollDepth = flag('data-scroll-depth')
-
   return {
-    visitorConsent: attribute('data-visitor-consent') === 'granted',
-    trackingKey: attribute('data-key') ?? '',
-    collectorUrl: attribute('data-collector') ?? fallbackOrigin,
-    debug,
-    storage,
-    outboundLinks,
-    scrollDepth,
+    visitorConsent: attribute('visitor-consent') === 'granted',
+    trackingKey: attribute('key') ?? '',
+    collectorUrl: attribute('collector') ?? fallbackOrigin,
+    debug: flag('debug'),
+    storage: attribute('storage') === 'none' ? ('none' as const) : undefined,
+    outboundLinks: flag('outbound-links'),
+    scrollDepth: flag('scroll-depth'),
     privacyPolicy,
   }
 }

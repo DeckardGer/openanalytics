@@ -157,8 +157,8 @@ export interface TrackerOptions {
   readonly schedule?: (task: () => void, delayMs: number) => void
   readonly setIntervalImpl?: (task: () => void, ms: number) => unknown
   readonly clearIntervalImpl?: (handle: unknown) => void
-  readonly fetchImpl?: (url: string, init: RequestInit) => Promise<Response>
-  readonly beaconImpl?: (url: string, body: string) => boolean
+  readonly fetchImpl?: ((url: string, init: RequestInit) => Promise<Response>) | undefined
+  readonly beaconImpl?: ((url: string, body: string) => boolean) | undefined
   /**
    * Called after each SPA route change, once the pageview has been emitted.
    *
