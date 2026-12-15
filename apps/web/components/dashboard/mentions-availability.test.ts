@@ -3,7 +3,7 @@ import {
   readMentionsAvailable,
   setMentionsAvailable,
   visibleTabs,
-} from "@/components/dashboard/mentions-availability";
+} from "@/components/dashboard/mentions-availability-store";
 
 const TABS = [
   { segment: "", label: "Overview" },

@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { IntervalProvider } from "@/components/dashboard/interval-context";
 import { IntervalSelect } from "@/components/dashboard/interval-select";
 import { MentionsList } from "@/components/dashboard/mentions-list";
-import { useMentionsAvailable } from "@/components/dashboard/mentions-availability";
+import { useMentionsAvailable } from "@/components/dashboard/mentions-availability-store";
 import { useSiteSummary } from "@/components/dashboard/site-summary-context";
 import { SquircleSurface } from "@/components/ui/squircle-card";
 

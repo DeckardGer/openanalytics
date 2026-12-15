@@ -29,7 +29,7 @@ import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import {
   useMentionsAvailable,
   visibleTabs,
-} from "@/components/dashboard/mentions-availability";
+} from "@/components/dashboard/mentions-availability-store";
 import { Favicon } from "@/components/dashboard/site-favicon";
 import {
   readGlobeVisitor,
