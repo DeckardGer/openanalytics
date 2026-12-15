@@ -165,7 +165,10 @@ export async function updateFunnel(
         ...(input.steps === undefined ? {} : { steps: [...input.steps] }),
         ...(input.scope === undefined ? {} : { scope: input.scope }),
         ...(input.windowMs === undefined ? {} : { windowMs: input.windowMs }),
-        updatedAt: new Date(),
+        // The database's clock, like the insert's default: mixing it with this
+        // process's clock let an edit read as older than the create whenever
+        // the two disagreed by a few milliseconds.
+        updatedAt: sql`now()`,
       })
       .where(
         and(eq(funnels.id, input.id), eq(funnels.siteId, input.siteId), isNull(funnels.archivedAt)),
@@ -212,7 +215,7 @@ export async function archiveFunnel(
       .update(funnels)
       .set({
         archivedAt: sql`COALESCE(${funnels.archivedAt}, now())`,
-        updatedAt: new Date(),
+        updatedAt: sql`now()`,
       })
       .where(and(eq(funnels.id, input.id), eq(funnels.siteId, input.siteId)))
       .returning({ id: funnels.id })

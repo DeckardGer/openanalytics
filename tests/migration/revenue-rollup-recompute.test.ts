@@ -580,8 +580,12 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
       const opened = '2026-04-01T10:00:00.000Z'
       await applyKind(siteId, 'dp_1', 'dispute', opened, opened)
 
-      // Everything is quiet as of the watermark.
-      const watermark = new Date()
+      // Everything is quiet as of the watermark. Read from Postgres's clock,
+      // not this process's: the UPDATE below stamps `now()` from the database,
+      // and a test-runner clock even a millisecond ahead of the container's
+      // made this flake ("finds nothing") on a fast machine.
+      const watermark = (await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now'))
+        .rows[0]!.now
       expect(
         await readOldestChangedRevenueObjectOccurrence(db, { siteId, changedAfter: watermark }),
       ).toBeNull()
