@@ -1,5 +1,5 @@
 import { LIMITS } from './constants.ts'
-import { bearsUserInput } from './interaction.ts'
+import { elementText } from './interaction.ts'
 import { isValidEventName, redactText, sanitizeProperties, truncate } from './sanitize.ts'
 import type { PropertyValue } from './sanitize.ts'
 
@@ -18,9 +18,10 @@ import type { PropertyValue } from './sanitize.ts'
  *   `RULE_BUDGET_MS`, rules are switched off for the rest of the pageview. A
  *   tracker that has become a performance problem on somebody's site stops being
  *   one without waiting for a deploy.
- * - **An input's value is never read.** `bearsUserInput` is imported from
- *   `interaction.ts` rather than reimplemented, so the heatmap signal and the
- *   rule runtime cannot drift into disagreeing about what a form field is.
+ * - **An input's value is never read.** `elementText` (and the `bearsUserInput`
+ *   test inside it) is imported from `interaction.ts` rather than reimplemented,
+ *   so the heatmap signal and the rule runtime cannot drift into disagreeing
+ *   about what a form field is.
  *
  * Rules arrive already validated: the selector grammar, the complexity bound and
  * the property allowlist are enforced server-side at save time, so nothing here
@@ -114,16 +115,6 @@ export function matchesPattern(pattern: string, path: string): boolean {
 
 /** Attributes a rule may read. Mirrors the server grammar; `value` is absent. */
 const ATTRIBUTE_ALLOWED = /^(?:data-[a-z0-9-]+|id|class|name|type|role|aria-label|href|title|alt)$/
-
-function elementText(element: Element): string | undefined {
-  // The privacy rule, applied before the text is anything but a local variable:
-  // a form field has no text branch at all, and everything else is redacted.
-  if (bearsUserInput(element)) return undefined
-  const raw = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
-  if (raw === '') return undefined
-  const redacted = truncate(redactText(raw), LIMITS.elementTextMaxLength)
-  return redacted === '' ? undefined : redacted
-}
 
 export interface ExtractContext {
   readonly path: string

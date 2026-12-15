@@ -68,10 +68,8 @@ export function createUuidV7(source: Partial<UuidV7Source> = {}): () => string {
     // RFC 4122 variant bits.
     bytes[8] = 0x80 | ((bytes[8] ?? 0) & 0x3f)
 
-    const id = hex(bytes)
-    return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join(
-      '-',
-    )
+    // 8-4-4-4-12: the last group is whatever follows the fourth hyphen.
+    return hex(bytes).replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
   }
 }
 

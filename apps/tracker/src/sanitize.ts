@@ -48,8 +48,9 @@ const SENSITIVE_KEY_PATTERN = /(pass(word|wd)?|secret|token|auth|session|email|p
 const EMAIL_PATTERN = /[\w.+-]+@[\w-]+\.[\w.-]{2,}/g
 const DIGIT_RUN_PATTERN = /\d[\d\s().+-]{6,}\d/g
 
+/** `slice` already returns the string whole when it fits; no length check needed. */
 export function truncate(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max)
+  return value.slice(0, max)
 }
 
 /** Redact values that look like an email address, a phone/card number or a token. */
@@ -114,8 +115,8 @@ export function sanitizeUrl(rawUrl: string, redactQueryKeys: readonly string[] =
     kept.append(key, truncate(redactText(value), LIMITS.propertyValueMaxLength))
   })
 
-  const search = kept.toString()
-  parsed.search = search === '' ? '' : `?${search}`
+  // The setter adds the `?` itself, and an empty string clears the query.
+  parsed.search = kept.toString()
 
   return truncate(parsed.toString(), LIMITS.urlMaxLength)
 }

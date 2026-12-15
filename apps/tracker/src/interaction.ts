@@ -57,6 +57,24 @@ export function bearsUserInput(element: Element): boolean {
 }
 
 /**
+ * An element's visible text as the tracker may store it: never a form field's,
+ * whitespace collapsed, redacted, bounded — `undefined` when nothing is left.
+ *
+ * Shared with the rule runtime for the same reason `bearsUserInput` is. The
+ * heatmap passes the site's `redact_query_keys` (ADR-0057 D7); a rule's `text`
+ * property passes none and gets `redactText` alone, as it always has.
+ */
+export function elementText(element: Element, extraKeys?: readonly string[]): string | undefined {
+  if (bearsUserInput(element)) return undefined
+  const raw = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
+  const text = truncate(
+    redactText(extraKeys ? redactQueryKeyValues(raw, extraKeys) : raw),
+    LIMITS.elementTextMaxLength,
+  )
+  return text === '' ? undefined : text
+}
+
+/**
  * A short, stable-ish CSS path: enough to locate the element, not to profile it.
  *
  * Never returns an empty string, and that is a correctness requirement rather
@@ -144,17 +162,7 @@ export function createInteractions(deps: InteractionDeps) {
     // would be on `page.url` (ADR-0057 D7).
     const extraKeys = deps.redactQueryKeys()
 
-    let text: string | undefined
-    if (!bearsUserInput(element)) {
-      const raw = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
-      if (raw !== '') {
-        const redacted = truncate(
-          redactText(redactQueryKeyValues(raw, extraKeys)),
-          LIMITS.elementTextMaxLength,
-        )
-        if (redacted !== '') text = redacted
-      }
-    }
+    const text = elementText(element, extraKeys)
 
     lastReportedAt = at
     reportedOnThisPage += 1
