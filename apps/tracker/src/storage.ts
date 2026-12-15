@@ -96,28 +96,18 @@ export function createSessionTracker(storage: SafeStorage, newId: () => string) 
 
       if (raw) {
         try {
-          const parsed: unknown = JSON.parse(raw)
-          if (
-            parsed !== null &&
-            typeof parsed === 'object' &&
-            typeof (parsed as StoredSession).id === 'string' &&
-            typeof (parsed as StoredSession).last === 'number'
-          ) {
-            session = parsed as StoredSession
+          const parsed = JSON.parse(raw) as StoredSession | null
+          if (typeof parsed?.id === 'string' && typeof parsed.last === 'number') {
+            session = parsed
           }
         } catch {
-          session = null
+          /* corrupt entry; rotate */
         }
       }
 
-      if (!session || now - session.last > SESSION_INACTIVITY_MS) {
-        session = { id: newId(), last: now }
-      } else {
-        session = { id: session.id, last: now }
-      }
-
-      storage.set(SESSION_KEY, JSON.stringify(session))
-      return session.id
+      const id = session && now - session.last <= SESSION_INACTIVITY_MS ? session.id : newId()
+      storage.set(SESSION_KEY, JSON.stringify({ id, last: now }))
+      return id
     },
   }
 }
@@ -161,17 +151,14 @@ export function createRetryQueue(storage: SafeStorage) {
   const live = (entries: readonly QueuedEvent[], now: number): QueuedEvent[] =>
     entries.filter(
       (entry) =>
-        entry &&
-        typeof entry.q === 'number' &&
-        now - entry.q < RETRY_TTL_MS &&
-        entry.e !== undefined,
+        typeof entry?.q === 'number' && now - entry.q < RETRY_TTL_MS && entry.e !== undefined,
     )
 
   return {
     /** Queue events for a later attempt, newest last, oldest dropped first. */
     push(events: readonly TrackerEvent[], now: number): void {
       const pending = live(read(), now).concat(events.map((event) => ({ q: now, e: event })))
-      write(pending.slice(Math.max(0, pending.length - RETRY_MAX_EVENTS)))
+      write(pending.slice(-RETRY_MAX_EVENTS))
     },
 
     /** Remove and return everything still inside the TTL. */

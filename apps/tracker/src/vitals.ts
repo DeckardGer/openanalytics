@@ -64,14 +64,14 @@ export function createWebVitals(deps: WebVitalsDeps) {
 
   const observe = (
     type: string,
-    options: { buffered?: boolean; durationThreshold?: number },
     onEntries: (entries: PerformanceEntry[]) => void,
+    options?: { durationThreshold?: number },
   ): void => {
     const Observer = deps.host.PerformanceObserver
     if (!Observer) return
     try {
       const observer = new Observer((list) => onEntries(list.getEntries()))
-      observer.observe({ type, ...options })
+      observer.observe({ type, buffered: true, ...options })
       observers.push(observer)
     } catch {
       // An unsupported entry type. Nothing to do and nothing to report.
@@ -80,18 +80,18 @@ export function createWebVitals(deps: WebVitalsDeps) {
 
   return {
     start(): void {
-      observe('largest-contentful-paint', { buffered: true }, (entries) => {
+      observe('largest-contentful-paint', (entries) => {
         const last = entries[entries.length - 1]
         if (last) measured.set('LCP', last.startTime)
       })
 
-      observe('paint', { buffered: true }, (entries) => {
+      observe('paint', (entries) => {
         for (const entry of entries) {
           if (entry.name === 'first-contentful-paint') measured.set('FCP', entry.startTime)
         }
       })
 
-      observe('layout-shift', { buffered: true }, (entries) => {
+      observe('layout-shift', (entries) => {
         for (const entry of entries as LayoutShiftEntry[]) {
           if (entry.hadRecentInput === true) continue
           const value = entry.value ?? 0
@@ -111,11 +111,15 @@ export function createWebVitals(deps: WebVitalsDeps) {
         }
       })
 
-      observe('event', { buffered: true, durationThreshold: 40 }, (entries) => {
-        for (const entry of entries) {
-          measured.set('INP', Math.max(measured.get('INP') ?? 0, entry.duration))
-        }
-      })
+      observe(
+        'event',
+        (entries) => {
+          for (const entry of entries) {
+            measured.set('INP', Math.max(measured.get('INP') ?? 0, entry.duration))
+          }
+        },
+        { durationThreshold: 40 },
+      )
 
       try {
         const navigation = deps.host.performance?.getEntriesByType('navigation')?.[0] as
