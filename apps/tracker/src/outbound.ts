@@ -1,3 +1,4 @@
+import { CAPTURE_PASSIVE, on } from './dom.ts'
 import { isHostAllowed } from './origin.ts'
 import { redactText } from './sanitize.ts'
 
@@ -78,17 +79,14 @@ export function createOutbound(deps: OutboundDeps) {
     }
   }
 
-  // Capture phase and passive, as the rule runtime listens: a site handler that
-  // stops propagation must not hide the click, and we must never delay it.
-  const options = { capture: true, passive: true }
-  const types = ['click', 'auxclick']
+  let off: (() => void) | undefined
 
   return {
     start(): void {
-      for (const type of types) deps.document.addEventListener(type, onClick, options)
+      off = on(deps.document, 'click auxclick', onClick, CAPTURE_PASSIVE)
     },
     stop(): void {
-      for (const type of types) deps.document.removeEventListener(type, onClick, options)
+      off?.()
     },
   }
 }

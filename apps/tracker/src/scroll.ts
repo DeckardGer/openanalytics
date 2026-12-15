@@ -1,3 +1,4 @@
+import { on } from './dom.ts'
 import { attributeProperties } from './rules.ts'
 import type { PropertyValue } from './sanitize.ts'
 import { isValidEventName } from './sanitize.ts'
@@ -64,6 +65,7 @@ export function createScroll(deps: ScrollDeps) {
   let queued = false
   let observer: IntersectionObserver | undefined
   let mutations: MutationObserver | undefined
+  let offScroll: (() => void) | undefined
 
   /**
    * A numeric attribute; absent or not a number reads as zero. So a threshold
@@ -132,7 +134,7 @@ export function createScroll(deps: ScrollDeps) {
 
   return {
     start(): void {
-      if (deps.scrollDepth) win.addEventListener('scroll', onScroll, { passive: true })
+      if (deps.scrollDepth) offScroll = on(win, 'scroll', onScroll, { passive: true })
       const Observer = win.IntersectionObserver
       if (Observer) {
         // Tenths: a threshold is met within 10% of itself, and a long scroll
@@ -166,7 +168,7 @@ export function createScroll(deps: ScrollDeps) {
     },
 
     stop(): void {
-      win.removeEventListener('scroll', onScroll)
+      offScroll?.()
       observer?.disconnect()
       observer = undefined
       mutations?.disconnect()

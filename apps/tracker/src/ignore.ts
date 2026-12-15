@@ -1,3 +1,4 @@
+import { on } from './dom.ts'
 import type { SafeStorage } from './storage.ts'
 
 /**
@@ -60,5 +61,5 @@ export function showIgnoreNotice(doc: Document, changed: 'ignored' | 'unignored'
     doc.defaultView?.setTimeout(() => note.remove(), 4000)
   }
   if (doc.body) attach()
-  else doc.addEventListener('DOMContentLoaded', attach, { once: true })
+  else on(doc, 'DOMContentLoaded', attach, { once: true })
 }

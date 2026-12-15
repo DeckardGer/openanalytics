@@ -4,6 +4,7 @@ import {
   LIMITS,
   VIEWPORT_BREAKPOINTS,
 } from './constants.ts'
+import { CAPTURE_PASSIVE, on } from './dom.ts'
 import { redactQueryKeyValues, redactText, truncate } from './sanitize.ts'
 import type { InteractionPayload, ViewportClass } from './types.ts'
 
@@ -185,12 +186,14 @@ export function createInteractions(deps: InteractionDeps) {
     })
   }
 
+  let off: (() => void) | undefined
+
   return {
     start(): void {
-      deps.document.addEventListener('click', onClick, { capture: true, passive: true })
+      off = on(deps.document, 'click', onClick, CAPTURE_PASSIVE)
     },
     stop(): void {
-      deps.document.removeEventListener('click', onClick, { capture: true })
+      off?.()
     },
     /** The ceiling is per pageview, so an SPA route change resets it. */
     onRouteChange(): void {

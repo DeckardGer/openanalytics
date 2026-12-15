@@ -1,4 +1,5 @@
 import { HEARTBEAT_INTERVAL_SECONDS, LIMITS, TRACKER_SDK, TRACKER_VERSION } from './constants.ts'
+import { on } from './dom.ts'
 import { createEngagement } from './engagement.ts'
 import { createHeartbeat } from './heartbeat.ts'
 import { createInteractions } from './interaction.ts'
@@ -431,37 +432,23 @@ export function createTracker(options: TrackerOptions): Tracker {
     options.onRouteChange?.()
   }
 
-  const patchedHistory: {
-    pushState?: History['pushState']
-    replaceState?: History['replaceState']
-  } = {}
+  const cleanups: (() => void)[] = []
 
   const patchHistory = (): void => {
     const history = win.history
     if (!history) return
-
-    patchedHistory.pushState = history.pushState
-    patchedHistory.replaceState = history.replaceState
-
-    const wrap = (original: History['pushState']): History['pushState'] =>
-      function patched(this: History, ...args: Parameters<History['pushState']>) {
-        const result = original.apply(this, args)
+    for (const key of ['pushState', 'replaceState'] as const) {
+      const original = history[key]
+      history[key] = (...args: Parameters<History['pushState']>) => {
+        const result = original.apply(history, args)
         onRouteChange()
         return result
       }
-
-    history.pushState = wrap(history.pushState.bind(history))
-    history.replaceState = wrap(history.replaceState.bind(history))
+      cleanups.push(() => {
+        history[key] = original
+      })
+    }
   }
-
-  const restoreHistory = (): void => {
-    const history = win.history
-    if (!history) return
-    if (patchedHistory.pushState) history.pushState = patchedHistory.pushState
-    if (patchedHistory.replaceState) history.replaceState = patchedHistory.replaceState
-  }
-
-  const onPopState = (): void => onRouteChange()
 
   const onVisibility = (): void => {
     if (doc?.visibilityState === 'hidden') {
@@ -508,8 +495,6 @@ export function createTracker(options: TrackerOptions): Tracker {
     transport.flush({ beacon: true })
   }
 
-  const onPageHide = (): void => leave()
-
   const start = (): void => {
     if (config.features.engagement) engagement.start()
     if (config.features.web_vitals) vitals.start()
@@ -519,9 +504,11 @@ export function createTracker(options: TrackerOptions): Tracker {
     scroll.start()
 
     patchHistory()
-    win.addEventListener('popstate', onPopState)
-    win.addEventListener('pagehide', onPageHide)
-    doc?.addEventListener('visibilitychange', onVisibility)
+    cleanups.push(
+      on(win, 'popstate', onRouteChange),
+      on(win, 'pagehide', leave),
+      on(doc, 'visibilitychange', onVisibility),
+    )
 
     emitPageview(sanitizeReferrer(doc?.referrer ?? '', config.redactQueryKeys))
 
@@ -582,9 +569,7 @@ export function createTracker(options: TrackerOptions): Tracker {
       emit('conversion', { name, properties: sanitized })
     },
 
-    pageview() {
-      onRouteChange()
-    },
+    pageview: onRouteChange,
 
     consent(state) {
       privacy.setConsent(state)
@@ -618,10 +603,7 @@ export function createTracker(options: TrackerOptions): Tracker {
       outbound.stop()
       scroll.stop()
       heartbeat.stop()
-      restoreHistory()
-      win.removeEventListener('popstate', onPopState)
-      win.removeEventListener('pagehide', onPageHide)
-      doc?.removeEventListener('visibilitychange', onVisibility)
+      for (const cleanup of cleanups.splice(0)) cleanup()
     },
 
     version: TRACKER_VERSION,

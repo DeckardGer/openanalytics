@@ -1,4 +1,5 @@
 import { LIMITS } from './constants.ts'
+import { CAPTURE_PASSIVE, on } from './dom.ts'
 import { elementText } from './interaction.ts'
 import {
   isRedactedKey,
@@ -343,23 +344,25 @@ export function createRules(deps: RulesDeps) {
   const onAuxClick = onAction('click', true)
   const onSubmit = onAction('submit')
 
+  const offs: (() => void)[] = []
+
   return {
     start(): void {
       // Capture phase, passive where the event allows it: a rule must observe a
       // click even when the site's own handler calls `stopPropagation()`, and it
       // must never be able to delay one.
-      deps.document.addEventListener('click', onClick, { capture: true, passive: true })
-      // The third listener, and the first one ADR-0037 did not already have: a
-      // middle-click dispatches `auxclick`, never `click`, so a link opened in a
-      // new tab was the one way of following a marked link that counted nothing.
-      deps.document.addEventListener('auxclick', onAuxClick, { capture: true, passive: true })
-      deps.document.addEventListener('submit', onSubmit, { capture: true })
+      offs.push(
+        on(deps.document, 'click', onClick, CAPTURE_PASSIVE),
+        // The third listener, and the first one ADR-0037 did not already have: a
+        // middle-click dispatches `auxclick`, never `click`, so a link opened in a
+        // new tab was the one way of following a marked link that counted nothing.
+        on(deps.document, 'auxclick', onAuxClick, CAPTURE_PASSIVE),
+        on(deps.document, 'submit', onSubmit, { capture: true }),
+      )
     },
 
     stop(): void {
-      deps.document.removeEventListener('click', onClick, { capture: true })
-      deps.document.removeEventListener('auxclick', onAuxClick, { capture: true })
-      deps.document.removeEventListener('submit', onSubmit, { capture: true })
+      for (const off of offs.splice(0)) off()
     },
 
     /** The action id in flight, for `track()` to inherit. */
