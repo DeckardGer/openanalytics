@@ -1,5 +1,6 @@
 import {
   decideRevenueObject,
+  subscriptionChangesBetween,
   type RevenueInvoiceHint,
   type RevenueObjectDecision,
   type RevenueSubscriptionChange,
@@ -24,7 +25,10 @@ import {
  *
  * - A subscription head is decided by `decideRevenueObject` under its row
  *   lock, exactly like `applyRevenueObservation`: newer applies, older skips,
- *   an equal-time differing payload asks the caller to re-fetch.
+ *   an equal-time differing payload asks the caller to re-fetch. An observation
+ *   carrying `changesEventId` (a provider that does not say what changed) also
+ *   records the changes between the stored snapshot and the new one, under the
+ *   same lock — so the diff is always against the state it replaces.
  * - A change is insert-only and keyed by the provider event, so a redelivery is
  *   a no-op. A change that DID insert bumps its head's `version`, because the
  *   projected lifecycle depends on it.
@@ -50,6 +54,9 @@ export interface ApplyRevenueSubscriptionInput {
 
 export interface AppliedRevenueSubscription {
   readonly decision: RevenueObjectDecision
+  /** Changes derived from the snapshot diff and newly recorded. Zero unless
+   * the observation carried `changesEventId` and replaced a stored head. */
+  readonly changesDerived: number
 }
 
 export async function applyRevenueSubscriptionObservation(
@@ -80,6 +87,7 @@ async function applySubscriptionOnce(
         snapshotAt: revenueSubscriptions.snapshotAt,
         payloadHash: revenueSubscriptions.payloadHash,
         version: revenueSubscriptions.version,
+        normalized: revenueSubscriptions.normalized,
       })
       .from(revenueSubscriptions)
       .where(
@@ -96,9 +104,52 @@ async function applySubscriptionOnce(
       { snapshotAt: observation.snapshotAt, payloadHash: input.payloadHash },
       input.force === true ? { force: true } : {},
     )
-    if (decision.action !== 'apply') return { decision }
+    if (decision.action !== 'apply') return { decision, changesDerived: 0 }
 
     if (stored) {
+      // Derived BEFORE the head moves, from the snapshot this apply replaces.
+      // Insert-only and keyed by the event like every other change, so a
+      // redelivery that somehow got here again records nothing twice. No extra
+      // version bump: the head's own new version is projected with them.
+      let changesDerived = 0
+      if (observation.changesEventId !== undefined) {
+        const changes = subscriptionChangesBetween({
+          subscriptionId: observation.subscriptionId,
+          providerEventId: observation.changesEventId,
+          occurredAt: observation.snapshotAt,
+          previous: stored.normalized,
+          next: observation.normalized,
+        })
+        if (changes.length > 0) {
+          const inserted = await tx
+            .insert(revenueSubscriptionChanges)
+            .values(
+              changes.map((change) => ({
+                id: newId(),
+                siteId: input.siteId,
+                provider: input.provider,
+                subscriptionId: change.subscriptionId,
+                providerEventId: change.providerEventId,
+                kind: change.kind,
+                occurredAt: change.occurredAt,
+                fromMrrMinor: change.fromMrrMinor,
+                toMrrMinor: change.toMrrMinor,
+                createdAt: now,
+              })),
+            )
+            .onConflictDoNothing({
+              target: [
+                revenueSubscriptionChanges.siteId,
+                revenueSubscriptionChanges.provider,
+                revenueSubscriptionChanges.providerEventId,
+                revenueSubscriptionChanges.kind,
+              ],
+            })
+            .returning({ id: revenueSubscriptionChanges.id })
+          changesDerived = inserted.length
+        }
+      }
+
       await tx
         .update(revenueSubscriptions)
         .set({
@@ -109,7 +160,7 @@ async function applySubscriptionOnce(
           updatedAt: now,
         })
         .where(eq(revenueSubscriptions.id, stored.id))
-      return { decision }
+      return { decision, changesDerived }
     }
 
     const inserted = await tx
@@ -134,7 +185,7 @@ async function applySubscriptionOnce(
         ],
       })
       .returning({ id: revenueSubscriptions.id })
-    return inserted.length > 0 ? { decision } : null
+    return inserted.length > 0 ? { decision, changesDerived: 0 } : null
   })
 }
 

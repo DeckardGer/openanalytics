@@ -708,6 +708,7 @@ export {
   monthlyAmountMinor,
   planSubscriptionLifecycle,
   purchaseKindFor,
+  subscriptionChangesBetween,
   revenueLifecycleBackfillEventId,
   revenueSubscriptionHash,
   subscriptionInterval,

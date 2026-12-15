@@ -165,6 +165,14 @@ export type RevenueNormalizeOutcome =
 
 export interface RevenueListPage {
   readonly observations: readonly RevenueObservation[]
+  /**
+   * Invoice hints the same rows carried, for a provider whose money object is
+   * also its invoice (Polar: an order names its own `billing_reason` and
+   * subscription). Riding on the money page means labelling a charge new or
+   * renewal costs no second walk of the same list. Absent for a provider whose
+   * invoices are their own resource (Stripe: `listLifecycle('invoices')`).
+   */
+  readonly invoiceHints?: readonly RevenueInvoiceHint[]
   /** The provider's own pagination cursor for the next page, or null at the end.
    * Persisted verbatim in `revenue_sync_state.cursor`; the pipeline never
    * interprets it. */
