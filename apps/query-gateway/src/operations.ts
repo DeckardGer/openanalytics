@@ -10,6 +10,8 @@ import {
   isUtcDayAligned,
   isUtcMinuteAligned,
   isUtcQuarterAligned,
+  LIFETIME_VALUE_COHORT_MAX_MONTHS,
+  LIFETIME_VALUE_MAX_SPAN_DAYS,
   MAX_FUNNEL_STEP_CONDITIONS,
   MAX_REFERRER_PATH_LENGTH,
   REFERRER_PATHS_MAX_HOSTS,
@@ -1908,8 +1910,10 @@ function defineFunnel(definition: {
     'SELECT',
     funnelStepOutputs(),
     // One currency per site by construction (the projection writes every fact
-    // in the site's reporting currency); empty when no buyer was found.
-    '  anyIf(v.currency, v.orders > 0) AS currency',
+    // in the site's reporting currency); empty when no attributed charge was
+    // found. Not gated on a buyer: a step whose only money is a renewal has
+    // revenue and no buyer, and its amount still needs its currency.
+    "  anyIf(v.currency, v.currency != '') AS currency",
     'FROM (',
     '  SELECT',
     '    units.vkey AS vkey,',
@@ -1942,11 +1946,16 @@ function defineFunnel(definition: {
     // `{with_revenue}` so a caller who may not see money never has it read:
     // the api binds it only for an owner whose credential carries
     // revenue:read, and every other caller gets zeros it then drops.
+    //
+    // `orders` counts CONVERSIONS — a new subscription or a one-off purchase —
+    // by the same invoice join revenue by source uses, so a visitor whose only
+    // charge in the range is a renewal or a plan change is not a buyer. Their
+    // money is still revenue: `revenue_minor` keeps every charge.
     '  LEFT JOIN (',
     '    SELECT',
     '      att.visitor_id AS visitor_key,',
     '      sum(cur.reporting_gross_minor) AS revenue_minor,',
-    '      count() AS orders,',
+    `      countIf(${purchaseKindExpr('cur.object_kind')} IN ('new', 'one_off')) AS orders,`,
     '      any(cur.reporting_currency) AS currency',
     '    FROM (',
     VISITOR_REVENUE_FACTS,
@@ -1954,6 +1963,7 @@ function defineFunnel(definition: {
     '    INNER JOIN (',
     VISITOR_REVENUE_ATTRIBUTIONS,
     '    ) AS att ON att.object_id = cur.object_id',
+    ...purchaseKindJoins('cur.object_id', 'cur.order_id').map((line) => `    ${line}`),
     VISITOR_REVENUE_ELIGIBLE,
     "      AND cur.conversion_source != 'unavailable'",
     '      AND {with_revenue:UInt8} = 1',
@@ -2282,6 +2292,9 @@ const VISITOR_REVENUE_FACTS = [
   '    argMax(re.object_kind, re.version) AS object_kind,',
   "    toDateTime64(argMax(re.occurred_at, re.version), 3, 'UTC') AS occurred_at,",
   '    argMax(re.status, re.version) AS status,',
+  // The second key of the purchase-kind join (a Stripe PaymentIntent, a Polar
+  // order), which the funnel's buyer count reads.
+  '    argMax(re.order_id, re.version) AS order_id,',
   '    argMax(re.currency, re.version) AS currency,',
   '    argMax(re.gross_minor, re.version) AS gross_minor,',
   '    argMax(re.reporting_currency, re.version) AS reporting_currency,',
@@ -3908,7 +3921,9 @@ const CURRENT_LIFECYCLE_FACTS = [
   '    argMax(sl.reporting_mrr_delta_minor, sl.generation) AS mrr_delta,',
   '    argMax(sl.active_delta, sl.generation) AS active_delta,',
   '    argMax(sl.trial_delta, sl.generation) AS trial_delta,',
-  '    argMax(sl.conversion_source, sl.generation) AS conversion_source',
+  '    argMax(sl.conversion_source, sl.generation) AS conversion_source,',
+  // Read only by lifetime value, which joins subscriptions to customers.
+  '    argMax(sl.customer_hash, sl.generation) AS customer_hash',
   '  FROM subscription_lifecycle AS sl',
   '  WHERE sl.site_id = {site_id:UUID}',
   '  GROUP BY sl.provider, sl.subscription_id, sl.seq',
@@ -4036,7 +4051,16 @@ export const SUBSCRIPTION_INVOICE_KIND_MAP = subscriptionInvoiceKindMapSql()
 /** A function rather than only the constant above, because the transactions
  * operation earlier in this module is built at load time, before this block's
  * constants are initialized. Declarations are hoisted, constants are not. */
-function subscriptionInvoiceKindMapSql(): string {
+function subscriptionInvoiceKindMapSql(window: 'range' | 'site' = 'range'): string {
+  // `site`: every invoice of the site, for a read whose charges are not
+  // bounded by a range (lifetime value). The table is one row per invoice.
+  const bounds =
+    window === 'range'
+      ? [
+          "      AND si.occurred_at >= toDateTime64({from:String}, 3, 'UTC') - INTERVAL 7 DAY",
+          "      AND si.occurred_at <  toDateTime64({to:String}, 3, 'UTC') + INTERVAL 7 DAY",
+        ]
+      : []
   return [
     'SELECT',
     '  k.join_key AS join_key,',
@@ -4054,8 +4078,7 @@ function subscriptionInvoiceKindMapSql(): string {
     '      max(si.generation) AS generation',
     '    FROM subscription_invoices AS si',
     '    WHERE si.site_id = {site_id:UUID}',
-    "      AND si.occurred_at >= toDateTime64({from:String}, 3, 'UTC') - INTERVAL 7 DAY",
-    "      AND si.occurred_at <  toDateTime64({to:String}, 3, 'UTC') + INTERVAL 7 DAY",
+    ...bounds,
     '    GROUP BY si.provider, si.invoice_id',
     '  ) AS inv',
     "  WHERE inv.purchase_kind != ''",
@@ -4074,10 +4097,14 @@ function purchaseKindExpr(kindAlias: string): string {
   ].join(' ')
 }
 
-function purchaseKindJoins(objectIdExpr: string, orderIdExpr: string): string[] {
+function purchaseKindJoins(
+  objectIdExpr: string,
+  orderIdExpr: string,
+  window: 'range' | 'site' = 'range',
+): string[] {
   return [
-    `LEFT JOIN (${subscriptionInvoiceKindMapSql()}) AS pk_charge ON pk_charge.join_key = ${objectIdExpr}`,
-    `LEFT JOIN (${subscriptionInvoiceKindMapSql()}) AS pk_order ON pk_order.join_key = ${orderIdExpr}`,
+    `LEFT JOIN (${subscriptionInvoiceKindMapSql(window)}) AS pk_charge ON pk_charge.join_key = ${objectIdExpr}`,
+    `LEFT JOIN (${subscriptionInvoiceKindMapSql(window)}) AS pk_order ON pk_order.join_key = ${orderIdExpr}`,
   ]
 }
 
@@ -4137,6 +4164,586 @@ const subscriptionOperations: readonly QueryOperation[] = [
   subscriptionLifecycleTotalsOperation,
   subscriptionTimeseriesDayOperation,
   revenuePurchaseKindsOperation,
+]
+
+// ---------------------------------------------------------------------------
+// Customer lifetime value (Perier fork).
+//
+// Five families of read over one customer table built at read time:
+//
+//   * `lifetime_value_summary` — the customers whose first payment falls in
+//     the range, their revenue to date, its median, orders, lifetimes,
+//     subscribers and MRR, and what was left out.
+//   * `lifetime_value_acquisition_<dimension>` — the same sums per value of
+//     the first touch of the charge that acquired each customer, plus the
+//     site row (`GROUPING SETS`).
+//   * `lifetime_value_acquisition_touch_tuples` — per first-touch (referrer,
+//     utm source, utm medium), which the api folds into channels with the
+//     Sources card's classifier: a channel is a TypeScript rule, never SQL.
+//   * `lifetime_value_cohorts` — revenue per first-payment month and month
+//     since, money in the month it moved.
+//
+// ## The customer
+//
+// A customer is a `revenue_events.customer_hash`, the site-scoped pseudonym of
+// the provider's customer id (0016), for Stripe and Polar alike. A charge with
+// none (a guest checkout) belongs to no customer: it is counted in
+// `payments_without_customer` and left out, never made a customer of its own,
+// which would inflate the count and halve every average.
+//
+// Refunds and disputes are the customer's through their parent charge: a
+// Stripe refund names its charge and no customer. Each money object is read
+// at its current version (argMax per object, never FINAL), grouped with its
+// charge, and the group's customer is the charge's, else whichever object of
+// the group names one.
+//
+// ## Revenue to date
+//
+// The sign rule of the revenue rollups (D2d, `rollup-plan.ts`), per customer
+// rather than per bucket: + an eligible charge's reporting gross, − a
+// refund's, − a dispute's unless it was won or is an early-fraud warning.
+// Failed and canceled objects move nothing. An object with no usable rate
+// moves nothing either and is counted in `unconverted_payments`. Fees are not
+// subtracted: lifetime value is what customers paid, as the revenue summary's
+// gross is. Everything up to `as_of` and nothing after.
+//
+// Every customer's whole history is scanned, not the range's: a first payment
+// is only first against everything before it, and revenue to date runs to
+// `as_of`. That is the subscription reads' own bound -- the site's money
+// facts, never `events_raw` -- and the ranges' cap is on the customers chosen,
+// not on the scan.
+//
+// ## First payment, and history the install does not have
+//
+// A customer's first payment is their earliest eligible charge. When that
+// charge is labelled a renewal or a plan change (gap 7's invoice join, here
+// over every invoice of the site), the customer was paying before the earliest
+// payment the install holds, so their real first purchase is unknown: they are
+// counted in `customers_before_history` and in no cohort or average. A charge
+// with no invoice reads as a one-off and counts.
+//
+// ## Subscriptions
+//
+// From `subscription_lifecycle`'s current facts (0031's read rule), joined by
+// the same pseudonym: a subscriber has at least one subscription that started
+// paying before `as_of`; it is active if its active count at `as_of` is above
+// zero, churned otherwise. MRR is the sum of its subscriptions' MRR at `as_of`.
+//
+// ## Lifetime
+//
+// In days from the first payment to: `as_of` for an active subscriber (still
+// running), the later of the churn and the last payment for a churned one,
+// the last payment for everybody else.
+//
+// ## Acquisition
+//
+// The attribution row (0017) of the customer's first charge, its FIRST touch.
+// Country and device are that touch's session's, found by id among sessions
+// started up to `LTV_FIRST_TOUCH_LOOKBACK_DAYS` before the range; a session
+// that is retracted, or older than that, reads as unknown (''). A customer
+// whose first charge is unattributed is in the NULL row.
+// ---------------------------------------------------------------------------
+
+const LTV_FROM = "toDateTime64({from:String}, 3, 'UTC')"
+const LTV_TO = "toDateTime64({to:String}, 3, 'UTC')"
+const LTV_AS_OF = "toDateTime64({as_of:String}, 3, 'UTC')"
+/** Longest first-purchase range: the day-rollup span, so "all time" fits. */
+const LTV_MAX_SPAN_MS = LIFETIME_VALUE_MAX_SPAN_DAYS * MS_PER_DAY
+/** Attribution's window is 30 days; three times that, for a first touch's session. */
+const LTV_FIRST_TOUCH_LOOKBACK_DAYS = 92
+/** Most rows one acquisition read returns, after the site and unattributed rows. */
+const LTV_ACQUISITION_MAX_ROWS = TOP_N_MAX + 2
+/** Most touch tuples the channel fold reads. */
+const LTV_TOUCH_TUPLES_MAX = 5_000
+const LTV_COHORT_MAX_ROWS =
+  (LIFETIME_VALUE_COHORT_MAX_MONTHS + 1) * (LIFETIME_VALUE_COHORT_MAX_MONTHS + 1)
+
+/**
+ * Every customer of the site, one row each, with `included` set for those
+ * whose first payment is in the range and is not a renewal or plan change.
+ * One more row, `customer = ''`, carries the guest payments of the range.
+ * With `withMoves`, each customer also carries every money movement as
+ * (instant, signed amount, is a paid charge), for the cohort read.
+ */
+function ltvCustomersSql(options: { withMoves: boolean }): string {
+  const moves = options.withMoves
+  return [
+    'SELECT',
+    '  k.payer AS customer,',
+    '  minIf(k.paid_at, k.paid = 1) AS first_paid_at,',
+    '  maxIf(k.paid_at, k.paid = 1) AS last_paid_at,',
+    '  countIf(k.paid = 1) AS paid_orders,',
+    '  sum(k.net_minor) AS ltv_minor,',
+    '  sum(k.unconverted) AS unconverted,',
+    // Ties on the instant go to the lower id, so the answer cannot change
+    // between two identical reads.
+    '  argMinIf(k.purchase_kind, (k.paid_at, k.payment_id), k.paid = 1) AS first_kind,',
+    '  argMinIf(k.provider, (k.paid_at, k.payment_id), k.paid = 1) AS first_provider,',
+    '  argMinIf(k.payment_id, (k.paid_at, k.payment_id), k.paid = 1) AS first_payment_id,',
+    `  countIf(k.paid = 1 AND k.paid_at >= ${LTV_FROM} AND k.paid_at < ${LTV_TO}) AS range_payments,`,
+    `  sumIf(k.net_minor, k.paid = 1 AND k.paid_at >= ${LTV_FROM} AND k.paid_at < ${LTV_TO}) AS range_revenue_minor,`,
+    ...(moves ? ['  arrayFlatten(groupArray(k.moves)) AS moves,'] : []),
+    "  toUInt8(customer != '' AND first_paid_at >= " +
+      `${LTV_FROM} AND first_paid_at < ${LTV_TO} AND first_kind NOT IN ('renewal', 'plan_change')) AS included,`,
+    "  toUInt8(customer != '' AND first_paid_at >= " +
+      `${LTV_FROM} AND first_paid_at < ${LTV_TO} AND first_kind IN ('renewal', 'plan_change')) AS before_history`,
+    'FROM (',
+    '  SELECT',
+    '    p.provider AS provider,',
+    '    p.payment_id AS payment_id,',
+    '    p.payer AS payer,',
+    '    p.paid AS paid,',
+    '    p.paid_at AS paid_at,',
+    '    p.net_minor AS net_minor,',
+    '    p.unconverted AS unconverted,',
+    ...(moves ? ['    p.moves AS moves,'] : []),
+    `    ${purchaseKindExpr("if(p.paid = 1, 'charge', '')")} AS purchase_kind`,
+    '  FROM (',
+    '    SELECT',
+    '      o.provider AS provider,',
+    // A refund or dispute joins its charge; one that names no charge is its
+    // own payment, so two customers' orphan refunds are never pooled.
+    "      if(o.object_kind = 'charge' OR o.parent_object_id = '', o.object_id, o.parent_object_id) AS payment_id,",
+    "      if(maxIf(o.customer_ref, o.object_kind = 'charge') != '',",
+    "        maxIf(o.customer_ref, o.object_kind = 'charge'), max(o.customer_ref)) AS payer,",
+    "      toUInt8(countIf(o.object_kind = 'charge' AND o.moved = 1) > 0) AS paid,",
+    "      minIf(o.occurred_at, o.object_kind = 'charge') AS paid_at,",
+    "      anyIf(o.order_ref, o.object_kind = 'charge') AS order_id,",
+    ...(moves
+      ? [
+          "      groupArray(tuple(o.occurred_at, o.amount, toUInt8(o.object_kind = 'charge' AND o.moved = 1))) AS moves,",
+        ]
+      : []),
+    '      sum(o.amount) AS net_minor,',
+    "      countIf(o.moved = 1 AND o.conversion_source = 'unavailable') AS unconverted",
+    '    FROM (',
+    '      SELECT',
+    '        cur.provider AS provider,',
+    '        cur.object_id AS object_id,',
+    '        cur.object_kind AS object_kind,',
+    '        cur.occurred_at AS occurred_at,',
+    '        cur.conversion_source AS conversion_source,',
+    '        cur.customer_ref AS customer_ref,',
+    '        cur.parent_object_id AS parent_object_id,',
+    '        cur.order_ref AS order_ref,',
+    "        toUInt8(cur.status NOT IN ('failed', 'canceled', 'cancelled')) AS moved,",
+    // The D2d sign rule, per object. A won dispute was withdrawn and
+    // reinstated, an early-fraud warning moved nothing.
+    '        toInt64(multiIf(',
+    "          moved = 0 OR cur.conversion_source = 'unavailable', 0,",
+    "          cur.object_kind = 'charge', cur.gross,",
+    "          cur.object_kind = 'refund', -cur.gross,",
+    "          cur.object_kind = 'dispute',",
+    "            if(cur.status = 'won' OR startsWith(cur.status, 'warning_'), 0, -cur.gross),",
+    '          0)) AS amount',
+    '      FROM (',
+    '        SELECT',
+    '          re.provider AS provider,',
+    '          re.object_id AS object_id,',
+    '          argMax(re.object_kind, re.version) AS object_kind,',
+    "          toDateTime64(argMax(re.occurred_at, re.version), 3, 'UTC') AS occurred_at,",
+    '          argMax(re.status, re.version) AS status,',
+    '          argMax(re.reporting_gross_minor, re.version) AS gross,',
+    '          argMax(re.conversion_source, re.version) AS conversion_source,',
+    '          argMax(re.customer_hash, re.version) AS customer_ref,',
+    '          argMax(re.parent_object_id, re.version) AS parent_object_id,',
+    '          argMax(re.order_id, re.version) AS order_ref',
+    '        FROM revenue_events AS re',
+    '        WHERE re.site_id = {site_id:UUID}',
+    `          AND re.occurred_at < ${LTV_AS_OF}`,
+    '        GROUP BY re.site_id, re.provider, re.object_id',
+    '      ) AS cur',
+    '    ) AS o',
+    '    GROUP BY o.provider, payment_id',
+    '  ) AS p',
+    ...purchaseKindJoins('p.payment_id', 'p.order_id', 'site').map((line) => `  ${line}`),
+    ') AS k',
+    'GROUP BY k.payer',
+    `HAVING customer = '' OR (paid_orders > 0 AND first_paid_at >= ${LTV_FROM} AND first_paid_at < ${LTV_TO})`,
+  ].join('\n')
+}
+
+/**
+ * Per customer: subscriber, active at `as_of`, churn instant and MRR at
+ * `as_of`, over the current lifecycle facts. Only customers who are
+ * subscribers have a row; a LEFT JOIN reads the rest as zeros.
+ */
+const LTV_SUBSCRIBERS = [
+  'SELECT',
+  '  subs.customer AS customer,',
+  '  toUInt8(1) AS subscriber,',
+  '  toUInt8(sum(subs.active) > 0) AS active_now,',
+  '  sum(subs.mrr) AS mrr_minor,',
+  '  max(subs.ended_at) AS churned_at',
+  'FROM (',
+  '  SELECT',
+  '    any(f.customer_hash) AS customer,',
+  `    sumIf(f.mrr_delta, f.occurred_at < ${LTV_AS_OF}) AS mrr,`,
+  `    sumIf(f.active_delta, f.occurred_at < ${LTV_AS_OF}) AS active,`,
+  `    countIf(f.kind = 'started' AND f.occurred_at < ${LTV_AS_OF}) AS started,`,
+  `    maxIf(f.occurred_at, f.kind = 'ended' AND f.occurred_at < ${LTV_AS_OF}) AS ended_at`,
+  ...CURRENT_LIFECYCLE_FACTS.split('\n').map((line) => `  ${line}`),
+  '  GROUP BY f.provider, f.subscription_id',
+  '  HAVING started > 0',
+  ') AS subs',
+  "WHERE subs.customer != ''",
+  'GROUP BY subs.customer',
+].join('\n')
+
+/**
+ * The customers of the range (`included`) with their subscriptions and their
+ * lifetime in days, as `c`. Binds `site_id`, `from`, `to`, `as_of`.
+ */
+function ltvCohortCustomers(options: { withMoves: boolean }): string {
+  return [
+    'SELECT',
+    '  cust.customer AS customer,',
+    '  cust.first_paid_at AS first_paid_at,',
+    '  cust.paid_orders AS orders,',
+    '  cust.ltv_minor AS ltv_minor,',
+    '  cust.unconverted AS unconverted,',
+    '  cust.first_provider AS first_provider,',
+    '  cust.first_payment_id AS first_payment_id,',
+    '  cust.included AS included,',
+    '  cust.before_history AS before_history,',
+    '  cust.range_payments AS range_payments,',
+    '  cust.range_revenue_minor AS range_revenue_minor,',
+    ...(options.withMoves ? ['  cust.moves AS moves,'] : []),
+    '  sub.subscriber AS subscriber,',
+    '  sub.active_now AS active_now,',
+    '  sub.mrr_minor AS mrr_minor,',
+    '  (toUnixTimestamp64Milli(multiIf(',
+    `    sub.subscriber = 1 AND sub.active_now = 1, ${LTV_AS_OF},`,
+    "    sub.subscriber = 1, greatest(toDateTime64(sub.churned_at, 3, 'UTC'), cust.last_paid_at),",
+    '    cust.last_paid_at)) - toUnixTimestamp64Milli(cust.first_paid_at)) / 86400000 AS lifetime_days',
+    'FROM (',
+    ltvCustomersSql(options),
+    ') AS cust',
+    'LEFT JOIN (',
+    LTV_SUBSCRIBERS,
+    ') AS sub ON sub.customer = cust.customer',
+  ].join('\n')
+}
+
+/** The sums every acquisition row carries, over `c`. */
+const LTV_ROW_SUMS = [
+  '  toUInt64(count()) AS customers,',
+  '  toInt64(sum(c.ltv_minor)) AS revenue_minor,',
+  '  toUInt64(sum(c.orders)) AS orders,',
+  '  toFloat64(sum(c.lifetime_days)) AS lifetime_days_total,',
+  '  toUInt64(countIf(c.subscriber = 1)) AS subscribers,',
+  '  toUInt64(countIf(c.subscriber = 1 AND c.active_now = 1)) AS active_subscribers,',
+  '  toUInt64(countIf(c.subscriber = 1 AND c.active_now = 0)) AS churned_subscribers,',
+  '  toInt64(sum(c.mrr_minor)) AS mrr_minor,',
+  '  toUInt64(sum(c.unconverted)) AS unconverted_payments',
+]
+
+const lifetimeValueRangeParams = z
+  .strictObject({
+    site_id: z.uuid(),
+    from: utcInstantSchema,
+    to: utcInstantSchema,
+    as_of: utcInstantSchema,
+  })
+  .superRefine((value, ctx) => {
+    halfOpenSpan(value, ctx, LTV_MAX_SPAN_MS, 'lifetime value')
+    if (!isUtcQuarterAligned(value.as_of)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['as_of'],
+        message: 'as_of must be quarter-hour-aligned',
+      })
+    }
+  })
+
+const bindLifetimeValueRange = (params: {
+  site_id: string
+  from: string
+  to: string
+  as_of: string
+}): Record<string, QueryParameterValue> => ({
+  site_id: params.site_id,
+  from: toClickHouseInstant(params.from),
+  to: toClickHouseInstant(params.to),
+  as_of: toClickHouseInstant(params.as_of),
+})
+
+const lifetimeValueSummaryOperation = defineOperation({
+  id: 'analytics.lifetime_value_summary',
+  summary:
+    'Customers whose first payment is in a range: revenue to date, median, orders, lifetime, subscribers, MRR, and what was left out.',
+  requiresSiteScope: true,
+  params: lifetimeValueRangeParams,
+  sql: [
+    'SELECT',
+    '  toUInt64(countIf(c.included = 1)) AS customers,',
+    '  toInt64(sumIf(c.ltv_minor, c.included = 1)) AS revenue_minor,',
+    // Linear interpolation between the middle two, so an even count's median
+    // is their mean rather than either one. NULL with no customer.
+    '  if(customers = 0, NULL,',
+    '    quantileExactInclusiveIf(0.5)(toFloat64(c.ltv_minor), c.included = 1)) AS median_ltv_minor,',
+    '  toUInt64(sumIf(c.orders, c.included = 1)) AS orders,',
+    '  toUInt64(countIf(c.included = 1 AND c.orders > 1)) AS repeat_customers,',
+    '  toFloat64(sumIf(c.lifetime_days, c.included = 1)) AS lifetime_days_total,',
+    '  toUInt64(countIf(c.included = 1 AND c.subscriber = 1)) AS subscribers,',
+    '  toUInt64(countIf(c.included = 1 AND c.subscriber = 1 AND c.active_now = 1)) AS active_subscribers,',
+    '  toUInt64(countIf(c.included = 1 AND c.subscriber = 1 AND c.active_now = 0)) AS churned_subscribers,',
+    '  toInt64(sumIf(c.mrr_minor, c.included = 1)) AS mrr_minor,',
+    '  toUInt64(sumIf(c.unconverted, c.included = 1)) AS unconverted_payments,',
+    '  toUInt64(countIf(c.before_history = 1)) AS customers_before_history,',
+    "  toUInt64(sumIf(c.range_payments, c.customer = '')) AS payments_without_customer,",
+    "  toInt64(sumIf(c.range_revenue_minor, c.customer = '')) AS revenue_without_customer_minor",
+    'FROM (',
+    ltvCohortCustomers({ withMoves: false }),
+    ') AS c',
+  ].join('\n'),
+  maxRows: 1,
+  bind: bindLifetimeValueRange,
+})
+
+const LTV_FIRST_TOUCH_ATTRIBUTION = (columns: readonly string[]): string =>
+  [
+    '  SELECT',
+    '    ra.provider AS provider,',
+    '    ra.object_id AS object_id,',
+    '    argMax(ra.visitor_id, ra.version) AS visitor_id,',
+    ...columns.map((column, index) => {
+      const comma = index === columns.length - 1 ? '' : ','
+      return `    argMax(ra.${column}, ra.version) AS ${column}${comma}`
+    }),
+    '  FROM revenue_attributions AS ra',
+    '  WHERE ra.site_id = {site_id:UUID}',
+    `    AND ra.occurred_at >= ${LTV_FROM}`,
+    `    AND ra.occurred_at < ${LTV_TO}`,
+    '  GROUP BY ra.site_id, ra.provider, ra.object_id',
+  ].join('\n')
+
+/** The acquisition dimensions read straight off the attribution row. */
+const LTV_TOUCH_DIMENSIONS = [
+  { slug: 'referrer_domain', column: 'ft_referrer_domain' },
+  { slug: 'utm_source', column: 'ft_utm_source' },
+  { slug: 'utm_medium', column: 'ft_utm_medium' },
+  { slug: 'utm_campaign', column: 'ft_utm_campaign' },
+  { slug: 'entry_page', column: 'ft_entry_page' },
+] as const
+
+/** The two read off the first-touch session. */
+const LTV_SESSION_DIMENSIONS = [
+  { slug: 'country', column: 'country' },
+  { slug: 'device', column: 'device_type' },
+] as const
+
+const lifetimeValueAcquisitionParams = z
+  .strictObject({
+    site_id: z.uuid(),
+    from: utcInstantSchema,
+    to: utcInstantSchema,
+    as_of: utcInstantSchema,
+    limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
+  })
+  .superRefine((value, ctx) => {
+    halfOpenSpan(value, ctx, LTV_MAX_SPAN_MS, 'lifetime value')
+    if (!isUtcQuarterAligned(value.as_of)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['as_of'],
+        message: 'as_of must be quarter-hour-aligned',
+      })
+    }
+  })
+
+/**
+ * The site row first, the unattributed row second, so the limit can cut
+ * neither; then the values by revenue to date. `limit` counts value rows, the
+ * two above it come free.
+ */
+function defineLifetimeValueAcquisition(definition: {
+  slug: string
+  valueExpr: string
+  joins: readonly string[]
+  attributionColumns: readonly string[]
+}): QueryOperation {
+  return defineOperation({
+    id: `analytics.lifetime_value_acquisition_${definition.slug}`,
+    summary: `Customers whose first payment is in a range, and their revenue to date, per first-touch ${definition.slug}.`,
+    requiresSiteScope: true,
+    params: lifetimeValueAcquisitionParams,
+    sql: [
+      'SELECT',
+      '  toUInt8(grouping(value) != 0) AS site_row,',
+      '  value,',
+      ...LTV_ROW_SUMS,
+      'FROM (',
+      '  SELECT',
+      `    if(att.visitor_id = '', NULL, ${definition.valueExpr}) AS value,`,
+      '    c.ltv_minor AS ltv_minor,',
+      '    c.orders AS orders,',
+      '    c.lifetime_days AS lifetime_days,',
+      '    c.subscriber AS subscriber,',
+      '    c.active_now AS active_now,',
+      '    c.mrr_minor AS mrr_minor,',
+      '    c.unconverted AS unconverted',
+      '  FROM (',
+      ltvCohortCustomers({ withMoves: false }),
+      '  ) AS c',
+      '  LEFT JOIN (',
+      LTV_FIRST_TOUCH_ATTRIBUTION(definition.attributionColumns),
+      '  ) AS att ON att.provider = c.first_provider AND att.object_id = c.first_payment_id',
+      ...definition.joins,
+      '  WHERE c.included = 1',
+      ') AS c',
+      'GROUP BY GROUPING SETS ((value), ())',
+      'ORDER BY site_row DESC, isNull(value) DESC, revenue_minor DESC, customers DESC, value ASC',
+      'LIMIT {limit:UInt32} + 2',
+    ].join('\n'),
+    maxRows: LTV_ACQUISITION_MAX_ROWS,
+    bind: (params) => ({ ...bindLifetimeValueRange(params), limit: params.limit }),
+  })
+}
+
+/** The first-touch session's country or device, '' when retracted or unseen. */
+function ltvFirstTouchSessionJoin(column: string): string[] {
+  return [
+    '  LEFT JOIN (',
+    '    SELECT',
+    '      sfv.session_id AS session_id,',
+    `      argMax(sfv.${column}, sfv.version) AS dim_value`,
+    '    FROM session_facts_versions AS sfv',
+    '    WHERE sfv.site_id = {site_id:UUID}',
+    `      AND sfv.session_start >= ${LTV_FROM} - INTERVAL ${LTV_FIRST_TOUCH_LOOKBACK_DAYS} DAY`,
+    `      AND sfv.session_start < ${LTV_TO}`,
+    '      AND sfv.session_id IN (',
+    '        SELECT ra_ft.ft_session_id',
+    '        FROM revenue_attributions AS ra_ft',
+    '        WHERE ra_ft.site_id = {site_id:UUID}',
+    `          AND ra_ft.occurred_at >= ${LTV_FROM}`,
+    `          AND ra_ft.occurred_at < ${LTV_TO}`,
+    "          AND ra_ft.ft_session_id != ''",
+    '      )',
+    '    GROUP BY sfv.site_id, sfv.session_id',
+    '    HAVING argMax(sfv.retracted, sfv.version) = 0',
+    '  ) AS fts ON fts.session_id = att.ft_session_id',
+  ]
+}
+
+const lifetimeValueTouchTuplesOperation = defineOperation({
+  id: 'analytics.lifetime_value_acquisition_touch_tuples',
+  summary:
+    'Customers whose first payment is in a range, and their revenue to date, per first-touch referrer x utm source x utm medium.',
+  requiresSiteScope: true,
+  params: lifetimeValueAcquisitionParams,
+  sql: [
+    'SELECT',
+    '  toUInt8(grouping(attributed, referrer_domain, utm_source, utm_medium) != 0) AS site_row,',
+    '  attributed,',
+    '  referrer_domain,',
+    '  utm_source,',
+    '  utm_medium,',
+    ...LTV_ROW_SUMS,
+    'FROM (',
+    '  SELECT',
+    "    toUInt8(att.visitor_id != '') AS attributed,",
+    "    if(attributed = 1, att.ft_referrer_domain, '') AS referrer_domain,",
+    "    if(attributed = 1, att.ft_utm_source, '') AS utm_source,",
+    "    if(attributed = 1, att.ft_utm_medium, '') AS utm_medium,",
+    '    c.ltv_minor AS ltv_minor,',
+    '    c.orders AS orders,',
+    '    c.lifetime_days AS lifetime_days,',
+    '    c.subscriber AS subscriber,',
+    '    c.active_now AS active_now,',
+    '    c.mrr_minor AS mrr_minor,',
+    '    c.unconverted AS unconverted',
+    '  FROM (',
+    ltvCohortCustomers({ withMoves: false }),
+    '  ) AS c',
+    '  LEFT JOIN (',
+    LTV_FIRST_TOUCH_ATTRIBUTION(['ft_referrer_domain', 'ft_utm_source', 'ft_utm_medium']),
+    '  ) AS att ON att.provider = c.first_provider AND att.object_id = c.first_payment_id',
+    '  WHERE c.included = 1',
+    ') AS c',
+    'GROUP BY GROUPING SETS ((attributed, referrer_domain, utm_source, utm_medium), ())',
+    'ORDER BY site_row DESC, attributed ASC, revenue_minor DESC, customers DESC,',
+    '  referrer_domain ASC, utm_source ASC, utm_medium ASC',
+    // The channel fold needs every tuple; the cap is a bound, and the api
+    // reports a cut answer as truncated.
+    `LIMIT ${LTV_TOUCH_TUPLES_MAX}`,
+  ].join('\n'),
+  maxRows: LTV_TOUCH_TUPLES_MAX,
+  bind: (params) => bindLifetimeValueRange(params),
+})
+
+const lifetimeValueCohortsOperation = defineOperation({
+  id: 'analytics.lifetime_value_cohorts',
+  summary:
+    'Revenue per first-payment month and month since, in the site timezone, with the paying customers of each month.',
+  requiresSiteScope: true,
+  params: z
+    .strictObject({
+      site_id: z.uuid(),
+      from: utcInstantSchema,
+      to: utcInstantSchema,
+      as_of: utcInstantSchema,
+      timezone: timezoneSchema,
+    })
+    .superRefine((value, ctx) => {
+      // A month is at most 31 days, plus a day of zone offset at either end.
+      halfOpenSpan(
+        value,
+        ctx,
+        (LIFETIME_VALUE_COHORT_MAX_MONTHS * 31 + 2) * MS_PER_DAY,
+        'lifetime value cohorts',
+      )
+      if (!isUtcQuarterAligned(value.as_of)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['as_of'],
+          message: 'as_of must be quarter-hour-aligned',
+        })
+      }
+    }),
+  sql: [
+    'SELECT',
+    "  formatDateTime(toStartOfMonth(c.first_paid_at, {tz:String}), '%Y-%m') AS cohort,",
+    '  dateDiff(',
+    "    'month',",
+    '    toStartOfMonth(c.first_paid_at, {tz:String}),',
+    '    toStartOfMonth(mv.1, {tz:String})',
+    '  ) AS month_offset,',
+    '  toInt64(sum(mv.2)) AS revenue_minor,',
+    '  toUInt64(uniqExactIf(c.customer, mv.3 = 1)) AS paying_customers',
+    'FROM (',
+    ltvCohortCustomers({ withMoves: true }),
+    ') AS c',
+    'ARRAY JOIN c.moves AS mv',
+    'WHERE c.included = 1',
+    'GROUP BY cohort, month_offset',
+    `HAVING month_offset >= 0 AND month_offset <= ${LIFETIME_VALUE_COHORT_MAX_MONTHS}`,
+    'ORDER BY cohort ASC, month_offset ASC',
+  ].join('\n'),
+  maxRows: LTV_COHORT_MAX_ROWS,
+  bind: (params) => ({ ...bindLifetimeValueRange(params), tz: params.timezone }),
+})
+
+const lifetimeValueOperations: readonly QueryOperation[] = [
+  lifetimeValueSummaryOperation,
+  ...LTV_TOUCH_DIMENSIONS.map((dimension) =>
+    defineLifetimeValueAcquisition({
+      slug: dimension.slug,
+      valueExpr: `att.${dimension.column}`,
+      joins: [],
+      attributionColumns: [dimension.column],
+    }),
+  ),
+  ...LTV_SESSION_DIMENSIONS.map((dimension) =>
+    defineLifetimeValueAcquisition({
+      slug: dimension.slug,
+      valueExpr: 'fts.dim_value',
+      joins: ltvFirstTouchSessionJoin(dimension.column),
+      attributionColumns: ['ft_session_id'],
+    }),
+  ),
+  lifetimeValueTouchTuplesOperation,
+  lifetimeValueCohortsOperation,
 ]
 
 // ---------------------------------------------------------------------------
@@ -5117,6 +5724,7 @@ const OPERATIONS: readonly QueryOperation[] = [
   ...revenueOperations,
   ...revenueAttributionOperations,
   ...subscriptionOperations,
+  ...lifetimeValueOperations,
   ...siteCardOperations,
   freshnessOperation,
 ]

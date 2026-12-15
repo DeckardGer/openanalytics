@@ -12,6 +12,7 @@ import {
   ProviderMark,
   ProviderRowsSkeleton,
 } from "@/components/dashboard/provider-card";
+import { revenueConnectGuide } from "@/components/dashboard/revenue-connect-guide";
 import { RevenueModeChoice } from "@/components/dashboard/revenue-mode-choice";
 import {
   SectionHeading,
@@ -91,63 +92,6 @@ const LOGOS: Record<string, { src: string; inset?: boolean }> = {
  * variants of one provider.
  */
 const CATALOG_ROWS = new Set(Object.values(LOGOS).map((logo) => logo.src)).size;
-
-/**
- * The restricted-key permissions, verbatim from the connect guide.
- *
- * Rendered rather than paraphrased on purpose: a customer who grants one
- * permission short gets a connection that probes fine and then silently
- * under-reports, and "amounts and currency" is not a thing anyone can
- * reconstruct from memory. The *why* column is what stops the list reading as
- * an over-broad ask.
- */
-const STRIPE_PERMISSIONS: Array<[string, string]> = [
-  ["Charges", "Amounts, currency, status, refund linkage"],
-  ["Refunds", "So a refund lands in its own bucket"],
-  ["Disputes", "Chargebacks; funds withdrawn and reinstated"],
-  ["Customers", "Metadata used to match a payment to a visitor"],
-  ["Checkout Sessions", "`client_reference_id`, the second matching signal"],
-  ["PaymentIntents", "Order identity across charge retries"],
-  ["Invoices", "New vs renewal: each payment's billing reason"],
-  ["Subscriptions", "MRR, trials, cancellations and churn"],
-  ["Products", "Display names for product breakdowns"],
-  ["Prices", "Display names for product breakdowns"],
-  ["Balance transactions", "Provider fees"],
-  ["Events", "Backfill verification window"],
-];
-
-/**
- * The webhook endpoint's event subscription, verbatim from the connect guide
- * (ADR-0033's consumed allowlist). Shown where the customer copies the
- * endpoint address, because Stripe's add-endpoint form asks "which events?"
- * right there and this screen used to leave that question unanswered.
- *
- * "Select all events" is the recommended answer — everything outside this
- * list is acknowledged and ignored, never retried and never an error — so
- * the list exists for the customer who prefers a narrow subscription. For
- * them it must be complete: one event type short is a payment state that
- * silently never updates.
- */
-const STRIPE_WEBHOOK_EVENTS = [
-  "charge.succeeded",
-  "charge.updated",
-  "charge.captured",
-  "charge.refunded",
-  "refund.created",
-  "refund.updated",
-  "refund.failed",
-  "charge.dispute.created",
-  "charge.dispute.closed",
-  "charge.dispute.funds_withdrawn",
-  "charge.dispute.funds_reinstated",
-  "checkout.session.completed",
-  "customer.subscription.created",
-  "customer.subscription.updated",
-  "customer.subscription.deleted",
-  "invoice.paid",
-  "invoice.payment_succeeded",
-  "invoice_payment.paid",
-];
 
 const inputClass =
   "h-9 w-full rounded-xl border border-input bg-white px-3 text-sm outline-none transition-[box-shadow,border-color] focus-visible:border-ring focus-visible:[outline:2px_solid_var(--ring)] focus-visible:[outline-offset:-2px]";
@@ -615,10 +559,18 @@ function ConnectProviderFlow({
     onConnected();
   });
 
+  // The provider's own vocabulary and lists. Null for a provider this screen
+  // has no guide for, which then shows the generic wording and no list rather
+  // than another provider's.
+  const guide = revenueConnectGuide(provider.id);
+
   const stepTitles = {
     1: `Connect ${provider.display_name}`,
     2: "How revenue is measured",
-    3: "Paste your restricted key",
+    3:
+      provider.id === "polar"
+        ? "Paste your access token"
+        : "Paste your restricted key",
   } as const;
 
   return (
@@ -669,14 +621,29 @@ function ConnectProviderFlow({
     >
       {step === 1 ? (
         <div className="flex flex-col gap-3 p-4">
+          {/* Stripe calls it a restricted key; Polar an Organization Access
+              Token with scopes. The sentence names whichever the customer is
+              about to go and look for. */}
           <p className="text-xs leading-5 text-muted-foreground">
-            Create a{" "}
-            <strong className="text-foreground/80">
-              restricted
-            </strong>{" "}
-            key in your {provider.display_name} dashboard with read
-            access to the resources below. We store it encrypted and
-            never show it again.
+            {provider.id === "polar" ? (
+              <>
+                Create an{" "}
+                <strong className="text-foreground/80">
+                  Organization Access Token
+                </strong>{" "}
+                in your Polar organization&rsquo;s settings with the scopes
+                below, and nothing else. We store it encrypted and never show
+                it again.
+              </>
+            ) : (
+              <>
+                Create a{" "}
+                <strong className="text-foreground/80">restricted</strong> key
+                in your {provider.display_name} dashboard with read access to
+                the resources below. We store it encrypted and never show it
+                again.
+              </>
+            )}
           </p>
 
           {/* Straight to the create-key screen rather than "go
@@ -690,35 +657,39 @@ function ConnectProviderFlow({
               empty form is worse than no link at all. The
               supported way to skip the checkboxes is a published
               Stripe App, which mints the key already scoped. */}
-          {provider.id === "stripe" ? (
+          {guide?.createCredentialUrl ? (
             <a
               className="text-xs font-medium text-primary underline-offset-4 hover:underline"
-              href="https://dashboard.stripe.com/apikeys/create"
+              href={guide.createCredentialUrl}
               rel="noreferrer noopener"
               target="_blank"
             >
-              Open Stripe&rsquo;s create-key screen ↗
+              {guide.createCredentialLabel}
             </a>
           ) : null}
 
           {/* The permissions are the step's content, not a
               footnote behind a toggle: one grant short means a
               connection that probes fine and silently
-              under-reports. All twelve rows in full — a person
-              ticking boxes in Stripe's form needs the whole list
-              in view, not a viewport to fish rows out of. */}
-          <dl className="flex flex-col gap-1 rounded-2xl bg-secondary/40 p-3 text-xs">
-            {STRIPE_PERMISSIONS.map(([resource, why]) => (
-              <div className="flex items-baseline gap-3" key={resource}>
-                <dt className="w-36 shrink-0 font-medium">
-                  {resource}
-                </dt>
-                <dd className="min-w-0 text-muted-foreground">
-                  Read: {why}
-                </dd>
-              </div>
-            ))}
-          </dl>
+              under-reports. Every row in full — a person
+              ticking boxes in the provider's form needs the whole
+              list in view, not a viewport to fish rows out of. The
+              list is the PROVIDER's: this used to show Stripe's
+              resources to somebody connecting Polar. */}
+          {guide ? (
+            <dl className="flex flex-col gap-1 rounded-2xl bg-secondary/40 p-3 text-xs">
+              {guide.permissions.map(([resource, why]) => (
+                <div className="flex items-baseline gap-3" key={resource}>
+                  <dt className="w-36 shrink-0 font-medium">
+                    {resource}
+                  </dt>
+                  <dd className="min-w-0 text-muted-foreground">
+                    Read: {why}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
         </div>
       ) : step === 2 ? (
         <div className="flex flex-col gap-3 p-4">
@@ -744,14 +715,14 @@ function ConnectProviderFlow({
         <div className="flex flex-col gap-3 p-4">
           <label className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-muted-foreground">
-              Restricted API key
+              {guide?.credentialLabel ?? "API key"}
             </span>
             <input
               autoComplete="off"
               autoFocus
               className={inputClass}
               onChange={(event) => setApiKey(event.target.value)}
-              placeholder="rk_live_…"
+              placeholder={guide?.credentialPlaceholder ?? ""}
               spellCheck={false}
               type="password"
               value={apiKey}
@@ -835,6 +806,7 @@ function ConnectedPanel({
   const [replacingKey, setReplacingKey] = React.useState(false);
   const logo = LOGOS[connection.provider];
   const name = nameOf(providers, connection.provider);
+  const guide = revenueConnectGuide(connection.provider);
 
   const saveSecret = useAction(async () => {
     await revenue.rotate(siteId, { webhook_secret: secret.trim() });
@@ -935,20 +907,18 @@ function ConnectedPanel({
               the customer who subscribes narrowly, complete for the same
               reason the permissions list is: one row short means a payment
               state that silently never updates. */}
-          {connection.provider === "stripe" ? (
+          {guide ? (
             <div className="flex flex-col gap-2">
               <p className="text-xs leading-5 text-muted-foreground">
                 When {name} asks which events to send, the simplest correct
-                answer is <strong className="text-foreground/80">Select
-                all events</strong>: anything we do not consume is
+                answer is <strong className="text-foreground/80">all
+                events</strong>: anything we do not consume is
                 acknowledged and ignored, so a broad subscription costs
-                nothing. If the form asks for a payload style, choose{" "}
-                <strong className="text-foreground/80">Snapshot</strong>;
-                thin payloads are not consumed. If you prefer to subscribe
-                narrowly, send exactly these:
+                nothing. {guide.webhookFormatAdvice} If you prefer to
+                subscribe narrowly, send exactly these:
               </p>
               <ul className="flex flex-wrap gap-1.5">
-                {STRIPE_WEBHOOK_EVENTS.map((event) => (
+                {guide.webhookEvents.map((event) => (
                   <li key={event}>
                     <code className="rounded-md border border-border bg-card px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                       {event}
@@ -966,7 +936,7 @@ function ConnectedPanel({
                   autoComplete="off"
                   className={inputClass}
                   onChange={(event) => setSecret(event.target.value)}
-                  placeholder="whsec_…"
+                  placeholder={guide?.signingSecretPlaceholder ?? ""}
                   spellCheck={false}
                   type="password"
                   value={secret}
@@ -1013,14 +983,14 @@ function ConnectedPanel({
               <div className="flex items-end gap-2">
                 <label className="flex flex-1 flex-col gap-1.5">
                   <span className="text-xs font-medium">
-                    New restricted key
+                    New {guide?.credentialLabel ?? "API key"}
                   </span>
                   <input
                     autoComplete="off"
                     autoFocus
                     className={inputClass}
                     onChange={(event) => setRotateKey(event.target.value)}
-                    placeholder="rk_live_…"
+                    placeholder={guide?.credentialPlaceholder ?? ""}
                     spellCheck={false}
                     type="password"
                     value={rotateKey}
@@ -1046,7 +1016,7 @@ function ConnectedPanel({
                 </Button>
               </div>
               <p className="text-xs leading-5 text-muted-foreground">
-                Only needed if you rotated the restricted key in {name}. The
+                Only needed if you rotated the key in {name}. The
                 webhook and its signing secret stay untouched.
               </p>
               {saveKey.error ? (

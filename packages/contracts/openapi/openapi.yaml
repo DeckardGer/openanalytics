@@ -1541,6 +1541,124 @@ paths:
         '503':
           $ref: '#/components/responses/AnalyticsUnavailable'
 
+  /v1/read/revenue/lifetime-value:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: readLifetimeValue
+      tags: [read-key]
+      summary: Customer lifetime value of the customers a range acquired, for the selected site. Session or OAuth, and owner-only.
+      description: |
+        The same numbers, in the same shape, as
+        `GET /v1/sites/{site_id}/revenue/lifetime-value`, behind the same two
+        checks as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+        owner-only capability. Counts and sums only; no customer identifier.
+        Closed to private keys for the reason the summary is.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: The totals of the customers the range acquired, to date.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LifetimeValueResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+          # RANGE_TOO_LARGE shares this status; see ADR-0043 D7.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/revenue/lifetime-value/acquisition:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/LifetimeValueDimension'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: readLifetimeValueAcquisition
+      tags: [read-key]
+      summary: Lifetime value per acquisition channel, source, campaign, entry page, country or device, for the selected site. Session or OAuth, and owner-only.
+      description: |
+        The same numbers, in the same shape, as
+        `GET /v1/sites/{site_id}/revenue/lifetime-value/acquisition`, behind the
+        same two checks as `/v1/read/revenue/summary`.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: The site's customers, the unattributed ones, and one row per value of the dimension.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LifetimeValueAcquisitionResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+          # RANGE_TOO_LARGE shares this status; see ADR-0043 D7.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/revenue/lifetime-value/cohorts:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: readLifetimeValueCohorts
+      tags: [read-key]
+      summary: Revenue retention by first-purchase month, for the selected site. Session or OAuth, and owner-only.
+      description: |
+        The same numbers, in the same shape, as
+        `GET /v1/sites/{site_id}/revenue/lifetime-value/cohorts`, behind the
+        same two checks as `/v1/read/revenue/summary`.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: The cohorts of the range, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LifetimeValueCohortsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+          # RANGE_TOO_LARGE shares this status; see ADR-0043 D7.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/read/revenue/subscriptions/summary:
     parameters:
       - $ref: '#/components/parameters/SiteSelector'
@@ -6841,6 +6959,178 @@ paths:
         '503':
           $ref: '#/components/responses/AnalyticsUnavailable'
 
+  /v1/sites/{site_id}/revenue/lifetime-value:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: getLifetimeValue
+      tags: [revenue]
+      summary: Customer lifetime value of the customers a range acquired. Requires `revenue:read` (owner-only).
+      description: |
+        The customers whose **first payment** falls in the range, and what they
+        have paid **from that first payment up to `as_of`** (the read instant,
+        rounded up to the next quarter hour). The range chooses the customers;
+        their revenue is read to date, so a range a year ago shows a year of
+        what those customers went on to pay.
+
+        **Lifetime value is realised revenue to date, never a prediction.** A
+        customer's value is the reporting-currency gross of their charges,
+        minus their refunds and the disputes held or lost against them, the
+        sign rule of the revenue summary, before provider fees. Renewals and
+        plan changes count: they are money the customer paid. A customer
+        acquired last week has a week of value; read `/lifetime-value/cohorts`
+        to compare like with like. No projection is returned.
+
+        **A customer** is the payment provider's customer, by the site-scoped
+        pseudonym every payment carries (Stripe and Polar alike). A refund or
+        dispute is its charge's customer's. No customer identifier of any kind
+        is returned, only counts and sums.
+
+        **Who is left out, and counted in `excluded`.** A payment with no
+        customer at all (a guest checkout) belongs to nobody and is counted in
+        `excluded.payments_without_customer`. A customer whose earliest payment
+        on record is a renewal or a plan change was already paying before the
+        earliest history this install holds, so their real first purchase is
+        unknown: they are in `excluded.customers_before_history` and in none of
+        the totals. Reconnecting the provider loads its full history.
+
+        **Subscriptions** join by the same customer: a subscriber has at least
+        one subscription that started paying before `as_of`, and is churned
+        when none of their subscriptions is paying at `as_of`. `mrr_minor` is
+        their MRR at `as_of`, list price normalized to a month, as on
+        `/revenue/subscriptions/summary`.
+
+        The range is at most 3,660 days (`RANGE_TOO_LARGE` above that) and is
+        snapped outward to quarter hours. Every customer's whole history is
+        read whatever the range, so a site with a very long payment history
+        pays for that on every call; the response is cached like every
+        analytics read.
+      responses:
+        '200':
+          description: The totals of the customers the range acquired, to date.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LifetimeValueResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/revenue/lifetime-value/acquisition:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/LifetimeValueDimension'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: getLifetimeValueAcquisition
+      tags: [revenue]
+      summary: Lifetime value per acquisition channel, source, campaign, entry page, country or device. Requires `revenue:read` (owner-only).
+      description: |
+        The customers of `/revenue/lifetime-value`, grouped by how they were
+        acquired: the **first touch** of the attribution of the charge that
+        made them a customer (their first payment). `referrer_domain`,
+        `utm_source`, `utm_medium`, `utm_campaign` and `entry_page` are that
+        touch's own fields; `country` and `device` are its session's, and read
+        as the empty string when that session was retracted or started more
+        than 92 days before the range; `channel` is the Sources card's channel
+        (`paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`,
+        `referral`, `direct`) computed from the touch's referrer, UTM source
+        and UTM medium. An empty string is a real value: no referrer, no tag,
+        unknown country.
+
+        **Customers whose first payment is unattributed** are in
+        `unattributed`, never dropped, so `site` is always the sum of the rows
+        and `unattributed` when nothing was cut.
+
+        **Small samples.** Every row carries its `customers`. Its average is
+        also given smoothed toward the site's own average:
+        `smoothed_average_ltv_minor = (revenue_minor + k ×
+        site.average_ltv_minor) / (customers + k)` with `k = prior.k` (10), and
+        `confidence` is `low` under 5 customers and `high` at 30 or more. Rows
+        come sorted by the smoothed average, highest first: the traffic that
+        brought the most valuable customers. Quote the smoothed figure and the
+        confidence, not the raw average of a low-confidence row.
+
+        Values are cut at `limit` by revenue to date before the sort;
+        `meta.truncated` says when values were left out. Same range rules as
+        `/revenue/lifetime-value`.
+      responses:
+        '200':
+          description: The site's customers, the unattributed ones, and one row per value of the dimension.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LifetimeValueAcquisitionResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/revenue/lifetime-value/cohorts:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: getLifetimeValueCohorts
+      tags: [revenue]
+      summary: Revenue retention by first-purchase month. Requires `revenue:read` (owner-only).
+      description: |
+        One cohort per calendar month (in `timezone`) of the range: the
+        customers whose first payment fell in it, by the same rules and
+        exclusions as `/revenue/lifetime-value`. For each month since, from
+        month 0 (the cohort's own month) up to the month of `as_of` and at
+        most 24, the revenue those customers moved in that month (refunds and
+        disputes land in the month they happened), the running total, the
+        running total per customer of the cohort, and how many of them paid
+        that month. A month nobody paid in is present with zeros.
+
+        The range is snapped outward to whole months and covers at most 24
+        (`RANGE_TOO_LARGE` above that).
+      responses:
+        '200':
+          description: The cohorts of the range, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LifetimeValueCohortsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/revenue/webhooks/{provider}/{webhook_token}:
     parameters:
       - name: provider
@@ -11273,9 +11563,12 @@ components:
           description: |
             Resolved visitors (the `identify()` hash where one was paired in the
             range, else the anonymous id) who reached at least this step and have
-            at least one attributed, converted charge in the range. Counted per
-            visitor in both scopes, because a charge is attributed to a visitor,
-            not to a session. The charge need not come after the step.
+            at least one attributed, converted **conversion** in the range: the
+            first payment of a subscription or a one-off purchase. A visitor
+            whose only charge in the range is a subscription renewal or a plan
+            change is not a buyer, the rule `RevenueBySource` follows. Counted
+            per visitor in both scopes, because a charge is attributed to a
+            visitor, not to a session. The charge need not come after the step.
 
             **Owner-only, like `VisitorRevenue`:** present only for a caller
             holding `revenue:read` (on `/v1/read`, also as a granted scope);
@@ -11284,9 +11577,11 @@ components:
           type: integer
           format: int64
           description: |
-            Gross amount of those buyers' attributed, converted charges in the
-            range, in the site's reporting currency (`currency` on the response),
-            minor units. Present exactly when `buyers` is.
+            Gross amount of the attributed, converted charges in the range of
+            the visitors who reached at least this step, in the site's reporting
+            currency (`currency` on the response), minor units. Every charge
+            counts, renewals and plan changes included, so this can be above
+            zero where `buyers` is `0`. Present exactly when `buyers` is.
 
     FunnelMeta:
       type: object
@@ -12763,6 +13058,522 @@ components:
             k:
               type: integer
               description: How many visitors' worth of weight the site-wide rate carries in the smoothing (200).
+
+    LifetimeValueAcquisitionDimension:
+      type: string
+      enum:
+        [
+          channel,
+          referrer_domain,
+          utm_source,
+          utm_medium,
+          utm_campaign,
+          entry_page,
+          country,
+          device,
+        ]
+      default: channel
+      description: >-
+        What to group customers by: a field of the first touch of the charge
+        that acquired them, the channel computed from it, or its session's
+        country or device.
+    LifetimeValueConfidence:
+      type: string
+      enum: [low, medium, high]
+      description: >-
+        How far a row's own average can be trusted: `low` under 5 customers,
+        `high` at 30 or more, `medium` in between. The response's
+        `thresholds.confidence` carries these edges.
+    LifetimeValueTotals:
+      type: object
+      additionalProperties: false
+      required:
+        - customers
+        - revenue_minor
+        - average_ltv_minor
+        - orders
+        - average_orders
+        - average_lifetime_days
+        - subscribers
+        - active_subscribers
+        - churned_subscribers
+        - churn_share
+        - mrr_minor
+        - unconverted_payments
+        - median_ltv_minor
+        - repeat_customers
+      description: >-
+        Sums and averages over a set of customers acquired in the range, to
+        `as_of`.
+      properties:
+        customers:
+          type: integer
+          format: int64
+          description: >-
+            Customers whose first payment fell in the range (see the route for who
+            is left out).
+        revenue_minor:
+          type: integer
+          format: int64
+          description: >-
+            Their revenue to date, in the minor unit of `currency`: charges minus
+            refunds and disputes held or lost, before fees, up to `as_of`.
+            Renewals included.
+        average_ltv_minor:
+          type: [number, 'null']
+          description: >-
+            `revenue_minor / customers`, unrounded: average lifetime value to
+            date. `null` with no customers.
+        orders:
+          type: integer
+          format: int64
+          description: >-
+            Their paid charges up to `as_of`, every purchase kind (new, renewal,
+            plan change, one-off).
+        average_orders:
+          type: [number, 'null']
+          description: >-
+            `orders / customers`. `null` with no customers.
+        average_lifetime_days:
+          type: [number, 'null']
+          description: >-
+            Mean customer lifetime in days, unrounded: from the first payment to
+            `as_of` for a subscriber still paying (a lifetime still running), to
+            the later of their churn and their last payment for a churned
+            subscriber, and to the last payment for everybody else (0 for a single
+            payment). `null` with no customers.
+        subscribers:
+          type: integer
+          format: int64
+          description: >-
+            Of `customers`, those with at least one subscription that started
+            paying before `as_of`.
+        active_subscribers:
+          type: integer
+          format: int64
+          description: >-
+            Of `subscribers`, those with a paying subscription at `as_of`.
+        churned_subscribers:
+          type: integer
+          format: int64
+          description: >-
+            Of `subscribers`, those with none: `subscribers - active_subscribers`.
+        churn_share:
+          type: [number, 'null']
+          description: >-
+            `churned_subscribers / subscribers`: the share of the subscribers
+            acquired in the range who have churned by `as_of`. Not a monthly churn
+            rate. `null` with no subscribers.
+        mrr_minor:
+          type: integer
+          format: int64
+          description: >-
+            MRR at `as_of` of these customers' subscriptions, in the minor unit of
+            `currency`: what of the recurring revenue they brought is still coming
+            in.
+        unconverted_payments:
+          type: integer
+          format: int64
+          description: >-
+            Money objects of these customers with no usable exchange rate, missing
+            from `revenue_minor` rather than counted as zero.
+        median_ltv_minor:
+          type: [number, 'null']
+          description: >-
+            Median revenue to date per customer, the mean of the middle two for an
+            even count, unrounded. `null` with no customers.
+        repeat_customers:
+          type: integer
+          format: int64
+          description: >-
+            Of `customers`, those with more than one paid charge (renewals
+            included).
+    LifetimeValueGroup:
+      type: object
+      additionalProperties: false
+      required:
+        - customers
+        - revenue_minor
+        - average_ltv_minor
+        - orders
+        - average_orders
+        - average_lifetime_days
+        - subscribers
+        - active_subscribers
+        - churned_subscribers
+        - churn_share
+        - mrr_minor
+        - unconverted_payments
+      description: >-
+        The same sums and averages as `LifetimeValueTotals`, for a group of
+        customers, without the median.
+      properties:
+        customers:
+          type: integer
+          format: int64
+          description: >-
+            Customers whose first payment fell in the range (see the route for who
+            is left out).
+        revenue_minor:
+          type: integer
+          format: int64
+          description: >-
+            Their revenue to date, in the minor unit of `currency`: charges minus
+            refunds and disputes held or lost, before fees, up to `as_of`.
+            Renewals included.
+        average_ltv_minor:
+          type: [number, 'null']
+          description: >-
+            `revenue_minor / customers`, unrounded: average lifetime value to
+            date. `null` with no customers.
+        orders:
+          type: integer
+          format: int64
+          description: >-
+            Their paid charges up to `as_of`, every purchase kind (new, renewal,
+            plan change, one-off).
+        average_orders:
+          type: [number, 'null']
+          description: >-
+            `orders / customers`. `null` with no customers.
+        average_lifetime_days:
+          type: [number, 'null']
+          description: >-
+            Mean customer lifetime in days, unrounded: from the first payment to
+            `as_of` for a subscriber still paying (a lifetime still running), to
+            the later of their churn and their last payment for a churned
+            subscriber, and to the last payment for everybody else (0 for a single
+            payment). `null` with no customers.
+        subscribers:
+          type: integer
+          format: int64
+          description: >-
+            Of `customers`, those with at least one subscription that started
+            paying before `as_of`.
+        active_subscribers:
+          type: integer
+          format: int64
+          description: >-
+            Of `subscribers`, those with a paying subscription at `as_of`.
+        churned_subscribers:
+          type: integer
+          format: int64
+          description: >-
+            Of `subscribers`, those with none: `subscribers - active_subscribers`.
+        churn_share:
+          type: [number, 'null']
+          description: >-
+            `churned_subscribers / subscribers`: the share of the subscribers
+            acquired in the range who have churned by `as_of`. Not a monthly churn
+            rate. `null` with no subscribers.
+        mrr_minor:
+          type: integer
+          format: int64
+          description: >-
+            MRR at `as_of` of these customers' subscriptions, in the minor unit of
+            `currency`: what of the recurring revenue they brought is still coming
+            in.
+        unconverted_payments:
+          type: integer
+          format: int64
+          description: >-
+            Money objects of these customers with no usable exchange rate, missing
+            from `revenue_minor` rather than counted as zero.
+    LifetimeValueAcquisitionRow:
+      type: object
+      additionalProperties: false
+      required:
+        - value
+        - customers
+        - revenue_minor
+        - average_ltv_minor
+        - orders
+        - average_orders
+        - average_lifetime_days
+        - subscribers
+        - active_subscribers
+        - churned_subscribers
+        - churn_share
+        - mrr_minor
+        - unconverted_payments
+        - smoothed_average_ltv_minor
+        - confidence
+      description: >-
+        One value of the dimension and the customers it acquired.
+      properties:
+        value:
+          type: string
+          description: >-
+            The dimension value of the customers' first touch. An empty string is
+            a real value: no referrer (Direct), no UTM tag, unknown country or
+            device. For `channel`, one of the Sources card's channels.
+        customers:
+          type: integer
+          format: int64
+          description: >-
+            Customers whose first payment fell in the range (see the route for who
+            is left out).
+        revenue_minor:
+          type: integer
+          format: int64
+          description: >-
+            Their revenue to date, in the minor unit of `currency`: charges minus
+            refunds and disputes held or lost, before fees, up to `as_of`.
+            Renewals included.
+        average_ltv_minor:
+          type: [number, 'null']
+          description: >-
+            `revenue_minor / customers`, unrounded: average lifetime value to
+            date. `null` with no customers.
+        orders:
+          type: integer
+          format: int64
+          description: >-
+            Their paid charges up to `as_of`, every purchase kind (new, renewal,
+            plan change, one-off).
+        average_orders:
+          type: [number, 'null']
+          description: >-
+            `orders / customers`. `null` with no customers.
+        average_lifetime_days:
+          type: [number, 'null']
+          description: >-
+            Mean customer lifetime in days, unrounded: from the first payment to
+            `as_of` for a subscriber still paying (a lifetime still running), to
+            the later of their churn and their last payment for a churned
+            subscriber, and to the last payment for everybody else (0 for a single
+            payment). `null` with no customers.
+        subscribers:
+          type: integer
+          format: int64
+          description: >-
+            Of `customers`, those with at least one subscription that started
+            paying before `as_of`.
+        active_subscribers:
+          type: integer
+          format: int64
+          description: >-
+            Of `subscribers`, those with a paying subscription at `as_of`.
+        churned_subscribers:
+          type: integer
+          format: int64
+          description: >-
+            Of `subscribers`, those with none: `subscribers - active_subscribers`.
+        churn_share:
+          type: [number, 'null']
+          description: >-
+            `churned_subscribers / subscribers`: the share of the subscribers
+            acquired in the range who have churned by `as_of`. Not a monthly churn
+            rate. `null` with no subscribers.
+        mrr_minor:
+          type: integer
+          format: int64
+          description: >-
+            MRR at `as_of` of these customers' subscriptions, in the minor unit of
+            `currency`: what of the recurring revenue they brought is still coming
+            in.
+        unconverted_payments:
+          type: integer
+          format: int64
+          description: >-
+            Money objects of these customers with no usable exchange rate, missing
+            from `revenue_minor` rather than counted as zero.
+        smoothed_average_ltv_minor:
+          type: number
+          description: >-
+            `(revenue_minor + k × site.average_ltv_minor) / (customers + k)` with
+            `k = prior.k`, unrounded. The sort key.
+        confidence:
+          $ref: '#/components/schemas/LifetimeValueConfidence'
+    LifetimeValueExcluded:
+      type: object
+      additionalProperties: false
+      required:
+        [customers_before_history, payments_without_customer, revenue_without_customer_minor]
+      description: What the totals leave out, and why.
+      properties:
+        customers_before_history:
+          type: integer
+          format: int64
+          description: >-
+            Customers whose earliest payment on record falls in the range and
+            is a renewal or a plan change: they were paying before the history
+            this install holds, so their first purchase is unknown and they are
+            in no total, average or cohort.
+        payments_without_customer:
+          type: integer
+          format: int64
+          description: >-
+            Paid charges in the range that name no customer (guest
+            checkouts). They belong to nobody and are in no total.
+        revenue_without_customer_minor:
+          type: integer
+          format: int64
+          description: >-
+            Revenue to date of those charges (their refunds and disputes
+            included), in the minor unit of `currency`.
+    LifetimeValueResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, currency, as_of, totals, excluded]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        currency:
+          type: string
+          description: The site's reporting currency, which every `*_minor` field is in.
+        as_of:
+          type: string
+          format: date-time
+          description: >-
+            The instant revenue, MRR, subscriptions and lifetimes are read up
+            to: the request's own time rounded up to the next quarter hour.
+        totals:
+          $ref: '#/components/schemas/LifetimeValueTotals'
+        excluded:
+          $ref: '#/components/schemas/LifetimeValueExcluded'
+    LifetimeValueAcquisitionResponse:
+      type: object
+      additionalProperties: false
+      required:
+        [meta, currency, as_of, touch, dimension, site, unattributed, rows, prior, thresholds]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        currency:
+          type: string
+          description: The site's reporting currency, which every `*_minor` field is in.
+        as_of:
+          type: string
+          format: date-time
+          description: The instant everything is read up to, as on `/revenue/lifetime-value`.
+        touch:
+          type: string
+          enum: [first]
+          description: The attribution touch customers are grouped by. Always the first.
+        dimension:
+          $ref: '#/components/schemas/LifetimeValueAcquisitionDimension'
+        site:
+          $ref: '#/components/schemas/LifetimeValueGroup'
+        unattributed:
+          description: >-
+            Customers whose first payment has no matched visitor, or `null` when
+            there are none.
+          oneOf:
+            - $ref: '#/components/schemas/LifetimeValueGroup'
+            - type: 'null'
+        rows:
+          type: array
+          description: >-
+            One row per value, highest `smoothed_average_ltv_minor` first, at
+            most `limit`.
+          items:
+            $ref: '#/components/schemas/LifetimeValueAcquisitionRow'
+        prior:
+          type: object
+          additionalProperties: false
+          required: [k]
+          properties:
+            k:
+              type: integer
+              description: How many customers' worth of weight the site average carries in the smoothing (10).
+        thresholds:
+          type: object
+          additionalProperties: false
+          required: [confidence]
+          properties:
+            confidence:
+              type: object
+              additionalProperties: false
+              required: [low_customers, high_customers]
+              description: >-
+                The edges of `LifetimeValueConfidence`: `low` under
+                `low_customers`, `high` at `high_customers` or more.
+              properties:
+                low_customers:
+                  type: integer
+                  description: Under this many customers a row is `low` (5).
+                high_customers:
+                  type: integer
+                  description: A `high` row has at least this many customers (30).
+    LifetimeValueCohortMonth:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          offset,
+          revenue_minor,
+          cumulative_revenue_minor,
+          cumulative_revenue_per_customer_minor,
+          paying_customers,
+        ]
+      properties:
+        offset:
+          type: integer
+          description: Calendar months since the cohort's month; 0 is the cohort's own month.
+        revenue_minor:
+          type: integer
+          format: int64
+          description: >-
+            Revenue the cohort's customers moved in that month, in the minor
+            unit of `currency`: charges minus the refunds and disputes that
+            happened in it.
+        cumulative_revenue_minor:
+          type: integer
+          format: int64
+          description: '`revenue_minor` summed from month 0 to this one.'
+        cumulative_revenue_per_customer_minor:
+          type: [number, 'null']
+          description: >-
+            `cumulative_revenue_minor / customers`, unrounded: lifetime value
+            per customer of the cohort by the end of this month. `null` for a
+            cohort with no customers.
+        paying_customers:
+          type: integer
+          format: int64
+          description: Customers of the cohort with a paid charge in that month.
+    LifetimeValueCohort:
+      type: object
+      additionalProperties: false
+      required: [month, customers, months]
+      properties:
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          description: The first-purchase month, `YYYY-MM`, in the response's `timezone`.
+        customers:
+          type: integer
+          format: int64
+          description: Customers whose first payment fell in that month.
+        months:
+          type: array
+          description: Month 0 up to the month of `as_of`, at most 25 entries, gaps filled with zeros.
+          items:
+            $ref: '#/components/schemas/LifetimeValueCohortMonth'
+    LifetimeValueCohortsResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, currency, timezone, as_of, max_months, cohorts]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        currency:
+          type: string
+          description: The site's reporting currency, which every `*_minor` field is in.
+        timezone:
+          $ref: '#/components/schemas/Timezone'
+        as_of:
+          type: string
+          format: date-time
+          description: The instant everything is read up to, as on `/revenue/lifetime-value`.
+        max_months:
+          type: integer
+          description: The most months after its own a cohort is followed for (24).
+        cohorts:
+          type: array
+          description: One per month of the range up to the month of `as_of`, oldest first.
+          items:
+            $ref: '#/components/schemas/LifetimeValueCohort'
 
     RevenueTimeseriesPoint:
       type: object
@@ -15319,6 +16130,13 @@ components:
       description: Which field of the touch to group by.
       schema:
         $ref: '#/components/schemas/RevenueAttributionDimension'
+    LifetimeValueDimension:
+      name: dimension
+      in: query
+      required: false
+      description: What to group the customers by. Defaults to `channel`.
+      schema:
+        $ref: '#/components/schemas/LifetimeValueAcquisitionDimension'
     EventsBeforePurchaseWindow:
       name: window_ms
       in: query

@@ -643,6 +643,8 @@ export const TIMEZONE_OPERATIONS: ReadonlySet<string> = new Set([
   'analytics.revenue_timeseries_day_local',
   // The subscription MRR chart (Perier gap 7) buckets in the site's local day.
   'analytics.subscription_timeseries_day',
+  // Lifetime value cohorts group by the site's local calendar month.
+  'analytics.lifetime_value_cohorts',
   // The filtered charts (ADR-0075). Only the four that bucket in local time:
   // the two UTC variants take no zone, and the filtered breakdowns and totals
   // have no bucket to label and no cutover to render, so a zone bound to any of

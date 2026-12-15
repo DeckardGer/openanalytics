@@ -61,6 +61,23 @@ const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
   // Revenue by segment: the site's value per visitor, which the rows are
   // ranked against before the limit cuts them.
   'analytics.revenue_segments': { prior_value_minor: 12.5 },
+  // Lifetime value: the instant revenue to date runs to.
+  ...Object.fromEntries(
+    [
+      'analytics.lifetime_value_summary',
+      'analytics.lifetime_value_cohorts',
+      'analytics.lifetime_value_acquisition_touch_tuples',
+      ...[
+        'referrer_domain',
+        'utm_source',
+        'utm_medium',
+        'utm_campaign',
+        'entry_page',
+        'country',
+        'device',
+      ].map((slug) => `analytics.lifetime_value_acquisition_${slug}`),
+    ].map((id) => [id, { as_of: '2024-02-03T00:00:00.000Z' }]),
+  ),
   // One event's property breakdown: the event and the
   // allowlist the api read from Postgres.
   'analytics.custom_event_properties_hour': { event_name: 'e', all_keys: true, keys: [] },

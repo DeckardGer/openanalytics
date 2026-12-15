@@ -252,6 +252,110 @@ describeIfPostgres('revenue subscription lifecycle (migration 0047)', () => {
       expect(changes.get('sub_b')?.map((c) => c.kind)).toEqual(['cancel_scheduled', 'plan_changed'])
     })
 
+    it('derives changes from the snapshot it replaces, for an observation that asks', async () => {
+      // The Polar path: the provider sends no previous state, so the adapter
+      // sets `changesEventId` and the head diffs under its own row lock.
+      const siteId = await makeSite()
+      const applyPolar = async (obs: RevenueSubscriptionObservation, force = false) =>
+        await applyRevenueSubscriptionObservation(db, {
+          siteId,
+          provider: 'polar',
+          observation: obs,
+          payloadHash: revenueSubscriptionHash(obs.normalized),
+          ...(force ? { force: true } : {}),
+        })
+      const withEvent = (
+        at: string,
+        eventId: string,
+        overrides: Partial<RevenueSubscriptionSnapshot> = {},
+      ): RevenueSubscriptionObservation => ({
+        ...observation('sub_d', at, overrides),
+        changesEventId: eventId,
+      })
+      const upgraded = [
+        {
+          price_id: 'price_team',
+          product_id: 'prod_team',
+          unit_amount_minor: 1999,
+          quantity: 1,
+          interval: 'month' as const,
+          interval_count: 1,
+        },
+      ]
+      const stored = async () =>
+        (
+          await readRevenueSubscriptionChanges(db, {
+            siteId,
+            provider: 'polar',
+            subscriptionIds: ['sub_d'],
+          })
+        ).get('sub_d') ?? []
+
+      // The first observation has nothing to be diffed against.
+      const first = await applyPolar(withEvent('2026-03-01T09:00:00.000Z', 'whid_1'))
+      expect(first).toMatchObject({ decision: { action: 'apply', version: 1 }, changesDerived: 0 })
+      expect(await stored()).toEqual([])
+
+      // An upgrade and a scheduled cancellation in one update: two changes,
+      // stamped with the observation's time, keyed by its event id.
+      const second = await applyPolar(
+        withEvent('2026-04-01T09:00:00.000Z', 'whid_2', {
+          items: upgraded,
+          cancel_at_period_end: true,
+          canceled_at: '2026-04-01T09:00:00.000Z',
+        }),
+      )
+      expect(second).toMatchObject({ decision: { action: 'apply', version: 2 }, changesDerived: 2 })
+      expect(
+        (await stored()).map((c) => [c.providerEventId, c.kind, c.fromMrrMinor, c.toMrrMinor]),
+      ).toEqual([
+        ['whid_2', 'cancel_scheduled', 0, 0],
+        ['whid_2', 'plan_changed', 699, 1999],
+      ])
+      expect((await stored())[0]?.occurredAt).toEqual(new Date('2026-04-01T09:00:00.000Z'))
+
+      // The specific event that follows `updated` carries the same subscription
+      // a moment later: it applies (newer) and has nothing left to report.
+      const same = await applyPolar(
+        withEvent('2026-04-01T09:00:01.000Z', 'whid_3', {
+          items: upgraded,
+          cancel_at_period_end: true,
+          canceled_at: '2026-04-01T09:00:00.000Z',
+        }),
+      )
+      expect(same).toMatchObject({ decision: { action: 'apply' }, changesDerived: 0 })
+
+      // An OLDER state arriving late is skipped by the head, so it derives
+      // nothing: a stale snapshot must never read as a downgrade.
+      const stale = await applyPolar(withEvent('2026-03-15T09:00:00.000Z', 'whid_late'))
+      expect(stale).toMatchObject({ decision: { action: 'skip' }, changesDerived: 0 })
+
+      // A tie asks for a re-fetch and derives nothing until it is forced.
+      const tie = await applyPolar(
+        withEvent('2026-04-01T09:00:01.000Z', 'whid_4', { items: upgraded }),
+      )
+      expect(tie).toMatchObject({
+        decision: { action: 'refetch_from_provider' },
+        changesDerived: 0,
+      })
+      const forced = await applyPolar(
+        withEvent('2026-04-01T09:00:01.000Z', 'whid_4', { items: upgraded }),
+        true,
+      )
+      expect(forced).toMatchObject({ decision: { action: 'apply' }, changesDerived: 1 })
+      expect((await stored()).map((c) => [c.providerEventId, c.kind])).toEqual([
+        ['whid_2', 'cancel_scheduled'],
+        ['whid_2', 'plan_changed'],
+        ['whid_4', 'cancel_undone'],
+      ])
+
+      // An observation WITHOUT the marker (Stripe, whose events name their own
+      // changes) derives nothing even when the snapshots differ.
+      const unmarked = await applyPolar(observation('sub_d', '2026-05-01T09:00:00.000Z'))
+      expect(unmarked).toMatchObject({ decision: { action: 'apply' }, changesDerived: 0 })
+      expect(await stored()).toHaveLength(3)
+    })
+
     it('refuses an unknown change kind at the schema', async () => {
       const siteId = await makeSite()
       await expect(

@@ -25,6 +25,24 @@ export default function RevenueDocsPage() {
         </p>
       </DocSection>
 
+      <DocSection title="Connecting Polar">
+        <p>
+          Polar connects the same way, with an Organization Access Token that
+          has three scopes: <Code>orders:read</Code>,{" "}
+          <Code>refunds:read</Code> and <Code>subscriptions:read</Code>.
+          Payments, refunds and subscriptions flow in, so the subscriptions
+          card shows MRR, churn and trials for a Polar site, and each payment
+          is labelled as new, a renewal, a plan change or a one-off from the
+          order&apos;s own billing reason. Add the webhook the panel offers
+          with the Raw format so changes arrive in seconds.
+        </p>
+        <p>
+          MRR is the monthly-normalized list price. Discounts and metered usage
+          are left out, and a paused subscription counts as active with no MRR
+          until it resumes.
+        </p>
+      </DocSection>
+
       <DocSection title="Attribution is opt-in, and it asks something of you">
         <p>
           Revenue totals need nothing from your visitors. Tying a payment back
@@ -106,6 +124,29 @@ export default function RevenueDocsPage() {
             "On the overview, the Sources card and the Entry pages cut show each row's last-touch revenue beside its visitors, and can rank the rows by it. Only the site's owner sees it, and it is hidden while a filter is on.",
             "Most valuable traffic ranks visitor segments, one per source, country and device, by what a visit is worth: conversion rate, average order value and value per visitor, over new subscriptions and one-off purchases at the last touch. Small segments are pulled toward the site's average (as if each had 200 extra visitors at the site's rates), so a handful of visits can't look like a sure thing. A buyer counts only when their last visit before buying was in the range, so every buyer is also one of its visitors; the buyers whose last visit came earlier are counted under the table. Segments with fewer than 20 visitors are left out and counted (when only one is, the smallest shown segment is left out with it), and the ranking needs at least 10 attributed buyers in the range, which is at most 92 days.",
             "Over MCP, revenue_segments answers the same segment ranking, revenue_by_source answers the source breakdown and events_before_purchase lists the custom events buyers fired before their first purchase (a new subscription or a one-off, not a renewal), next to how often visitors who did not buy fired them.",
+          ]}
+        />
+      </DocSection>
+
+      <DocSection title="Customer lifetime value">
+        <p>
+          The Customer lifetime value card on the Revenue page takes the
+          customers whose <em>first</em> payment fell in the selected range and
+          shows what they have paid since, up to now. It works the same for
+          Stripe and Polar. A customer is the payment provider&apos;s customer,
+          read through the same pseudonym the transactions carry; no customer
+          is ever named or listed.
+        </p>
+        <DocList
+          items={[
+            "Lifetime value is realised revenue to date, never a prediction: a customer's charges minus their refunds and the disputes held or lost against them, renewals and plan changes included, before provider fees. A customer acquired last week has a week of value, which is why the cohort table exists.",
+            "Average lifetime value is revenue to date divided by customers; the median is the middle customer (the mean of the middle two for an even count). Orders per customer counts every paid charge, renewals included.",
+            "Lifetime is measured in days from a customer's first payment: to now for a subscriber who is still paying, to their churn for one who stopped, and to their last payment for everybody else (so a single purchase is a lifetime of 0 days).",
+            "For subscriptions: MRR still paying is the monthly recurring revenue these customers bring in today, and churned is the share of the subscribers acquired in the range with no paying subscription left. That is not a monthly churn rate: the older the range, the higher it gets.",
+            "Which traffic brings the most valuable customers groups the same customers by the first visit of the payment that made them a customer: its channel, referrer, campaign, UTM source or medium, entry page, country or device. Each row's average is pulled toward the site's average as if it had ten more customers at the site's average, and its dot says how many customers stand behind it (hollow under 5, filled at 30). Customers whose first payment could not be tied to a visit are their own row, Unattributed.",
+            "The cohort table puts each month's new customers on a row and shows, for each month after, what they had paid per customer by the end of it. It covers the last twelve months whatever the selected range, in the site's timezone.",
+            "Left out, and said so under the figures: payments with no customer at all (a guest checkout), and customers whose earliest payment on record is a renewal, who were paying before the history this install holds. Reconnecting the provider loads its full history.",
+            "Over MCP, lifetime_value, lifetime_value_by_acquisition and lifetime_value_cohorts answer the same three questions, for the site owner only.",
           ]}
         />
       </DocSection>

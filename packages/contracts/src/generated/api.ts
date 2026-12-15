@@ -1177,6 +1177,180 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/read/revenue/lifetime-value": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Customer lifetime value of the customers a range acquired, for the selected site. Session or OAuth, and owner-only.
+         * @description The same numbers, in the same shape, as
+         *     `GET /v1/sites/{site_id}/revenue/lifetime-value`, behind the same two
+         *     checks as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+         *     owner-only capability. Counts and sums only; no customer identifier.
+         *     Closed to private keys for the reason the summary is.
+         */
+        get: operations["readLifetimeValue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/revenue/lifetime-value/acquisition": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description What to group the customers by. Defaults to `channel`. */
+                dimension?: components["parameters"]["LifetimeValueDimension"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lifetime value per acquisition channel, source, campaign, entry page, country or device, for the selected site. Session or OAuth, and owner-only.
+         * @description The same numbers, in the same shape, as
+         *     `GET /v1/sites/{site_id}/revenue/lifetime-value/acquisition`, behind the
+         *     same two checks as `/v1/read/revenue/summary`.
+         */
+        get: operations["readLifetimeValueAcquisition"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/revenue/lifetime-value/cohorts": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Revenue retention by first-purchase month, for the selected site. Session or OAuth, and owner-only.
+         * @description The same numbers, in the same shape, as
+         *     `GET /v1/sites/{site_id}/revenue/lifetime-value/cohorts`, behind the
+         *     same two checks as `/v1/read/revenue/summary`.
+         */
+        get: operations["readLifetimeValueCohorts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/read/revenue/subscriptions/summary": {
         parameters: {
             query: {
@@ -6333,6 +6507,171 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sites/{site_id}/revenue/lifetime-value": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Customer lifetime value of the customers a range acquired. Requires `revenue:read` (owner-only).
+         * @description The customers whose **first payment** falls in the range, and what they
+         *     have paid **from that first payment up to `as_of`** (the read instant,
+         *     rounded up to the next quarter hour). The range chooses the customers;
+         *     their revenue is read to date, so a range a year ago shows a year of
+         *     what those customers went on to pay.
+         *
+         *     **Lifetime value is realised revenue to date, never a prediction.** A
+         *     customer's value is the reporting-currency gross of their charges,
+         *     minus their refunds and the disputes held or lost against them, the
+         *     sign rule of the revenue summary, before provider fees. Renewals and
+         *     plan changes count: they are money the customer paid. A customer
+         *     acquired last week has a week of value; read `/lifetime-value/cohorts`
+         *     to compare like with like. No projection is returned.
+         *
+         *     **A customer** is the payment provider's customer, by the site-scoped
+         *     pseudonym every payment carries (Stripe and Polar alike). A refund or
+         *     dispute is its charge's customer's. No customer identifier of any kind
+         *     is returned, only counts and sums.
+         *
+         *     **Who is left out, and counted in `excluded`.** A payment with no
+         *     customer at all (a guest checkout) belongs to nobody and is counted in
+         *     `excluded.payments_without_customer`. A customer whose earliest payment
+         *     on record is a renewal or a plan change was already paying before the
+         *     earliest history this install holds, so their real first purchase is
+         *     unknown: they are in `excluded.customers_before_history` and in none of
+         *     the totals. Reconnecting the provider loads its full history.
+         *
+         *     **Subscriptions** join by the same customer: a subscriber has at least
+         *     one subscription that started paying before `as_of`, and is churned
+         *     when none of their subscriptions is paying at `as_of`. `mrr_minor` is
+         *     their MRR at `as_of`, list price normalized to a month, as on
+         *     `/revenue/subscriptions/summary`.
+         *
+         *     The range is at most 3,660 days (`RANGE_TOO_LARGE` above that) and is
+         *     snapped outward to quarter hours. Every customer's whole history is
+         *     read whatever the range, so a site with a very long payment history
+         *     pays for that on every call; the response is cached like every
+         *     analytics read.
+         */
+        get: operations["getLifetimeValue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/revenue/lifetime-value/acquisition": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description What to group the customers by. Defaults to `channel`. */
+                dimension?: components["parameters"]["LifetimeValueDimension"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Lifetime value per acquisition channel, source, campaign, entry page, country or device. Requires `revenue:read` (owner-only).
+         * @description The customers of `/revenue/lifetime-value`, grouped by how they were
+         *     acquired: the **first touch** of the attribution of the charge that
+         *     made them a customer (their first payment). `referrer_domain`,
+         *     `utm_source`, `utm_medium`, `utm_campaign` and `entry_page` are that
+         *     touch's own fields; `country` and `device` are its session's, and read
+         *     as the empty string when that session was retracted or started more
+         *     than 92 days before the range; `channel` is the Sources card's channel
+         *     (`paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`,
+         *     `referral`, `direct`) computed from the touch's referrer, UTM source
+         *     and UTM medium. An empty string is a real value: no referrer, no tag,
+         *     unknown country.
+         *
+         *     **Customers whose first payment is unattributed** are in
+         *     `unattributed`, never dropped, so `site` is always the sum of the rows
+         *     and `unattributed` when nothing was cut.
+         *
+         *     **Small samples.** Every row carries its `customers`. Its average is
+         *     also given smoothed toward the site's own average:
+         *     `smoothed_average_ltv_minor = (revenue_minor + k ×
+         *     site.average_ltv_minor) / (customers + k)` with `k = prior.k` (10), and
+         *     `confidence` is `low` under 5 customers and `high` at 30 or more. Rows
+         *     come sorted by the smoothed average, highest first: the traffic that
+         *     brought the most valuable customers. Quote the smoothed figure and the
+         *     confidence, not the raw average of a low-confidence row.
+         *
+         *     Values are cut at `limit` by revenue to date before the sort;
+         *     `meta.truncated` says when values were left out. Same range rules as
+         *     `/revenue/lifetime-value`.
+         */
+        get: operations["getLifetimeValueAcquisition"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/revenue/lifetime-value/cohorts": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Revenue retention by first-purchase month. Requires `revenue:read` (owner-only).
+         * @description One cohort per calendar month (in `timezone`) of the range: the
+         *     customers whose first payment fell in it, by the same rules and
+         *     exclusions as `/revenue/lifetime-value`. For each month since, from
+         *     month 0 (the cohort's own month) up to the month of `as_of` and at
+         *     most 24, the revenue those customers moved in that month (refunds and
+         *     disputes land in the month they happened), the running total, the
+         *     running total per customer of the cohort, and how many of them paid
+         *     that month. A month nobody paid in is present with zeros.
+         *
+         *     The range is snapped outward to whole months and covers at most 24
+         *     (`RANGE_TOO_LARGE` above that).
+         */
+        get: operations["getLifetimeValueCohorts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/revenue/webhooks/{provider}/{webhook_token}": {
         parameters: {
             query?: never;
@@ -9149,9 +9488,12 @@ export interface components {
              * Format: int64
              * @description Resolved visitors (the `identify()` hash where one was paired in the
              *     range, else the anonymous id) who reached at least this step and have
-             *     at least one attributed, converted charge in the range. Counted per
-             *     visitor in both scopes, because a charge is attributed to a visitor,
-             *     not to a session. The charge need not come after the step.
+             *     at least one attributed, converted **conversion** in the range: the
+             *     first payment of a subscription or a one-off purchase. A visitor
+             *     whose only charge in the range is a subscription renewal or a plan
+             *     change is not a buyer, the rule `RevenueBySource` follows. Counted
+             *     per visitor in both scopes, because a charge is attributed to a
+             *     visitor, not to a session. The charge need not come after the step.
              *
              *     **Owner-only, like `VisitorRevenue`:** present only for a caller
              *     holding `revenue:read` (on `/v1/read`, also as a granted scope);
@@ -9160,9 +9502,11 @@ export interface components {
             buyers?: number;
             /**
              * Format: int64
-             * @description Gross amount of those buyers' attributed, converted charges in the
-             *     range, in the site's reporting currency (`currency` on the response),
-             *     minor units. Present exactly when `buyers` is.
+             * @description Gross amount of the attributed, converted charges in the range of
+             *     the visitors who reached at least this step, in the site's reporting
+             *     currency (`currency` on the response), minor units. Every charge
+             *     counts, renewals and plan changes included, so this can be above
+             *     zero where `buyers` is `0`. Present exactly when `buyers` is.
              */
             revenue_minor?: number;
         };
@@ -10142,6 +10486,293 @@ export interface components {
                 /** @description How many visitors' worth of weight the site-wide rate carries in the smoothing (200). */
                 k: number;
             };
+        };
+        /**
+         * @description What to group customers by: a field of the first touch of the charge that acquired them, the channel computed from it, or its session's country or device.
+         * @default channel
+         * @enum {string}
+         */
+        LifetimeValueAcquisitionDimension: "channel" | "referrer_domain" | "utm_source" | "utm_medium" | "utm_campaign" | "entry_page" | "country" | "device";
+        /**
+         * @description How far a row's own average can be trusted: `low` under 5 customers, `high` at 30 or more, `medium` in between. The response's `thresholds.confidence` carries these edges.
+         * @enum {string}
+         */
+        LifetimeValueConfidence: "low" | "medium" | "high";
+        /** @description Sums and averages over a set of customers acquired in the range, to `as_of`. */
+        LifetimeValueTotals: {
+            /**
+             * Format: int64
+             * @description Customers whose first payment fell in the range (see the route for who is left out).
+             */
+            customers: number;
+            /**
+             * Format: int64
+             * @description Their revenue to date, in the minor unit of `currency`: charges minus refunds and disputes held or lost, before fees, up to `as_of`. Renewals included.
+             */
+            revenue_minor: number;
+            /** @description `revenue_minor / customers`, unrounded: average lifetime value to date. `null` with no customers. */
+            average_ltv_minor: number | null;
+            /**
+             * Format: int64
+             * @description Their paid charges up to `as_of`, every purchase kind (new, renewal, plan change, one-off).
+             */
+            orders: number;
+            /** @description `orders / customers`. `null` with no customers. */
+            average_orders: number | null;
+            /** @description Mean customer lifetime in days, unrounded: from the first payment to `as_of` for a subscriber still paying (a lifetime still running), to the later of their churn and their last payment for a churned subscriber, and to the last payment for everybody else (0 for a single payment). `null` with no customers. */
+            average_lifetime_days: number | null;
+            /**
+             * Format: int64
+             * @description Of `customers`, those with at least one subscription that started paying before `as_of`.
+             */
+            subscribers: number;
+            /**
+             * Format: int64
+             * @description Of `subscribers`, those with a paying subscription at `as_of`.
+             */
+            active_subscribers: number;
+            /**
+             * Format: int64
+             * @description Of `subscribers`, those with none: `subscribers - active_subscribers`.
+             */
+            churned_subscribers: number;
+            /** @description `churned_subscribers / subscribers`: the share of the subscribers acquired in the range who have churned by `as_of`. Not a monthly churn rate. `null` with no subscribers. */
+            churn_share: number | null;
+            /**
+             * Format: int64
+             * @description MRR at `as_of` of these customers' subscriptions, in the minor unit of `currency`: what of the recurring revenue they brought is still coming in.
+             */
+            mrr_minor: number;
+            /**
+             * Format: int64
+             * @description Money objects of these customers with no usable exchange rate, missing from `revenue_minor` rather than counted as zero.
+             */
+            unconverted_payments: number;
+            /** @description Median revenue to date per customer, the mean of the middle two for an even count, unrounded. `null` with no customers. */
+            median_ltv_minor: number | null;
+            /**
+             * Format: int64
+             * @description Of `customers`, those with more than one paid charge (renewals included).
+             */
+            repeat_customers: number;
+        };
+        /** @description The same sums and averages as `LifetimeValueTotals`, for a group of customers, without the median. */
+        LifetimeValueGroup: {
+            /**
+             * Format: int64
+             * @description Customers whose first payment fell in the range (see the route for who is left out).
+             */
+            customers: number;
+            /**
+             * Format: int64
+             * @description Their revenue to date, in the minor unit of `currency`: charges minus refunds and disputes held or lost, before fees, up to `as_of`. Renewals included.
+             */
+            revenue_minor: number;
+            /** @description `revenue_minor / customers`, unrounded: average lifetime value to date. `null` with no customers. */
+            average_ltv_minor: number | null;
+            /**
+             * Format: int64
+             * @description Their paid charges up to `as_of`, every purchase kind (new, renewal, plan change, one-off).
+             */
+            orders: number;
+            /** @description `orders / customers`. `null` with no customers. */
+            average_orders: number | null;
+            /** @description Mean customer lifetime in days, unrounded: from the first payment to `as_of` for a subscriber still paying (a lifetime still running), to the later of their churn and their last payment for a churned subscriber, and to the last payment for everybody else (0 for a single payment). `null` with no customers. */
+            average_lifetime_days: number | null;
+            /**
+             * Format: int64
+             * @description Of `customers`, those with at least one subscription that started paying before `as_of`.
+             */
+            subscribers: number;
+            /**
+             * Format: int64
+             * @description Of `subscribers`, those with a paying subscription at `as_of`.
+             */
+            active_subscribers: number;
+            /**
+             * Format: int64
+             * @description Of `subscribers`, those with none: `subscribers - active_subscribers`.
+             */
+            churned_subscribers: number;
+            /** @description `churned_subscribers / subscribers`: the share of the subscribers acquired in the range who have churned by `as_of`. Not a monthly churn rate. `null` with no subscribers. */
+            churn_share: number | null;
+            /**
+             * Format: int64
+             * @description MRR at `as_of` of these customers' subscriptions, in the minor unit of `currency`: what of the recurring revenue they brought is still coming in.
+             */
+            mrr_minor: number;
+            /**
+             * Format: int64
+             * @description Money objects of these customers with no usable exchange rate, missing from `revenue_minor` rather than counted as zero.
+             */
+            unconverted_payments: number;
+        };
+        /** @description One value of the dimension and the customers it acquired. */
+        LifetimeValueAcquisitionRow: {
+            /** @description The dimension value of the customers' first touch. An empty string is a real value: no referrer (Direct), no UTM tag, unknown country or device. For `channel`, one of the Sources card's channels. */
+            value: string;
+            /**
+             * Format: int64
+             * @description Customers whose first payment fell in the range (see the route for who is left out).
+             */
+            customers: number;
+            /**
+             * Format: int64
+             * @description Their revenue to date, in the minor unit of `currency`: charges minus refunds and disputes held or lost, before fees, up to `as_of`. Renewals included.
+             */
+            revenue_minor: number;
+            /** @description `revenue_minor / customers`, unrounded: average lifetime value to date. `null` with no customers. */
+            average_ltv_minor: number | null;
+            /**
+             * Format: int64
+             * @description Their paid charges up to `as_of`, every purchase kind (new, renewal, plan change, one-off).
+             */
+            orders: number;
+            /** @description `orders / customers`. `null` with no customers. */
+            average_orders: number | null;
+            /** @description Mean customer lifetime in days, unrounded: from the first payment to `as_of` for a subscriber still paying (a lifetime still running), to the later of their churn and their last payment for a churned subscriber, and to the last payment for everybody else (0 for a single payment). `null` with no customers. */
+            average_lifetime_days: number | null;
+            /**
+             * Format: int64
+             * @description Of `customers`, those with at least one subscription that started paying before `as_of`.
+             */
+            subscribers: number;
+            /**
+             * Format: int64
+             * @description Of `subscribers`, those with a paying subscription at `as_of`.
+             */
+            active_subscribers: number;
+            /**
+             * Format: int64
+             * @description Of `subscribers`, those with none: `subscribers - active_subscribers`.
+             */
+            churned_subscribers: number;
+            /** @description `churned_subscribers / subscribers`: the share of the subscribers acquired in the range who have churned by `as_of`. Not a monthly churn rate. `null` with no subscribers. */
+            churn_share: number | null;
+            /**
+             * Format: int64
+             * @description MRR at `as_of` of these customers' subscriptions, in the minor unit of `currency`: what of the recurring revenue they brought is still coming in.
+             */
+            mrr_minor: number;
+            /**
+             * Format: int64
+             * @description Money objects of these customers with no usable exchange rate, missing from `revenue_minor` rather than counted as zero.
+             */
+            unconverted_payments: number;
+            /** @description `(revenue_minor + k × site.average_ltv_minor) / (customers + k)` with `k = prior.k`, unrounded. The sort key. */
+            smoothed_average_ltv_minor: number;
+            confidence: components["schemas"]["LifetimeValueConfidence"];
+        };
+        /** @description What the totals leave out, and why. */
+        LifetimeValueExcluded: {
+            /**
+             * Format: int64
+             * @description Customers whose earliest payment on record falls in the range and is a renewal or a plan change: they were paying before the history this install holds, so their first purchase is unknown and they are in no total, average or cohort.
+             */
+            customers_before_history: number;
+            /**
+             * Format: int64
+             * @description Paid charges in the range that name no customer (guest checkouts). They belong to nobody and are in no total.
+             */
+            payments_without_customer: number;
+            /**
+             * Format: int64
+             * @description Revenue to date of those charges (their refunds and disputes included), in the minor unit of `currency`.
+             */
+            revenue_without_customer_minor: number;
+        };
+        LifetimeValueResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            /** @description The site's reporting currency, which every `*_minor` field is in. */
+            currency: string;
+            /**
+             * Format: date-time
+             * @description The instant revenue, MRR, subscriptions and lifetimes are read up to: the request's own time rounded up to the next quarter hour.
+             */
+            as_of: string;
+            totals: components["schemas"]["LifetimeValueTotals"];
+            excluded: components["schemas"]["LifetimeValueExcluded"];
+        };
+        LifetimeValueAcquisitionResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            /** @description The site's reporting currency, which every `*_minor` field is in. */
+            currency: string;
+            /**
+             * Format: date-time
+             * @description The instant everything is read up to, as on `/revenue/lifetime-value`.
+             */
+            as_of: string;
+            /**
+             * @description The attribution touch customers are grouped by. Always the first.
+             * @enum {string}
+             */
+            touch: "first";
+            dimension: components["schemas"]["LifetimeValueAcquisitionDimension"];
+            site: components["schemas"]["LifetimeValueGroup"];
+            /** @description Customers whose first payment has no matched visitor, or `null` when there are none. */
+            unattributed: components["schemas"]["LifetimeValueGroup"] | null;
+            /** @description One row per value, highest `smoothed_average_ltv_minor` first, at most `limit`. */
+            rows: components["schemas"]["LifetimeValueAcquisitionRow"][];
+            prior: {
+                /** @description How many customers' worth of weight the site average carries in the smoothing (10). */
+                k: number;
+            };
+            thresholds: {
+                /** @description The edges of `LifetimeValueConfidence`: `low` under `low_customers`, `high` at `high_customers` or more. */
+                confidence: {
+                    /** @description Under this many customers a row is `low` (5). */
+                    low_customers: number;
+                    /** @description A `high` row has at least this many customers (30). */
+                    high_customers: number;
+                };
+            };
+        };
+        LifetimeValueCohortMonth: {
+            /** @description Calendar months since the cohort's month; 0 is the cohort's own month. */
+            offset: number;
+            /**
+             * Format: int64
+             * @description Revenue the cohort's customers moved in that month, in the minor unit of `currency`: charges minus the refunds and disputes that happened in it.
+             */
+            revenue_minor: number;
+            /**
+             * Format: int64
+             * @description `revenue_minor` summed from month 0 to this one.
+             */
+            cumulative_revenue_minor: number;
+            /** @description `cumulative_revenue_minor / customers`, unrounded: lifetime value per customer of the cohort by the end of this month. `null` for a cohort with no customers. */
+            cumulative_revenue_per_customer_minor: number | null;
+            /**
+             * Format: int64
+             * @description Customers of the cohort with a paid charge in that month.
+             */
+            paying_customers: number;
+        };
+        LifetimeValueCohort: {
+            /** @description The first-purchase month, `YYYY-MM`, in the response's `timezone`. */
+            month: string;
+            /**
+             * Format: int64
+             * @description Customers whose first payment fell in that month.
+             */
+            customers: number;
+            /** @description Month 0 up to the month of `as_of`, at most 25 entries, gaps filled with zeros. */
+            months: components["schemas"]["LifetimeValueCohortMonth"][];
+        };
+        LifetimeValueCohortsResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            /** @description The site's reporting currency, which every `*_minor` field is in. */
+            currency: string;
+            timezone: components["schemas"]["Timezone"];
+            /**
+             * Format: date-time
+             * @description The instant everything is read up to, as on `/revenue/lifetime-value`.
+             */
+            as_of: string;
+            /** @description The most months after its own a cohort is followed for (24). */
+            max_months: number;
+            /** @description One per month of the range up to the month of `as_of`, oldest first. */
+            cohorts: components["schemas"]["LifetimeValueCohort"][];
         };
         /**
          * @description One bucket, with `RevenueTotals`' measures inlined. Written out rather
@@ -12088,6 +12719,8 @@ export interface components {
         RevenueAttributionTouch: components["schemas"]["RevenueAttributionTouch"];
         /** @description Which field of the touch to group by. */
         RevenueAttributionDimension: components["schemas"]["RevenueAttributionDimension"];
+        /** @description What to group the customers by. Defaults to `channel`. */
+        LifetimeValueDimension: components["schemas"]["LifetimeValueAcquisitionDimension"];
         /**
          * @description How far before a buyer's first charge to look, in milliseconds. One
          *     minute to 30 days; defaults to 7 days.
@@ -13617,6 +14250,190 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevenueSegmentsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readLifetimeValue: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The totals of the customers the range acquired, to date. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LifetimeValueResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readLifetimeValueAcquisition: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description What to group the customers by. Defaults to `channel`. */
+                dimension?: components["parameters"]["LifetimeValueDimension"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's customers, the unattributed ones, and one row per value of the dimension. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LifetimeValueAcquisitionResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readLifetimeValueCohorts: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cohorts of the range, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LifetimeValueCohortsResponse"];
                 };
             };
             400: components["responses"]["AnalyticsBadRange"];
@@ -19374,6 +20191,115 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevenueSegmentsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getLifetimeValue: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The totals of the customers the range acquired, to date. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LifetimeValueResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getLifetimeValueAcquisition: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description What to group the customers by. Defaults to `channel`. */
+                dimension?: components["parameters"]["LifetimeValueDimension"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's customers, the unattributed ones, and one row per value of the dimension. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LifetimeValueAcquisitionResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getLifetimeValueCohorts: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cohorts of the range, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LifetimeValueCohortsResponse"];
                 };
             };
             400: components["responses"]["AnalyticsBadRange"];

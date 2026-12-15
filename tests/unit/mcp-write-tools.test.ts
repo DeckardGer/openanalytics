@@ -147,6 +147,9 @@ const EXPECTED_READ_TOOLS = [
   'revenue_by_source',
   'events_before_purchase',
   'revenue_segments',
+  'lifetime_value',
+  'lifetime_value_by_acquisition',
+  'lifetime_value_cohorts',
   'subscription_summary',
   'subscription_timeseries',
   'site_install',
@@ -204,9 +207,11 @@ describe('the tool roster is pinned by name, not derived', () => {
     // list) 39, the chart notes (`list_notes`, `create_note`,
     // `update_note`, `delete_note`) 43, `referrer_paths` (the referring
     // pages behind a Sources row) 44, the Meta Ads campaigns read
-    // (`ads_campaigns`) 45, and revenue by segment (`revenue_segments`) 46.
-    expect(MCP_TOOLS).toHaveLength(46)
-    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(46)
+    // (`ads_campaigns`) 45, revenue by segment (`revenue_segments`) 46, and
+    // customer lifetime value (`lifetime_value`, `lifetime_value_by_acquisition`,
+    // `lifetime_value_cohorts`) 49.
+    expect(MCP_TOOLS).toHaveLength(49)
+    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(49)
     // The five that were missing until the roster was pinned. Named
     // individually so a regression says which one went.
     for (const name of [
@@ -312,6 +317,10 @@ describe('the assistant sees the analytics and revenue reads, and nothing else',
         'events_before_purchase',
         // Segment aggregates (source × country × device), no person in them.
         'revenue_segments',
+        // Customer lifetime value: counts and sums over customers, no person in them.
+        'lifetime_value',
+        'lifetime_value_by_acquisition',
+        'lifetime_value_cohorts',
         // Perier gap 7: Kacper's decision, the assistant gets the subscription reads.
         'subscription_summary',
         'subscription_timeseries',

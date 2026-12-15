@@ -5,6 +5,11 @@ import {
   type Resolution,
 } from '@openanalytics/contracts'
 import {
+  isLifetimeValueAcquisitionDimension,
+  LIFETIME_VALUE_ACQUISITION_DIMENSIONS,
+  type LifetimeValueAcquisitionDimension,
+} from '@openanalytics/domain'
+import {
   getRevenueAttributionState,
   readRevenueCredential,
   type Database,
@@ -210,7 +215,15 @@ export function createRevenueAnalyticsRoutes(deps: {
   )
   // Perier fork: aggregate reads, same stack. `segments` is revenue by
   // source × country × device.
-  for (const path of ['attribution', 'events-before-purchase', 'segments']) {
+  for (const path of [
+    'attribution',
+    'events-before-purchase',
+    'segments',
+    // Customer lifetime value: counts and sums per acquired customer, no id.
+    'lifetime-value',
+    'lifetime-value/acquisition',
+    'lifetime-value/cohorts',
+  ]) {
     app.use(
       `${base}/${path}`,
       siteMembership(db),
@@ -360,6 +373,47 @@ export function createRevenueAnalyticsRoutes(deps: {
     )
   })
 
+  app.get(`${base}/lifetime-value`, async (c) => {
+    const { siteId } = c.get('membership')
+    return c.json(
+      await service.lifetimeValue({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(c.req.query()),
+      }),
+    )
+  })
+
+  app.get(`${base}/lifetime-value/acquisition`, async (c) => {
+    const { siteId } = c.get('membership')
+    const query = c.req.query()
+    return c.json(
+      await service.lifetimeValueAcquisition({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(query),
+        ...parseLifetimeValueAcquisition(query),
+      }),
+    )
+  })
+
+  app.get(`${base}/lifetime-value/cohorts`, async (c) => {
+    const { siteId } = c.get('membership')
+    return c.json(
+      await service.lifetimeValueCohorts({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(c.req.query()),
+      }),
+    )
+  })
+
   return app
 }
 
@@ -446,4 +500,19 @@ export function parseRevenueSegments(query: Record<string, string | undefined>):
   limit: number
 } {
   return { limit: parseIntegerParam(query, 'limit', { min: 1, max: 500, fallback: 100 }) }
+}
+
+/** Lifetime value by acquisition: the dimension (default `channel`) and the row limit. */
+export function parseLifetimeValueAcquisition(query: Record<string, string | undefined>): {
+  dimension: LifetimeValueAcquisitionDimension
+  limit: number
+} {
+  const dimension = query['dimension'] ?? 'channel'
+  if (!isLifetimeValueAcquisitionDimension(dimension)) {
+    invalid('dimension', `must be one of ${LIFETIME_VALUE_ACQUISITION_DIMENSIONS.join(', ')}`)
+  }
+  return {
+    dimension,
+    limit: parseIntegerParam(query, 'limit', { min: 1, max: 500, fallback: 100 }),
+  }
 }

@@ -65,7 +65,10 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
         subscriptionId: input.observation.subscriptionId,
         force: input.force === true,
       })
-      return { decision: { action: 'apply', version: 1, reason: 'first_observation' } }
+      return {
+        decision: { action: 'apply', version: 1, reason: 'first_observation' },
+        changesDerived: 0,
+      }
     },
     recordRevenueInvoiceHints: async (_db: unknown, input: { hints: { invoiceId: string }[] }) => {
       store.invoiceWrites.push(input.hints.map((h) => h.invoiceId))
@@ -238,5 +241,59 @@ describe('syncAllRevenueResources — the lifecycle half', () => {
     expect(result).toMatchObject({ ok: true, completed: true })
     expect(result.counts).toMatchObject({ subscriptions: 0, invoiceHints: 0 })
     expect(store.state.has('subscriptions')).toBe(false)
+  })
+})
+
+describe('syncAllRevenueResources — invoice hints on a money page', () => {
+  // A provider whose order is its own invoice (Polar) returns the hint on the
+  // charges page, so labelling costs no second walk of the same list.
+  const charge = (id: string) => ({
+    objectId: id,
+    objectKind: 'charge' as const,
+    snapshotAt: new Date('2026-09-01T00:00:00.000Z'),
+    normalized: { object_kind: 'charge', status: 'paid' },
+  })
+  const hint = (id: string) => ({
+    invoiceId: id,
+    subscriptionId: 'sub_1',
+    billingReason: 'subscription_cycle',
+    orderId: id,
+    chargeId: id,
+    customerId: 'cust_1',
+    occurredAt: new Date('2026-09-01T00:00:00.000Z'),
+  })
+
+  it('records the hints with the page that carried them, once per page', async () => {
+    const pages: string[] = []
+    const adapter = {
+      ...lifecycleAdapter(() => page()),
+      listObjects: async (_key: string, resource: string) => {
+        pages.push(resource)
+        await Promise.resolve()
+        return resource === 'charges'
+          ? {
+              ok: true,
+              page: {
+                observations: [charge('ord_1'), charge('ord_2')],
+                invoiceHints: [hint('ord_1'), hint('ord_2')],
+                nextCursor: null,
+                hasMore: false,
+              },
+            }
+          : { ok: true, page: { observations: [], nextCursor: null, hasMore: false } }
+      },
+    } as unknown as RevenueAdapter & RevenueLifecycleAdapter
+    const result = await run(adapter).outcome
+    expect(result).toMatchObject({ ok: true, completed: true })
+    expect(result.counts).toMatchObject({ observations: 2, invoiceHints: 2 })
+    expect(store.invoiceWrites).toEqual([['ord_1', 'ord_2']])
+    // One request for charges: the hints did not cost a second one.
+    expect(pages.filter((r) => r === 'charges')).toHaveLength(1)
+  })
+
+  it('writes nothing for a page without hints', async () => {
+    const adapter = lifecycleAdapter(() => page())
+    await run(adapter).outcome
+    expect(store.invoiceWrites).toEqual([])
   })
 })

@@ -563,7 +563,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'funnel_results',
     title: 'Funnel Results',
     description:
-      'Run a funnel over a range and return, per step, the units that reached it and the conversion rate from the first step. Either name a stored funnel with funnel_id (from list_funnels), which runs its own steps, scope and window, or give ad-hoc steps with window_ms and optionally scope — never both. A step is a page path or custom event name matched exactly, or a JSON step object: {"page":"/discount/*"} for a path pattern where * matches anything, or {"event":"plan_selected","where":{"plan":"yearly"}} for an event whose properties equal the given text (up to 3 conditions). With scope "visitor" a signed-in person’s days count as one unit through identify(). For an owner whose grant includes revenue:read each step also carries buyers (visitors who reached it and have an attributed charge in the range) and revenue_minor, with the response’s currency; otherwise those fields are absent, never zero. The range is at most 92 days. Needs a person’s credential: a site API key is refused.',
+      'Run a funnel over a range and return, per step, the units that reached it and the conversion rate from the first step. Either name a stored funnel with funnel_id (from list_funnels), which runs its own steps, scope and window, or give ad-hoc steps with window_ms and optionally scope — never both. A step is a page path or custom event name matched exactly, or a JSON step object: {"page":"/discount/*"} for a path pattern where * matches anything, or {"event":"plan_selected","where":{"plan":"yearly"}} for an event whose properties equal the given text (up to 3 conditions). With scope "visitor" a signed-in person’s days count as one unit through identify(). For an owner whose grant includes revenue:read each step also carries buyers (visitors who reached it and have an attributed new subscription or one-off purchase in the range; a renewal or plan change alone does not make a buyer) and revenue_minor (every attributed charge of the visitors who reached it, renewals included), with the response’s currency; otherwise those fields are absent, never zero. The range is at most 92 days. Needs a person’s credential: a site API key is refused.',
     path: '/read/analytics/funnel',
     params: [
       ...RANGE_PARAMS,
@@ -728,6 +728,52 @@ const mcpTools: McpToolDefinition[] = [
         required: false,
       },
     ],
+    needsSite: true,
+    scope: 'revenue:read',
+  },
+
+  // Customer lifetime value: counts and sums over acquired customers, no
+  // customer identifier, owner-only like every revenue read.
+  {
+    name: 'lifetime_value',
+    title: 'Customer Lifetime Value',
+    description:
+      'Lifetime value of the customers one site acquired in a date range: the customers whose FIRST payment fell in the range, and what they have paid from then up to `as_of` (now, rounded up to the quarter hour). LTV is realised revenue to date, never a prediction: charges minus refunds and disputes held or lost, renewals included, before fees, integer minor units of `currency`. `totals` gives customers, revenue_minor, average_ltv_minor, median_ltv_minor, orders and average_orders, repeat_customers, average_lifetime_days (first payment to now for a subscriber still paying, to churn for a churned one, to the last payment otherwise), subscribers, active_subscribers, churned_subscribers, churn_share (churned / subscribers acquired in the range, not a monthly churn rate) and mrr_minor (their MRR now). A customer acquired last week has a week of value, so compare ranges of the same age or use lifetime_value_cohorts. `excluded` counts what is left out: guest payments with no customer, and customers whose earliest payment on record is a renewal (they were paying before the install has history). The range is at most 3,660 days. Owner-only and the same `meta.revenue.connection_status` caveat as revenue_summary. No customer identifiers are returned.',
+    path: '/read/revenue/lifetime-value',
+    params: [...RANGE_PARAMS],
+    needsSite: true,
+    scope: 'revenue:read',
+  },
+  {
+    name: 'lifetime_value_by_acquisition',
+    title: 'Lifetime Value by Acquisition',
+    description:
+      'Which traffic brings the most valuable customers: the customers of lifetime_value grouped by the FIRST touch of the payment that made them a customer — `dimension` channel (default; paid, email, affiliate, ai, organic_search, social, referral, direct, the Sources card’s channels), referrer_domain, utm_source, utm_medium, utm_campaign, entry_page, country or device. Each row: value, customers, revenue_minor, average_ltv_minor, smoothed_average_ltv_minor ((revenue + k × site average) / (customers + k), k in `prior.k`), orders, average_lifetime_days, subscribers, churn_share, mrr_minor and `confidence` (low under 5 customers, high at 30). Rows are sorted by the smoothed average; quote it and the customers count, not the raw average of a low-confidence row. `site` is every customer, `unattributed` those whose first payment matched no visit. An empty value is real (Direct, no tag, unknown). Same range and owner-only rules as lifetime_value.',
+    path: '/read/revenue/lifetime-value/acquisition',
+    params: [
+      ...RANGE_PARAMS,
+      {
+        name: 'dimension',
+        description:
+          'channel (default), referrer_domain, utm_source, utm_medium, utm_campaign, entry_page, country or device.',
+        required: false,
+      },
+      {
+        name: 'limit',
+        description: 'How many values to return, 1 to 500. Defaults to 100.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'revenue:read',
+  },
+  {
+    name: 'lifetime_value_cohorts',
+    title: 'Lifetime Value Cohorts',
+    description:
+      'Revenue retention by first-purchase month in the site’s timezone: one cohort per month of the range (at most 24), each with its customers and, for every month since (0 = the cohort’s own month, up to now, at most 24), revenue_minor moved that month (refunds and disputes in the month they happened), cumulative_revenue_minor, cumulative_revenue_per_customer_minor (LTV per customer by the end of that month) and paying_customers. Compare cohorts at the same month offset. Same customer rules and owner-only rule as lifetime_value.',
+    path: '/read/revenue/lifetime-value/cohorts',
+    params: [...RANGE_PARAMS],
     needsSite: true,
     scope: 'revenue:read',
   },

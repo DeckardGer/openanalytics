@@ -1237,6 +1237,112 @@ describeIfClickHouse('session-read and funnel gateway operations', () => {
     })
   })
 
+  it('does not count a renewal as a funnel buyer, and keeps its money in the step revenue', async () => {
+    // The same rule revenue by source follows: a renewal or a plan change is
+    // revenue, not a conversion. Two visitors reach /pricing. One starts a
+    // subscription in the range; the other only has last year's subscription
+    // renew. Both paid; one bought.
+    const site = randomUUID()
+    const at = (iso: string): string => iso.replace('T', ' ').replace('Z', '')
+    const id = (): string => randomUUID()
+    await insertRawEvents(
+      ['a_new', 'a_renewing'].map((anonymousId) => ({
+        site_id: site,
+        event_id: id(),
+        type: 'page_view',
+        occurred_at: at('2026-07-20T10:00:00.000Z'),
+        anonymous_id: anonymousId,
+        session_id: `s_${anonymousId}`,
+        page_path: '/pricing',
+      })),
+    )
+    const paidAt = at('2026-07-21T09:20:00.000Z')
+    await client.insert({
+      table: 'revenue_events',
+      values: [
+        ['ord_new', 2_900],
+        ['ord_renewal', 4_900],
+      ].map(([objectId, gross]) => ({
+        site_id: site,
+        // Polar's shape: the charge's object id and its order id are the order.
+        provider: 'polar',
+        object_id: objectId,
+        order_id: objectId,
+        object_kind: 'charge',
+        version: 1,
+        occurred_at: paidAt,
+        status: 'paid',
+        livemode: 1,
+        currency: 'usd',
+        gross_minor: gross,
+        fee_minor: 0,
+        fee_currency: '',
+        net_minor: gross,
+        reporting_currency: 'usd',
+        reporting_gross_minor: gross,
+        reporting_net_minor: gross,
+        conversion_source: 'none',
+        conversion_rate: 1,
+        conversion_rate_date: '2026-07-21',
+        ingested_via: 'webhook',
+        ingested_at: paidAt,
+      })),
+      format: 'JSONEachRow',
+    })
+    await client.insert({
+      table: 'revenue_attributions',
+      values: [
+        { object_id: 'ord_new', visitor_id: 'a_new' },
+        { object_id: 'ord_renewal', visitor_id: 'a_renewing' },
+      ].map((row) => ({
+        site_id: site,
+        provider: 'polar',
+        version: 1,
+        occurred_at: paidAt,
+        computed_at: paidAt,
+        ...row,
+      })),
+      format: 'JSONEachRow',
+    })
+    await client.insert({
+      table: 'subscription_invoices',
+      values: [
+        ['ord_new', 'subscription_create', 'new'],
+        ['ord_renewal', 'subscription_cycle', 'renewal'],
+      ].map(([orderId, reason, kind]) => ({
+        site_id: site,
+        provider: 'polar',
+        invoice_id: orderId,
+        generation: 1,
+        subscription_id: `sub_${String(orderId)}`,
+        billing_reason: reason,
+        purchase_kind: kind,
+        order_id: orderId,
+        charge_id: orderId,
+        occurred_at: paidAt,
+        ingested_at: paidAt,
+      })),
+      format: 'JSONEachRow',
+    })
+
+    const row = (
+      await run('analytics.funnel_visitor', {
+        site_id: site,
+        from: '2026-07-20T09:00:00.000Z',
+        to: '2026-07-22T00:00:00.000Z',
+        steps: ['/pricing', 'checkout'],
+        window_ms: 86_400_000,
+        with_revenue: true,
+      })
+    )[0]!
+    expect({
+      reached: Number(row['step_1']),
+      buyers: Number(row['buyers_1']),
+      revenue: Number(row['revenue_1']),
+      currency: String(row['currency']),
+    }).toEqual({ reached: 2, buyers: 1, revenue: 7_800, currency: 'usd' })
+  })
+
   it('reads recent visitors and one visitor’s trail out of the raw events (ADR-0024)', async () => {
     const site = randomUUID()
     const from = '2026-07-12T00:00:00.000Z'

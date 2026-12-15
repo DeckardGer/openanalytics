@@ -4,6 +4,18 @@ import {
   classifyChannel,
   classifyImportedRange,
   CHANNELS,
+  buildLifetimeValueCohorts,
+  EMPTY_LIFETIME_VALUE_COUNTS,
+  LIFETIME_VALUE_COHORT_MAX_MONTHS,
+  LIFETIME_VALUE_CONFIDENCE_EDGES,
+  LIFETIME_VALUE_MAX_SPAN_DAYS,
+  LIFETIME_VALUE_PRIOR_K,
+  lifetimeValueByChannel,
+  rankLifetimeValueRows,
+  type LifetimeValueAcquisitionDimension,
+  type LifetimeValueCounts,
+  type LifetimeValueRow,
+  type LifetimeValueTouchTuple,
   coarsenPublicGeography,
   derivePreviousPeriod,
   hasActiveFilters,
@@ -62,6 +74,16 @@ import {
   snapStepMsForRollup,
   type ReportSlug,
 } from './resolve.ts'
+import {
+  lifetimeValueAsOf,
+  lifetimeValueAsOfMonth,
+  lifetimeValueCohortRange,
+  lifetimeValueCountsFrom,
+  lifetimeValueExcluded,
+  lifetimeValueGroup,
+  lifetimeValueRow,
+  lifetimeValueTotals,
+} from './lifetime-value.ts'
 import { encodeRevenueCursor, type RevenueCursor } from './revenue-cursor.ts'
 
 /**
@@ -298,6 +320,12 @@ export interface RevenueAttributionRequest extends RevenueRequest {
 
 /** Revenue by segment: source × country × device. */
 export interface RevenueSegmentsRequest extends RevenueRequest {
+  readonly limit: number
+}
+
+/** Customer lifetime value by first-touch dimension (Perier fork). */
+export interface LifetimeValueAcquisitionRequest extends RevenueRequest {
+  readonly dimension: LifetimeValueAcquisitionDimension
   readonly limit: number
 }
 
@@ -2864,6 +2892,206 @@ export class AnalyticsService {
       },
       prior: { k: REVENUE_SEGMENT_PRIOR_K },
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Customer lifetime value (Perier fork). Three reads; the row mapping is in
+  // `lifetime-value.ts`, the arithmetic in the domain's `lifetime-value.ts`.
+  // -------------------------------------------------------------------------
+
+  /**
+   * The customers whose first payment is in the range, and what they have
+   * paid up to `as_of` (now, rounded up to the quarter hour). One gateway
+   * read; the range only selects customers, so it is capped at the day-rollup
+   * span and snapped to quarter hours like every fact-grain revenue read.
+   */
+  async lifetimeValue(req: RevenueRequest): Promise<Schemas['LifetimeValueResponse']> {
+    const range = revenueAttributionRange(req, LIFETIME_VALUE_MAX_SPAN_DAYS)
+    const asOf = lifetimeValueAsOf(this.#now())
+    const [result, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        'analytics.lifetime_value_summary',
+        { site_id: req.siteId, from: range.from, to: range.to, as_of: asOf },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+    const row = result.rows[0]
+    return {
+      meta: {
+        ...this.#lifetimeValueMeta(req, range, freshness, result.meta),
+        revenue: this.#revenueMeta(req.connection),
+      },
+      currency: req.reportingCurrency,
+      as_of: asOf,
+      totals: lifetimeValueTotals(row),
+      excluded: lifetimeValueExcluded(row),
+    }
+  }
+
+  /**
+   * The same customers per first-touch value, ranked by average lifetime
+   * value smoothed toward the site's own (`rankLifetimeValueRows`). `channel`
+   * reads the referrer × utm tuples and folds them with the Sources card's
+   * classifier, so a channel here is the channel there.
+   */
+  async lifetimeValueAcquisition(
+    req: LifetimeValueAcquisitionRequest,
+  ): Promise<Schemas['LifetimeValueAcquisitionResponse']> {
+    const range = revenueAttributionRange(req, LIFETIME_VALUE_MAX_SPAN_DAYS)
+    const asOf = lifetimeValueAsOf(this.#now())
+    const params = { site_id: req.siteId, from: range.from, to: range.to, as_of: asOf }
+    const isChannel = req.dimension === 'channel'
+    const [result, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        isChannel
+          ? 'analytics.lifetime_value_acquisition_touch_tuples'
+          : `analytics.lifetime_value_acquisition_${req.dimension}`,
+        isChannel ? params : { ...params, limit: req.limit },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+
+    let site = EMPTY_LIFETIME_VALUE_COUNTS
+    let unattributed: LifetimeValueCounts | null = null
+    const values: LifetimeValueRow[] = []
+    const tuples: LifetimeValueTouchTuple[] = []
+    for (const row of result.rows) {
+      const counts = lifetimeValueCountsFrom(row)
+      if (num(row['site_row']) === 1) {
+        site = counts
+      } else if (isChannel ? num(row['attributed']) === 0 : row['value'] === null) {
+        unattributed = counts
+      } else if (isChannel) {
+        tuples.push({
+          ...counts,
+          referrerDomain: str(row['referrer_domain']),
+          utmSource: str(row['utm_source']),
+          utmMedium: str(row['utm_medium']),
+        })
+      } else {
+        values.push({ ...counts, value: str(row['value']) })
+      }
+    }
+    const ranked = rankLifetimeValueRows(isChannel ? lifetimeValueByChannel(tuples) : values, site)
+    // The gateway cut values by revenue at `limit` (the touch tuples at their
+    // own cap); a site row with more customers than the rows hold says so.
+    const shown =
+      ranked.reduce((sum, row) => sum + row.customers, 0) + (unattributed?.customers ?? 0)
+    return {
+      meta: {
+        ...this.#lifetimeValueMeta(req, range, freshness, {
+          ...result.meta,
+          truncated: result.meta.truncated || shown < site.customers || ranked.length > req.limit,
+        }),
+        revenue: this.#revenueMeta(req.connection),
+      },
+      currency: req.reportingCurrency,
+      as_of: asOf,
+      touch: 'first',
+      dimension: req.dimension,
+      site: lifetimeValueGroup(site),
+      unattributed: unattributed === null ? null : lifetimeValueGroup(unattributed),
+      rows: ranked.slice(0, req.limit).map(lifetimeValueRow),
+      prior: { k: LIFETIME_VALUE_PRIOR_K },
+      thresholds: {
+        confidence: {
+          low_customers: LIFETIME_VALUE_CONFIDENCE_EDGES.lowCustomers,
+          high_customers: LIFETIME_VALUE_CONFIDENCE_EDGES.highCustomers,
+        },
+      },
+    }
+  }
+
+  /**
+   * Revenue by first-purchase month and month since, in the site's zone.
+   * The range is snapped outward to whole local months and capped at 24; the
+   * table is filled out by `buildLifetimeValueCohorts`, so a month nobody paid
+   * in is a zero and not a missing cell.
+   */
+  async lifetimeValueCohorts(
+    req: RevenueRequest,
+  ): Promise<Schemas['LifetimeValueCohortsResponse']> {
+    const range = lifetimeValueCohortRange(req)
+    const asOf = lifetimeValueAsOf(this.#now())
+    const [result, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        'analytics.lifetime_value_cohorts',
+        {
+          site_id: req.siteId,
+          from: range.from,
+          to: range.to,
+          as_of: asOf,
+          timezone: req.timezone,
+        },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+    const cohorts = buildLifetimeValueCohorts({
+      cells: result.rows.map((row) => ({
+        cohort: str(row['cohort']),
+        offset: num(row['month_offset']),
+        revenueMinor: num(row['revenue_minor']),
+        payingCustomers: num(row['paying_customers']),
+      })),
+      firstMonth: range.firstMonth,
+      lastMonth: range.lastMonth,
+      asOfMonth: lifetimeValueAsOfMonth(asOf, req.timezone),
+    })
+    return {
+      meta: {
+        ...this.#meta({
+          requested: { from: req.from, to: req.to },
+          effective: { from: range.from, to: range.to },
+          timezone: req.timezone,
+          // Grouped by local month at read time from the facts; `day` is the
+          // calendar the month boundaries are cut on.
+          resolution: 'day',
+          freshness: this.#revenueFreshness(freshness, req.connection),
+          comparisonRange: null,
+          truncated: result.meta.truncated,
+          cached: result.meta.cached,
+        }),
+        revenue: this.#revenueMeta(req.connection),
+      },
+      currency: req.reportingCurrency,
+      timezone: req.timezone,
+      as_of: asOf,
+      max_months: LIFETIME_VALUE_COHORT_MAX_MONTHS,
+      cohorts: cohorts.map((cohort) => ({
+        month: cohort.month,
+        customers: cohort.customers,
+        months: cohort.months.map((month) => ({
+          offset: month.offset,
+          revenue_minor: month.revenueMinor,
+          cumulative_revenue_minor: month.cumulativeRevenueMinor,
+          cumulative_revenue_per_customer_minor: month.cumulativeRevenuePerCustomerMinor,
+          paying_customers: month.payingCustomers,
+        })),
+      })),
+    }
+  }
+
+  #lifetimeValueMeta(
+    req: RevenueRequest,
+    range: { from: string; to: string },
+    freshness: FreshnessResult,
+    result: { truncated: boolean; cached: boolean },
+  ): Schemas['AnalyticsMeta'] {
+    return this.#meta({
+      requested: { from: req.from, to: req.to },
+      effective: range,
+      timezone: req.timezone,
+      // Not bucketed; `hour` is the grain the range is aligned to, as on
+      // every fact-grain revenue breakdown.
+      resolution: 'hour',
+      freshness: this.#revenueFreshness(freshness, req.connection),
+      comparisonRange: null,
+      truncated: result.truncated,
+      cached: result.cached,
+    })
   }
 
   /**

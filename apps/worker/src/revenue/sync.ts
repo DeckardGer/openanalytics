@@ -304,6 +304,22 @@ export async function syncRevenueResource(
     counts.pages += 1
     deps.metrics.increment(WORKER_METRICS.revenueSyncPages, { resource, mode: input.mode })
 
+    // Invoice hints that rode on the money page (a provider whose order is its
+    // own invoice). Before the observations and before the cursor, like the
+    // lifecycle walk: a crash re-reads the page and the fill-forward upsert
+    // writes nothing the second time. A hint cannot change an amount, so it
+    // needs no ledger receipt and no head decision.
+    const pageHints = listed.page.invoiceHints ?? []
+    if (pageHints.length > 0) {
+      await recordRevenueInvoiceHints(deps.db, {
+        siteId: target.siteId,
+        provider: target.provider,
+        hints: pageHints,
+        now: clock(),
+      })
+      counts.invoiceHints += pageHints.length
+    }
+
     for (const observation of listed.page.observations) {
       counts.observations += 1
       const payloadHash = revenueObservationHash(observation.normalized)

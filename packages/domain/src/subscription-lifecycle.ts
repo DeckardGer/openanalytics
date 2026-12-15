@@ -18,7 +18,10 @@
  *   2025-03-31.basil it no longer even names its invoice). So the invoice is kept
  *   as a hint keyed on its PaymentIntent and charge, exactly like the checkout
  *   match hint, and a charge is classified at READ time by joining it. A hint
- *   can change a label; it can never change an amount.
+ *   can change a label; it can never change an amount. A Polar **order** is its
+ *   own invoice — it carries `billing_reason` and `subscription_id` itself — so
+ *   the Polar adapter emits one hint per paid order, keyed on the order's id,
+ *   and everything downstream of the hint is shared.
  * - **Subscription heads and lifecycle facts.** The provider's subscription
  *   object, normalized, under the same three-way ordering decision the money
  *   heads use (`decideRevenueObject`), plus the changes only an event can tell us
@@ -61,9 +64,11 @@ import { canonicalize } from './revenue-ingest.ts'
  * The list resources the lifecycle walk adds to the money walk, in order.
  *
  * Kept apart from `REVENUE_SYNC_RESOURCES` on purpose: that constant is the
- * money walk every provider must answer, and adding to it would hand Polar a
- * resource it has no list for. A provider opts in to these by implementing
- * `RevenueAdapter.listLifecycle`.
+ * money walk every provider must answer, and adding to it would hand a provider
+ * without subscriptions a resource it has no list for. A provider opts in to
+ * these by implementing `RevenueAdapter.listLifecycle`. One that has no
+ * separate invoice object (Polar: the order is the invoice, and its hint rides
+ * on the charges page) answers `invoices` with an empty final page.
  */
 export const REVENUE_LIFECYCLE_SYNC_RESOURCES = ['subscriptions', 'invoices'] as const
 export type RevenueLifecycleSyncResource = (typeof REVENUE_LIFECYCLE_SYNC_RESOURCES)[number]
@@ -119,6 +124,11 @@ export type PurchaseKind = (typeof PURCHASE_KINDS)[number]
  * the pre-2019 API) and any reason this build does not know are classified by
  * the subscription's presence alone as a `renewal` — the conservative choice,
  * since it keeps an unknown recurring payment out of the new-conversion count.
+ *
+ * Polar's order `billing_reason` shares Stripe's three subscription words and
+ * adds two of its own: `purchase` (a one-time product) and
+ * `subscription_meter_cycle` (metered usage settled on its own cadence — a
+ * recurring charge of an existing subscription, so a `renewal`).
  */
 export function purchaseKindFor(input: {
   readonly billingReason: string
@@ -132,7 +142,9 @@ export function purchaseKindFor(input: {
       return 'plan_change'
     case 'subscription_cycle':
     case 'subscription_threshold':
+    case 'subscription_meter_cycle':
       return 'renewal'
+    case 'purchase':
     case 'manual':
     case 'upcoming':
     case 'quote_accept':
@@ -177,7 +189,11 @@ export interface RevenueSubscriptionItem {
  */
 export interface RevenueSubscriptionSnapshot {
   /** Provider status, lowercased: `trialing`, `active`, `past_due`, `unpaid`,
-   * `canceled`, `incomplete`, `incomplete_expired`, `paused`. */
+   * `canceled`, `incomplete`, `incomplete_expired`, `paused` (Stripe: a trial
+   * that ended with no payment method), `trial_ended` (Polar's word for the
+   * same thing) and `billing_paused` (Polar's `paused`: a paying subscription
+   * put on hold, which the Polar adapter renames so it cannot be read as
+   * Stripe's `paused`). */
   readonly status: string
   readonly livemode: boolean
   readonly customer_id: string
@@ -217,6 +233,15 @@ export interface RevenueSubscriptionObservation {
    * newer webhook. */
   readonly snapshotAt: Date
   readonly normalized: RevenueSubscriptionSnapshot
+  /**
+   * Set by an adapter whose provider does NOT say what changed (Polar: every
+   * `subscription.*` event carries the whole new subscription and nothing of
+   * the old one). When this observation is applied over a stored head, the
+   * repository derives the changes from the two snapshots with
+   * `subscriptionChangesBetween` and records them under this id, in the same
+   * transaction as the head. Not part of the stored snapshot or its hash.
+   */
+  readonly changesEventId?: string
 }
 
 /**
@@ -244,6 +269,61 @@ export interface RevenueSubscriptionChange {
    * cancellation kinds. */
   readonly fromMrrMinor: number
   readonly toMrrMinor: number
+}
+
+/** Whether a snapshot has a cancellation scheduled and not yet effective. */
+function cancellationScheduled(snapshot: RevenueSubscriptionSnapshot): boolean {
+  return (
+    snapshot.ended_at === null && (snapshot.cancel_at_period_end || snapshot.cancel_at !== null)
+  )
+}
+
+/**
+ * The changes between two snapshots of one subscription.
+ *
+ * The equivalent of reading Stripe's `previous_attributes`, for a provider that
+ * sends none: the stored head IS the previous state. The same three kinds and
+ * the same rules as the Stripe reader —
+ *
+ * - `plan_changed` only when the monthly-normalized MRR actually differs. A
+ *   swap to another price of the same amount is not expansion.
+ * - `cancel_scheduled` / `cancel_undone` compare "was scheduled" with "is
+ *   scheduled". A subscription that has ended is neither: its end is the
+ *   `ended` fact, and reporting an undone cancellation there would be wrong.
+ *
+ * What a diff cannot see is a change that happened and was reverted between
+ * two observations, or one whose event was lost AND overtaken; the planner's
+ * reconciling `plan_changed` still makes a live subscription's movements sum
+ * to its current MRR.
+ */
+export function subscriptionChangesBetween(input: {
+  readonly subscriptionId: string
+  readonly providerEventId: string
+  readonly occurredAt: Date
+  readonly previous: RevenueSubscriptionSnapshot
+  readonly next: RevenueSubscriptionSnapshot
+}): RevenueSubscriptionChange[] {
+  const base = {
+    subscriptionId: input.subscriptionId,
+    providerEventId: input.providerEventId,
+    occurredAt: input.occurredAt,
+  }
+  const changes: RevenueSubscriptionChange[] = []
+
+  const fromMrr = subscriptionMrrMinor(input.previous.items)
+  const toMrr = subscriptionMrrMinor(input.next.items)
+  if (fromMrr !== toMrr) {
+    changes.push({ ...base, kind: 'plan_changed', fromMrrMinor: fromMrr, toMrrMinor: toMrr })
+  }
+
+  const was = cancellationScheduled(input.previous)
+  const is = cancellationScheduled(input.next)
+  if (!was && is) {
+    changes.push({ ...base, kind: 'cancel_scheduled', fromMrrMinor: 0, toMrrMinor: 0 })
+  } else if (was && !is && input.next.ended_at === null) {
+    changes.push({ ...base, kind: 'cancel_undone', fromMrrMinor: 0, toMrrMinor: 0 })
+  }
+  return changes
 }
 
 /**
@@ -360,8 +440,14 @@ export interface SubscriptionLifecycleFact {
   readonly trialDelta: number
 }
 
-/** Statuses of a subscription that never collected a first payment. */
-const NEVER_PAID_STATUSES: ReadonlySet<string> = new Set(['incomplete', 'incomplete_expired'])
+/** Statuses of a subscription that never collected a first payment.
+ * `trial_ended` is Polar's: the trial ran out with nothing to charge, and the
+ * subscription waits in that state to be reactivated or revoked. */
+const NEVER_PAID_STATUSES: ReadonlySet<string> = new Set([
+  'incomplete',
+  'incomplete_expired',
+  'trial_ended',
+])
 
 /** Kinds that sort first within one instant, so a running sum never dips below
  * zero between two facts stamped the same millisecond. */

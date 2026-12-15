@@ -3,6 +3,7 @@ import {
   monthlyAmountMinor,
   planSubscriptionLifecycle,
   purchaseKindFor,
+  subscriptionChangesBetween,
   subscriptionMrrMinor,
   type RevenueSubscriptionChange,
   type RevenueSubscriptionItem,
@@ -104,6 +105,24 @@ describe('purchaseKindFor', () => {
     expect(purchaseKindFor({ billingReason: 'something_new', subscriptionId: 'sub_1' })).toBe(
       'renewal',
     )
+  })
+
+  it("reads Polar's order billing reasons: purchase is a one-off, a meter cycle a renewal", () => {
+    // Polar's `OrderBillingReason` shares Stripe's three subscription words and
+    // adds these two. `purchase` must be a conversion even if a subscription id
+    // were present; a metered settlement is a recurring charge, never a new one.
+    expect(purchaseKindFor({ billingReason: 'purchase', subscriptionId: '' })).toBe('one_off')
+    expect(purchaseKindFor({ billingReason: 'purchase', subscriptionId: 'sub_1' })).toBe('one_off')
+    expect(
+      purchaseKindFor({ billingReason: 'subscription_meter_cycle', subscriptionId: 'sub_1' }),
+    ).toBe('renewal')
+    for (const [reason, kind] of [
+      ['subscription_create', 'new'],
+      ['subscription_cycle', 'renewal'],
+      ['subscription_update', 'plan_change'],
+    ] as const) {
+      expect(purchaseKindFor({ billingReason: reason, subscriptionId: 'sub_1' })).toBe(kind)
+    }
   })
 
   it('counts new and one-off purchases as conversions, renewals and plan changes not', () => {
@@ -368,5 +387,134 @@ describe('planSubscriptionLifecycle', () => {
       changes: [change({ kind: 'plan_changed', fromMrrMinor: 699, toMrrMinor: 333 })],
     }
     expect(planSubscriptionLifecycle(input)).toEqual(planSubscriptionLifecycle(input))
+  })
+})
+
+describe('subscriptionChangesBetween', () => {
+  // The Polar path: no `previous_attributes`, so the stored head is the
+  // previous state and the changes are the diff.
+  const diff = (
+    previous: Partial<RevenueSubscriptionSnapshot>,
+    next: Partial<RevenueSubscriptionSnapshot>,
+  ) =>
+    subscriptionChangesBetween({
+      subscriptionId: 'sub_1',
+      providerEventId: 'whid_1',
+      occurredAt: AT('2026-03-01T00:00:00.000Z'),
+      previous: snapshot(previous),
+      next: snapshot(next),
+    })
+
+  it('says nothing when neither the MRR nor the cancellation state moved', () => {
+    expect(diff({}, { status: 'past_due' })).toEqual([])
+  })
+
+  it('reports a plan change with monthly-normalized MRR on both sides', () => {
+    expect(diff({ items: [monthly] }, { items: [yearly] })).toEqual([
+      {
+        subscriptionId: 'sub_1',
+        providerEventId: 'whid_1',
+        kind: 'plan_changed',
+        occurredAt: AT('2026-03-01T00:00:00.000Z'),
+        fromMrrMinor: 699,
+        toMrrMinor: 333,
+      },
+    ])
+  })
+
+  it('does not call a same-amount price swap a plan change', () => {
+    expect(
+      diff({ items: [monthly] }, { items: [{ ...monthly, price_id: 'price_other' }] }),
+    ).toEqual([])
+  })
+
+  it('reports a scheduled cancellation and its undoing', () => {
+    const scheduled = { cancel_at_period_end: true, canceled_at: '2026-03-01T00:00:00.000Z' }
+    expect(diff({}, scheduled).map((c) => c.kind)).toEqual(['cancel_scheduled'])
+    expect(diff(scheduled, {}).map((c) => c.kind)).toEqual(['cancel_undone'])
+  })
+
+  it('does not call the END of a scheduled cancellation an undoing', () => {
+    // Scheduled → ended is the cancellation taking effect. The `ended` fact
+    // says so; a `cancel_undone` here would be the opposite of what happened.
+    expect(
+      diff(
+        { cancel_at_period_end: true, canceled_at: '2026-02-01T00:00:00.000Z' },
+        {
+          status: 'canceled',
+          cancel_at_period_end: true,
+          canceled_at: '2026-02-01T00:00:00.000Z',
+          ended_at: '2026-03-01T00:00:00.000Z',
+        },
+      ),
+    ).toEqual([])
+  })
+
+  it('feeds the planner: a diffed upgrade is expansion, not a rewritten start', () => {
+    const upgraded: RevenueSubscriptionItem = { ...monthly, unit_amount_minor: 1999 }
+    const changes = subscriptionChangesBetween({
+      subscriptionId: 'sub_1',
+      providerEventId: 'whid_up',
+      occurredAt: AT('2026-03-01T00:00:00.000Z'),
+      previous: snapshot(),
+      next: snapshot({ items: [upgraded] }),
+    })
+    const facts = planSubscriptionLifecycle({
+      snapshot: snapshot({ items: [upgraded] }),
+      snapshotAt: SNAP_AT,
+      changes,
+    })
+    expect(facts.map((f) => [f.kind, f.mrrDeltaMinor])).toEqual([
+      ['started', 699],
+      ['plan_changed', 1300],
+    ])
+  })
+})
+
+describe('planSubscriptionLifecycle, Polar statuses', () => {
+  it('expires a trial that Polar reports as trial_ended and never starts MRR', () => {
+    const facts = planSubscriptionLifecycle({
+      snapshot: snapshot({
+        status: 'trial_ended',
+        trial_start: '2026-01-01T00:00:00.000Z',
+        trial_end: '2026-01-15T00:00:00.000Z',
+      }),
+      snapshotAt: SNAP_AT,
+      changes: [],
+    })
+    expect(facts.map((f) => f.kind)).toEqual(['trial_started', 'trial_expired'])
+    expect(facts.reduce((sum, f) => sum + f.mrrDeltaMinor, 0)).toBe(0)
+  })
+
+  it("keeps a converted trial converted while billing is paused (not Stripe's paused)", () => {
+    // Polar's `paused` is a paying subscription on hold; the adapter renames it
+    // `billing_paused` and empties its items so the planner does not read it as
+    // Stripe's "trial ended without a payment method".
+    const pausedAt = AT('2026-04-01T00:00:00.000Z')
+    const facts = planSubscriptionLifecycle({
+      snapshot: snapshot({
+        status: 'billing_paused',
+        items: [],
+        trial_start: '2026-01-01T00:00:00.000Z',
+        trial_end: '2026-01-15T00:00:00.000Z',
+      }),
+      snapshotAt: SNAP_AT,
+      changes: [
+        {
+          subscriptionId: 'sub_1',
+          providerEventId: 'whid_pause',
+          kind: 'plan_changed',
+          occurredAt: pausedAt,
+          fromMrrMinor: 699,
+          toMrrMinor: 0,
+        },
+      ],
+    })
+    expect(facts.map((f) => [f.kind, f.mrrDeltaMinor, f.activeDelta])).toEqual([
+      ['trial_started', 0, 0],
+      ['trial_converted', 0, 0],
+      ['started', 699, 1],
+      ['plan_changed', -699, 0],
+    ])
   })
 })

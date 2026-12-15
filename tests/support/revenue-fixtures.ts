@@ -363,6 +363,78 @@ export function polarRefund(overrides: Record<string, unknown> = {}): Record<str
   }
 }
 
+/**
+ * A Polar Subscription, in the shape a `subscription.*` event's `data` and a
+ * `/v1/subscriptions/` row both have.
+ *
+ * Written from Polar's published OpenAPI document (`Subscription`, API version
+ * 2026-10) — **schema, not an observed delivery**, like `polarRefund`. Every
+ * required field of that schema is present, including the ones the adapter must
+ * NOT read: the expanded `customer` carries an email and a name precisely so a
+ * test can prove neither reaches the snapshot.
+ */
+export function polarSubscription(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: 'sub_polar_1',
+    created_at: '2026-07-01T09:00:00.000000Z',
+    modified_at: '2026-07-01T09:00:02.000000Z',
+    amount: 2900,
+    currency: 'usd',
+    recurring_interval: 'month',
+    recurring_interval_count: 1,
+    status: 'active',
+    current_period_start: '2026-07-01T09:00:00.000000Z',
+    current_period_end: '2026-08-01T09:00:00.000000Z',
+    current_meter_period_start: null,
+    current_meter_period_end: null,
+    trial_start: null,
+    trial_end: null,
+    cancel_at_period_end: false,
+    canceled_at: null,
+    started_at: '2026-07-01T09:00:00.000000Z',
+    ends_at: null,
+    ended_at: null,
+    past_due_at: null,
+    pause_at_period_end: false,
+    paused_at: null,
+    resumes_at: null,
+    customer_id: 'cust_test_1',
+    product_id: 'prod_test_1',
+    discount_id: null,
+    checkout_id: 'chk_test_1',
+    seats: null,
+    units: null,
+    customer_cancellation_reason: null,
+    customer_cancellation_comment: null,
+    metadata: {},
+    custom_field_data: {},
+    customer: {
+      id: 'cust_test_1',
+      external_id: 'site_user_1',
+      email: 'buyer@example.com',
+      name: 'A Buyer',
+    },
+    product: { id: 'prod_test_1', name: 'Pro plan', recurring_interval: 'month' },
+    discount: null,
+    prices: [
+      {
+        id: 'price_test_1',
+        source: 'catalog',
+        amount_type: 'fixed',
+        price_currency: 'usd',
+        is_archived: false,
+        product_id: 'prod_test_1',
+        price_amount: 2900,
+      },
+    ],
+    meters: [],
+    pending_update: null,
+    ...overrides,
+  }
+}
+
 /** A Polar Checkout, in the shape a `checkout.*` event's `data` has. */
 export function polarCheckout(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
