@@ -10,8 +10,49 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+**Upgrade notes (Polar connections only).** No migration and no new setting.
+Three things an operator may have to do, all in Polar and in Settings ›
+Integrations, none on the server:
+
+1. **Token scope.** The Polar Organization Access Token now needs
+   `subscriptions:read` beside `orders:read` and `refunds:read`. A token
+   without it keeps syncing and labelling payments; the worker logs
+   `revenue_lifecycle_sync_failed` (`reason: unauthorized`) and does not mark
+   the connection degraded, and subscriptions then come from webhooks alone.
+2. **Webhook events.** If the Polar endpoint is subscribed narrowly, add
+   `subscription.created` and `subscription.updated` at least (the full list
+   is in the Integrations panel and in SELF-HOSTING.md under "Revenue from
+   Polar"). An endpoint subscribed to every event needs no change: the
+   subscription events were already being received and ignored.
+3. **History.** An existing connection labels payments from its next sync
+   onwards and within the sync window, and lists only subscriptions started or
+   canceled inside it. To label every past payment and load every existing
+   subscription, disconnect Polar and connect it again: a disconnect keeps the
+   revenue history, and the new connection runs the full backfill. It has a new
+   webhook address, so update the Polar endpoint and paste its secret again.
+
+### Added
+
+- **Polar subscriptions: MRR, churn, and new vs renewal.** A Polar connection
+  now reads subscriptions as well as orders and refunds, from webhooks and
+  from the scheduled sync. The Subscriptions card and the
+  `subscription_summary` / `subscription_timeseries` reads (API and MCP) work
+  for a Polar site: MRR at both ends of a range, new, expansion, contraction
+  and churned MRR, active and trialing counts, trial conversions and
+  cancellations scheduled or undone. Each Polar payment gets a
+  `purchase_kind` (`new`, `renewal`, `plan_change`, `one_off`) from the
+  order's own billing reason.
+- The Integrations panel shows Polar's scopes and webhook events when
+  connecting Polar.
+
 ### Changed
 
+- **Polar renewals and plan changes are revenue, not conversions.** For a
+  Polar site, revenue by source, revenue segments and events before purchase
+  now count only new subscriptions and one-off purchases as orders and
+  buyers, as they already did for Stripe. A site with
+  recurring Polar revenue will see fewer orders and a lower conversion rate
+  than before for the same payments; revenue totals do not change.
 - **A renewal is not a funnel buyer (Stripe and Polar).** A funnel step's
   `buyers` now counts visitors with a new subscription or a one-off purchase
   in the range. A visitor whose only payment in the range was a renewal or a
@@ -19,6 +60,24 @@ Releases before 0.6.0 have their notes on the
   still includes every attributed payment, so it can be above zero where
   `buyers` is zero. Funnels on sites with recurring revenue will show fewer
   buyers than before.
+- Polar `subscription.*` webhook events are stored and settle `processed`.
+  They used to be acknowledged as `ignored`.
+
+### Fixed
+
+- The Integrations panel showed Stripe's permission list and key format to
+  somebody connecting Polar.
+
+### Known limits
+
+- MRR is list price, as for Stripe: discounts are not subtracted, metered
+  usage is not included, and for tax-inclusive Polar prices it includes the
+  tax. A paused Polar subscription counts as active with zero MRR.
+- Without a webhook, a plan, seat or pause change on a subscription older
+  than the sync window is not seen until a reconnect.
+- The Polar subscription code was written from Polar's published API
+  description (version 2026-10) and its open-source server, and has not been
+  run against a live Polar organization.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 

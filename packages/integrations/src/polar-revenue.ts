@@ -1,10 +1,15 @@
 import {
   REVENUE_SYNC_RESOURCE_KINDS,
+  isSubscriptionInterval,
   revenueObservationHash,
   type RevenueAdapter,
   type RevenueCredentialVerification,
   type RevenueFetchOutcome,
   type RevenueIgnoreReason,
+  type RevenueInvoiceHint,
+  type RevenueLifecycleAdapter,
+  type RevenueLifecycleListOutcome,
+  type RevenueLifecycleSyncResource,
   type RevenueListOptions,
   type RevenueListOutcome,
   type RevenueMatchHint,
@@ -12,6 +17,10 @@ import {
   type RevenueNormalizedObject,
   type RevenueObjectKind,
   type RevenueObservation,
+  type RevenueSubscriptionFetchOutcome,
+  type RevenueSubscriptionItem,
+  type RevenueSubscriptionObservation,
+  type RevenueSyncFailure,
   type RevenueSyncResource,
   type RevenueWebhookVerification,
 } from '@openanalytics/domain'
@@ -77,6 +86,35 @@ import { verifyStandardWebhookSignature } from './standard-webhooks-signature.ts
  *   documented schema and its enums (confirmed by probing the API's own
  *   validation errors), and this is recorded in ADR-0033 as the one gap the
  *   sandbox pass did not close.
+ *
+ * ## The subscription lifecycle (new vs renewal, MRR, churn)
+ *
+ * Added after the sandbox pass above, and **not** re-verified against a live
+ * organization: this build had no Polar credentials. Every fact below is read
+ * from Polar's published OpenAPI document (`https://api.polar.sh/openapi.json`,
+ * API version `2026-10`) and its API reference, and where the reference is
+ * silent, from Polar's open-source server (`polarsource/polar`,
+ * `server/polar/subscription/service.py` and `models/subscription.py`). The
+ * three places that leans on the source rather than the docs are marked
+ * "source, not docs" where they are used.
+ *
+ * - **An order is its own invoice.** `Order.billing_reason` is `purchase |
+ *   subscription_create | subscription_cycle | subscription_update |
+ *   subscription_meter_cycle` and `Order.subscription_id` names the
+ *   subscription, so every paid order yields an invoice hint keyed on the
+ *   order's id and the shared purchase-kind join labels its charge
+ *   (https://polar.sh/docs/api-reference/webhooks/order.created).
+ * - **A subscription event carries the whole subscription and no previous
+ *   state.** Unlike Stripe's `previous_attributes`, there is nothing in a
+ *   `subscription.updated` saying what changed. So each observation carries
+ *   `changesEventId`, and the head derives plan changes and scheduled/undone
+ *   cancellations by comparing the stored snapshot with the new one.
+ * - **`subscription.updated` fires for every change**, and the specific events
+ *   (`active`, `canceled`, `uncanceled`, `revoked`, `past_due`, `paused`,
+ *   `resumed`, `cycled`) are sent in addition to it
+ *   (https://polar.sh/docs/api-reference/webhooks/subscription.updated). All of
+ *   them are read the same way, so an endpoint subscribed to `updated` alone
+ *   loses nothing.
  *
  * ## What this module is and is not allowed to do
  *
@@ -159,7 +197,9 @@ export const POLAR_LIST_PAGE_SIZE = 100
  * `order.paid` is always paid, so it always produces a charge; an unpaid
  * `order.created` is still `no_observations`, exactly as decided.
  */
-const CONSUMED_EVENTS: Readonly<Record<string, 'order' | 'refund' | 'checkout' | null>> = {
+const CONSUMED_EVENTS: Readonly<
+  Record<string, 'order' | 'refund' | 'checkout' | 'subscription' | null>
+> = {
   'order.paid': 'order',
   'order.refunded': 'order',
   'order.created': 'order',
@@ -170,18 +210,23 @@ const CONSUMED_EVENTS: Readonly<Record<string, 'order' | 'refund' | 'checkout' |
    * `normalizeCheckoutHint`. */
   'checkout.updated': 'checkout',
   'checkout.created': 'checkout',
-  /** Understood, and carrying no money object of their own — the order events
-   * above are where a subscription's money actually arrives. */
-  'subscription.created': null,
-  'subscription.active': null,
-  'subscription.updated': null,
-  'subscription.canceled': null,
-  'subscription.uncanceled': null,
-  'subscription.revoked': null,
-  'subscription.past_due': null,
-  'subscription.paused': null,
-  'subscription.resumed': null,
-  'subscription.cycled': null,
+  /**
+   * The subscription lifecycle. No money — the order events above are where a
+   * subscription's money arrives — but each one is a full Subscription and
+   * updates the subscription head. Every type's `data` is the same schema, so
+   * one reader serves all of them; which type arrived is not an input.
+   */
+  'subscription.created': 'subscription',
+  'subscription.active': 'subscription',
+  'subscription.updated': 'subscription',
+  'subscription.canceled': 'subscription',
+  'subscription.uncanceled': 'subscription',
+  'subscription.revoked': 'subscription',
+  'subscription.past_due': 'subscription',
+  'subscription.paused': 'subscription',
+  'subscription.resumed': 'subscription',
+  'subscription.cycled': 'subscription',
+  'subscription.migrated': 'subscription',
 }
 
 /** The order statuses that mean money actually moved. Polar's own enum is
@@ -441,6 +486,285 @@ function normalizeOrder(
 }
 
 /**
+ * A paid Order → the invoice hint that labels its charge.
+ *
+ * Polar has no separate invoice object to join: the order names its own
+ * `billing_reason` and its subscription. The hint is keyed on the order's id
+ * in all three places — invoice, order and charge — because the charge head
+ * for a Polar order carries that id as both its object id and its `order_id`,
+ * so either side of the read join finds it.
+ *
+ * `occurredAt` is the order's `created_at`, the same instant the charge fact
+ * carries, which is what keeps the hint inside the join's time neighbourhood.
+ * An order with no `billing_reason` (a payload older than the field) yields a
+ * hint with an empty reason, which the projection leaves unlabelled and the
+ * read treats as a one-off — the pre-lifecycle behaviour, never a wrong label.
+ */
+function normalizeOrderHint(object: Record<string, unknown>): RevenueInvoiceHint | null {
+  const orderId = asString(object['id'])
+  const created = isoToDate(object['created_at'])
+  if (orderId === null || orderId === '' || created === null) return null
+  return {
+    invoiceId: orderId,
+    subscriptionId: referenceId(object['subscription_id'], object['subscription']),
+    billingReason: asString(object['billing_reason']) ?? '',
+    orderId,
+    chargeId: orderId,
+    customerId: referenceId(object['customer_id'], object['customer']),
+    occurredAt: created,
+  }
+}
+
+// --- Subscriptions -----------------------------------------------------------
+
+/** Polar's `paused`, renamed. See `normalizeSubscription`. */
+const BILLING_PAUSED_STATUS = 'billing_paused'
+
+/** Statuses Polar calls revoked: access is gone and nothing more is billed. */
+const REVOKED_STATUSES: ReadonlySet<string> = new Set(['canceled', 'unpaid'])
+
+const isoOrNull = (value: unknown): string | null => isoToDate(value)?.toISOString() ?? null
+
+/**
+ * The sum of a subscription's fixed prices in its own currency, or null when
+ * that is not the whole list price (a pay-what-you-want, seat-based or
+ * unit-based price, whose amount is not a constant on the price).
+ */
+function fixedPriceSum(object: Record<string, unknown>, currency: string): number | null {
+  const prices = object['prices']
+  if (!Array.isArray(prices)) return null
+  let sum = 0
+  let counted = 0
+  for (const row of prices) {
+    const price = asRecord(row)
+    if (!price) return null
+    const type = asString(price['amount_type'])
+    // Metered prices have no amount before the invoice and are not in
+    // `amount` either; they are left out of MRR on both sides.
+    if (type === 'metered_unit' || type === 'metered_tiers') continue
+    if (type !== 'fixed') return null
+    if ((asString(price['price_currency']) ?? '').toLowerCase() !== currency) continue
+    const amount = asInteger(price['price_amount'])
+    if (amount === null) return null
+    sum += amount
+    counted += 1
+  }
+  return counted === 0 ? null : sum
+}
+
+/**
+ * The amount a discount took off, inverted from the discounted amount, or null
+ * when it cannot be inverted (a 100 % discount, or a fixed one that swallowed
+ * the whole price).
+ */
+function listAmountFromDiscount(
+  amount: number,
+  discount: Record<string, unknown>,
+  currency: string,
+): number | null {
+  if (amount <= 0) return null
+  if (asString(discount['type']) === 'percentage') {
+    const basisPoints = asInteger(discount['basis_points'])
+    if (basisPoints === null || basisPoints <= 0 || basisPoints >= 10_000) return null
+    // Half-up integer division: amount × 10000 / (10000 − bp).
+    const denominator = 10_000 - basisPoints
+    return Math.floor((amount * 10_000 * 2 + denominator) / (2 * denominator))
+  }
+  // Fixed: `amounts` is the per-currency map; `amount`/`currency` is its
+  // deprecated single-currency form, still sent beside it.
+  const amounts = asRecord(discount['amounts'])
+  const perCurrency = amounts ? asInteger(amounts[currency]) : null
+  const legacy =
+    (asString(discount['currency']) ?? '').toLowerCase() === currency
+      ? asInteger(discount['amount'])
+      : null
+  const off = perCurrency ?? legacy
+  return off === null || off <= 0 ? null : amount + off
+}
+
+/**
+ * A subscription's recurring **list** amount per billing interval, in minor
+ * units — what `subscriptionMrrMinor` normalizes to a month.
+ *
+ * `Subscription.amount` is Polar's own recurring amount: every static price,
+ * with seats and units already multiplied in, **minus the applied discount**
+ * (source, not docs: `Subscription.update_amount_and_currency`; the reference
+ * only says "the amount of the subscription"). MRR here is list price, by the
+ * rule `subscription-lifecycle.ts` states for Stripe, and for a reason Polar
+ * makes sharper: it drops a `once` or `repeating` discount from the
+ * subscription when it expires, so a discounted amount would show every
+ * expired launch code as expansion MRR. So with a discount attached the
+ * discount is undone — exactly when every price is a fixed one (their sum),
+ * otherwise by inverting it, which a percentage can miss by a minor unit or
+ * two through Polar's own rounding. With no discount, `amount` is the list
+ * amount and is used as it is.
+ *
+ * The same known limitation as Stripe follows: a `forever` discount is not in
+ * MRR. One more is Polar's alone: for tax-inclusive pricing `amount` includes
+ * the tax, and the API exposes no net figure for a subscription.
+ */
+function subscriptionListAmount(object: Record<string, unknown>, currency: string): number | null {
+  const amount = asInteger(object['amount'])
+  if (amount === null) return null
+  const discount = asRecord(object['discount'])
+  if (!discount) return amount
+  const list = fixedPriceSum(object, currency) ?? listAmountFromDiscount(amount, discount, currency)
+  // A list price below the discounted one is a misreading, not a price.
+  return list === null || list < amount ? amount : list
+}
+
+/** The id the subscription's one MRR item is labelled with: its first static
+ * price by id, so the label does not depend on the order Polar lists them in. */
+function firstStaticPriceId(object: Record<string, unknown>): string {
+  const prices = object['prices']
+  if (!Array.isArray(prices)) return ''
+  const ids: string[] = []
+  for (const row of prices) {
+    const price = asRecord(row)
+    const type = price ? asString(price['amount_type']) : null
+    if (!price || type === 'metered_unit' || type === 'metered_tiers') continue
+    const id = asString(price['id'])
+    if (id !== null && id !== '') ids.push(id)
+  }
+  return ids.sort()[0] ?? ''
+}
+
+/**
+ * A Polar Subscription → its normalized snapshot.
+ *
+ * Null without an id, a status, a `created_at` or a currency; none can be
+ * defaulted honestly. No email or name is read — `customer` is expanded on
+ * the payload, and only its opaque id leaves this function.
+ *
+ * ## One item, quantity one
+ *
+ * Polar bills a subscription one amount per interval (`recurring_interval` ×
+ * `recurring_interval_count`), not a list of separately-quantified items, and
+ * a seat price is tiered, so `amount / seats` is not a unit price. The
+ * snapshot therefore carries a single item whose unit amount is the whole list
+ * amount. A seat change, a unit change or a product change each moves that
+ * amount, and so each reads as the plan change it is.
+ *
+ * ## Status, and the three places Polar's words differ from Stripe's
+ *
+ * - `paused` is a **paying subscription put on hold**: no order is created
+ *   until it resumes (https://polar.sh/docs/api-reference/webhooks/subscription.paused).
+ *   Stripe's `paused` means a trial that ended with no payment method, and the
+ *   planner reads it that way, so Polar's is renamed `billing_paused` and
+ *   carries **no items**: its MRR is zero while on hold. A pause therefore
+ *   reads as contraction to zero and a resume as expansion back, and the
+ *   subscription stays in the active count — it has not churned.
+ * - `trial_ended` is Polar's word for Stripe's `paused`; the planner knows it
+ *   by that name and reads the trial as expired.
+ * - A revoked subscription (`canceled`, `unpaid`) with no `ended_at` is given
+ *   one — `ends_at`, else `modified_at` — so that it nets to zero. `canceled`
+ *   always carries `ended_at` (source, not docs); `unpaid` is documented as a
+ *   revocation (`subscription.revoked`) without saying which timestamps it
+ *   sets, which is why the fallback exists.
+ *
+ * `cancel_at` is `ends_at` only while `cancel_at_period_end` is true. `ends_at`
+ * is also set on a `trial_ended` subscription (its reactivation deadline),
+ * which is not a cancellation anybody scheduled.
+ */
+function normalizeSubscription(
+  object: Record<string, unknown>,
+  snapshotAt: Date,
+  livemode: boolean,
+): RevenueSubscriptionObservation | null {
+  const subscriptionId = asString(object['id'])
+  const created = isoOrNull(object['created_at'])
+  const currency = currencyOf(object)
+  const rawStatus = asString(object['status'])
+  if (
+    subscriptionId === null ||
+    subscriptionId === '' ||
+    created === null ||
+    currency === null ||
+    currency === '' ||
+    rawStatus === null ||
+    rawStatus === ''
+  ) {
+    return null
+  }
+
+  const lowered = rawStatus.toLowerCase()
+  const onHold = lowered === 'paused'
+  const status = onHold ? BILLING_PAUSED_STATUS : lowered
+
+  const interval = asString(object['recurring_interval'])
+  const listAmount = subscriptionListAmount(object, currency)
+  const items: RevenueSubscriptionItem[] =
+    onHold || listAmount === null || !isSubscriptionInterval(interval)
+      ? []
+      : [
+          {
+            price_id: firstStaticPriceId(object),
+            product_id: referenceId(object['product_id'], object['product']),
+            unit_amount_minor: listAmount,
+            quantity: 1,
+            interval,
+            interval_count: asInteger(object['recurring_interval_count']) ?? 1,
+          },
+        ]
+
+  const cancelAtPeriodEnd = object['cancel_at_period_end'] === true
+  const endsAt = isoOrNull(object['ends_at'])
+  const endedAt =
+    isoOrNull(object['ended_at']) ??
+    (REVOKED_STATUSES.has(lowered) ? (endsAt ?? isoOrNull(object['modified_at'])) : null)
+
+  return {
+    subscriptionId,
+    snapshotAt,
+    normalized: {
+      status,
+      livemode,
+      customer_id: referenceId(object['customer_id'], object['customer']),
+      currency,
+      items,
+      created_at: created,
+      started_at: isoOrNull(object['started_at']) ?? created,
+      trial_start: isoOrNull(object['trial_start']),
+      trial_end: isoOrNull(object['trial_end']),
+      cancel_at_period_end: cancelAtPeriodEnd,
+      cancel_at: cancelAtPeriodEnd ? endsAt : null,
+      canceled_at: isoOrNull(object['canceled_at']),
+      ended_at: endedAt,
+    },
+  }
+}
+
+/**
+ * A listed or fetched subscription's snapshot time: `modified_at`, else
+ * `created_at`.
+ *
+ * Not the money heads' `created_at` rule, and deliberately. An order's amount
+ * is fixed when it is created, so its creation time orders it well enough; a
+ * subscription's whole purpose here is how it CHANGES, and a listed row
+ * stamped with its creation time could never replace a head a webhook had
+ * written — a missed `subscription.canceled` would stay missed through every
+ * sweep. `modified_at` is the provider's own "this state dates from", so a row
+ * changed since the stored head applies and one that is not newer is skipped.
+ * A webhook's time is the event's, which is at or after the modification it
+ * reports, so a listed row cannot outrank the webhook for the same state.
+ */
+function listedSubscription(
+  object: Record<string, unknown>,
+  livemode: boolean,
+): RevenueSubscriptionObservation | null {
+  const at = isoToDate(object['modified_at']) ?? isoToDate(object['created_at'])
+  if (at === null) return null
+  const observation = normalizeSubscription(object, at, livemode)
+  if (!observation) return null
+  return {
+    ...observation,
+    // A stable id per listed state, so re-listing the same modification
+    // derives no change twice.
+    changesEventId: `list:${observation.subscriptionId}:${at.toISOString()}`,
+  }
+}
+
+/**
  * A Refund → a refund observation.
  *
  * The refund's **own** `amount`, with its `tax_amount` excluded — symmetric with
@@ -567,6 +891,42 @@ function decodeCursor(raw: string): PolarCursor | null {
   const cutoff = Date.parse(raw.slice(bar + 1))
   if (Number.isNaN(cutoff)) return null
   return { page, cutoff: new Date(cutoff) }
+}
+
+/**
+ * The subscriptions walk's position: the money cursor plus a **phase**.
+ *
+ * `/v1/subscriptions/` has no `created` or `modified` filter. It has
+ * `started_after`/`started_before` and `canceled_at_after`/`canceled_at_before`
+ * (https://polar.sh/docs/api-reference/subscriptions/list), so a windowed walk
+ * is two passes over two different sets:
+ *
+ * - `started` — subscriptions that started inside the window. On a backfill
+ *   the window opens at the epoch and this is every subscription.
+ * - `canceled` — subscriptions whose cancellation was requested inside the
+ *   window, whenever they started. Only a reconcile sweep runs it: it is what
+ *   repairs a missed `subscription.canceled` for a subscription older than the
+ *   window, which a `started` filter alone could never see. A backfill has
+ *   already listed everything.
+ *
+ * `phase:page|cutoffISO`, with the same pinned cutoff as the money cursor.
+ */
+type SubscriptionPhase = 'started' | 'canceled'
+interface PolarSubscriptionCursor extends PolarCursor {
+  readonly phase: SubscriptionPhase
+}
+
+function encodeSubscriptionCursor(cursor: PolarSubscriptionCursor): string {
+  return `${cursor.phase}:${encodeCursor(cursor)}`
+}
+
+function decodeSubscriptionCursor(raw: string): PolarSubscriptionCursor | null {
+  const colon = raw.indexOf(':')
+  if (colon < 0) return null
+  const phase = raw.slice(0, colon)
+  if (phase !== 'started' && phase !== 'canceled') return null
+  const rest = decodeCursor(raw.slice(colon + 1))
+  return rest === null ? null : { phase, ...rest }
 }
 
 // --- HTTP helpers ------------------------------------------------------------
@@ -718,7 +1078,7 @@ const SERVER_SIDE_WINDOW: Readonly<Record<RevenueSyncResource, boolean>> = {
 export function createPolarRevenueAdapter(
   fetchImpl: typeof fetch = fetch,
   baseUrl: string = POLAR_API_BASE,
-): RevenueAdapter {
+): RevenueAdapter & RevenueLifecycleAdapter {
   // Polar has no `livemode` field on any object: sandbox and production are
   // separate hosts holding separate organizations, so the environment IS the
   // base URL and there is nothing on a payload to read. Derived once here rather
@@ -830,6 +1190,22 @@ export function createPolarRevenueAdapter(
         return ignored(base, 'no_observations')
       }
 
+      if (kind === 'subscription') {
+        // The event's time, as for a money head. `changesEventId` is the
+        // delivery id: Polar says nothing about the previous state, so the
+        // head derives what changed from the snapshot it replaces.
+        const subscription = normalizeSubscription(object, eventAt, livemode)
+        if (!subscription) return ignored(base, 'unsupported_object_shape')
+        return {
+          ok: true,
+          event: {
+            ...base,
+            observations: [],
+            subscriptions: [{ ...subscription, changesEventId: eventId }],
+          },
+        }
+      }
+
       if (kind === 'order' && !PAID_ORDER_STATUSES.has(asString(object['status']) ?? '')) {
         // Understood, and carrying no money yet — a draft or pending order. Its
         // own event will arrive when it is paid.
@@ -838,6 +1214,10 @@ export function createPolarRevenueAdapter(
 
       const observation = normalizers[kind === 'order' ? 'charge' : 'refund'](object)
       if (!observation) return ignored(base, 'unsupported_object_shape')
+
+      // A paid order also says what KIND of payment it was. Beside the charge,
+      // never inside it: the hint can relabel a charge and cannot change one.
+      const hint = kind === 'order' ? normalizeOrderHint(object) : null
 
       return {
         ok: true,
@@ -849,6 +1229,7 @@ export function createPolarRevenueAdapter(
           // order carry the same snapshot time and collapse into a permanent
           // equal-timestamp tie.
           observations: [{ ...observation, snapshotAt: eventAt }],
+          ...(hint === null ? {} : { invoiceHints: [hint] }),
         },
       }
     },
@@ -880,6 +1261,11 @@ export function createPolarRevenueAdapter(
      * sandbox, so its shape is unverified and a normalizer written against it
      * would be a guess. Recorded as a follow-up in ADR-0033 rather than shipped
      * unproven.
+     *
+     * (The first reason has since aged: Polar's API description at version
+     * 2026-10 lists `dispute.created` and `dispute.updated`. Disputes are
+     * still not read — the second reason stands — and those two events are
+     * acknowledged as `unhandled_event_type`.)
      */
     async listObjects(
       secretKey: string,
@@ -940,6 +1326,9 @@ export function createPolarRevenueAdapter(
       const kind = REVENUE_SYNC_RESOURCE_KINDS[resource]
       const normalize = normalizers[kind]
       const observations: RevenueObservation[] = []
+      // An order is its own invoice, so the charges page carries the hints too
+      // and labelling costs no second walk of `/v1/orders/`.
+      const invoiceHints: RevenueInvoiceHint[] = []
       // Only meaningful for a resource whose window this module has to apply
       // itself; see `SERVER_SIDE_WINDOW`.
       let pastWindow = false
@@ -964,6 +1353,10 @@ export function createPolarRevenueAdapter(
           }
         }
         observations.push(observation)
+        if (resource === 'charges' && PAID_ORDER_STATUSES.has(asString(object['status']) ?? '')) {
+          const hint = normalizeOrderHint(object)
+          if (hint) invoiceHints.push(hint)
+        }
       }
 
       const pagination = asRecord(result.body['pagination'])
@@ -974,6 +1367,7 @@ export function createPolarRevenueAdapter(
         ok: true,
         page: {
           observations,
+          ...(invoiceHints.length === 0 ? {} : { invoiceHints }),
           // Null at the end of the walk rather than the next page number, so a
           // caller that stores it verbatim records "finished" rather than a
           // position it would resume from and re-read.
@@ -1019,6 +1413,137 @@ export function createPolarRevenueAdapter(
       }
       return { ok: true, observation }
     },
+
+    /**
+     * One page of subscriptions. Invoices are one empty final page.
+     *
+     * ## Why `invoices` lists nothing
+     *
+     * Polar's invoice is the order, and `listObjects('charges')` already
+     * returns each paid order's hint on the page that carries its charge.
+     * Walking `/v1/orders/` a second time under this name would spend the page
+     * budget twice to learn nothing new.
+     *
+     * ## The subscriptions walk
+     *
+     * Oldest-started first, page-numbered, pinned to a cutoff like the orders
+     * walk: `started_before` is always sent, so a subscription that starts
+     * while the walk is in progress cannot shift a page. Every status is
+     * returned — the endpoint filters on `status` only when asked (source, not
+     * docs) — which matters because a churned subscription is exactly what
+     * churn is computed from. `started_after`/`started_before` are exclusive
+     * bounds; the sweep's windows overlap by hours, so the boundary instant is
+     * read by the next one.
+     *
+     * Needs `subscriptions:read`. A token connected before this existed
+     * usually lacks it, and the answer is a 403: `unauthorized`, which the
+     * sync counts and logs for the lifecycle walk **without** degrading the
+     * credential — money keeps syncing, and the fix is a new token.
+     */
+    async listLifecycle(
+      secretKey: string,
+      resource: RevenueLifecycleSyncResource,
+      options: RevenueListOptions,
+    ): Promise<RevenueLifecycleListOutcome> {
+      if (resource === 'invoices') {
+        return {
+          ok: true,
+          page: { subscriptions: [], invoiceHints: [], nextCursor: null, hasMore: false },
+        }
+      }
+
+      const hasCursor = options.cursor !== null && options.cursor !== ''
+      let cursor: PolarSubscriptionCursor
+      if (hasCursor) {
+        const decoded = decodeSubscriptionCursor(options.cursor as string)
+        if (decoded === null) {
+          return { ok: false, reason: 'invalid_cursor', detail: 'polar cursor is unreadable' }
+        }
+        cursor = decoded
+      } else {
+        cursor = { phase: 'started', page: 1, cutoff: options.windowEnd }
+      }
+
+      // A backfill opens the window at the epoch: every subscription, however
+      // old, is part of today's MRR. Only a bounded window has a second phase.
+      const bounded = options.windowStart.getTime() > 0
+
+      const query = new URLSearchParams({
+        limit: String(Math.min(Math.max(options.pageSize, 1), POLAR_LIST_PAGE_SIZE)),
+        page: String(cursor.page),
+        // Ascending, and not the default (`-started_at`).
+        sorting: 'started_at',
+      })
+      if (cursor.phase === 'started') {
+        if (bounded) query.set('started_after', options.windowStart.toISOString())
+        query.set('started_before', cursor.cutoff.toISOString())
+      } else {
+        query.set('canceled_at_after', options.windowStart.toISOString())
+        query.set('canceled_at_before', cursor.cutoff.toISOString())
+      }
+
+      const result = await polarGet(
+        fetchImpl,
+        baseUrl,
+        secretKey,
+        `/subscriptions/?${query.toString()}`,
+        { cursorSensitive: hasCursor },
+      )
+      if (!result.ok) return failure(result)
+
+      const items = result.body['items']
+      if (!Array.isArray(items)) {
+        return { ok: false, reason: 'unavailable', detail: 'polar list response has no items' }
+      }
+
+      const subscriptions: RevenueSubscriptionObservation[] = []
+      for (const row of items) {
+        const object = asRecord(row)
+        const observation = object === null ? null : listedSubscription(object, livemode)
+        if (observation) subscriptions.push(observation)
+      }
+
+      const pagination = asRecord(result.body['pagination'])
+      const maxPage = pagination ? (asInteger(pagination['max_page']) ?? 0) : 0
+      let next: PolarSubscriptionCursor | null = null
+      if (cursor.page < maxPage) {
+        next = { ...cursor, page: cursor.page + 1 }
+      } else if (cursor.phase === 'started' && bounded) {
+        next = { phase: 'canceled', page: 1, cutoff: cursor.cutoff }
+      }
+
+      return {
+        ok: true,
+        page: {
+          subscriptions,
+          invoiceHints: [],
+          nextCursor: next === null ? null : encodeSubscriptionCursor(next),
+          hasMore: next !== null,
+        },
+      }
+    },
+
+    /** The head tie-break: the subscription as Polar holds it now. */
+    async fetchSubscription(
+      secretKey: string,
+      subscriptionId: string,
+    ): Promise<RevenueSubscriptionFetchOutcome> {
+      const result = await polarGet(
+        fetchImpl,
+        baseUrl,
+        secretKey,
+        `/subscriptions/${encodeURIComponent(subscriptionId)}`,
+      )
+      if (!result.ok) {
+        if (result.missing === true) return { ok: true, observation: null }
+        return failure(result)
+      }
+      const observation = listedSubscription(result.body, livemode)
+      if (!observation) {
+        return { ok: false, reason: 'unavailable', detail: 'polar subscription could not be read' }
+      }
+      return { ok: true, observation }
+    },
   }
 }
 
@@ -1030,7 +1555,7 @@ function ignored(
 }
 
 /** A typed GET failure, narrowed to the adapter's public failure shape. */
-function failure(result: PolarGetFailure): RevenueListOutcome & RevenueFetchOutcome {
+function failure(result: PolarGetFailure): RevenueSyncFailure {
   return {
     ok: false,
     reason: result.reason,

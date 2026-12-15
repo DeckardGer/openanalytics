@@ -92,6 +92,9 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
       objectRowId: 'o1',
     }),
     recordRevenueMatchHints: async () => undefined,
+    // A Polar order is its own invoice, so `order.paid` writes a hint beside
+    // the charge.
+    recordRevenueInvoiceHints: async () => ({ written: 1 }),
     updateRevenueCredentialState: async () => undefined,
   }
 })

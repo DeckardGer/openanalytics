@@ -239,12 +239,15 @@ describe('normalizeEvent — the ignore vocabulary', () => {
     expect(outcome.ok && outcome.event.ignored).toBe('no_observations')
   })
 
-  it('acks subscription context events the same way', () => {
+  it('reports a subscription event whose object it cannot read', () => {
+    // Subscription events are read into subscription heads now (see
+    // polar-subscription-lifecycle.test.ts); a body with no status, currency or
+    // creation time is a shape problem, not "nothing to do".
     for (const type of ['subscription.created', 'subscription.canceled', 'subscription.cycled']) {
       const outcome = adapter.normalizeEvent(polarEvent(type, { id: 'sub_1' }), {
         headers: HEADERS,
       })
-      expect(outcome.ok && outcome.event.ignored).toBe('no_observations')
+      expect(outcome.ok && outcome.event.ignored).toBe('unsupported_object_shape')
     }
   })
 
@@ -254,9 +257,10 @@ describe('normalizeEvent — the ignore vocabulary', () => {
     })
     expect(unread.ok && unread.event.ignored).toBe('unhandled_event_type')
 
-    const empty = adapter.normalizeEvent(polarEvent('subscription.created', { id: 's_1' }), {
-      headers: HEADERS,
-    })
+    const empty = adapter.normalizeEvent(
+      polarEvent('order.created', polarOrder({ status: 'pending', paid: false })),
+      { headers: HEADERS },
+    )
     expect(empty.ok && empty.event.ignored).toBe('no_observations')
   })
 

@@ -429,7 +429,10 @@ function lifecycleResult(counts: LifecycleCounts): Record<string, number> {
  *
  * Changes before heads: a change for a head that already exists re-queues it,
  * and one for a head this same event is about to create needs nothing, because
- * the head's first version is projected with every change already stored.
+ * the head's first version is projected with every change already stored. A
+ * provider whose events do not say what changed (Polar) sends no changes here:
+ * the head derives them from the snapshot it replaces, and they are counted
+ * with the rest.
  *
  * A head tie is re-fetched through the adapter's lifecycle half; an adapter
  * without one cannot produce subscription snapshots in the first place, so the
@@ -477,6 +480,7 @@ async function applyLifecycle(
     })
     if (decided.decision.action === 'apply') {
       counts.subscriptionsApplied += 1
+      counts.changesInserted += decided.changesDerived
       continue
     }
     if (decided.decision.action === 'skip' || !hasLifecycleSupport(adapter)) {
@@ -494,16 +498,26 @@ async function applyLifecycle(
       continue
     }
     // The fetched state is authoritative NOW, so it is applied at the event's
-    // instant: a listed row's own `created` would lose to the stored head.
-    const current = { ...fetched.observation, snapshotAt: observation.snapshotAt }
+    // instant: a listed row's own `created` would lose to the stored head. Any
+    // snapshot-diff changes are recorded under the EVENT's id, not the fetch's:
+    // the event is what a redelivery carries again.
+    const current = {
+      ...fetched.observation,
+      snapshotAt: observation.snapshotAt,
+      ...(observation.changesEventId === undefined
+        ? {}
+        : { changesEventId: observation.changesEventId }),
+    }
     const forced = await applyRevenueSubscriptionObservation(deps.db, {
       ...scope,
       observation: current,
       payloadHash: revenueSubscriptionHash(current.normalized),
       force: true,
     })
-    if (forced.decision.action === 'apply') counts.subscriptionsApplied += 1
-    else counts.subscriptionsSkipped += 1
+    if (forced.decision.action === 'apply') {
+      counts.subscriptionsApplied += 1
+      counts.changesInserted += forced.changesDerived
+    } else counts.subscriptionsSkipped += 1
   }
   return { ok: true, counts }
 }

@@ -25,6 +25,24 @@ export default function RevenueDocsPage() {
         </p>
       </DocSection>
 
+      <DocSection title="Connecting Polar">
+        <p>
+          Polar connects the same way, with an Organization Access Token that
+          has three scopes: <Code>orders:read</Code>,{" "}
+          <Code>refunds:read</Code> and <Code>subscriptions:read</Code>.
+          Payments, refunds and subscriptions flow in, so the subscriptions
+          card shows MRR, churn and trials for a Polar site, and each payment
+          is labelled as new, a renewal, a plan change or a one-off from the
+          order&apos;s own billing reason. Add the webhook the panel offers
+          with the Raw format so changes arrive in seconds.
+        </p>
+        <p>
+          MRR is the monthly-normalized list price. Discounts and metered usage
+          are left out, and a paused subscription counts as active with no MRR
+          until it resumes.
+        </p>
+      </DocSection>
+
       <DocSection title="Attribution is opt-in, and it asks something of you">
         <p>
           Revenue totals need nothing from your visitors. Tying a payment back

@@ -1039,6 +1039,73 @@ The Ad campaigns card and `ads_campaigns` read revenue for the 499
 `utm_campaign` values with the most last-touch revenue in the range; a campaign
 whose value ranks below them shows no revenue.
 
+### Revenue from Polar
+
+A site's owner can connect Polar in Settings → Integrations, the same way as
+Stripe: an access token first, then (optional, recommended) a webhook. Besides
+payments and refunds, the connection reads Polar's subscriptions, so the
+Subscriptions card and the `subscription_summary` / `subscription_timeseries`
+MCP tools show MRR, new, expansion, contraction and churned MRR, trials and
+cancellations, and every payment is labelled new, renewal, plan change or
+one-off. A renewal or a plan change is revenue but not a conversion: it does
+not count as an order or a buyer in revenue by source, revenue segments,
+funnel steps or events before purchase.
+
+**The token.** An Organization Access Token, created in the Polar
+organization's settings, with exactly three scopes:
+
+| Scope                | What it is read for                              |
+| -------------------- | ------------------------------------------------ |
+| `orders:read`        | Payments, and each order's billing reason        |
+| `refunds:read`       | Refunds                                          |
+| `subscriptions:read` | Subscriptions: MRR, trials, cancellations, churn |
+
+A token without `subscriptions:read` still syncs payments and labels them, and
+the worker logs `revenue_lifecycle_sync_failed` with `reason: unauthorized`
+without marking the connection degraded. Subscriptions then arrive only by
+webhook, and one that existed before the webhook was added is never listed.
+
+**The webhook.** In Polar, add an endpoint at the address the Integrations
+panel shows, with the **Raw** format, and paste its secret into the panel.
+Subscribe it to every event (anything not consumed is acknowledged and
+ignored), or exactly to these:
+
+`order.created`, `order.updated`, `order.paid`, `order.refunded`,
+`refund.created`, `refund.updated`, `checkout.created`, `checkout.updated`,
+`subscription.created`, `subscription.updated`, `subscription.active`,
+`subscription.canceled`, `subscription.uncanceled`, `subscription.revoked`,
+`subscription.past_due`, `subscription.paused`, `subscription.resumed`,
+`subscription.cycled`, `subscription.migrated`.
+
+Polar sends `subscription.updated` for every change to a subscription, so the
+more specific subscription events add nothing beyond it. Without the webhook
+the numbers are still complete, only slower: the scheduled sync lists new
+orders, newly started subscriptions and newly canceled ones every few minutes.
+What only the webhook sees promptly is a plan, seat or pause change on a
+subscription older than the sync window
+(`REVENUE_RECONCILE_WINDOW_HOURS`); the sync does not re-list those, so
+without a webhook such a change is picked up only by a reconnect.
+
+**What MRR means here.** Monthly-normalized list price: a yearly plan divided
+by twelve, a weekly one multiplied by 52/12, rounded once per subscription.
+Discounts are left out, as they are for Stripe: a launch code that takes 20 %
+off the first payment does not lower MRR, and neither does a permanent
+discount, which therefore reads higher than what is billed. Metered usage is
+not in MRR. A paused subscription counts as active with zero MRR, so a pause
+shows as contraction and a resume as expansion. For tax-inclusive prices
+Polar's subscription amount includes the tax; the API has no net figure for a
+subscription, so MRR does too. Payments are unaffected by all of this: they
+are the order's own amount after discounts and before tax.
+
+**An existing Polar connection after the upgrade** labels payments from its
+next sync onwards, and for the orders inside the sync window. To label the
+whole history and load every existing subscription, disconnect Polar and
+connect it again with a token that has the three scopes: a disconnect keeps
+the revenue history, and the new connection runs the full backfill
+(subscriptions since the account began, orders for the backfill window). The
+new connection has a new webhook address, so point the Polar endpoint at it
+and paste its secret again.
+
 ### Health
 
 Every service answers `GET /health` on its own port with a dependency list, and
