@@ -32,7 +32,7 @@
  * (`[::1]`), while a hand-written entry or a test may not, so both spellings
  * are here.
  */
-const LOCAL_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '::1', '[::1]']
+const LOCAL_HOSTS: readonly string[] = 'localhost,127.0.0.1,::1,[::1]'.split(',')
 
 /** `*.localhost` resolves to the loopback by RFC 6761 and is used as such. */
 const LOCAL_SUFFIX = '.localhost'

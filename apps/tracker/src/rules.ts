@@ -94,7 +94,7 @@ export function attributeProperties(
 ): Record<string, PropertyValue> | undefined {
   let raw: Record<string, string> | undefined
   for (const name of element.getAttributeNames()) {
-    if (name.indexOf(PROPERTY_ATTRIBUTE) !== 0) continue
+    if (!name.startsWith(PROPERTY_ATTRIBUTE)) continue
     if (!raw) raw = {}
     raw[name.slice(PROPERTY_ATTRIBUTE.length)] = element.getAttribute(name) ?? ''
   }
@@ -114,7 +114,7 @@ export function matchesPattern(pattern: string, path: string): boolean {
   const p = pattern.split('/')
   const t = path.split('/')
   let i = 0
-  for (; i < p.length; i += 1) {
+  for (; i < p.length; i++) {
     if (p[i] === '**') return true
     if (i >= t.length) return false
     if (p[i] !== '*' && p[i] !== t[i]) return false
@@ -299,8 +299,7 @@ export function createRules(deps: RulesDeps) {
     if (matches.length === 0 && attribute === null) return
 
     const context = contextFor()
-    const actionId = currentActionId ?? deps.newActionId()
-    currentActionId = actionId
+    const actionId = currentActionId!
     for (const { rule, element } of matches) {
       const properties = propertiesFor(rule, element, context)
       deps.emit({ ruleId: rule.rule_id, name: rule.name, properties }, actionId)

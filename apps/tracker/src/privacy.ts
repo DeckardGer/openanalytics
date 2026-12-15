@@ -163,7 +163,7 @@ export function stripLinkingHints(
   const kept: Record<string, PropertyValue> = {}
   let removed = false
   for (const key of Object.keys(properties)) {
-    if (LINKING_HINT_PROPERTY_KEYS.indexOf(key.trim().toLowerCase()) !== -1) {
+    if (LINKING_HINT_PROPERTY_KEYS.includes(key.trim().toLowerCase())) {
       removed = true
       continue
     }

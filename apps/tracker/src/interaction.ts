@@ -44,7 +44,7 @@ export function viewportClass(width: number): ViewportClass {
   return 'wide'
 }
 
-const VALUE_BEARING_TAGS = ['input', 'textarea', 'select', 'option'] as const
+const VALUE_BEARING_TAGS: readonly string[] = 'input,textarea,select,option'.split(',')
 
 /**
  * Whether this element holds something a person typed.
@@ -55,9 +55,10 @@ const VALUE_BEARING_TAGS = ['input', 'textarea', 'select', 'option'] as const
  * value. One definition, two callers.
  */
 export function bearsUserInput(element: Element): boolean {
-  const tag = element.tagName.toLowerCase()
-  if ((VALUE_BEARING_TAGS as readonly string[]).indexOf(tag) !== -1) return true
-  return element.getAttribute('contenteditable') !== null
+  return (
+    VALUE_BEARING_TAGS.includes(element.tagName.toLowerCase()) ||
+    element.getAttribute('contenteditable') !== null
+  )
 }
 
 /**
@@ -113,15 +114,11 @@ export function selectorFor(element: Element, maxDepth = 4): string {
       break
     }
 
-    const className = current.getAttribute('class')
-    const classes = (className ?? '')
-      .split(/\s+/)
-      .filter((entry) => entry !== '')
-      .slice(0, 2)
+    const classes = (current.getAttribute('class') ?? '').split(/\s+/).filter(Boolean).slice(0, 2)
 
     parts.unshift(classes.length > 0 ? `${tag}.${classes.join('.')}` : tag)
     current = current.parentElement
-    depth += 1
+    depth++
   }
 
   // Ids and class names are author-controlled and occasionally carry an email or
@@ -142,10 +139,9 @@ export function createInteractions(deps: InteractionDeps) {
   let reportedOnThisPage = 0
 
   const onClick = (event: Event): void => {
-    const pointer = event as MouseEvent
-    const target = pointer.target
+    const target = event.target as Element | null
 
-    if (!target || typeof (target as Element).tagName !== 'string') return
+    if (!target || typeof target.tagName !== 'string') return
     if (reportedOnThisPage >= INTERACTION_MAX_PER_PAGE) return
 
     const at = deps.now()
@@ -155,37 +151,25 @@ export function createInteractions(deps: InteractionDeps) {
     if (sampling <= 0) return
     if (sampling < 1 && deps.random() >= sampling) return
 
-    const element = target as Element
     const width = deps.window.innerWidth ?? 0
     const height = deps.window.innerHeight ?? 0
     if (width <= 0 || height <= 0) return
 
-    const clamp = (value: number): number => Math.min(100, Math.max(0, value))
-    const round = (value: number): number => Math.round(value * 100) / 100
+    const pct = (pos: number, size: number): number =>
+      Math.round(Math.min(100, Math.max(0, (pos / size) * 100)) * 100) / 100
 
-    // The site's configured keys join the built-in redaction patterns here, so
-    // a `?token=` quoted in a link's visible text is blurred the same way it
-    // would be on `page.url` (ADR-0057 D7).
     const extraKeys = deps.redactQueryKeys()
 
-    const text = elementText(element, extraKeys)
-
     lastReportedAt = at
-    reportedOnThisPage += 1
+    reportedOnThisPage++
 
     deps.emit({
-      x_percent: round(clamp((pointer.clientX / width) * 100)),
-      y_percent: round(clamp((pointer.clientY / height) * 100)),
+      x_percent: pct((event as MouseEvent).clientX, width),
+      y_percent: pct((event as MouseEvent).clientY, height),
       viewport_class: viewportClass(width),
       viewport_width: Math.round(width),
-      // Key-value redaction substitutes rather than removes, so the non-empty
-      // guarantee `selectorFor` provides survives it; re-truncated because the
-      // substitution can lengthen the string past the contract limit.
-      selector: truncate(
-        redactQueryKeyValues(selectorFor(element), extraKeys),
-        SELECTOR_MAX_LENGTH,
-      ),
-      text,
+      selector: truncate(redactQueryKeyValues(selectorFor(target), extraKeys), SELECTOR_MAX_LENGTH),
+      text: elementText(target, extraKeys),
     })
   }
 
