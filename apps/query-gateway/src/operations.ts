@@ -1,5 +1,6 @@
 import {
   ApiError,
+  OUTBOUND_LINK_EVENT,
   propertyKeySchema,
   timezoneSchema,
   utcInstantSchema,
@@ -26,6 +27,7 @@ import {
   LIFETIME_VALUE_MAX_SPAN_DAYS,
   MAX_FUNNEL_STEP_CONDITIONS,
   MAX_REFERRER_PATH_LENGTH,
+  OUTBOUND_LINKS_MAX_ROWS,
   REFERRER_PATHS_MAX_HOSTS,
   REFERRER_PATHS_MAX_PER_HOST,
   funnelPagePatternToLike,
@@ -1907,11 +1909,10 @@ function filteredFunnelParamsSchema() {
 /**
  * The anonymous id -> identify hash map, from the identify rows of the range.
  *
- * Read from one day before `from`, because the anonymous id rotates at UTC
- * midnight: an identify earlier on the range's first day still names that
- * day's id, and no earlier pairing can (the id did not exist yet). The latest
- * pairing wins, as in `resolveFunnelUnits`. The scan is the funnel's own range
- * plus that day, on the same `(site_id, occurred_at)` sort-key prefix.
+ * Include the previous day for cookieless identities paired earlier on the
+ * first UTC day of the range. Stable anonymous ids already group across days
+ * without identify(). In both modes, the latest pairing in this bounded
+ * scan wins, as in `resolveFunnelUnits`.
  */
 const FUNNEL_IDENTITY_MAP = [
   '  LEFT JOIN (',
@@ -2292,9 +2293,8 @@ const visitorTrailOperation = defineOperation({
     //
     // `(session, date)` as one tuple rather than two independent `IN`s. Two sets
     // would admit their cross-product — a session from one date paired with
-    // another date the visitor was seen on — which is unreachable today only
-    // because an anonymous id never spans two dates by construction. Pairing
-    // them says what is meant without leaning on that, and it costs one table
+    // another date the visitor was seen on. Stable anonymous ids can span
+    // multiple dates, so keep the pairs intact. This also costs one table
     // scan instead of two (measured on production: 20,370 rows read against
     // 30,555, 18 ms against 24 ms).
     `    ${VISITOR_IDENTITY} = {visitor:String}`,
@@ -2784,20 +2784,11 @@ const revenueUnconvertedOperation = defineOperation({
  *
  * The anonymous id the buyer had in the purchase's last-touch session, the same
  * id the visitor surfaces show (`VISITOR_IDENTITY`), for drawing the same
- * generated face. It rotates daily (D-102); two charges share it only when they
- * share a last-touch session. Null when the charge matched no visitor. Never
- * the identify() hash.
+ * generated face. Cookieless ids rotate daily, though purchases on different
+ * days can still share a last touch. Consented cookie ids can span sessions
+ * and days. Never return the buyer's identify() hash here.
  *
- * "Only when they share a last-touch session" is a real case, not a corner:
- * the last touch can be up to the attribution window before the charge, so a
- * renewal, a plan change or a second purchase made without a new visit carries
- * the same id as the purchase before it, on a different day.
- *
- * The attribution's own `visitor_id` is NOT that id for an identified buyer: it
- * is the site-scoped `identify()` hash, stable across days, and exposing it
- * would let a reader of this list join one person's purchases over time. So:
- *
- * - an `anonymous_day` attribution's key IS the rotating id, from the
+ * - an `anonymous_day` or `anonymous_stable` attribution's key IS the anonymous id, from the
  *   conversion event itself, and is used as is (it is also the id the buyer
  *   carried at the moment of purchase, which is what the live views show).
  *   It can differ from the last-touch session's entry id when that session
@@ -2908,7 +2899,7 @@ const revenueTransactionsOperation = defineOperation({
     `  ${purchaseKindExpr('cur.object_kind')} AS purchase_kind,`,
     // See "The buyer's face" above. The pseudonyms it is chosen from never
     // leave the statement as columns of their own.
-    "  if(att.identity_scope = 'anonymous_day' AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
+    "  if(att.identity_scope IN ('anonymous_day', 'anonymous_stable') AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
     'FROM (',
     '  SELECT',
     '    re.object_id AS object_id,',
@@ -6380,6 +6371,168 @@ const referrerPathOperations: readonly QueryOperation[] = [
 ]
 
 // ---------------------------------------------------------------------------
+// Outbound links: where visitors went when they left by a link.
+//
+// The tracker records a click on a link to another site as the reserved custom
+// event `oa:outbound_link`, and the collector stores exactly two properties on
+// it: `host` (the canonical destination host) and `url` (host and path,
+// redacted, at most 100 characters — `packages/domain/src/outbound.ts`). So the
+// unfiltered read needs no table of its own: it is the custom-event property
+// rollup (ClickHouse migration 0030), which already keeps `(event name, key,
+// value)` with counts and a visitor state, at the same 15-minute and UTC-day
+// grains every other report reads.
+//
+//   - `host` empty: one row per destination host, from the `host` key.
+//   - `host` named: one row per URL under it, from the `url` key, matched as
+//     the host itself (a bare origin) or the host followed by `/`. Matching
+//     on the stored URL rather than joining on the host is what keeps this a
+//     rollup read: the rollup has no row that carries both keys.
+//
+// Visitors merge the stored `uniq` states, so a visitor who clicked two links
+// to one host is one visitor on the host row, as in every rollup report.
+//
+// A filtered read cannot use the rollup — a filter selects sessions and the
+// rollup has none — so it reads the raw events through the filtered family's
+// session selection (`filteredEventFilter`, `bindFilters`), 92-day cap and
+// `uniqExact`, which is what every other card under a filter chip already
+// does. It is a read that counts EVENTS, so its session window opens a session
+// cap before `from`. Every filter dimension applies, session attributes and
+// event-scoped clauses (page, hostname, event) alike, `oa:` events included:
+// `event is oa:outbound_link` selects the sessions that left by a link. The
+// event name is bound rather than spliced, like every other value here.
+// ---------------------------------------------------------------------------
+
+function outboundLinksParamsSchema(options: {
+  filtered: boolean
+  maxRangeMs: number
+  alignment: RangeAlignment
+}) {
+  const shape = {
+    site_id: z.uuid(),
+    from: utcInstantSchema,
+    to: utcInstantSchema,
+    host: z.string().max(MAX_FILTER_VALUE_LENGTH).default(''),
+    limit: z.number().int().min(1).max(OUTBOUND_LINKS_MAX_ROWS).default(10),
+    // The filtered family's own schema: every dimension, operator and
+    // event-scoped clause the other breakdowns take, with the same caps.
+    ...(options.filtered ? { filters: filtersParamSchema } : {}),
+  }
+  return z.strictObject(shape).superRefine((value, ctx) => {
+    halfOpenSpan(value, ctx, options.maxRangeMs, 'outbound links')
+    if (!isAligned(options.alignment, value.from) || !isAligned(options.alignment, value.to)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `range endpoints must align to a UTC ${ALIGNMENT_LABEL[options.alignment]} boundary`,
+      })
+    }
+  })
+}
+
+const OUTBOUND_ORDER = [
+  'GROUP BY destination',
+  'ORDER BY visitors DESC, clicks DESC, destination ASC',
+  'LIMIT {limit:UInt32}',
+]
+
+function defineOutboundLinks(definition: {
+  id: string
+  table: string
+  source: RollupResolution
+  alignment: RangeAlignment
+  summary: string
+}): QueryOperation {
+  return defineOperation({
+    id: definition.id,
+    summary: definition.summary,
+    requiresSiteScope: true,
+    params: outboundLinksParamsSchema({
+      filtered: false,
+      maxRangeMs: maxRangeFor[definition.source],
+      alignment: definition.alignment,
+    }),
+    sql: [
+      'SELECT',
+      '  t.property_value AS destination,',
+      '  sum(t.events) AS clicks,',
+      '  uniqMerge(t.visitors) AS visitors',
+      `FROM ${definition.table} AS t`,
+      RANGE_FILTER,
+      '  AND t.event_name = {event_name:String}',
+      "  AND t.property_key = if({host:String} = '', 'host', 'url')",
+      "  AND ({host:String} = ''",
+      '    OR t.property_value = {host:String}',
+      "    OR startsWith(t.property_value, concat({host:String}, '/')))",
+      ...OUTBOUND_ORDER,
+    ].join('\n'),
+    maxRows: OUTBOUND_LINKS_MAX_ROWS,
+    bind: (params) => ({
+      site_id: params.site_id,
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
+      event_name: OUTBOUND_LINK_EVENT,
+      host: params.host,
+      limit: params.limit,
+    }),
+  })
+}
+
+const OUTBOUND_HOST_EXPR = "JSONExtractString(er.properties, 'host')"
+
+const filteredOutboundLinksOperation = defineOperation({
+  id: 'analytics.filtered_outbound_links',
+  summary:
+    'Outbound-link destinations (hosts, or the URLs under one host) for sessions matching a filter set.',
+  requiresSiteScope: true,
+  allowRawEvents: true,
+  params: outboundLinksParamsSchema({
+    filtered: true,
+    maxRangeMs: FILTERED_MAX_SPAN_MS,
+    alignment: 'quarter',
+  }),
+  sql: [
+    'SELECT',
+    `  if({host:String} = '', ${OUTBOUND_HOST_EXPR}, JSONExtractString(er.properties, 'url')) AS destination,`,
+    '  count() AS clicks,',
+    `  uniqExact(${FILTERED_VISITOR_EXPR}) AS visitors`,
+    filteredEventFilter('named'),
+    '  AND er.name = {event_name:String}',
+    `  AND ({host:String} = '' OR ${OUTBOUND_HOST_EXPR} = {host:String})`,
+    "  AND destination != ''",
+    ...OUTBOUND_ORDER,
+  ].join('\n'),
+  maxRows: OUTBOUND_LINKS_MAX_ROWS,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    event_name: OUTBOUND_LINK_EVENT,
+    host: params.host,
+    limit: params.limit,
+    ...bindFilters((params as { filters: readonly BoundFilter[] }).filters, params, 'events'),
+  }),
+})
+
+const outboundLinkOperations: readonly QueryOperation[] = [
+  defineOutboundLinks({
+    id: 'analytics.outbound_links_hour',
+    table: 'custom_event_properties_15m',
+    source: '15m',
+    alignment: 'quarter',
+    summary:
+      'Outbound-link destinations (hosts, or the URLs under one host) with clicks and visitors. 15m rollup.',
+  }),
+  defineOutboundLinks({
+    id: 'analytics.outbound_links_day',
+    table: 'custom_event_properties_1d',
+    source: '1d',
+    alignment: 'day',
+    summary:
+      'Outbound-link destinations (hosts, or the URLs under one host) with clicks and visitors. UTC-day rollup.',
+  }),
+  filteredOutboundLinksOperation,
+]
+
+// ---------------------------------------------------------------------------
 // Google Search Console (ClickHouse 0032).
 //
 // Reads of `search_console_rows`, the rows the worker read from Google's
@@ -6889,6 +7042,7 @@ const OPERATIONS: readonly QueryOperation[] = [
   ...recentVisitorOperations,
   ...filteredOperations,
   ...referrerPathOperations,
+  ...outboundLinkOperations,
   ...revenueOperations,
   ...revenueAttributionOperations,
   ...subscriptionOperations,

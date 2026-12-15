@@ -3854,6 +3854,206 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/read/analytics/outbound-links": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+                 *     read returns the URLs under that host; absent, the hosts.
+                 */
+                host?: components["parameters"]["OutboundHost"];
+                /** @description The most rows returned, 1 to 100. */
+                limit?: components["parameters"]["OutboundLinksLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Outbound-link destinations, by host or by URL under one host. Session or OAuth.
+         * @description The same read as `GET /v1/sites/{site_id}/analytics/outbound-links`,
+         *     under the same rules.
+         *
+         *     A person's read, not a key's: an outbound click is a custom event
+         *     (`oa:outbound_link`), and a private key reads no custom event, for
+         *     the reason `custom-events` gives. A private key gets `403`.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsOutboundLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/read/analytics/performance": {
         parameters: {
             query: {
@@ -4179,8 +4379,8 @@ export interface paths {
         /**
          * Individual visitors seen in a short recent window. Session or OAuth.
          * @description The same response as `GET /v1/sites/{site_id}/analytics/recent-visitors`:
-         *     one row per anonymous visitor hash, which rotates at UTC midnight and
-         *     is not a durable handle on a person (ADR-0036).
+         *     one row per site-scoped visitor hash. The default rotates at UTC
+         *     midnight. Consented cookie identities can span days.
          *
          *     A person's read, not a key's: a private key gets `403`. ADR-0042 D4 kept
          *     individual visitors off the site-bound key surface, and they stay off it.
@@ -4207,7 +4407,7 @@ export interface paths {
                 /**
                  * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
                  *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 *     and daily by default. Consented cookie identities can persist across days.
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
@@ -4734,7 +4934,8 @@ export interface paths {
          * Cached per-site tracker configuration.
          * @description Public, CDN-cacheable configuration for a tracking key (docs snapshot 02
          *     §11): site timezone, allowed domains, query redaction rules, feature
-         *     flags and no-code rules.
+         *     flags, visitor identity and no-code rules. A request with `Sec-GPC: 1`
+         *     receives cookieless configuration, with a separate cache validator.
          *
          *     Cached by `ETag` and carries `config_version`, which a dashboard change
          *     increments. The tracking key stays write-only: this response contains no
@@ -6457,6 +6658,189 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sites/{site_id}/analytics/outbound-links": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+                 *     read returns the URLs under that host; absent, the hosts.
+                 */
+                host?: components["parameters"]["OutboundHost"];
+                /** @description The most rows returned, 1 to 100. */
+                limit?: components["parameters"]["OutboundLinksLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Outbound-link destinations, by host or by URL under one host.
+         * @description Where visitors went when they left by a link: clicks on links to
+         *     other sites, which the tracker records as the reserved custom event
+         *     `oa:outbound_link`. Without `host`, one row per destination host;
+         *     with `host`, one row per URL under that host. A URL is the
+         *     destination's host and path only: no query string, no fragment, a
+         *     token- or email-shaped path segment reads `[redacted]`, at most 100
+         *     characters. Ranked by visitors, then clicks.
+         *
+         *     Unfiltered, it reads the custom-event property rollup and takes any
+         *     range the other breakdowns take. With filters it reads the raw events
+         *     of the matching sessions, like every filtered breakdown: every filter
+         *     dimension and operator applies, a `channel` is resolved to the range's
+         *     entry sources first, and an `event` filter may name the tracker's own
+         *     events (`oa:outbound_link`, `oa:scroll_50`, …). At most 92 days; a
+         *     wider filtered range is `RANGE_TOO_LARGE`. Imported days carry no
+         *     outbound clicks, so the read is live data only.
+         */
+        get: operations["getAnalyticsOutboundLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sites/{site_id}/analytics/performance": {
         parameters: {
             query: {
@@ -6833,7 +7217,7 @@ export interface paths {
          *     Milestone 8 item 7). With `scope=visitor` the unit is the resolved
          *     visitor: the `identify()` hash an anonymous id was paired with in the
          *     range, else the anonymous id, so a signed-in person's days are one unit
-         *     although the anonymous id rotates at UTC midnight. With `scope=session`
+         *     even when a cookieless id rotates at UTC midnight. With `scope=session`
          *     it is the anonymous id paired with the client session hint. Steps are
          *     plain keys or JSON step objects (see the `steps` parameter) and are
          *     ordered by `(occurred_at, event_id)` — a deterministic tie-break. With
@@ -6882,9 +7266,9 @@ export interface paths {
          *     here in the last `hours` hours, one row per visitor, newest last-seen
          *     first.
          *
-         *     `visitor` is the D-102 anonymous hash (ADR-0036), which **rotates at
-         *     UTC midnight** — a window spanning midnight therefore lists a single
-         *     person twice, once under each hash, and the two cannot be linked. A
+         *     `visitor` is a site-scoped pseudonym. The cookieless hash rotates at
+         *     UTC midnight, so a window spanning midnight can list the same person
+         *     twice. A consented cookie identity can span both days. A
          *     visitor who called `identify()` is still **one row**, keyed on the same
          *     anonymous hash: the identify event carries both ids, so it folds onto
          *     the person's row instead of minting a second one.
@@ -6913,7 +7297,7 @@ export interface paths {
                 /**
                  * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
                  *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 *     and daily by default. Consented cookie identities can persist across days.
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
@@ -7583,7 +7967,7 @@ export interface paths {
          * What the site's browsers are configured to do (owner or admin).
          * @description The stored half of `GET /v1/tracker/config`: the site timezone, the
          *     query keys stripped in the browser, the heatmap sampling fraction, the
-         *     realtime interval, the signal feature flags and `attributed_revenue`.
+         *     realtime interval, the signal feature flags, `visitor_identity` and `attributed_revenue`.
          *
          *     It also carries the site's server-side `exclusions`, which are never
          *     part of the tracker config: the collector reads them, no browser does.
@@ -9435,9 +9819,9 @@ export interface paths {
          *     `first_touch` and `last_touch` are the entry source of the visitor's
          *     first and last session in the window (ADR-0033, D6; this is where
          *     ADR-0028 §8 lands). `identity_scope` is D2a's honesty flag:
-         *     `anonymous_day` means the journey is bounded by the daily rotation of a
-         *     cookieless id (docs snapshot 05, D-102), and `identified` means it runs
-         *     from the last rotation before `identify()` onward. `journey_truncated`
+         *     `anonymous_day` covers a daily cookieless identity, `anonymous_stable`
+         *     covers the same persistent pseudonym across days, and `identified`
+         *     includes sessions linked by `identify()`. `journey_truncated`
          *     says whether touchpoints were dropped by the 50-entry cap, with
          *     `touchpoint_count` holding the true number.
          *
@@ -9521,7 +9905,7 @@ export interface paths {
          *     `visitors_available` is false and the three fields are `null`, never
          *     zero. The unattributed row has no visitors either. A buyer and a
          *     visitor are counted on different identities (an identified buyer is
-         *     their identify() hash, a visitor is the daily anonymous id), so treat
+         *     their identify() hash, a visitor is the site-scoped anonymous id), so treat
          *     the rate as an estimate, not a reconciliation.
          */
         get: operations["getRevenueAttribution"];
@@ -11452,7 +11836,18 @@ export interface components {
              */
             type: "interaction";
         };
+        /**
+         * @description A site's own event name. The `oa:` prefix, in any case, is reserved for
+         *     the events the tracker emits itself — `oa:outbound_link` and the opt-in
+         *     scroll-depth milestones `oa:scroll_25`, `oa:scroll_50`, `oa:scroll_75`
+         *     and `oa:scroll_100` — and any other `oa:` name is refused.
+         */
         EventName: string;
+        /**
+         * @description Random first-party token supplied only with consent. The collector
+         *     ignores it in cookieless mode and otherwise stores only a site-keyed HMAC.
+         */
+        ClientVisitorId: string;
         /**
          * @description Historical batch body. At most 100 events and 256 KiB decoded (64 KiB
          *     compressed on the wire). `event_id` values are unique within the batch.
@@ -11468,6 +11863,7 @@ export interface components {
             tracking_key: string;
             /** @description Client clock at send time. Diagnostic only; never a billing input. */
             sent_at: components["schemas"]["UtcInstant"];
+            client_visitor_id?: components["schemas"]["ClientVisitorId"];
             context: components["schemas"]["ClientContext"];
             events: components["schemas"]["ClientEvent"][];
         };
@@ -11488,6 +11884,7 @@ export interface components {
             schema_version: 1;
             tracking_key: string;
             sent_at: components["schemas"]["UtcInstant"];
+            client_visitor_id?: components["schemas"]["ClientVisitorId"];
             context: components["schemas"]["ClientContext"];
             client_session_id?: string;
             page?: components["schemas"]["EventPage"];
@@ -11598,10 +11995,8 @@ export interface components {
          *
          *     `visitor` is the D-102 anonymous identity — the same value
          *     `RealtimeFeedEvent.visitor` carries, so a row joins to the feed on it to
-         *     recover page history and referrer. It **rotates at UTC midnight**: a
-         *     visitor whose session crosses midnight appears under two unlinkable
-         *     values, which is the privacy decision D-102 makes rather than a defect to
-         *     work around in a client.
+         *     recover page history and referrer. It rotates at UTC midnight in
+         *     cookieless mode. Consented cookie identities can span days.
          *
          *     Every label is nullable because presence stores what it was told — a
          *     heartbeat with no page leaves `path` null, a GeoLite2 or UA miss leaves
@@ -11614,7 +12009,7 @@ export interface components {
          *     disclosure and this surface does not make it.
          */
         RealtimePresentVisitor: {
-            /** @description The D-102 daily-rotating, site-scoped anonymous visitor hash. */
+            /** @description Site-scoped visitor hash, daily by default. */
             visitor: string;
             last_seen_at: components["schemas"]["UtcInstant"];
             path: string | null;
@@ -11628,10 +12023,8 @@ export interface components {
         /**
          * @description One page view on the private realtime feed (ADR-0024).
          *
-         *     `visitor` is the D-102 anonymous identity: a site-scoped HMAC that
-         *     **rotates at UTC midnight**. A visitor whose session crosses midnight
-         *     appears under two different values and the two cannot be linked — the
-         *     privacy decision D-102 makes, not a defect to work around in a client.
+         *     `visitor` is a site-scoped HMAC. It rotates at UTC midnight unless
+         *     the browser supplies a consented token for a cookie-mode site.
          *
          *     Every field is the sanitized value the persisted event carries: a path
          *     with no query or fragment, a referrer domain, coarse geo and UA labels.
@@ -11640,7 +12033,7 @@ export interface components {
         RealtimeFeedEvent: {
             event_id: string;
             occurred_at: components["schemas"]["UtcInstant"];
-            /** @description The D-102 daily-rotating, site-scoped anonymous visitor hash. */
+            /** @description Site-scoped visitor hash, daily by default. */
             visitor: string;
             path: string;
             /** @description A two-letter country code, the literal `unknown`, or null. */
@@ -11683,6 +12076,13 @@ export interface components {
             reason: "access_revoked" | "auth_unreachable" | "token_expired_reconnect" | "snapshot_unavailable" | "ok";
         };
         /**
+         * @description Cookieless (default) rotates at UTC midnight. Cookie permits a stable
+         *     browser identity with explicit visitor consent. Without a token the
+         *     collector always uses the cookieless derivation.
+         * @enum {string}
+         */
+        VisitorIdentity: "cookieless" | "cookie";
+        /**
          * @description Per-site tracker configuration (docs snapshot 02 §11). Contains no
          *     credential: the tracking key is write-only and is never returned here.
          */
@@ -11713,6 +12113,7 @@ export interface components {
                 interactions: boolean;
                 heartbeat: boolean;
             };
+            visitor_identity: components["schemas"]["VisitorIdentity"];
             /**
              * @description Whether this site's browsers may send the revenue-linking hint —
              *     the `order_id` property of a `conversion` event, which the revenue
@@ -11837,8 +12238,9 @@ export interface components {
             /** @description Server-computed usage class (D-101). Never echoed from a request. */
             billable: boolean;
             /**
-             * @description Site-scoped, UTC-daily rotating HMAC. Derived from the raw IP, which
-             *     is discarded immediately afterwards (docs snapshot 05, D-102).
+             * @description Site-scoped HMAC. The default uses the network address and rotates
+             *     at UTC midnight. Stable pseudonyms carry a v_ prefix. Neither the
+             *     address nor a client visitor token belongs in the stored envelope.
              */
             anonymous_id: string;
             session_id: string | null;
@@ -12054,8 +12456,8 @@ export interface components {
              * Format: int64
              * @description **The canonical definition (ADR-0036), which every `visitors` field
              *     on this API points back at:** the number of distinct visitor
-             *     identities — the D-102 site-scoped anonymous id, which rotates at
-             *     UTC midnight — with **at least one page view** inside the window
+             *     identities — site-scoped hashes, daily by default or stable across
+             *     days for consenting browsers in cookie mode — with **at least one page view** inside the window
              *     this number covers. Someone whose only events in the window are
              *     departure beacons (`engagement`, `web_vital`), interactions, custom
              *     events, conversions or `identify` is not a visitor in it; their
@@ -12335,11 +12737,16 @@ export interface components {
             user_agent?: string;
             ip?: components["schemas"]["ForwardedIp"];
             /**
-             * @description An opaque id from the site's own first-party cookie. With an `ip`
-             *     present it is not read: the address and user agent decide the
-             *     anonymous visitor, exactly as on the browser path. With no `ip` it
-             *     stands in for the address inside the same daily-rotating,
-             *     site-scoped hash. It is never stored.
+             * @description An opaque id from the site's own first-party cookie. On a site in
+             *     cookie mode (`visitor_identity: cookie`), the value of the tracker's
+             *     `oa_v_<tracking key>` cookie (32 lowercase hex characters) is the
+             *     visitor: the event is stored under the same site-scoped keyed hash
+             *     as that browser's own tracker events, whatever the address or day.
+             *     Otherwise, and for any other value: with an `ip` present it is not
+             *     read, and the address and user agent decide the anonymous visitor
+             *     exactly as on the browser path; with no `ip` it stands in for the
+             *     address inside the same daily-rotating, site-scoped hash. It is
+             *     never stored.
              */
             visitor_id?: string;
             /** @description The tracker's `client_session_id`, when the site can forward it. */
@@ -12611,6 +13018,35 @@ export interface components {
              *     ranked by visitors. Empty when no named host sent a path.
              */
             items: components["schemas"]["ReferrerPathRow"][];
+        };
+        OutboundLinkRow: {
+            /**
+             * @description The destination host, lowercase and without `www.` or a port, as
+             *     `SourceRow.referrer_domain` spells a referrer.
+             */
+            host: string;
+            /**
+             * @description The destination's host and path (`github.com/openlabs`), when the
+             *     read named a `host`; `null` on a host row. No query string or
+             *     fragment, a token- or email-shaped segment reads `[redacted]`, and
+             *     URLs that become the same after that are one row with their
+             *     counts summed.
+             */
+            url: string | null;
+            /** Format: int64 */
+            clicks: number;
+            /**
+             * Format: int64
+             * @description Distinct visitors who clicked, within the row.
+             */
+            visitors: number;
+        };
+        OutboundLinksResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            /** @description The host the URLs are under, as requested; `null` for the host list. */
+            host: string | null;
+            /** @description Ranked by visitors, then clicks. */
+            items: components["schemas"]["OutboundLinkRow"][];
         };
         GeographyRow: {
             country: string;
@@ -14744,8 +15180,8 @@ export interface components {
             /**
              * @description The anonymous id the buyer had in the purchase's last-touch session,
              *     the same id the visitor surfaces show, for drawing the same
-             *     generated face. It rotates daily; two charges share it only when
-             *     they share a last-touch session. Null when the charge matched no
+             *     generated face. Cookieless ids rotate daily. Consented cookie ids
+             *     can link purchases across days. Null when the charge matched no
              *     visitor. Never the identify() hash.
              */
             visitor: string | null;
@@ -14760,14 +15196,12 @@ export interface components {
         /** @enum {string} */
         RevenueMatchConfidence: "exact" | "linked" | "none";
         /**
-         * @description D2a's honesty flag. `anonymous_day` means the journey is bounded by the
-         *     UTC-midnight rotation of a cookieless anonymous id (D-102) rather than by
-         *     the attribution window; `identified` means it runs from the last rotation
-         *     before `identify()` onward, with the full window genuinely covered from
-         *     identification forward.
+         * @description The matching identity within the attribution window. `anonymous_day`
+         *     rotates at UTC midnight. `anonymous_stable` may span days on the same
+         *     browser. `identified` links sessions through the site's own user id.
          * @enum {string}
          */
-        RevenueIdentityScope: "identified" | "anonymous_day";
+        RevenueIdentityScope: "identified" | "anonymous_day" | "anonymous_stable";
         RevenueTransactionsResponse: {
             meta: components["schemas"]["AnalyticsMeta"];
             items: components["schemas"]["RevenueTransaction"][];
@@ -15170,7 +15604,7 @@ export interface components {
         /**
          * @description Revenue attributed to this visitor identity **within the requested
          *     window** — not lifetime value. The window matters three times over:
-         *     the list is at most 24 hours deep, the anonymous hash rotates at UTC
+         *     the list is at most 24 hours deep, the cookieless hash rotates at UTC
          *     midnight (yesterday's purchases sit under yesterday's hash), and
          *     attribution itself runs on a 30-day window. An identified visitor's
          *     row carries the revenue of both halves of their identity — the
@@ -15210,7 +15644,7 @@ export interface components {
         };
         RecentVisitor: {
             /**
-             * @description The D-102 anonymous hash, which rotates at UTC midnight
+             * @description The site-scoped anonymous hash, daily by default
              *     (ADR-0036). An identified visitor is one row under this same hash;
              *     the customer's hashed user id is never a row identity here.
              */
@@ -15440,6 +15874,7 @@ export interface components {
                 interactions: boolean;
                 heartbeat: boolean;
             };
+            visitor_identity: components["schemas"]["VisitorIdentity"];
             /**
              * @description Whether this site's browsers may send the revenue-linking hint —
              *     the `order_id` property of a `conversion` event (ADR-0064 D4a).
@@ -15550,6 +15985,7 @@ export interface components {
                 interactions?: boolean;
                 heartbeat?: boolean;
             };
+            visitor_identity?: components["schemas"]["VisitorIdentity"];
             attributed_revenue?: boolean;
             exclusions?: components["schemas"]["IngestExclusions"];
         };
@@ -16670,6 +17106,13 @@ export interface components {
         /** @description The most paths returned per host, 1 to 20. */
         ReferrerPathsLimit: number;
         /**
+         * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+         *     read returns the URLs under that host; absent, the hosts.
+         */
+        OutboundHost: string;
+        /** @description The most rows returned, 1 to 100. */
+        OutboundLinksLimit: number;
+        /**
          * @description Which measure decides the top-N cut on the pages report (ADR-0075,
          *     D-E2).
          *
@@ -16696,7 +17139,7 @@ export interface components {
         /**
          * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
          *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-         *     and rotating at UTC midnight, so it is not a durable handle on a person.
+         *     and daily by default. Consented cookie identities can persist across days.
          */
         VisitorHash: string;
         /**
@@ -20849,6 +21292,205 @@ export interface operations {
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
+    readAnalyticsOutboundLinks: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+                 *     read returns the URLs under that host; absent, the hosts.
+                 */
+                host?: components["parameters"]["OutboundHost"];
+                /** @description The most rows returned, 1 to 100. */
+                limit?: components["parameters"]["OutboundLinksLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Outbound-link destinations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutboundLinksResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     readAnalyticsPerformance: {
         parameters: {
             query: {
@@ -21189,7 +21831,7 @@ export interface operations {
                 /**
                  * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
                  *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 *     and daily by default. Consented cookie identities can persist across days.
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
@@ -23666,6 +24308,179 @@ export interface operations {
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
+    getAnalyticsOutboundLinks: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A destination host, as an `OutboundLinkRow.host` spells it. Named, the
+                 *     read returns the URLs under that host; absent, the hosts.
+                 */
+                host?: components["parameters"]["OutboundHost"];
+                /** @description The most rows returned, 1 to 100. */
+                limit?: components["parameters"]["OutboundLinksLimit"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
+                 *     earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Outbound-link destinations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutboundLinksResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     getAnalyticsPerformance: {
         parameters: {
             query: {
@@ -24094,7 +24909,7 @@ export interface operations {
                 /**
                  * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
                  *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
-                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 *     and daily by default. Consented cookie identities can persist across days.
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**

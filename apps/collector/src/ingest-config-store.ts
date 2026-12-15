@@ -271,6 +271,7 @@ export function toTrackerConfig(resolved: CachedIngestConfig): TrackerConfig {
     interaction_sampling: resolved.settings.interactionSampling,
     heartbeat_interval_seconds: resolved.settings.heartbeatIntervalSeconds,
     features: { ...resolved.settings.features },
+    visitor_identity: resolved.settings.visitorIdentity,
     attributed_revenue: resolved.settings.attributedRevenue,
     no_code_rules: rules.map((rule) => ({
       rule_id: rule.rule_id,

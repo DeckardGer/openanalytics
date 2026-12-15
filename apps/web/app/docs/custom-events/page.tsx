@@ -44,6 +44,12 @@ export default function CustomEventsPage() {
               <Code>_ . : -</Code>, up to 64 characters. An invalid name
               sends nothing, silently.
             </span>,
+            <span key="reserved-names">
+              Names starting with <Code>oa:</Code> are the tracker&apos;s own (
+              <Code>oa:outbound_link</Code>, <Code>oa:scroll_50</Code> and so
+              on) and are refused from your markup and from{" "}
+              <Code>oa.track()</Code>, so your events and ours never mix.
+            </span>,
             "A click anywhere inside the marked element counts once; when marked elements nest, the innermost one wins.",
             <span key="form">
               On a <Code>&lt;form&gt;</Code> the attribute fires on submit
@@ -64,6 +70,42 @@ export default function CustomEventsPage() {
           <Code>buttonlabel</Code>. Properties are read from the marked
           element only, never from parents or children.
         </DocNote>
+      </DocSection>
+
+      <DocSection title="Scroll goals: data-oa-scroll">
+        <p>
+          Mark a section and it counts once a visitor has actually seen it,
+          under the name you wrote, once per pageview:
+        </p>
+        <DocCode caption="anywhere in your HTML">{`<section data-oa-scroll="pricing_seen">…</section>
+
+<!-- 80% of it in view, for a full second -->
+<div data-oa-scroll="cta_seen"
+     data-oa-scroll-threshold="0.8"
+     data-oa-scroll-delay="1000"
+     data-oa-prop-variant="b">…</div>`}</DocCode>
+        <DocList
+          items={[
+            <span key="threshold">
+              <Code>data-oa-scroll-threshold</Code> is how much of the element
+              must be visible, from 0 to 1; the default is <Code>0.5</Code>. A
+              section taller than the screen counts once it fills that share
+              of the screen, so a long pricing table still counts on a phone.
+            </span>,
+            <span key="delay">
+              <Code>data-oa-scroll-delay</Code> is how many milliseconds it must
+              stay in view; the default is none. A visitor who scrolls past
+              sooner does not count.
+            </span>,
+            "Same name grammar and same data-oa-prop-* properties as data-oa-event. Sections rendered after the page loaded, as in a single-page app, are picked up too.",
+            "It is an ordinary custom event, so it shows in the custom events breakdown and works as a funnel step, a goal and through MCP with nothing else to set up.",
+          ]}
+        />
+        <p>
+          For how far down the page visitors get rather than whether they saw
+          one section, turn on <Code>data-scroll-depth</Code> on the script tag
+          (see <DocLink slug="script">script attributes</DocLink>).
+        </p>
       </DocSection>
 
       <DocSection title="2. No-code rules">

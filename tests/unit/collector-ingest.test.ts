@@ -538,6 +538,46 @@ describe('POST /v1/events', () => {
     expect(payload).toContain('[redacted]')
   })
 
+  describe('the tracker’s reserved events', () => {
+    const custom = (name: string, properties?: Record<string, unknown>) => ({
+      event_id: uuidV7(),
+      type: 'custom_event' as const,
+      name,
+      occurred_at: NOW.toISOString(),
+      page: { url: 'https://shop.example.com/pricing' },
+      ...(properties ? { properties } : {}),
+    })
+    const stored = (h: Harness): Record<string, unknown> =>
+      persistedEventSchema.parse(JSON.parse(h.queue.enqueued[0]?.payload ?? '{}')).properties
+
+    it('stores an outbound click as canonical host and redacted path', async () => {
+      const response = await h.post(
+        '/v1/events',
+        batchOf([
+          custom('oa:outbound_link', {
+            url: 'www.github.com/reset/9f8e7d6c5b4a39281706f5e4d3c2b1a0/openanalytics2/',
+            host: 'spoofed.example',
+          }),
+        ]),
+      )
+
+      expect(response.status).toBe(202)
+      // Not `[redacted]` whole, which is what the generic pass makes of any
+      // long, spaceless, mixed value — most of the web's URLs among them.
+      expect(stored(h)).toEqual({
+        host: 'github.com',
+        url: 'github.com/reset/[redacted]/openanalytics2',
+      })
+    })
+
+    it('refuses an oa: name the tracker does not emit', async () => {
+      const response = await h.post('/v1/events', batchOf([custom('oa:signup')]))
+
+      expect(response.status).toBe(400)
+      expect(h.queue.enqueued).toHaveLength(0)
+    })
+  })
+
   describe('the linking hint, server-side (ADR-0064 D4a)', () => {
     const conversion = (properties: Record<string, unknown>) => ({
       event_id: uuidV7(),
@@ -1890,4 +1930,69 @@ describe('server-side exclusions', () => {
     await h.post('/v1/events', batchOf([pageView()]), { 'x-vercel-ip-country': 'FR' })
     expect(h.realtime.geoMarks).toEqual([])
   })
+})
+
+describe('visitor identity', () => {
+  const token = 'a'.repeat(32)
+  const settings = { ...DEFAULT_TRACKER_SETTINGS, visitorIdentity: 'cookie' as const }
+  const ids = (h: Harness) =>
+    h.queue.enqueued.map(
+      ({ payload }) => persistedEventSchema.parse(JSON.parse(payload)).anonymous_id,
+    )
+
+  it('uses one site HMAC for yesterday’s page, today’s identify, event presence and heartbeat', async () => {
+    const h = harness({ settings })
+    const body = batchOf(
+      [
+        pageView({ occurred_at: '2026-07-22T22:00:00.000Z' }),
+        pageView({ type: 'identify', external_user_id: 'user' }),
+      ],
+      { client_visitor_id: token },
+    )
+    const res = await h.post('/v1/events', body)
+    expect(res.status).toBe(202)
+    const { events: _events, ...beat } = body
+    expect(
+      (await h.post('/v1/realtime/heartbeat', beat, { 'x-real-ip': '203.0.113.8' })).status,
+    ).toBe(204)
+    const [first, second] = ids(h)
+    expect(first).toMatch(/^v_[a-f0-9]{64}$/)
+    expect(first).toBe(second)
+    expect(h.realtime.visitors.map((v) => v.visitorId)).toEqual([first, first])
+    expect(
+      JSON.stringify([h.queue.batches, h.realtime.touches, h.logs, await res.text()]),
+    ).not.toContain(token)
+    await h.post('/v1/events', batchOf([pageView()], { client_visitor_id: 'b'.repeat(32) }))
+    expect(ids(h)[2]).not.toBe(first)
+    await h.post('/v1/events', body, { 'sec-gpc': '1' })
+    expect(h.queue.batches).toHaveLength(2)
+    expect(h.realtime.visitors).toHaveLength(3)
+  })
+
+  it('ignores unrequested tokens and uses the daily id when consent is absent', async () => {
+    const h = harness()
+    const opted = harness({ settings })
+    await h.post('/v1/events', batchOf([pageView()], { client_visitor_id: token }))
+    await opted.post('/v1/events', batchOf([pageView()]))
+    expect(ids(h)).toHaveLength(1)
+    expect(ids(h)).toEqual(ids(opted))
+    expect(JSON.stringify(h.queue.batches)).not.toContain(token)
+  })
+})
+
+it('isolates session hints across grants, revocations and token changes', async () => {
+  const h = harness({ settings: { ...DEFAULT_TRACKER_SETTINGS, visitorIdentity: 'cookie' } })
+  for (const client_visitor_id of [undefined, 'a'.repeat(32), 'a'.repeat(32), 'b'.repeat(32)]) {
+    await h.post(
+      '/v1/events',
+      batchOf([pageView({ client_session_id: 'same-tab' })], { client_visitor_id }),
+    )
+  }
+  const [daily, first, second, other] = h.queue.enqueued.map(
+    (e) => persistedEventSchema.parse(JSON.parse(e.payload)).session_id,
+  )
+  expect(first).toBeTruthy()
+  expect(first).toBe(second)
+  expect(first).not.toBe(daily)
+  expect(first).not.toBe(other)
 })

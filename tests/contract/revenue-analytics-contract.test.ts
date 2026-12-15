@@ -254,7 +254,9 @@ describe('the journey display contract (docs snapshot 03 §11)', () => {
     ]) {
       expect(block, field).toContain(`${field}:`)
     }
-    expect(schemaBlock(text, 'RevenueIdentityScope')).toContain('enum: [identified, anonymous_day]')
+    expect(schemaBlock(text, 'RevenueIdentityScope')).toContain(
+      'enum: [identified, anonymous_day, anonymous_stable]',
+    )
   })
 })
 
@@ -338,7 +340,7 @@ describe('subscription lifecycle (Perier gap 7)', () => {
     expect(field).toContain('- type: string')
     expect(field).toContain("type: 'null'")
     expect(field.replace(/\s+/gu, ' ')).toContain(
-      'It rotates daily; two charges share it only when they share a last-touch session.',
+      'Cookieless ids rotate daily. Consented cookie ids can link purchases across days.',
     )
     expect(field).toContain('Never the identify() hash.')
   })

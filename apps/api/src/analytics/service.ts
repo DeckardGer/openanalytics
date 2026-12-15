@@ -36,6 +36,7 @@ import {
   normalizeFilters,
   type ResolvedAnalyticsFilter,
   mergeSessionLayers,
+  outboundDestination,
   referrerPathForDisplay,
   resolveAnalyticsSources,
   spansOneProviderDay,
@@ -68,6 +69,7 @@ import {
   filteredOperationFor,
   importedReportOperationFor,
   operationParamsFor,
+  outboundLinksOperationFor,
   overviewOperationFor,
   pageSessionsOperationFor,
   reportOperationFor,
@@ -361,6 +363,12 @@ export interface AnalyticsCustomEventPropertiesRequest extends AnalyticsRequest 
    */
   readonly allowedKeys: readonly string[] | null
   /** Values per key before the `other` row. */
+  readonly limit: number
+}
+
+export interface AnalyticsOutboundLinksRequest extends AnalyticsRequest {
+  /** A destination host: the URLs under it. Absent: the hosts. */
+  readonly host?: string | undefined
   readonly limit: number
 }
 
@@ -1718,6 +1726,113 @@ export class AnalyticsService {
       }),
       event_name: req.eventName,
       properties,
+    }
+  }
+
+  /**
+   * Where visitors went when they left by a link: destination hosts, or the
+   * URLs under one host (`oa:outbound_link`, `packages/domain/src/outbound.ts`).
+   *
+   * Unfiltered it reads the custom-event property rollup, at the grain and
+   * span every other breakdown has. A filter set routes to the raw-event twin,
+   * held to the filtered family's 92-day cap and refused by name past it, and
+   * resolved by `#gatewayFilters` like every other filtered read (a channel
+   * becomes entry tuples), so the card under a chip describes the same
+   * sessions every other card does — every dimension, the event-scoped ones
+   * and the tracker's own `oa:` events included.
+   * Imported days carry no clicks, so a filtered range reaching them is
+   * `partial` as everywhere else.
+   *
+   * Every row is redacted again on the way out (`outboundDestination`: the
+   * canonical host, `referrerPathForDisplay` on the path) rather than trusting
+   * the write, and rows that become one URL are merged — visitors summed, the
+   * same over-count the referring-pages read accepts.
+   */
+  async outboundLinks(
+    req: AnalyticsOutboundLinksRequest,
+  ): Promise<Schemas['OutboundLinksResponse']> {
+    const resolved = resolveAggregate(req)
+    if (!resolved.servable) this.#notServable(resolved.reason)
+    const effective = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
+
+    const filters = this.#filtersOf(req)
+    if (filters.length > 0) {
+      const spanDays = (Date.parse(effective.to) - Date.parse(effective.from)) / 86_400_000
+      if (spanDays > FILTERED_MAX_SPAN_DAYS) {
+        throw new ApiError(
+          'RANGE_TOO_LARGE',
+          `a filtered read covers at most ${FILTERED_MAX_SPAN_DAYS} days`,
+          {
+            details: {
+              max_span_days: FILTERED_MAX_SPAN_DAYS,
+              requested_span_days: Number(spanDays.toFixed(2)),
+              reason: 'a filter is answered from the event and session facts, not from a rollup',
+            },
+          },
+        )
+      }
+    }
+    const host = req.host ?? null
+    const operation =
+      filters.length > 0
+        ? 'analytics.filtered_outbound_links'
+        : outboundLinksOperationFor(resolved.sourceRollup)
+
+    const [result, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        operation,
+        {
+          site_id: req.siteId,
+          ...effective,
+          host: host ?? '',
+          limit: req.limit,
+          // Through the same resolution every filtered card takes: a channel
+          // clause becomes the range's entry tuples, everything else passes.
+          ...(filters.length > 0
+            ? {
+                filters: await this.#gatewayFilters(req.siteId, filters, effective, req.cacheEpoch),
+              }
+            : {}),
+        },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+
+    const merged = new Map<string, Schemas['OutboundLinkRow']>()
+    for (const row of result.rows) {
+      const destination = outboundDestination(str(row['destination']))
+      if (destination === null) continue
+      const key = host === null ? destination.host : destination.url
+      const existing = merged.get(key)
+      merged.set(key, {
+        host: host === null ? destination.host : host,
+        url: host === null ? null : destination.url,
+        clicks: num(row['clicks']) + (existing?.clicks ?? 0),
+        visitors: num(row['visitors']) + (existing?.visitors ?? 0),
+      })
+    }
+    const items = [...merged.values()].sort(
+      (a, b) =>
+        b.visitors - a.visitors ||
+        b.clicks - a.clicks ||
+        ((a.url ?? a.host) < (b.url ?? b.host) ? -1 : 1),
+    )
+
+    return {
+      meta: this.#meta({
+        requested: { from: req.from, to: req.to },
+        effective,
+        timezone: req.timezone,
+        resolution: resolved.grain,
+        freshness,
+        comparisonRange: null,
+        truncated: result.meta.truncated,
+        cached: result.meta.cached,
+        ...(filters.length > 0 ? { partial: this.#filteredPartial(effective, req) } : {}),
+      }),
+      host,
+      items,
     }
   }
 
@@ -4094,7 +4209,9 @@ function matchConfidence(value: string): Schemas['RevenueMatchConfidence'] {
 }
 
 function identityScope(value: string): Schemas['RevenueIdentityScope'] | null {
-  return value === 'identified' || value === 'anonymous_day' ? value : null
+  return value === 'identified' || value === 'anonymous_day' || value === 'anonymous_stable'
+    ? value
+    : null
 }
 
 /** The three kinds `revenue_events` stores. `charge` is the fallback because it

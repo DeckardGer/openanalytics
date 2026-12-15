@@ -9,6 +9,7 @@ import {
 import {
   funnelConfigSchema,
   MAX_FILTER_VALUE_LENGTH,
+  OUTBOUND_LINKS_MAX_ROWS,
   parseAnalyticsFilters,
   REFERRER_PATHS_MAX_HOSTS,
   REFERRER_PATHS_MAX_PER_HOST,
@@ -239,6 +240,35 @@ export function parseReferrerPathsQuery(
     }
   }
   return { referrerDomains, limit }
+}
+
+/**
+ * The outbound-links read's own parameters: an optional destination `host`
+ * (the URLs under it; absent, the hosts) and a `limit` (1 to
+ * `OUTBOUND_LINKS_MAX_ROWS`, default 10).
+ */
+export function parseOutboundLinksQuery(query: Record<string, string | undefined>): {
+  host: string | undefined
+  limit: number
+} {
+  const invalid = (path: string, message: string): never => {
+    throw new ApiError('VALIDATION_FAILED', `${path} ${message}`, {
+      details: { issues: [{ path, message }] },
+    })
+  }
+  const host = query['host']?.trim().toLowerCase() || undefined
+  if (host !== undefined && host.length > MAX_FILTER_VALUE_LENGTH) {
+    invalid('host', `must be at most ${MAX_FILTER_VALUE_LENGTH} characters`)
+  }
+  const raw = query['limit']
+  let limit = 10
+  if (raw !== undefined) {
+    limit = Number(raw)
+    if (!Number.isInteger(limit) || limit < 1 || limit > OUTBOUND_LINKS_MAX_ROWS) {
+      invalid('limit', `must be an integer in [1, ${OUTBOUND_LINKS_MAX_ROWS}]`)
+    }
+  }
+  return { host, limit }
 }
 
 export function parseLimit(query: Record<string, string | undefined>): number {
@@ -696,6 +726,21 @@ export function createAnalyticsRoutes(deps: {
     )
   })
   reportRoute('performance', (s, req) => s.performance(req))
+  // Outbound-link destinations: hosts, or the URLs under one (`host=`).
+  app.get(`${base}/outbound-links`, async (c) => {
+    const { siteId } = c.get('membership')
+    const query = c.req.query()
+    return c.json(
+      await service.outboundLinks({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        filters: parseFilters(query),
+        ...parseOutboundLinksQuery(query),
+      }),
+    )
+  })
 
   // Session metrics: the finalized_through watermark comes from Postgres (the
   // session finalizer's control state); the service splits the range on it and

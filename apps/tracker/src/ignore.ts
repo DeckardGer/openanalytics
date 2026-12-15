@@ -1,3 +1,4 @@
+import { on } from './dom.ts'
 import type { SafeStorage } from './storage.ts'
 
 /**
@@ -48,9 +49,7 @@ export function resolveIgnore(storage: SafeStorage, hash: string): IgnoreDecisio
 export function showIgnoreNotice(doc: Document, changed: 'ignored' | 'unignored'): void {
   const note = doc.createElement('div')
   note.textContent =
-    changed === 'ignored'
-      ? 'Open Analytics: this browser is now excluded from analytics'
-      : 'Open Analytics: this browser is being counted again'
+    'Open Analytics: this browser is ' + (changed === 'ignored' ? 'now excluded' : 'counted again')
   note.setAttribute(
     'style',
     'position:fixed;bottom:16px;left:16px;z-index:2147483647;background:#111;color:#fff;' +
@@ -62,5 +61,5 @@ export function showIgnoreNotice(doc: Document, changed: 'ignored' | 'unignored'
     doc.defaultView?.setTimeout(() => note.remove(), 4000)
   }
   if (doc.body) attach()
-  else doc.addEventListener('DOMContentLoaded', attach, { once: true })
+  else on(doc, 'DOMContentLoaded', attach, { once: true })
 }

@@ -14,9 +14,9 @@ import { memoryStorage, safeStorage } from './storage.ts'
  * including the one thing that configuration says about *this* page: whether
  * the host it is on is one the collector counts at all (ADR-0081, D1).
  *
- * Configuration arrives after the first pageview on purpose: a pageview that
- * waited for a config round-trip would be lost on every fast bounce, which is
- * exactly the visit an analytics product must not miss.
+ * By default the first pageview goes out immediately. With advance visitor
+ * consent the transport waits briefly for site config, or flushes cookieless
+ * on page exit, so a fast bounce still counts.
  *
  * This file is also where the tracker gets its *transport*. `createTracker`
  * takes `fetchImpl`/`beaconImpl` as injected capabilities — that is what makes
@@ -67,7 +67,7 @@ function boot(): void {
   // false in a way nobody could see. `safeStorage`'s own write probe is part of
   // this: it is why the store is not built at all here rather than built and
   // left unused.
-  const localStore = strict ? memoryStorage() : safeStorage(win.localStorage ?? null)
+  const localStore = strict ? memoryStorage() : safeStorage(() => win.localStorage)
   if (!strict) {
     const ignore = resolveIgnore(localStore, win.location?.hash ?? '')
     if (ignore.changed) showIgnoreNotice(doc, ignore.changed)
@@ -86,30 +86,24 @@ function boot(): void {
   // through the config fetch; a site that came back resumes on its own. In
   // strict mode `localStore` is the memory one, so the check is simply false
   // there and the stand-down happens per page through `applyConfig` instead.
-  if (isSiteGone(localStore, Date.now())) return
+  const now = () => Date.now()
+  if (isSiteGone(localStore, now(), options.trackingKey)) return
 
-  // One detection, used by both the tracker's transport and the config fetch.
-  // The previous asymmetry — a `fetchImpl` for the config, none for the tracker —
-  // is what left production with no transport at all.
-  const fetchDeps =
+  const fetchImpl =
     typeof win.fetch === 'function'
-      ? { fetchImpl: (url: string, init: RequestInit) => win.fetch(url, init) }
-      : {}
-  const beaconDeps =
+      ? (url: string, init: RequestInit) => win.fetch(url, init)
+      : undefined
+  const beaconImpl =
     typeof win.navigator?.sendBeacon === 'function'
-      ? { beaconImpl: (url: string, payload: string) => win.navigator.sendBeacon(url, payload) }
-      : {}
+      ? (url: string, payload: string) => win.navigator.sendBeacon(url, payload)
+      : undefined
 
   const configDeps = {
     collectorUrl: options.collectorUrl,
     trackingKey: options.trackingKey,
-    // The config cache is the fourth thing that writes to the device, and the
-    // one `createTracker` cannot reach — it lives out here, beside the loader.
-    // In strict mode `localStore` is already the memory one, so the promise is
-    // not quietly broken by a five-minute cache entry.
     storage: localStore,
-    now: () => Date.now(),
-    ...fetchDeps,
+    now,
+    fetchImpl,
   }
 
   /**
@@ -126,7 +120,7 @@ function boot(): void {
     pending = true
     void loadTrackerConfig(configDeps)
       .then((config) => {
-        if (config) tracker.applyConfig(guardHost(config))
+        tracker.applyConfig(config ? guardHost(config) : { cookie: null })
       })
       .finally(() => {
         pending = false
@@ -186,12 +180,12 @@ function boot(): void {
 
   const { tracker } = installTracker(win, {
     ...options,
-    ...fetchDeps,
-    ...beaconDeps,
+    fetchImpl,
+    beaconImpl,
     // ADR-0034 D4: a single-page app fetches configuration once and would never
     // revalidate at any TTL. A route change is the one moment a SPA reliably
     // offers to ask again.
-    onRouteChange: () => syncConfig(),
+    onRouteChange: syncConfig,
   })
 
   syncConfig()

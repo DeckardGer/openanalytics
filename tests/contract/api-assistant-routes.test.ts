@@ -601,6 +601,7 @@ describe('the tool loop is the read route (D3, D4, D9, D10)', () => {
       'lifetime_value_by_acquisition',
       'lifetime_value_cohorts',
       'list_sites',
+      'outbound_links',
       'performance',
       'referrer_paths',
       'revenue_by_source',

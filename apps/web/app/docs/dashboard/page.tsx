@@ -35,7 +35,7 @@ export default function DashboardDocsPage() {
           rows={[
             [
               "Visitors",
-              "Unique people in the range, counted with the daily-rotating identifier. Never summed from days, so a 30-day count is not the sum of 30 daily counts.",
+              "Distinct visitor IDs with a pageview in the range. Cookieless IDs rotate daily. A consenting browser in cookie mode can count once across several days.",
             ],
             ["Pageviews", "Every page load and client-side route change."],
             [
@@ -163,12 +163,28 @@ export default function DashboardDocsPage() {
           sample of their properties. See{" "}
           <DocLink slug="custom-events">custom events</DocLink> to add them.
         </p>
+        <DocHeading>Outbound links</DocHeading>
+        <p>
+          Where visitors went when they left by a link: one row per site they
+          clicked through to, ranked by visitors. See all opens each host onto
+          the pages visitors went to on it. The tracker counts every way of
+          following a link to another site, new-tab and middle clicks
+          included; links to your own host, its subdomains and the domains on
+          your site&apos;s allowlist are not outbound. Turn it off with a{" "}
+          <DocLink slug="script">script attribute</DocLink>. A click is the
+          custom event{" "}
+          <Code>oa:outbound_link</Code>, stored as its host and path only: no
+          query string, no fragment, and anything in the path shaped like a
+          token or an email address reads <Code>[redacted]</Code>. Being a
+          custom event, it also works as a funnel step and a goal.
+        </p>
         <DocHeading>Filters</DocHeading>
         <p>
           A filter keeps only the visits that match it, and the whole
           overview re-reads for those visits: the totals, the chart, the
           comparison, bounce rate and visit length, pages, sources, referring
-          pages, locations, devices and custom events. What you have picked
+          pages, locations, devices, custom events and outbound links. What
+          you have picked
           appears as marks on the bar at the bottom of the screen &mdash; a
           favicon, a flag, a device glyph &mdash; and each mark clears on its
           own. The filter is in the page address, so a filtered view survives
@@ -191,7 +207,7 @@ export default function DashboardDocsPage() {
             "Source, channel, the UTM tags, country, city, device, browser, operating system, entry page and exit page are one value per visit, taken where the visit began. A filter compares that value.",
             "Page, hostname and event are things that happened during a visit, and a visit has many. “Page is /pricing” keeps the visits that viewed /pricing at least once, and the Pages card then still lists every other page those visits viewed.",
             "“Page is not /pricing” keeps the visits that never viewed /pricing. It does not mean “viewed some other page”, which is nearly every visit. The same goes for “never fired signup”.",
-            "An event filter matches any custom event or conversion by its name, and can also ask for one property: signup with plan = pro.",
+            "An event filter matches any custom event or conversion by its name, and can also ask for one property: signup with plan = pro. The tracker's own events are names too: oa:outbound_link keeps the visits that left by a link (with host = github.com, the ones that left for GitHub), and oa:scroll_50 the visits that scrolled at least halfway down a page.",
             "“Is” and “is not” compare exactly. “Contains” and “does not contain” look for the text anywhere in the value and ignore case. The text is taken literally: % and _ and * are ordinary characters.",
             "Several values in one filter mean any of them (Germany or France). Several filters mean all of them (Germany and mobile and never viewed /pricing). Two “viewed” filters on Page mean the visit viewed both.",
           ]}

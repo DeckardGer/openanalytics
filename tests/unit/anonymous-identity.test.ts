@@ -2,6 +2,9 @@ import {
   anonymousIdentityCandidates,
   anonymousIdentityFor,
   clientSessionHash,
+  computeFunnel,
+  resolveFunnelUnits,
+  sessionize,
   deriveVisitorContext,
   externalUserIdHash,
   normalizeUserAgentClass,
@@ -226,4 +229,61 @@ describe('customer-supplied identifiers', () => {
     expect(alpha).not.toBe(beta)
     expect(alpha).not.toContain('cs_1')
   })
+})
+
+it('scopes opaque visitors by site, purpose and key, independently of date, address and UA', () => {
+  const visitorId = 'opaque-id-from-server'
+  const input = { ...base, visitorId }
+  const id = deriveVisitorContext(input).anonymousId
+  expect(id).toMatch(/^v_[0-9a-f]{64}$/)
+  expect(
+    deriveVisitorContext({
+      ...input,
+      ip: 'other',
+      userAgent: null,
+      occurredAt: '2026-07-21T00:00:00Z',
+    }).anonymousId,
+  ).toBe(id)
+  expect(deriveVisitorContext({ ...input, siteId: 'beta' }).anonymousId).not.toBe(id)
+  expect(deriveVisitorContext({ ...input, key: ROTATED }).anonymousId).not.toBe(id)
+  expect(deriveVisitorContext({ ...input, key: { ...KEY, keyVersion: 2 } }).anonymousId).not.toBe(
+    id,
+  )
+  expect(deriveVisitorContext({ ...input, visitorId: 'other' }).anonymousId).not.toBe(id)
+  expect(deriveVisitorContext(base).anonymousId).toBe(anonymousIdentityFor(base).anonymousId)
+  expect(deriveVisitorContext(base).anonymousId).not.toBe(id)
+  expect(externalUserIdHash({ ...base, externalUserId: visitorId }).userId).not.toBe(id)
+  expect(JSON.stringify(deriveVisitorContext(input))).not.toContain(visitorId)
+})
+
+it('keeps two separate visits in one multi-day funnel only with a stable id', () => {
+  const steps = ['/pricing', '/thanks']
+  const unitOf = resolveFunnelUnits([])
+  const day = 86400000
+  for (const visitorId of [undefined, 'b'.repeat(32)]) {
+    const events = steps.map((pagePath, index) => {
+      const occurredAt = new Date(Date.parse(base.occurredAt) + day * index)
+      const { anonymousId } = anonymousIdentityFor({ ...base, occurredAt, visitorId })
+      return {
+        eventId: String(index),
+        type: 'page_view' as const,
+        pagePath,
+        occurredAt,
+        anonymousId,
+      }
+    })
+    const visits = sessionize(base.siteId, events)
+    expect(visits).toHaveLength(2)
+    expect(new Set(visits.map((visit) => visit.visitorId)).size).toBe(visitorId ? 1 : 2)
+    const funnel = computeFunnel(
+      events.map((event) => ({
+        eventId: event.eventId,
+        occurredMs: event.occurredAt.getTime(),
+        stepKey: event.pagePath,
+        unitKey: unitOf(event.anonymousId),
+      })),
+      { steps, windowMs: 2 * day },
+    )
+    expect(funnel.map((step) => step.count)).toEqual([1, visitorId ? 1 : 0])
+  }
 })

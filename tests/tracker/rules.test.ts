@@ -191,6 +191,83 @@ describe('no-code rules in the browser', () => {
     h.stop()
   })
 
+  it('redacts the site’s query keys in a rule’s text, exactly as the heatmap does', async () => {
+    // Button text that quotes a link: `token` is a built-in key, `ref` is this
+    // site's own. The heatmap's copy of the same text has redacted both since
+    // ADR-0057 D7; a rule's `text` is the same element text and must not be
+    // the door they leave by.
+    html(
+      '<section class="pricing"><button class="cta">Open https://x.test/?token=abc123&ref=partner-7&plan=pro</button></section>',
+    )
+    const h = withRules([RULE], { redactQueryKeys: ['ref'] })
+
+    document.querySelector('button')?.click()
+    await settle()
+    h.tracker.flush()
+    await settle()
+
+    const rule = h.eventsOfType('custom_event')[0]?.['properties'] as Record<string, string>
+    const heatmap = h.eventsOfType('interaction')[0]?.['interaction'] as Record<string, string>
+    expect(rule['button_label']).toBe(
+      'Open https://x.test/?token=[redacted]&ref=[redacted]&plan=pro',
+    )
+    expect(rule['button_label']).toBe(heatmap['text'])
+
+    h.stop()
+  })
+
+  it('sanitizes page_url, url_param, attribute, page_path and page_title rule properties', async () => {
+    resetBrowser(
+      `/users/jane@example.com/${'a'.repeat(260)}?token=s3cr3t&ref=partner-7&plan=pro#reset=xyz`,
+    )
+    document.title = `Welcome ${'t'.repeat(280)}`
+    html(
+      '<section class="pricing"><a class="cta" href="https://x.test/go?token=abc&ref=p1&plan=pro">Go</a></section>',
+    )
+    const h = withRules(
+      [
+        {
+          rule_id: 'r_ctx',
+          name: 'ctx_clicked',
+          version: 1,
+          trigger: 'click',
+          selector: 'a.cta',
+          properties: [
+            { key: 'url', source: 'page_url' },
+            { key: 'path', source: 'page_path' },
+            { key: 'title', source: 'page_title' },
+            { key: 'href', source: 'attribute', argument: 'href' },
+            { key: 'secret_param', source: 'url_param', argument: 'token' },
+            { key: 'site_param', source: 'url_param', argument: 'ref' },
+            { key: 'safe_param', source: 'url_param', argument: 'plan' },
+          ],
+        },
+      ],
+      { redactQueryKeys: ['ref'] },
+    )
+
+    document.querySelector('a')?.addEventListener('click', (event) => event.preventDefault())
+    document.querySelector('a')?.click()
+    await settle()
+    h.tracker.flush()
+    await settle()
+
+    const properties = h.eventsOfType('custom_event')[0]?.['properties'] as Record<string, string>
+    expect(properties['url']).not.toContain('s3cr3t')
+    expect(properties['url']).not.toContain('partner-7')
+    expect(properties['url']).not.toContain('reset=xyz')
+    expect(properties['url']?.length).toBeLessThanOrEqual(256)
+    expect(properties['path']).not.toContain('jane@example.com')
+    expect(properties['path']?.length).toBeLessThanOrEqual(256)
+    expect(properties['title']?.length).toBeLessThanOrEqual(256)
+    expect(properties['href']).toBe('https://x.test/go?token=[redacted]&ref=[redacted]&plan=pro')
+    expect(properties['secret_param']).toBeUndefined()
+    expect(properties['site_param']).toBeUndefined()
+    expect(properties['safe_param']).toBe('pro')
+
+    h.stop()
+  })
+
   it('fires a submit rule on the form, not on the button inside it', async () => {
     html('<form class="signup"><button type="submit">Go</button></form>')
     const h = withRules([

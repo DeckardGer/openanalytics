@@ -14,14 +14,11 @@ export default function DocsIndexPage() {
     <DocArticle page={page}>
       <DocSection title="What Open Analytics is">
         <p>
-          Open Analytics is privacy-first web analytics: one small script on
-          your site, a dashboard to read it in, and no cookies, no
-          fingerprinting and no personal data anywhere in between. Visitors
-          are counted with an identifier that expires every day and differs
-          on every site, so nobody can be followed, including by us. The
-          full construction is written out under{" "}
-          <DocLink slug="privacy">Privacy and consent</DocLink>; the short
-          version is that privacy here is a design property, not a setting.
+          Open Analytics measures visits with one small script. By default,
+          visitor hashes differ by site and rotate daily. Sites can enable a
+          first-party cookie to recognise consenting browsers across days.
+          See <DocLink slug="privacy">Privacy and consent</DocLink> for the
+          storage and consent options.
         </p>
         <p>
           Beyond pageviews you get realtime presence, custom events, funnels,
@@ -38,7 +35,7 @@ export default function DocsIndexPage() {
               <strong className="font-medium text-foreground/80">
                 The tracker
               </strong>{" "}
-              is a single async script tag, around 2 KB compressed. It
+              is a single async script tag, around 10 KB compressed. It
               records pageviews (including client-side route changes),
               engagement time, Web Vitals and the events you define, and
               sends them to our EU collector.

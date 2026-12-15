@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { runInThisContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONFIG_CACHE_TTL_MS } from '../../apps/tracker/src/config.ts'
 import { INGEST_CONTENT_TYPE } from '../../apps/tracker/src/transport.ts'
@@ -37,12 +40,12 @@ interface Sent {
 
 let sent: Sent[] = []
 
-type Capabilities = { fetch?: boolean; sendBeacon?: boolean }
+type Capabilities = { cookie?: boolean; fetch?: boolean; sendBeacon?: boolean }
 
 const originalFetch = globalThis.fetch
 const originalSendBeacon = globalThis.navigator.sendBeacon
 
-function setCapabilities({ fetch = true, sendBeacon = true }: Capabilities): void {
+function setCapabilities({ cookie = false, fetch = true, sendBeacon = true }: Capabilities): void {
   const globals = globalThis as unknown as Record<string, unknown>
 
   globals['fetch'] = fetch
@@ -59,10 +62,16 @@ function setCapabilities({ fetch = true, sendBeacon = true }: Capabilities): voi
         // exists once something is cached.
         if (url.includes('/v1/tracker/config')) {
           return Promise.resolve(
-            new Response(JSON.stringify({ config_version: 1 }), {
-              status: 200,
-              headers: { 'content-type': 'application/json', etag: '"cfg-1"' },
-            }),
+            new Response(
+              JSON.stringify({
+                config_version: 1,
+                visitor_identity: cookie ? 'cookie' : 'cookieless',
+              }),
+              {
+                status: 200,
+                headers: { 'content-type': 'application/json', etag: '"cfg-1"' },
+              },
+            ),
           )
         }
         return Promise.resolve(new Response(null, { status: 202 }))
@@ -126,6 +135,7 @@ beforeEach(() => {
 
 afterEach(() => {
   installed().stop()
+  document.cookie = 'oa_v_' + TRACKING_KEY + '=;Domain=example.com;Path=/;Max-Age=-1'
   for (const node of Array.from(document.head.querySelectorAll('script'))) node.remove()
   resetBrowser()
   const globals = globalThis as unknown as Record<string, unknown>
@@ -346,4 +356,41 @@ describe('tracker boot path', () => {
     // The afterEach hook expects an installed tracker; give it a no-op.
     ;(globalThis as unknown as Record<string, unknown>)['oa'] = { stop: () => undefined }
   })
+})
+
+it('waits for site config on a pre-consented page so the landing view and first beat agree', async () => {
+  setCapabilities({ cookie: true })
+  await boot({ 'data-visitor-consent': 'granted' })
+  await settle()
+  const requests = sent
+    .filter((s) => s.payload)
+    .map((s) => JSON.parse(String(s.payload)) as { client_visitor_id?: string })
+  expect(requests).toHaveLength(2)
+  expect(requests[0]?.client_visitor_id).toMatch(/^[0-9a-f]{32}$/)
+  expect(requests[1]?.client_visitor_id).toBe(requests[0]?.client_visitor_id)
+  expect(batches().flatMap(eventTypes)).toEqual(['page_view'])
+})
+
+it('keeps the public API and wire names intact in the minified browser bundle', async () => {
+  setCapabilities({ cookie: true })
+  const script = document.createElement('script')
+  script.dataset['key'] = TRACKING_KEY
+  script.dataset['collector'] = COLLECTOR_URL
+  script.dataset['visitorConsent'] = 'granted'
+  document.head.appendChild(script)
+  execFileSync(process.execPath, ['scripts/build-tracker.mjs'])
+  runInThisContext(readFileSync('apps/tracker/bundle/oa.js', 'utf8'))
+  await settle()
+  const tracker = installed() as InstalledTracker & {
+    visitorConsent(allow: boolean): void
+    flush(): void
+  }
+  expect(JSON.parse(String(batches()[0]?.payload))).toMatchObject({
+    tracking_key: TRACKING_KEY,
+    client_visitor_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+  })
+  tracker.visitorConsent(false)
+  tracker.track('after_revoke')
+  tracker.flush()
+  expect(JSON.parse(String(batches().at(-1)?.payload))).not.toHaveProperty('client_visitor_id')
 })

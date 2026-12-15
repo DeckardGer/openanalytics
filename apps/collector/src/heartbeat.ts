@@ -74,6 +74,8 @@ export function createHeartbeatRoutes(deps: CollectorDeps, limiter: IngestLimite
     if (gate.excluded[0] === true) return c.body(null, 204)
 
     const visitor = deriveVisitorContext({
+      visitorId:
+        gate.settings.visitorIdentity === 'cookie' ? heartbeat.client_visitor_id : undefined,
       ip: readRawClientAddress(c) ?? 'unknown',
       userAgent: gate.userAgent,
       siteId: gate.config.siteId,

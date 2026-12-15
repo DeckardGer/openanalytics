@@ -88,8 +88,8 @@ describe('unallowedHostMessage', () => {
     })
 
     expect(message).toBe(
-      '[oa] Tag loaded on localhost:3000, but visits are only counted from example.com. ' +
-        'A local host cannot be allowed; open the deployed site to see data.',
+      '[oa] localhost:3000 is not counted, only example.com; ' +
+        'a local host cannot be allowed, so open the deployed site.',
     )
   })
 
@@ -101,9 +101,8 @@ describe('unallowedHostMessage', () => {
     })
 
     expect(message).toBe(
-      "[oa] Tag loaded on my-app-git-main.vercel.app, which is not on this site's allowed " +
-        'domains (example.com, example.org). Add it under Settings → Domains, or open the ' +
-        'site at example.com.',
+      '[oa] my-app-git-main.vercel.app is not counted, only example.com, example.org; ' +
+        'add it under Settings → Domains, or open example.com.',
     )
   })
 

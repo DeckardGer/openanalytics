@@ -92,4 +92,23 @@ describe('boot on a gone site (ADR-0074)', () => {
     expect(sent.filter((request) => request.url.endsWith('/v1/events')).length).toBe(1)
     expect((globalThis as unknown as Record<string, unknown>)['oa']).toBeTypeOf('object')
   })
+
+  it('ignores a fresh marker belonging to a different tracking key', async () => {
+    window.localStorage.setItem(
+      CONFIG_KEY,
+      JSON.stringify({
+        key: 'oa_pub_live_old_revoked_key',
+        etag: null,
+        at: Date.now(),
+        body: {},
+        gone: true,
+      }),
+    )
+
+    await boot()
+    await settle()
+
+    expect(sent.filter((request) => request.url.endsWith('/v1/events')).length).toBe(1)
+    expect((globalThis as unknown as Record<string, unknown>)['oa']).toBeTypeOf('object')
+  })
 })

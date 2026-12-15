@@ -314,7 +314,8 @@ const SCOPE_COPY: Record<string, string> = {
   // day's activity — calling it "their 30-day journey" would promise tracking
   // the product deliberately does not do.
   anonymous_day: "This visitor's activity that day",
-  identified: "From the last id rotation before they identified, onward",
+  anonymous_stable: "Visits from the same browser within the attribution window",
+  identified: "Visits linked through the customer ID",
 };
 
 function JourneyDialog({

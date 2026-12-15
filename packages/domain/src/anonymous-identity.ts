@@ -30,6 +30,10 @@ import { utcCalendarDate } from './event-time.ts'
  */
 export const IDENTITY_DERIVATION_VERSION = 1
 
+// The attribution worker sees only historical HMACs. Mark the derivation
+// there so a settings change cannot relabel old journeys. Daily ids are hex.
+export const STABLE_VISITOR_PREFIX = 'v_'
+
 export interface IdentityKey {
   readonly keyVersion: number
   readonly secret: string
@@ -117,10 +121,10 @@ function normalizeIp(ip: string): string {
 }
 
 export interface AnonymousIdentity {
-  /** Site-scoped, UTC-daily rotating HMAC. */
+  /** Site-scoped HMAC, rotating daily unless an opaque visitor id was supplied. */
   readonly anonymousId: string
   readonly keyVersion: number
-  /** The UTC calendar date this identity is valid for. */
+  /** UTC calendar date of the event, even when the HMAC is stable. */
   readonly utcDate: string
   readonly userAgentClass: UserAgentClass
   readonly derivationVersion: number
@@ -134,6 +138,8 @@ export interface AnonymousIdentity {
  * lands in the day the server accepted it rather than one the visitor invented.
  */
 export function anonymousIdentityFor(input: {
+  /** A trusted caller must first check whether this site permits a stable id. */
+  visitorId?: string | undefined
   ip: string
   userAgent: string | null | undefined
   siteId: string
@@ -143,19 +149,29 @@ export function anonymousIdentityFor(input: {
   const userAgentClass = normalizeUserAgentClass(input.userAgent)
   const utcDate = utcCalendarDate(input.occurredAt)
 
-  const material = [
-    String(IDENTITY_DERIVATION_VERSION),
-    String(input.key.keyVersion),
-    input.siteId,
-    utcDate,
-    userAgentClassKey(userAgentClass),
-    normalizeIp(input.ip),
-  ].join('\n')
+  // A distinct purpose tag keeps an opaque visitor separate from identify(),
+  // client sessions and the unmodified daily derivation. Never use it for limits.
+  const material = input.visitorId
+    ? [
+        String(IDENTITY_DERIVATION_VERSION),
+        'visitor',
+        String(input.key.keyVersion),
+        input.siteId,
+        input.visitorId,
+      ].join('\n')
+    : [
+        String(IDENTITY_DERIVATION_VERSION),
+        String(input.key.keyVersion),
+        input.siteId,
+        utcDate,
+        userAgentClassKey(userAgentClass),
+        normalizeIp(input.ip),
+      ].join('\n')
 
   const anonymousId = createHmac('sha256', input.key.secret).update(material).digest('hex')
 
   return {
-    anonymousId,
+    anonymousId: input.visitorId ? STABLE_VISITOR_PREFIX + anonymousId : anonymousId,
     keyVersion: input.key.keyVersion,
     utcDate,
     userAgentClass,
@@ -182,6 +198,8 @@ export function utcDatesInAcceptanceWindow(acceptedAt: Date | string): readonly 
  * visitor, the same rule the trial identity uses (D-021).
  */
 export function anonymousIdentityCandidates(input: {
+  /** A trusted caller must first check whether this site permits a stable id. */
+  visitorId?: string | undefined
   ip: string
   userAgent: string | null | undefined
   siteId: string
@@ -190,6 +208,7 @@ export function anonymousIdentityCandidates(input: {
 }): AnonymousIdentity[] {
   return input.keys.map((key) =>
     anonymousIdentityFor({
+      visitorId: input.visitorId,
       ip: input.ip,
       userAgent: input.userAgent,
       siteId: input.siteId,
@@ -281,11 +300,15 @@ export function revenueCustomerHash(input: {
 export function clientSessionHash(input: {
   siteId: string
   clientSessionId: string
+  /** Isolate the sessionizer's hint bridge across consent or token changes. */
+  stableAnonymousId?: string | undefined
   key: IdentityKey
 }): string {
   const material = [
     String(IDENTITY_DERIVATION_VERSION),
-    'client_session',
+    ...(input.stableAnonymousId
+      ? ['visitor_session', input.stableAnonymousId]
+      : ['client_session']),
     input.siteId,
     input.clientSessionId,
   ].join('\n')
@@ -314,6 +337,8 @@ export interface VisitorContext {
 }
 
 export function deriveVisitorContext(input: {
+  /** A trusted caller must first check whether this site permits a stable id. */
+  visitorId?: string | undefined
   ip: string
   userAgent: string | null | undefined
   siteId: string
@@ -322,6 +347,7 @@ export function deriveVisitorContext(input: {
   geo?: { country?: string | null; city?: string | null }
 }): VisitorContext {
   const identity = anonymousIdentityFor({
+    visitorId: input.visitorId,
     ip: input.ip,
     userAgent: input.userAgent,
     siteId: input.siteId,

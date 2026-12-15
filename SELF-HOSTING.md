@@ -580,7 +580,7 @@ chooses:
 
 - their own rate-limit bucket — a fresh address per request and the per-IP
   limiter never fires, which is the whole of the ingest flood defence;
-- their own anonymous visitor identity, since the daily-rotating hash is derived
+- their own cookieless visitor identity, since the daily-rotating hash is derived
   from that address — so one client can appear as any number of visitors;
 - their own country and city in your analytics;
 - whether a site's IP and country exclusions (Settings › General ›
@@ -898,6 +898,65 @@ docker compose up -d --build --force-recreate tracker-build   # built here
 Both `oa.js` and `oa.js.gz` are written together — a stale `.gz` beside a fresh
 `.js` is what almost everyone would be served.
 
+#### Visitor identity
+
+New and upgraded sites use **Cookieless**. The collector derives a site-scoped
+HMAC from the address, coarse browser class and UTC day, then discards the
+address. The tracker still uses technical browser storage for the session
+hint, retry queue, consent choice and config cache. `data-storage="none"`
+keeps these in memory and disables persistent visitor identity entirely.
+
+An owner or admin can select **Settings → General → Visitor identity →
+First-party cookie**. This lets the same browser count once across days and
+complete a visitor funnel across visits. A matched conversion can include the
+original acquisition session within the existing 30-day attribution window.
+Session inactivity rules, `identify()` and revenue settings are independent.
+
+**Obtain consent first.** This is pseudonymous tracking. Explain the purpose,
+duration, storage fallback and withdrawal process in your notice. Review local
+rules, including [EU guidance on cookies and withdrawal](https://europa.eu/youreurope/business/growing/digitalising/online-privacy/index_en.htm).
+If your policy requires consent before any device access or measurement, load
+the tag only after consent. For cookieless measurement before the visitor
+chooses, keep the standard tag and call the tracker from your consent manager
+once it has loaded.
+
+```js
+function onVisitorConsentChange(granted) {
+  oa.visitorConsent(granted === true)
+}
+```
+
+Pass `true` only after explicit permission. Pass `false` on withdrawal to
+delete the ID and resume daily identity. Have your consent manager apply the
+choice on every page, tab and origin. When valid permission is already known, render
+`data-visitor-consent="granted"` on the script for that visitor only. Avoid
+caching a granted tag in shared HTML. This lets the landing view wait for site
+config (up to 1.5 seconds). Earlier events, early exits, failed config loads and
+offline retries can count cookieless. A later grant never relabels prior events.
+`oa.consent("granted")` alone does not grant visitor storage. A general denial
+also revokes visitor storage. GPC blocks this identity even with
+`data-respect-gpc="false"`, and the collector drops `Sec-GPC: 1` traffic.
+
+The tracker generates 128 random bits using Web Crypto. It saves
+`oa_v_<tracking key>` for 365 days with `Path=/`, `SameSite=Lax` and `Secure`
+on HTTPS. The widest cookie domain the browser accepts shares the ID between
+subdomains using that key. Only enable this where all those subdomains are
+trusted. Their servers receive the cookie too, so exclude Cookie headers and
+ingest bodies from proxy and application logs. If cookies fail, the tracker
+uses the same key in origin-local `localStorage`, checking age on access and
+replacing expired values. Clearing storage, changing keys or losing the
+identity secret starts a new identity. The collector stores only a
+purpose-separated, site-scoped HMAC of the token.
+
+Switching modes affects future requests after config caches refresh. The
+collector ignores stale tokens in cookieless mode. A browser with permission
+clears its stored token when it receives that mode. A device that never sees
+the change can retain its old token until expiry. Existing events are never
+rewritten. A switch or a mid-visit consent change can split one visit and
+increase unique counts temporarily. Over longer ranges, repeat visits with
+the same token usually reduce unique counts. Different browsers still count
+separately, and people sharing one browser can count together.
+
 ### MCP
 
 The api is an MCP server at `https://<OA_API_HOST>/mcp` (streamable HTTP,
@@ -917,6 +976,7 @@ they do in the dashboard. The read tools:
 | `custom_events`, `performance`                                                                     | `analytics:read` | Custom events with their labels; web vitals                                                                                   |
 | `custom_event_properties`                                                                          | `analytics:read` | One custom event's top property values per key, plus an `other` row                                                           |
 | `referrer_paths`                                                                                   | `analytics:read` | The pages on a referring site that sent visits, at most 92 days                                                               |
+| `outbound_links`                                                                                   | `analytics:read` | Where visitors left by a link: destination hosts, or URLs under one                                                           |
 | `ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`                                        | `analytics:read` | AI crawler hits by purpose and crawler, the pages they fetched, and crawled vs. sent visitors                                 |
 | `funnel_results`                                                                                   | `analytics:read` | A stored funnel by id, or ad-hoc steps: counts and conversion per step                                                        |
 | `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's page trail                                                                 |
@@ -941,8 +1001,8 @@ your team wrote, not collected data. `create_note`, `update_note` and
 `delete_note` need `notes:write`, so an application authorized before this
 scope existed has to be authorized again to use them.
 
-`custom_events`, `custom_event_properties`, `performance`, `funnel_results`,
-`recent_visitors` and `visitor` read `/v1/read/analytics/*` routes that only a person's credential
+`custom_events`, `custom_event_properties`, `outbound_links`, `performance`,
+`funnel_results`, `recent_visitors` and `visitor` read `/v1/read/analytics/*` routes that only a person's credential
 reaches: an OAuth token or a dashboard session. A private API key gets `403`
 there. The visitor reads show a visitor's revenue only to an owner whose
 grant includes `revenue:read`, and never list individual payments.
@@ -1275,6 +1335,17 @@ visitor hash, exactly as the visitor's own address is on the browser route. On
 the crawler route it is compared with the vendor's published ranges and only
 the verdict (`verified`, `unverified`, `unknown`) is kept. Neither route puts
 it on the queue, in ClickHouse, in a metric label or in an error.
+
+**A forwarded cookie-mode token is the visitor.** On a site in cookie mode
+(see Visitor identity above), a server event whose `visitor_id` is the
+tracker's own token — the value of the `oa_v_<tracking key>` cookie, 32
+lowercase hex characters, read by the site's backend from the request's
+`Cookie` header — is stored under the same site-scoped HMAC as that browser's
+tracker events, so it is the same visitor on any day and from any address. The
+token is an HMAC input only: it is not queued, stored or logged. Any other
+`visitor_id`, and any `visitor_id` on a cookieless site, keeps the cookieless
+derivation. Keep the `Cookie` header and the forwarded body out of the
+backend's own logs.
 
 **Crawler hits are not visitors.** They are stored in `crawler_hits` and its
 fifteen-minute rollup `crawler_hits_15m` (ClickHouse migration 0033), never in

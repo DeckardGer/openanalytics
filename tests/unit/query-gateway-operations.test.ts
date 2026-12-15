@@ -97,6 +97,9 @@ describe('operation registry', () => {
       'analytics.filtered_funnel_visitor',
       'analytics.filtered_geography_day',
       'analytics.filtered_geography_hour',
+      // Outbound-link destinations: the property rollup unfiltered, the raw
+      // events behind a filter, as every other filtered card reads them.
+      'analytics.filtered_outbound_links',
       'analytics.filtered_overview_day',
       'analytics.filtered_overview_hour',
       'analytics.filtered_page_sessions_day',
@@ -146,6 +149,8 @@ describe('operation registry', () => {
       'analytics.lifetime_value_acquisition_utm_source',
       'analytics.lifetime_value_cohorts',
       'analytics.lifetime_value_summary',
+      'analytics.outbound_links_day',
+      'analytics.outbound_links_hour',
       'analytics.overview_day',
       'analytics.overview_hour',
       // Entry/exit/bounce per path (ADR-0075, D-E1): a decoration of the pages
@@ -303,6 +308,9 @@ describe('operation registry', () => {
       // source tuple. No rollup keys a source by page, so it is a raw read
       // under the same 92-day bound, pre-filtered to assistant hosts and tags.
       'analytics.ai_referral_landings',
+      // A filter selects sessions, and only the raw events carry one; the
+      // unfiltered outbound read stays on the property rollup.
+      'analytics.filtered_outbound_links',
     ])
     for (const operation of QUERY_OPERATIONS.values()) {
       if (rawReaders.has(operation.id)) {
@@ -494,6 +502,53 @@ describe('operation registry', () => {
     expect(sessions['session_from']).toBe('2026-07-01 00:00:00.000')
   })
 
+  it('gives the filtered outbound read the same filter grammar as every other card', () => {
+    // The outbound card sits under the same chips, so its filtered twin takes
+    // the family's own clause schema and slots: a resolved channel
+    // (`source_tuple`), every operator, and event-scoped clauses — the
+    // tracker's own `oa:` events included, with a property condition.
+    const outbound = findOperation('analytics.filtered_outbound_links')!
+    const bound = outbound.bindParams({
+      site_id: SITE,
+      ...DAY_RANGE,
+      host: 'github.com',
+      filters: [
+        { dimension: 'source_tuple', operator: 'is', values: ['google.com\u001fgoogle\u001fcpc'] },
+        { dimension: 'city', operator: 'contains', values: ['berl'] },
+        { dimension: 'event', operator: 'is_not', values: ['oa:scroll_50'] },
+        {
+          dimension: 'event',
+          operator: 'is',
+          values: ['oa:outbound_link'],
+          where: { key: 'host', value: 'docs.stripe.com' },
+        },
+      ],
+    })
+    expect(bound).toMatchObject({
+      event_name: 'oa:outbound_link',
+      host: 'github.com',
+      s1_dim: 'source_tuple',
+      s2_dim: 'city',
+      s2_sub: 1,
+      e1_on: 1,
+      e1_dim: 'event',
+      e1_neg: 1,
+      e1_vals: JSON.stringify(['oa:scroll_50']),
+      e2_on: 1,
+      e2_pk: 'host',
+      e2_pv: 'docs.stripe.com',
+      // A read that counts events: its sessions may have begun a cap earlier.
+      session_from: '2026-06-30 00:00:00.000',
+    })
+    for (const value of ['oa:scroll_50', 'docs.stripe.com', 'berl']) {
+      expect(outbound.sql, value).not.toContain(value)
+    }
+    // And an empty filter set is refused, as on every filtered operation.
+    expect(() => outbound.bindParams({ site_id: SITE, ...DAY_RANGE, filters: [] })).toThrow(
+      ApiError,
+    )
+  })
+
   it('joins events to sessions through every hint, not just the entry one', () => {
     // The measured bug this shape exists to prevent: the sessionizer partitions
     // by resolved identity rather than by hint, so one session owns every tab's
@@ -604,7 +659,7 @@ describe('operation registry', () => {
     // An anonymous buyer's attribution key IS their rotating id; an identified
     // buyer's is the stable hash, so theirs comes from the last-touch session.
     expect(sql).toContain(
-      "if(att.identity_scope = 'anonymous_day' AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
+      "if(att.identity_scope IN ('anonymous_day', 'anonymous_stable') AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
     )
     // The session's current version, retraction applied after the version pick.
     expect(sql).toContain('argMax(sfv.anonymous_id, sfv.version) AS anonymous_id')

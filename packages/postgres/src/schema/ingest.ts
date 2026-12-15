@@ -22,6 +22,10 @@ export const siteIngestSettings = pgTable(
     siteId: idColumn('site_id')
       .primaryKey()
       .references(() => sites.id, { onDelete: 'cascade' }),
+    // Cookie mode (migration 0055): the site's visitor identity derivation.
+    visitorIdentity: text('visitor_identity', { enum: ['cookieless', 'cookie'] })
+      .notNull()
+      .default('cookieless'),
     timezone: text('timezone').notNull().default('UTC'),
     redactQueryKeys: text('redact_query_keys')
       .array()
@@ -59,6 +63,10 @@ export const siteIngestSettings = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    check(
+      'site_ingest_settings_visitor_identity_check',
+      sql`${t.visitorIdentity} IN ('cookieless', 'cookie')`,
+    ),
     check(
       'site_ingest_settings_interaction_sampling_check',
       sql`${t.interactionSampling} >= 0 AND ${t.interactionSampling} <= 1`,

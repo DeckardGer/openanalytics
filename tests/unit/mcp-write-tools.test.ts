@@ -141,6 +141,7 @@ const EXPECTED_READ_TOOLS = [
   'sessions',
   'custom_events',
   'custom_event_properties',
+  'outbound_links',
   'performance',
   'funnel_results',
   'recent_visitors',
@@ -215,10 +216,11 @@ describe('the tool roster is pinned by name, not derived', () => {
     // (`ads_campaigns`) 45, revenue by segment (`revenue_segments`) 46,
     // customer lifetime value (`lifetime_value`, `lifetime_value_by_acquisition`,
     // `lifetime_value_cohorts`) and Google Search Console (`search_console`,
-    // `search_console_landing_pages`) 51, and the three AI crawler reads
-    // (`ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`) 54.
-    expect(MCP_TOOLS).toHaveLength(54)
-    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(54)
+    // `search_console_landing_pages`) 51, the three AI crawler reads
+    // (`ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`) 54, and
+    // the outbound-link destinations (`outbound_links`) 55.
+    expect(MCP_TOOLS).toHaveLength(55)
+    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(55)
     // The five that were missing until the roster was pinned. Named
     // individually so a regression says which one went.
     for (const name of [
@@ -321,6 +323,8 @@ describe('the assistant sees the analytics and revenue reads, and nothing else',
         'revenue_timeseries',
         'custom_events',
         'custom_event_properties',
+        // Where visitors went by link: destination hosts and URLs, no person.
+        'outbound_links',
         'performance',
         'funnel_results',
         'revenue_by_source',

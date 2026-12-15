@@ -1,4 +1,5 @@
 import {
+  deriveVisitorContext,
   REVENUE_ATTRIBUTION_MODEL_VERSION,
   REVENUE_ATTRIBUTION_WINDOW_DAYS,
   REVENUE_JOURNEY_MAX_TOUCHPOINTS,
@@ -826,4 +827,36 @@ describe('versioning and the late flip', () => {
     expect(plan.version).toBe(8)
     expect(plan.attributions.every((a) => a.version === 8)).toBe(true)
   })
+})
+
+it('recovers first touch on a different day and reports stable anonymous scope', () => {
+  const browser = (ms: number) =>
+    deriveVisitorContext({
+      siteId: 'site',
+      visitorId: 'opaque',
+      ip: 'unknown',
+      userAgent: null,
+      key: { keyVersion: 1, secret: 'unit-key' },
+      occurredAt: new Date(ms),
+    }).anonymousId
+  const anonymousId = browser(CHARGE_AT)
+  const attribution = only(
+    planRevenueAttributions({
+      charges: [charge()],
+      conversions: [conversion({ userId: '', anonymousId })],
+      sessions: [
+        session({
+          sessionId: 'first',
+          userId: '',
+          anonymousId: browser(CHARGE_AT - 4 * DAY),
+          sessionStartMs: CHARGE_AT - 4 * DAY,
+        }),
+        session({ sessionId: 'last', userId: '', anonymousId, sessionStartMs: CHARGE_AT - 60000 }),
+      ],
+      stored: [],
+    }),
+  )
+  expect(attribution.firstTouch.sessionId).toBe('first')
+  expect(attribution.lastTouch.sessionId).toBe('last')
+  expect(attribution.identityScope).toBe('anonymous_stable')
 })

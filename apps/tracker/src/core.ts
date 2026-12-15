@@ -1,10 +1,20 @@
-import { HEARTBEAT_INTERVAL_SECONDS, LIMITS, TRACKER_SDK, TRACKER_VERSION } from './constants.ts'
+import {
+  ACTION_ID_MAX_LENGTH,
+  EXTERNAL_USER_ID_MAX_LENGTH,
+  HEARTBEAT_INTERVAL_SECONDS,
+  PAGE_TITLE_MAX_LENGTH,
+  TRACKER_SDK,
+  TRACKER_VERSION,
+} from './constants.ts'
+import { on } from './dom.ts'
 import { createEngagement } from './engagement.ts'
 import { createHeartbeat } from './heartbeat.ts'
 import { createInteractions } from './interaction.ts'
+import { OUTBOUND_EVENT, createOutbound } from './outbound.ts'
 import {
   DEFAULT_PRIVACY_POLICY,
   createPrivacyGate,
+  readGpc,
   stripLinkingHints,
   type PrivacyPolicy,
 } from './privacy.ts'
@@ -16,6 +26,7 @@ import {
   sanitizeUrl,
   truncate,
 } from './sanitize.ts'
+import { createScroll } from './scroll.ts'
 import { createRetryQueue, createSessionTracker, memoryStorage, safeStorage } from './storage.ts'
 import { createTransport } from './transport.ts'
 import type {
@@ -27,6 +38,7 @@ import type {
   TrackerPage,
   WebVitalPayload,
 } from './types.ts'
+import { visitorToken } from './visitor.ts'
 import { uuidV7 } from './uuid.ts'
 import { createWebVitals, type ObserverHost } from './vitals.ts'
 
@@ -48,6 +60,8 @@ import { createWebVitals, type ObserverHost } from './vitals.ts'
  */
 
 export interface TrackerRuntimeConfig {
+  /** null suspends token use on network failure. Only an explicit false clears it. */
+  readonly cookie: boolean | null
   /**
    * The site's origin allowlist, mirrored from the config response (ADR-0081).
    *
@@ -103,6 +117,7 @@ export type TrackerConfigPatch = Partial<Omit<TrackerRuntimeConfig, 'features'>>
 }
 
 export const DEFAULT_RUNTIME_CONFIG: TrackerRuntimeConfig = {
+  cookie: false,
   allowedDomains: [],
   redactQueryKeys: [],
   interactionSampling: 1,
@@ -117,11 +132,12 @@ export const DEFAULT_RUNTIME_CONFIG: TrackerRuntimeConfig = {
 }
 
 export interface TrackerOptions {
+  readonly visitorConsent?: boolean
   readonly trackingKey: string
   readonly collectorUrl: string
   /** Defaults to the ambient window; injected in tests. */
   readonly window?: Window & typeof globalThis
-  readonly debug?: boolean
+  readonly debug?: boolean | undefined
   /**
    * `'none'` runs the tracker memory-only (ADR-0064, D5): nothing is written to
    * `localStorage` or `sessionStorage`, so a visitor's device carries no byte of
@@ -134,7 +150,7 @@ export interface TrackerOptions {
    * current page only, so a site in this mode must re-assert consent on each
    * one. `'auto'` is the default and is the ordinary behaviour.
    */
-  readonly storage?: 'auto' | 'none'
+  readonly storage?: 'auto' | 'none' | undefined
   readonly privacyPolicy?: Partial<PrivacyPolicy>
   readonly config?: TrackerConfigPatch
   readonly now?: () => number
@@ -142,8 +158,8 @@ export interface TrackerOptions {
   readonly schedule?: (task: () => void, delayMs: number) => void
   readonly setIntervalImpl?: (task: () => void, ms: number) => unknown
   readonly clearIntervalImpl?: (handle: unknown) => void
-  readonly fetchImpl?: (url: string, init: RequestInit) => Promise<Response>
-  readonly beaconImpl?: (url: string, body: string) => boolean
+  readonly fetchImpl?: ((url: string, init: RequestInit) => Promise<Response>) | undefined
+  readonly beaconImpl?: ((url: string, body: string) => boolean) | undefined
   /**
    * Called after each SPA route change, once the pageview has been emitted.
    *
@@ -157,6 +173,10 @@ export interface TrackerOptions {
    * returns from cache without touching the network inside the TTL.
    */
   readonly onRouteChange?: () => void
+  /** `false` turns off outbound-link clicks (`data-outbound-links="false"`). */
+  readonly outboundLinks?: boolean | undefined
+  /** Opts into the `oa:scroll_*` depth milestones (`data-scroll-depth`). */
+  readonly scrollDepth?: boolean | undefined
 }
 
 export interface Tracker {
@@ -181,6 +201,8 @@ export interface Tracker {
   /** Manual pageview, for frameworks that route in ways history patching misses. */
   pageview(): void
   consent(state: 'granted' | 'denied' | 'unknown'): void
+  /** Page-scoped permission for a persistent visitor id only. */
+  visitorConsent(granted: boolean): void
   applyConfig(config: TrackerConfigPatch): void
   flush(): void
   stop(): void
@@ -205,8 +227,8 @@ export function createTracker(options: TrackerOptions): Tracker {
   // three modules, because "nothing is written" is only credible if there is a
   // single place a write could come from.
   const strict = options.storage === 'none'
-  const localStore = strict ? memoryStorage() : safeStorage(win.localStorage ?? null)
-  const sessionStore = strict ? memoryStorage() : safeStorage(win.sessionStorage ?? null)
+  const localStore = strict ? memoryStorage() : safeStorage(() => win.localStorage)
+  const sessionStore = strict ? memoryStorage() : safeStorage(() => win.sessionStorage)
   const queue = createRetryQueue(localStore)
   const session = createSessionTracker(sessionStore, uuidV7)
   const privacy = createPrivacyGate(win, localStore, {
@@ -219,15 +241,27 @@ export function createTracker(options: TrackerOptions): Tracker {
     sdk_version: TRACKER_VERSION,
   }
 
+  let granted = options.visitorConsent === true
+  // Only pages with advance consent wait for the first config. A fast exit
+  // still sends the buffered view cookieless via the unload beacon.
+  let waiting = granted && !options.config && !strict
+  const token = (clear = false) =>
+    strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear)
+  const blocked = () => config.disabled || !privacy.mayCollect()
+  const visitorId = () =>
+    granted && config.cookie && !blocked() && !readGpc(win) ? token() : undefined
   const transport = createTransport({
+    blocked,
+    waiting: () => waiting,
+    visitorId,
     collectorUrl: options.collectorUrl,
     trackingKey: options.trackingKey,
     context,
     queue,
     now,
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-    ...(options.beaconImpl ? { beaconImpl: options.beaconImpl } : {}),
-    ...(options.schedule ? { schedule: options.schedule } : {}),
+    fetchImpl: options.fetchImpl,
+    beaconImpl: options.beaconImpl,
+    schedule: options.schedule,
     ...(options.debug === true
       ? {
           onError: (reason: string) => {
@@ -241,21 +275,20 @@ export function createTracker(options: TrackerOptions): Tracker {
     const url = sanitizeUrl(win.location?.href ?? '', config.redactQueryKeys)
     if (url === '') return undefined
     const title = doc?.title ?? ''
-    return title === '' ? { url } : { url, title: truncate(title, LIMITS.pageTitleMaxLength) }
+    return title === '' ? { url } : { url, title: truncate(title, PAGE_TITLE_MAX_LENGTH) }
   }
 
-  let lastPageUrl = ''
+  let lastPage: TrackerPage | undefined
 
   const emit = (
     type: TrackerEventType,
     extras: Partial<TrackerEvent> = {},
     options_: { immediate?: boolean } = {},
   ): void => {
-    if (!privacy.mayCollect()) return
     // A gone site sends nothing at all — not to the network and not to the
     // retry queue, where a refused event would only wait to be refused again.
     // Guarded here for the same reason `mayCollect` is: one funnel, no bypass.
-    if (config.disabled) return
+    if (blocked()) return
 
     // The site's attributed-revenue switch (ADR-0064 D4a), applied here rather
     // than at each caller for the same reason `mayCollect` is: one place to
@@ -280,7 +313,7 @@ export function createTracker(options: TrackerOptions): Tracker {
       type,
       occurred_at: new Date(now()).toISOString(),
       client_session_id: session.current(now()),
-      ...(page ? { page } : {}),
+      page,
       ...withoutHints,
     }
 
@@ -290,11 +323,11 @@ export function createTracker(options: TrackerOptions): Tracker {
   const emitPageview = (referrer: string): void => {
     const page = currentPage()
     if (!page) return
-    lastPageUrl = page.url
+    lastPage = page
 
     emit(
       'page_view',
-      { page, ...(referrer === '' ? {} : { referrer }) },
+      { page, referrer: referrer || undefined },
       // Docs snapshot 02 §7.3: the critical pageview leaves at the first
       // opportunity instead of waiting for a batching window.
       { immediate: true },
@@ -303,6 +336,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     // After the pageview, so a `url_pattern` rule and the pageview it
     // accompanies describe the same URL in the same order every time.
     rules.onPageView()
+    scroll.onPageView()
   }
 
   const engagement = createEngagement({ document: doc, window: win, now })
@@ -315,7 +349,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     window: win,
     now,
     random,
-    sampling: () => config.interactionSampling,
+    sampling: () => (config.features.interactions ? config.interactionSampling : 0),
     redactQueryKeys: () => config.redactQueryKeys,
     emit: (payload: InteractionPayload) => emit('interaction', { interaction: payload }),
   })
@@ -330,11 +364,7 @@ export function createTracker(options: TrackerOptions): Tracker {
    */
   const rules = createRules({
     document: doc,
-    location: () => ({
-      href: win.location?.href ?? '',
-      pathname: win.location?.pathname ?? '',
-      search: win.location?.search ?? '',
-    }),
+    location: () => win.location ?? { href: '', pathname: '', search: '' },
     rules: () => config.noCodeRules,
     redactQueryKeys: () => config.redactQueryKeys,
     // `performance.now()` in production -- monotonic and sub-millisecond, which
@@ -347,45 +377,62 @@ export function createTracker(options: TrackerOptions): Tracker {
         name: match.name,
         // Absent for an attribute-marked event (ADR-0037): there is no rule,
         // and the server classifies the event `client_sdk` by that absence.
-        ...(match.ruleId ? { rule_id: match.ruleId } : {}),
+        rule_id: match.ruleId || undefined,
         action_id: actionId,
-        ...(match.properties ? { properties: match.properties } : {}),
+        properties: match.properties,
       })
     },
+  })
+
+  // Outbound links and scroll goals (outbound.ts, scroll.ts). Both produce
+  // ordinary custom events through `emit`, so consent, a disabled site and the
+  // attributed-revenue switch apply to them as to everything else.
+  const outbound = createOutbound({
+    document: doc,
+    pageHost: () => win.location?.hostname ?? '',
+    allowedDomains: () => config.allowedDomains,
+    emit: (properties) =>
+      emit('custom_event', { name: OUTBOUND_EVENT, properties }, { immediate: true }),
+  })
+  const scroll = createScroll({
+    window: win,
+    scrollDepth: options.scrollDepth,
+    redactQueryKeys: () => config.redactQueryKeys,
+    emit: (name, properties) => emit('custom_event', { name, properties }),
   })
 
   const heartbeat = createHeartbeat({
     document: doc,
     intervalSeconds: () => config.heartbeatIntervalSeconds,
     send: () => {
-      if (!privacy.mayCollect()) return
+      if (waiting || blocked()) return
       const page = currentPage()
       transport.sendHeartbeat({
         context,
         client_session_id: session.current(now()),
-        ...(page ? { page } : {}),
+        page,
       })
     },
-    ...(options.setIntervalImpl ? { setIntervalImpl: options.setIntervalImpl } : {}),
-    ...(options.clearIntervalImpl ? { clearIntervalImpl: options.clearIntervalImpl } : {}),
+    setIntervalImpl: options.setIntervalImpl,
+    clearIntervalImpl: options.clearIntervalImpl,
   })
 
-  const collectEngagement = (): void => {
+  const collectEngagement = (page?: TrackerPage): void => {
     if (!config.features.engagement) return
     const payload: EngagementPayload | null = engagement.collect()
-    if (payload) emit('engagement', { engagement: payload })
+    if (payload) emit('engagement', { page: page ?? currentPage(), engagement: payload })
   }
 
   const onRouteChange = (): void => {
     const page = currentPage()
-    if (!page || page.url === lastPageUrl) return
+    if (!page || page.url === lastPage?.url) return
 
     // Duration belongs to the route it was spent on, so the previous route's
     // engagement closes before the new pageview opens.
-    collectEngagement()
+    collectEngagement(lastPage)
     interactions.onRouteChange()
 
-    const previous = lastPageUrl
+    const previous = lastPage?.url ?? ''
     emitPageview(previous)
 
     // After the pageview, never before it: a revalidation that arrived first
@@ -393,37 +440,23 @@ export function createTracker(options: TrackerOptions): Tracker {
     options.onRouteChange?.()
   }
 
-  const patchedHistory: {
-    pushState?: History['pushState']
-    replaceState?: History['replaceState']
-  } = {}
+  const cleanups: (() => void)[] = []
 
   const patchHistory = (): void => {
     const history = win.history
     if (!history) return
-
-    patchedHistory.pushState = history.pushState
-    patchedHistory.replaceState = history.replaceState
-
-    const wrap = (original: History['pushState']): History['pushState'] =>
-      function patched(this: History, ...args: Parameters<History['pushState']>) {
-        const result = original.apply(this, args)
+    for (const key of ['pushState', 'replaceState'] as const) {
+      const original = history[key]
+      history[key] = (...args: Parameters<History['pushState']>) => {
+        const result = original.apply(history, args)
         onRouteChange()
         return result
       }
-
-    history.pushState = wrap(history.pushState.bind(history))
-    history.replaceState = wrap(history.replaceState.bind(history))
+      cleanups.push(() => {
+        history[key] = original
+      })
+    }
   }
-
-  const restoreHistory = (): void => {
-    const history = win.history
-    if (!history) return
-    if (patchedHistory.pushState) history.pushState = patchedHistory.pushState
-    if (patchedHistory.replaceState) history.replaceState = patchedHistory.replaceState
-  }
-
-  const onPopState = (): void => onRouteChange()
 
   const onVisibility = (): void => {
     if (doc?.visibilityState === 'hidden') {
@@ -467,31 +500,49 @@ export function createTracker(options: TrackerOptions): Tracker {
     // known to be shut. "Sends nothing further" (ADR-0081 D1) has to mean the
     // queue too, or a page on an excluded host ends its life with one last
     // refused batch.
-    if (!config.disabled) transport.flush({ beacon: true })
+    transport.flush({ beacon: true })
   }
 
-  const onPageHide = (): void => leave()
+  const visitorConsent = (allow: boolean) => {
+    // Drain older events without attaching the new permission to them.
+    if (!granted && allow === true) transport.flush()
+    granted = allow === true
+    if (granted) visitorId()
+    else {
+      waiting = false
+      token(true)
+      transport.flush()
+    }
+  }
 
-  const start = (): void => {
-    if (config.features.engagement) engagement.start()
-    if (config.features.web_vitals) vitals.start()
-    if (config.features.interactions) interactions.start()
-    rules.start()
-
-    patchHistory()
-    win.addEventListener('popstate', onPopState)
-    win.addEventListener('pagehide', onPageHide)
-    doc?.addEventListener('visibilitychange', onVisibility)
-
-    emitPageview(sanitizeReferrer(doc?.referrer ?? '', config.redactQueryKeys))
-
-    if (config.features.heartbeat) heartbeat.start()
-
-    // Anything stranded by a previous page load goes out with this one.
+  const resume = () => {
+    if (!waiting) return
+    waiting = false
     transport.flush()
+    heartbeat.ping()
   }
 
-  start()
+  if (config.features.engagement) engagement.start()
+  if (config.features.web_vitals) vitals.start()
+  if (config.features.interactions) interactions.start()
+  rules.start()
+  if (options.outboundLinks !== false) outbound.start()
+  scroll.start()
+
+  patchHistory()
+  cleanups.push(
+    on(win, 'popstate', onRouteChange),
+    on(win, 'pagehide', leave),
+    on(doc, 'visibilitychange', onVisibility),
+  )
+
+  emitPageview(sanitizeReferrer(doc?.referrer ?? '', config.redactQueryKeys))
+
+  if (config.features.heartbeat) heartbeat.start()
+
+  // Anything stranded by a previous page load goes out with this one.
+  transport.flush()
+  if (waiting) win.setTimeout(resume, 1500)
 
   return {
     track(name, properties, trackOptions) {
@@ -505,69 +556,59 @@ export function createTracker(options: TrackerOptions): Tracker {
       const actionId = trackOptions?.actionId ?? rules.actionId()
       emit('custom_event', {
         name,
-        ...(sanitized ? { properties: sanitized } : {}),
-        ...(actionId ? { action_id: truncate(actionId, LIMITS.actionIdMaxLength) } : {}),
+        properties: sanitized,
+        action_id: actionId ? truncate(actionId, ACTION_ID_MAX_LENGTH) : undefined,
       })
     },
 
     identify(externalUserId) {
       if (typeof externalUserId !== 'string' || externalUserId === '') return
       emit('identify', {
-        external_user_id: truncate(externalUserId, LIMITS.externalUserIdMaxLength),
+        external_user_id: truncate(externalUserId, EXTERNAL_USER_ID_MAX_LENGTH),
       })
     },
 
     conversion(name, properties) {
       if (!isValidEventName(name)) return
       const sanitized = sanitizeProperties(properties, config.redactQueryKeys)
-      emit('conversion', { name, ...(sanitized ? { properties: sanitized } : {}) })
+      emit('conversion', { name, properties: sanitized })
     },
 
-    pageview() {
-      onRouteChange()
-    },
+    pageview: onRouteChange,
 
     consent(state) {
       privacy.setConsent(state)
+      if (state !== 'granted') visitorConsent(false)
     },
 
+    visitorConsent,
+
     applyConfig(next) {
+      if (next.cookie === false) token(true)
       const previousInterval = config.heartbeatIntervalSeconds
       config = {
         ...config,
         ...next,
         features: { ...config.features, ...next.features },
       }
-      if (config.features.heartbeat && config.heartbeatIntervalSeconds !== previousInterval) {
-        heartbeat.restart()
-      }
-      if (!config.features.heartbeat) heartbeat.stop()
-      // The heartbeat is the one signal that fires on a timer with no visitor
-      // action behind it; a disabled tracker stopping it is what turns "drops
-      // every event" into "does no periodic work either". The other signals go
-      // quiet through the `emit` gate. Not a full `stop()`: that tears down
-      // listeners this page could never re-arm, and the next page load skips
-      // installation entirely while the marker holds.
-      if (config.disabled) heartbeat.stop()
+      if (!config.features.heartbeat || config.disabled) heartbeat.stop()
+      else if (config.heartbeatIntervalSeconds !== previousInterval) heartbeat.restart()
+      else heartbeat.start()
+      resume()
     },
 
-    flush() {
-      // Same reasoning as the unload flush: the buffer is empty by the `emit`
-      // gate, and the retry queue must not be drained at a closed door either.
-      if (config.disabled) return
-      transport.flush()
-    },
+    flush: () => transport.flush(),
 
     stop() {
+      waiting = false
       engagement.stop()
       vitals.stop()
       interactions.stop()
       rules.stop()
+      outbound.stop()
+      scroll.stop()
       heartbeat.stop()
-      restoreHistory()
-      win.removeEventListener('popstate', onPopState)
-      win.removeEventListener('pagehide', onPageHide)
-      doc?.removeEventListener('visibilitychange', onVisibility)
+      for (const cleanup of cleanups.splice(0)) cleanup()
     },
 
     version: TRACKER_VERSION,

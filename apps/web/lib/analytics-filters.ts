@@ -33,6 +33,8 @@
  * the one that refuses what this copy gets wrong.
  */
 
+import { trackerEventLabel } from "./outbound-links";
+
 export const FILTER_DIMENSIONS = [
   "referrer_domain",
   "channel",
@@ -251,6 +253,9 @@ export function filterValueLabel(
   if (!exact) return value;
   if (value === "") return dimension === "referrer_domain" ? "Direct" : "(none)";
   if (dimension === "country") return countryLabel(value);
+  // The tracker's own events read as the Custom events card names them
+  // ("Scrolled 50%"), so a chip says what the row it came from said.
+  if (dimension === "event") return trackerEventLabel(value) ?? value;
   if (dimension === "channel") {
     return CHANNEL_LABEL[value as (typeof CHANNELS)[number]] ?? value;
   }

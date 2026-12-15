@@ -4,6 +4,7 @@ import {
   FILTER_DIMENSIONS,
   canAddClause,
   describeClause,
+  filterValueLabel,
   hasFilterValue,
   operatorsFor,
   parseFilters,
@@ -314,5 +315,17 @@ describe("how a clause reads", () => {
     expect(describeClause({ dimension: "referrer_domain", operator: "is", values: [""] })).toBe(
       "Source is Direct"
     )
+  })
+
+  it("names the tracker's own events as the Custom events card does", () => {
+    // Pressing the "Scrolled 50%" row makes `event is oa:scroll_50`; the chip
+    // must say what the row said, not the reserved name.
+    expect(filterValueLabel("event", "oa:scroll_50")).toBe("Scrolled 50%")
+    expect(
+      describeClause({ dimension: "event", operator: "is_not", values: ["oa:outbound_link"] })
+    ).toBe("Never fired Outbound link click")
+    // Typed text is shown as typed, and a site's own event keeps its name.
+    expect(filterValueLabel("event", "oa:scroll", false)).toBe("oa:scroll")
+    expect(filterValueLabel("event", "signup")).toBe("signup")
   })
 })

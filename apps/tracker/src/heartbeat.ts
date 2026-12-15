@@ -22,8 +22,8 @@ export interface HeartbeatDeps {
   readonly document: { visibilityState?: DocumentVisibilityState }
   readonly intervalSeconds: () => number
   readonly send: () => void
-  readonly setIntervalImpl?: (task: () => void, ms: number) => unknown
-  readonly clearIntervalImpl?: (handle: unknown) => void
+  readonly setIntervalImpl?: ((task: () => void, ms: number) => unknown) | undefined
+  readonly clearIntervalImpl?: ((handle: unknown) => void) | undefined
 }
 
 export function createHeartbeat(deps: HeartbeatDeps) {

@@ -468,6 +468,8 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
         ip: unit.address,
         userAgent: unit.userAgent,
         siteId: config.siteId,
+        // Cookie mode makes a forwarded tracker token the visitor's identity.
+        visitorIdentity: settings.visitorIdentity,
         occurredAt: unit.time.occurredAt,
         key: deps.identityKey,
         geo: { country: unit.geo?.country ?? null, city: unit.geo?.city ?? null },

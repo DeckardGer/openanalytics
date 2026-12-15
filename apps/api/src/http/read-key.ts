@@ -49,6 +49,7 @@ import {
   parseFilters,
   refuseFilters,
   parseLimit,
+  parseOutboundLinksQuery,
   parsePagesSort,
   parseRange,
   parseReferrerPathsQuery,
@@ -102,6 +103,9 @@ export const PERSON_ONLY_ANALYTICS_READS: readonly string[] = [
   '/funnel',
   '/recent-visitors',
   '/visitor',
+  // Outbound links are custom events (`oa:outbound_link`) under another name,
+  // and a key reads no custom event.
+  '/outbound-links',
 ]
 
 /**
@@ -1059,6 +1063,19 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         ...parseRange(query),
         filters: parseFilters(query),
         ...parseReferrerPathsQuery(query, c.req.queries('referrer_domain')),
+      }),
+    )
+  })
+  reads.get('/outbound-links', async (c) => {
+    const query = c.req.query()
+    return c.json(
+      await analytics().outboundLinks({
+        siteId: c.get('readPrincipal').siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        filters: parseFilters(query),
+        ...parseOutboundLinksQuery(query),
       }),
     )
   })

@@ -1,6 +1,17 @@
-import { LIMITS } from './constants.ts'
-import { bearsUserInput } from './interaction.ts'
-import { isValidEventName, redactText, sanitizeProperties, truncate } from './sanitize.ts'
+import { PROPERTY_VALUE_MAX_LENGTH, RULE_BUDGET_MS } from './constants.ts'
+import { CAPTURE_PASSIVE, on } from './dom.ts'
+
+export { RULE_BUDGET_MS }
+import { elementText } from './interaction.ts'
+import {
+  isRedactedKey,
+  isValidEventName,
+  redactQueryKeyValues,
+  redactText,
+  sanitizeProperties,
+  sanitizeUrl,
+  truncate,
+} from './sanitize.ts'
 import type { PropertyValue } from './sanitize.ts'
 
 /**
@@ -18,18 +29,16 @@ import type { PropertyValue } from './sanitize.ts'
  *   `RULE_BUDGET_MS`, rules are switched off for the rest of the pageview. A
  *   tracker that has become a performance problem on somebody's site stops being
  *   one without waiting for a deploy.
- * - **An input's value is never read.** `bearsUserInput` is imported from
- *   `interaction.ts` rather than reimplemented, so the heatmap signal and the
- *   rule runtime cannot drift into disagreeing about what a form field is.
+ * - **An input's value is never read.** `elementText` (and the `bearsUserInput`
+ *   test inside it) is imported from `interaction.ts` rather than reimplemented,
+ *   so the heatmap signal and the rule runtime cannot drift into disagreeing
+ *   about what a form field is.
  *
  * Rules arrive already validated: the selector grammar, the complexity bound and
  * the property allowlist are enforced server-side at save time, so nothing here
  * re-checks them. What it does do is **fail closed per rule** — a selector the
  * browser rejects disables that rule for the page and leaves the others running.
  */
-
-/** Milliseconds of rule evaluation one browser action may cost. */
-export const RULE_BUDGET_MS = 2
 
 export type RuleTrigger = 'click' | 'submit' | 'url_pattern'
 
@@ -53,7 +62,7 @@ export interface RuleMatch {
   /** Absent for an attribute-marked event (ADR-0037): no rule produced it. */
   readonly ruleId?: string
   readonly name: string
-  readonly properties?: Record<string, PropertyValue>
+  readonly properties?: Record<string, PropertyValue> | undefined
 }
 
 /**
@@ -78,13 +87,13 @@ const EVENT_ATTRIBUTE = 'data-oa-event'
  */
 const PROPERTY_ATTRIBUTE = 'data-oa-prop-'
 
-function attributeProperties(
+export function attributeProperties(
   element: Element,
   redactQueryKeys: readonly string[],
 ): Record<string, PropertyValue> | undefined {
   let raw: Record<string, string> | undefined
   for (const name of element.getAttributeNames()) {
-    if (name.indexOf(PROPERTY_ATTRIBUTE) !== 0) continue
+    if (!name.startsWith(PROPERTY_ATTRIBUTE)) continue
     if (!raw) raw = {}
     raw[name.slice(PROPERTY_ATTRIBUTE.length)] = element.getAttribute(name) ?? ''
   }
@@ -104,7 +113,7 @@ export function matchesPattern(pattern: string, path: string): boolean {
   const p = pattern.split('/')
   const t = path.split('/')
   let i = 0
-  for (; i < p.length; i += 1) {
+  for (; i < p.length; i++) {
     if (p[i] === '**') return true
     if (i >= t.length) return false
     if (p[i] !== '*' && p[i] !== t[i]) return false
@@ -112,65 +121,47 @@ export function matchesPattern(pattern: string, path: string): boolean {
   return i === t.length
 }
 
-/** Attributes a rule may read. Mirrors the server grammar; `value` is absent. */
-const ATTRIBUTE_ALLOWED = /^(?:data-[a-z0-9-]+|id|class|name|type|role|aria-label|href|title|alt)$/
+type ExtractContext = readonly [
+  path: string,
+  url: string,
+  title: string,
+  search: URLSearchParams | null,
+  queryKeys: readonly string[],
+]
 
-function elementText(element: Element): string | undefined {
-  // The privacy rule, applied before the text is anything but a local variable:
-  // a form field has no text branch at all, and everything else is redacted.
-  if (bearsUserInput(element)) return undefined
-  const raw = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
-  if (raw === '') return undefined
-  const redacted = truncate(redactText(raw), LIMITS.elementTextMaxLength)
-  return redacted === '' ? undefined : redacted
-}
-
-export interface ExtractContext {
-  readonly path: string
-  readonly url: string
-  readonly title: string
-  readonly search: URLSearchParams | null
-}
-
-/**
- * Reads one mapped property off a matched element.
- *
- * Every branch returns structure the site's own author put in their markup, or
- * page context the tracker has already sanitized. There is no branch that
- * reaches a value a person typed, and `attribute` is bounded by an allowlist
- * that cannot spell `value` — the second of the three layers ADR-0034 D8
- * requires, after the server grammar and before the contract's own schema.
- */
 function extract(
   rule: RuleProperty,
   element: Element | null,
-  context: ExtractContext,
+  [path, url, title, search, queryKeys]: ExtractContext,
 ): string | undefined {
+  const arg = rule.argument ?? ''
   switch (rule.source) {
     case 'text':
-      return element ? elementText(element) : undefined
+      return element ? elementText(element, queryKeys) : undefined
     case 'element_tag':
-      return element ? element.tagName.toLowerCase() : undefined
+      return element?.tagName.toLowerCase()
     case 'page_path':
-      return context.path
+      return redactText(path)
     case 'page_url':
-      return context.url
+      return url || undefined
     case 'page_title':
-      return context.title === '' ? undefined : context.title
+      return redactText(title) || undefined
     case 'attribute': {
-      const name = rule.argument ?? ''
-      if (!element || !ATTRIBUTE_ALLOWED.test(name)) return undefined
-      const value = element.getAttribute(name)
-      return value === null ? undefined : truncate(redactText(value), LIMITS.propertyValueMaxLength)
+      if (
+        !element ||
+        !/^(?:data-[a-z0-9-]+|id|class|name|type|role|aria-label|href|title|alt)$/.test(arg)
+      ) {
+        return undefined
+      }
+      const value = element.getAttribute(arg)
+      return value === null ? undefined : redactText(redactQueryKeyValues(value, queryKeys))
     }
     case 'url_param': {
-      const value = context.search?.get(rule.argument ?? '')
-      return value == null ? undefined : truncate(redactText(value), LIMITS.propertyValueMaxLength)
+      const value = isRedactedKey(arg, queryKeys) ? null : search?.get(arg)
+      return value == null ? undefined : redactText(value)
     }
     case 'constant':
-      return rule.argument === undefined
-        ? undefined
-        : truncate(rule.argument, LIMITS.propertyValueMaxLength)
+      return rule.argument
     default:
       // An unknown source is dropped rather than guessed at. A tracker cached in
       // a browser can be older than the server that published the rule.
@@ -189,7 +180,7 @@ function propertiesFor(
   for (const property of rule.properties) {
     const value = extract(property, element, context)
     if (value !== undefined) {
-      out[property.key] = value
+      out[property.key] = truncate(value, PROPERTY_VALUE_MAX_LENGTH)
       any = true
     }
   }
@@ -202,7 +193,7 @@ export interface RulesDeps {
   }
   readonly location: () => { href: string; pathname: string; search: string }
   readonly rules: () => readonly NoCodeRule[]
-  /** The site's own extra redaction keys, applied to attribute properties. */
+  /** The site's own extra redaction keys, for attribute properties and element text. */
   readonly redactQueryKeys: () => readonly string[]
   readonly now: () => number
   /** Called with the match and the id correlating it to the same browser action. */
@@ -234,12 +225,14 @@ export function createRules(deps: RulesDeps) {
     } catch {
       /* a malformed query string is no query string */
     }
-    return {
-      path: location.pathname,
-      url: location.href,
-      title: deps.document.title ?? '',
+    const queryKeys = deps.redactQueryKeys()
+    return [
+      location.pathname,
+      sanitizeUrl(location.href, queryKeys),
+      deps.document.title ?? '',
       search,
-    }
+      queryKeys,
+    ]
   }
 
   const runElementRules = (
@@ -251,7 +244,7 @@ export function createRules(deps: RulesDeps) {
     if (disabled) return
 
     const startedAt = deps.now()
-    const matches: { rule: NoCodeRule; element: Element }[] = []
+    const matches: [NoCodeRule, Element][] = []
 
     if (!attributeOnly) {
       for (const rule of deps.rules()) {
@@ -264,7 +257,7 @@ export function createRules(deps: RulesDeps) {
           // grammar. That rule is dead for this page; the rest keep working.
           continue
         }
-        if (matched) matches.push({ rule, element: matched })
+        if (matched) matches.push([rule, matched])
       }
     }
 
@@ -281,12 +274,12 @@ export function createRules(deps: RulesDeps) {
     const marked = target.closest(`[${EVENT_ATTRIBUTE}]`)
     if (marked && (marked.tagName === 'FORM') === (trigger === 'submit')) {
       const value = marked.getAttribute(EVENT_ATTRIBUTE)
-      if (isValidEventName(value) && !matches.some(({ rule }) => rule.name === value)) {
+      if (isValidEventName(value) && !matches.some(([rule]) => rule.name === value)) {
         // Read off the marked element alone (ADR-0038, D1): a property on an
         // ancestor would make one marker's meaning depend on markup the author
         // is not looking at, and would cost a walk to the document root.
         const properties = attributeProperties(marked, deps.redactQueryKeys())
-        attribute = { name: value, ...(properties ? { properties } : {}) }
+        attribute = { name: value, properties }
       }
     }
 
@@ -297,14 +290,10 @@ export function createRules(deps: RulesDeps) {
     if (matches.length === 0 && attribute === null) return
 
     const context = contextFor()
-    const actionId = currentActionId ?? deps.newActionId()
-    currentActionId = actionId
-    for (const { rule, element } of matches) {
+    const actionId = currentActionId!
+    for (const [rule, element] of matches) {
       const properties = propertiesFor(rule, element, context)
-      deps.emit(
-        { ruleId: rule.rule_id, name: rule.name, ...(properties ? { properties } : {}) },
-        actionId,
-      )
+      deps.emit({ ruleId: rule.rule_id, name: rule.name, properties }, actionId)
     }
     if (attribute !== null) deps.emit(attribute, actionId)
   }
@@ -345,23 +334,25 @@ export function createRules(deps: RulesDeps) {
   const onAuxClick = onAction('click', true)
   const onSubmit = onAction('submit')
 
+  const offs: (() => void)[] = []
+
   return {
     start(): void {
       // Capture phase, passive where the event allows it: a rule must observe a
       // click even when the site's own handler calls `stopPropagation()`, and it
       // must never be able to delay one.
-      deps.document.addEventListener('click', onClick, { capture: true, passive: true })
-      // The third listener, and the first one ADR-0037 did not already have: a
-      // middle-click dispatches `auxclick`, never `click`, so a link opened in a
-      // new tab was the one way of following a marked link that counted nothing.
-      deps.document.addEventListener('auxclick', onAuxClick, { capture: true, passive: true })
-      deps.document.addEventListener('submit', onSubmit, { capture: true })
+      offs.push(
+        on(deps.document, 'click', onClick, CAPTURE_PASSIVE),
+        // The third listener, and the first one ADR-0037 did not already have: a
+        // middle-click dispatches `auxclick`, never `click`, so a link opened in a
+        // new tab was the one way of following a marked link that counted nothing.
+        on(deps.document, 'auxclick', onAuxClick, CAPTURE_PASSIVE),
+        on(deps.document, 'submit', onSubmit, { capture: true }),
+      )
     },
 
     stop(): void {
-      deps.document.removeEventListener('click', onClick, { capture: true })
-      deps.document.removeEventListener('auxclick', onAuxClick, { capture: true })
-      deps.document.removeEventListener('submit', onSubmit, { capture: true })
+      for (const off of offs.splice(0)) off()
     },
 
     /** The action id in flight, for `track()` to inherit. */
@@ -384,12 +375,9 @@ export function createRules(deps: RulesDeps) {
       const context = contextFor()
       for (const rule of rules) {
         if (rule.trigger !== 'url_pattern' || !rule.url_pattern) continue
-        if (!matchesPattern(rule.url_pattern, context.path)) continue
+        if (!matchesPattern(rule.url_pattern, context[0])) continue
         const properties = propertiesFor(rule, null, context)
-        deps.emit(
-          { ruleId: rule.rule_id, name: rule.name, ...(properties ? { properties } : {}) },
-          deps.newActionId(),
-        )
+        deps.emit({ ruleId: rule.rule_id, name: rule.name, properties }, deps.newActionId())
       }
     },
   }

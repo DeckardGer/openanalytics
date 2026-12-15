@@ -39,6 +39,7 @@ const CONFIG: TrackerConfigRecord = {
     interaction_sampling: 0.5,
     heartbeat_interval_seconds: 15,
     features: { web_vitals: true, engagement: true, interactions: true, heartbeat: true },
+    visitor_identity: 'cookieless',
     attributed_revenue: false,
     no_code_rules: [
       {
@@ -110,6 +111,26 @@ describe('tracker config endpoint', () => {
     const body = trackerConfigSchema.parse(await response.json())
     expect(body.config_version).toBe(7)
     expect(body.site_timezone).toBe('Asia/Baku')
+  })
+
+  it('never revalidates a cookie config for a browser sending only Sec-GPC', async () => {
+    const { app } = buildApp({
+      find: () =>
+        Promise.resolve({
+          ...CONFIG,
+          config: { ...CONFIG.config, visitor_identity: 'cookie' as const },
+        }),
+    })
+    const path = '/v1/tracker/config?key=oa_pub_live_abcdef123456'
+    const before = await app.request(path)
+    const tag = before.headers.get('etag')!
+    expect(trackerConfigSchema.parse(await before.json()).visitor_identity).toBe('cookie')
+    const gpc = await app.request(path, { headers: { 'sec-gpc': '1', 'if-none-match': tag } })
+    expect(gpc.status).toBe(200)
+    expect(gpc.headers.get('etag')).not.toBe(tag)
+    expect(gpc.headers.get('vary')).toContain('Sec-GPC')
+    expect(before.headers.get('vary')).toContain('Sec-GPC')
+    expect(trackerConfigSchema.parse(await gpc.json()).visitor_identity).toBe('cookieless')
   })
 
   it('carries an ETag derived from the config version, and a cache policy', async () => {

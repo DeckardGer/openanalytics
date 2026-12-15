@@ -59,15 +59,19 @@ export {
 } from './time.ts'
 
 export {
+  CLIENT_VISITOR_TOKEN_PATTERN,
   EVENT_LIMITS,
   EVENT_SCHEMA_VERSION,
   EVENT_TYPES,
   HISTORICAL_EVENT_TYPES,
+  OUTBOUND_LINK_EVENT,
   REALTIME_EVENT_TYPES,
+  SCROLL_DEPTH_MILESTONES,
   SERVER_ASSIGNED_CONTEXT_FIELDS,
   SERVER_ASSIGNED_EVENT_FIELDS,
   SUPPORTED_CONTENT_ENCODINGS,
   SUPPORTED_EVENT_SCHEMA_VERSIONS,
+  TRACKER_EVENT_NAMES,
   VIEWPORT_CLASSES,
   WEB_VITAL_METRICS,
   clientContextSchema,
@@ -84,6 +88,7 @@ export {
   historicalEventTypeSchema,
   interactionPayloadSchema,
   isHistoricalEventType,
+  isReservedEventName,
   isUuidV7,
   persistedEventSchema,
   propertyKeySchema,

@@ -342,6 +342,7 @@ export {
 
 export {
   IDENTITY_DERIVATION_VERSION,
+  STABLE_VISITOR_PREFIX,
   anonymousIdentityCandidates,
   anonymousIdentityFor,
   clientSessionHash,
@@ -387,6 +388,14 @@ export {
   type ReferrerAttribution,
   type ReferrerContext,
 } from './referrer.ts'
+
+export {
+  OUTBOUND_LINKS_MAX_ROWS,
+  OUTBOUND_URL_MAX_LENGTH,
+  normalizeOutboundProperties,
+  outboundDestination,
+  sanitizeEventProperties,
+} from './outbound.ts'
 
 export { CLICK_ID_SOURCES, clickIdSourceOf, type ClickIdSource } from './click-id.ts'
 

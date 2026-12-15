@@ -4,8 +4,8 @@
   <img alt="Vercel OSS Program" src="https://vercel.com/oss/program-badge-2026.svg" />
 </a>
 
-Privacy-first web analytics. One lightweight tracker script, no
-cookies, no cross-site profiles, aggregate-only reads — self-hostable on your
+Privacy-first web analytics. One lightweight tracker script, cookieless by default,
+with site-scoped visitor identities — self-hostable on your
 own hardware under AGPL-3.0.
 
 A hosted instance runs at **[getopen.so](https://getopen.so)**, operated by the
@@ -151,9 +151,11 @@ pnpm run verify        # everything CI checks, including boundaries and the size
 
 ## Privacy model
 
-No cookies, no fingerprinting, no cross-site identifiers. Visitor identity is a
-daily-rotating salted hash; raw IP addresses are never stored. Do Not Track and
-Global Privacy Control are honored at the collector, before anything is written.
+By default, a site-scoped keyed hash rotates at UTC midnight. The collector
+discards raw IP addresses. The tracker honours Do Not Track by default and
+the collector drops requests carrying Global Privacy Control. Sites can enable
+[optional first-party visitor identity](SELF-HOSTING.md#visitor-identity) for
+consenting browsers to connect visits across days.
 City-level geolocation is opt-in per site.
 
 Geolocation is resolved locally against a database on your own disk — no lookup

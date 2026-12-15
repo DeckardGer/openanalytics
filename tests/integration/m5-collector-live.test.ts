@@ -668,6 +668,33 @@ describeIfValkey('M5 collector against a live Valkey', () => {
     expect(pages).toContain('/pricing')
   })
 
+  it('keeps only a stable HMAC in the stream and live presence across UTC midnight', async () => {
+    resolved.settings = { ...DEFAULT_TRACKER_SETTINGS, visitorIdentity: 'cookie' }
+    const client_visitor_id = randomUUID().replaceAll('-', '')
+    const yesterday = new Date(now.getTime() - 24 * 3600000).toISOString()
+    const result = await post('/v1/events', {
+      ...batchOf([pageView({ occurred_at: yesterday }), pageView()]),
+      client_visitor_id,
+    })
+    expect(result.status).toBe(202)
+    expect(
+      (
+        await post('/v1/realtime/heartbeat', heartbeatOf({ client_visitor_id }), {
+          'x-real-ip': '192.0.2.21',
+        })
+      ).status,
+    ).toBe(204)
+    const entries = await client.xrevrange(streamKey, '+', '-', 'COUNT', 2)
+    expect(JSON.stringify(entries)).not.toContain(client_visitor_id)
+    const ids = entries.map(
+      ([, fields]) =>
+        persistedEventSchema.parse(JSON.parse(fields[fields.indexOf('payload') + 1]!)).anonymous_id,
+    )
+    expect(ids[0]).toMatch(/^v_[0-9a-f]{64}$/)
+    expect(ids[0]).toBe(ids[1])
+    expect(await client.zrange(`${keyPrefix}rt_visitors:${siteId}`, 0, -1)).toEqual([ids[0]])
+  })
+
   it('writes the same presence metadata for a heartbeat carrying a page', async () => {
     await post(
       '/v1/realtime/heartbeat',

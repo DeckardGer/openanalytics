@@ -20,7 +20,7 @@ import {
   DangerZoneContentSkeleton,
   DeleteSiteSection,
 } from "@/components/dashboard/delete-site-section";
-import { ExclusionsPanel } from "@/components/dashboard/exclusions-panel";
+import { IngestSettingsPanels } from "@/components/dashboard/exclusions-panel";
 import { ImportSection } from "@/components/dashboard/import-section";
 import { IntegrationsSection } from "@/components/dashboard/integrations-section";
 import {
@@ -905,7 +905,7 @@ function General({
         </SkeletonReveal>
       </SettingsPanel>
 
-      <ExclusionsPanel revealed={revealed} site={site} />
+      <IngestSettingsPanels revealed={revealed} site={site} />
 
       <PublicDashboardSection
         loaded={publicSettings}

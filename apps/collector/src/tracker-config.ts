@@ -43,13 +43,13 @@ export interface TrackerConfigStore {
  */
 export const TRACKER_CONFIG_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=3600'
 
-export function etagFor(record: TrackerConfigRecord): string {
+export function etagFor(record: TrackerConfigRecord, gpc = false): string {
   // The paused light is part of the tag (ADR-0074, amendment 2): the paused
   // state moves without a `config_version` bump, and a body changing under a stable
   // tag is precisely the stale-304 trap — a browser would revalidate its
   // cached "paused" forever and never notice the window reopening.
   const paused = record.config.collection_paused === true ? '-paused' : ''
-  return `"oa-${record.siteId}-${record.config.config_version}${paused}"`
+  return `"oa-${record.siteId}-${record.config.config_version}${paused}${gpc ? '-gpc' : ''}"`
 }
 
 /**
@@ -141,7 +141,11 @@ export function createTrackerConfigRoutes(
       }
     }
 
-    const etag = etagFor(record)
+    // A browser may send the header without exposing the DOM signal.
+    // Partition both shared HTTP caches and the tracker's conditional GET.
+    const gpc = c.req.header('sec-gpc') === '1'
+    const etag = etagFor(record, gpc)
+    c.header('Vary', 'Sec-GPC')
     c.header('ETag', etag)
     c.header('Cache-Control', TRACKER_CONFIG_CACHE_CONTROL)
 
@@ -149,7 +153,11 @@ export function createTrackerConfigRoutes(
 
     // Parsed on the way out: a malformed stored configuration is a server fault,
     // not something to hand a browser.
-    return c.json(trackerConfigSchema.parse(record.config))
+    return c.json(
+      trackerConfigSchema.parse(
+        gpc ? { ...record.config, visitor_identity: 'cookieless' } : record.config,
+      ),
+    )
   })
 
   return routes

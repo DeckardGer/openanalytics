@@ -163,7 +163,7 @@ export function stripLinkingHints(
   const kept: Record<string, PropertyValue> = {}
   let removed = false
   for (const key of Object.keys(properties)) {
-    if (LINKING_HINT_PROPERTY_KEYS.indexOf(key.trim().toLowerCase()) !== -1) {
+    if (LINKING_HINT_PROPERTY_KEYS.includes(key.trim().toLowerCase())) {
       removed = true
       continue
     }
@@ -172,8 +172,5 @@ export function stripLinkingHints(
   }
   if (!removed) return extras
 
-  // An event whose only property was the hint sends no property bag at all,
-  // rather than an empty object the server would have to interpret.
-  const { properties: _hint, ...rest } = extras
-  return Object.keys(kept).length === 0 ? rest : { ...rest, properties: kept }
+  return { ...extras, properties: Object.keys(kept).length ? kept : undefined }
 }

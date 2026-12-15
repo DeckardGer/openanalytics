@@ -112,6 +112,9 @@ describe('engagement', () => {
     expect(engagement).toHaveLength(1)
     const payload = engagement[0]?.['engagement'] as { visible_ms: number; active_ms: number }
     expect(payload.visible_ms).toBe(4_000)
+    expect((engagement[0]?.['page'] as { url?: string })?.url).toBe(
+      'https://shop.example.com/pricing?utm_source=google',
+    )
     harness.stop()
   })
 

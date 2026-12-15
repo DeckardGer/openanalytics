@@ -1,4 +1,9 @@
-import { FILTER_DIMENSIONS, normalizeFilters, parseAnalyticsFilters } from '@openanalytics/domain'
+import {
+  FILTER_DIMENSIONS,
+  normalizeFilters,
+  parseAnalyticsFilters,
+  type AnalyticsFilter,
+} from '@openanalytics/domain'
 import { describe, expect, it } from 'vitest'
 import { AnalyticsService } from '../../apps/api/src/analytics/service.ts'
 import { MCP_TOOLS } from '../../apps/api/src/http/mcp.ts'
@@ -350,6 +355,72 @@ describe('a channel filter', () => {
   })
 })
 
+describe('the outbound links read under a filter', () => {
+  // The outbound card is one more breakdown under the filter chips, so it
+  // takes the same filter set the same way: a channel resolved to the entry
+  // tuples first, every other clause passed through, and the tracker's own
+  // `oa:` events filterable by name like any custom event.
+  const TUPLES = [
+    { referrer_domain: 'google.com', utm_source: 'google', utm_medium: 'cpc', sessions: '9' },
+    { referrer_domain: '', utm_source: '', utm_medium: '', sessions: '30' },
+  ]
+  const outbound = (filters: readonly AnalyticsFilter[]) => ({
+    ...base,
+    limit: 10,
+    filters,
+  })
+
+  it('resolves a channel clause before the filtered read, as every other card does', async () => {
+    const { service, gateway } = serviceWith((operation) =>
+      operation === 'analytics.freshness'
+        ? FRESH
+        : operation === 'analytics.session_source_tuples'
+          ? TUPLES
+          : [],
+    )
+    await service.outboundLinks(
+      outbound([{ dimension: 'channel', operator: 'is', values: ['paid'] }]),
+    )
+    const call = gateway.calls.find((c) => c.operation === 'analytics.filtered_outbound_links')
+    expect(call?.params['filters']).toEqual([
+      { dimension: 'source_tuple', operator: 'is', values: ['google.com\u001fgoogle\u001fcpc'] },
+    ])
+  })
+
+  it("passes an event clause on the tracker's own events through, property and all", async () => {
+    const { service, gateway } = serviceWith((operation) =>
+      operation === 'analytics.freshness' ? FRESH : [],
+    )
+    const filters: AnalyticsFilter[] = [
+      { dimension: 'event', operator: 'is', values: ['oa:scroll_50'] },
+      {
+        dimension: 'event',
+        operator: 'is',
+        values: ['oa:outbound_link'],
+        where: { key: 'host', value: 'github.com' },
+      },
+    ]
+    await service.outboundLinks(outbound(filters))
+    const call = gateway.calls.find((c) => c.operation === 'analytics.filtered_outbound_links')
+    expect(call?.params['filters']).toEqual(normalizeFilters(filters))
+    expect(gateway.calls.map((c) => c.operation)).not.toContain('analytics.outbound_links_hour')
+  })
+
+  it('refuses a filtered range past the raw cap by name, before any read', async () => {
+    const { service, gateway } = serviceWith((operation) =>
+      operation === 'analytics.freshness' ? FRESH : [],
+    )
+    await expect(
+      service.outboundLinks({
+        ...outbound(US),
+        from: '2026-01-01T00:00:00.000Z',
+        to: '2026-07-01T00:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({ code: 'RANGE_TOO_LARGE', details: { max_span_days: 92 } })
+    expect(gateway.calls.map((c) => c.operation)).not.toContain('analytics.filtered_outbound_links')
+  })
+})
+
 describe('a filtered read that cannot be served is refused, not hung (D-F5)', () => {
   it('names the report that has no filtered operation', async () => {
     // Web vitals are stored per metric and device with no session in them, so
@@ -549,6 +620,7 @@ describe('every read surface can ask the same question', () => {
     '/read/analytics/pages',
     '/read/analytics/sources',
     '/read/analytics/sources/referrer-paths',
+    '/read/analytics/outbound-links',
     '/read/analytics/geography',
     '/read/analytics/devices',
     '/read/analytics/sessions',

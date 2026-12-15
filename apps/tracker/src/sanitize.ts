@@ -1,4 +1,11 @@
-import { LIMITS } from './constants.ts'
+import {
+  EVENT_NAME_MAX_LENGTH,
+  MAX_PROPERTIES_PER_EVENT,
+  PROPERTY_KEY_MAX_LENGTH,
+  PROPERTY_VALUE_MAX_LENGTH,
+  REFERRER_MAX_LENGTH,
+  URL_MAX_LENGTH,
+} from './constants.ts'
 
 /**
  * Client-side sanitization.
@@ -20,48 +27,24 @@ export const REDACTED = '[redacted]'
  * this is the fast local pass, the authoritative catalogue lives in the domain
  * package, and per-site keys arrive through tracker config.
  */
-export const DEFAULT_REDACT_QUERY_KEYS: readonly string[] = [
-  'access_token',
-  'api_key',
-  'apikey',
-  'auth',
-  'code',
-  'email',
-  'id_token',
-  'invite',
-  'jwt',
-  'key',
-  'otp',
-  'password',
-  'phone',
-  'pwd',
-  'reset',
-  'secret',
-  'session',
-  'sid',
-  'signature',
-  'state',
-  'token',
-]
+export const DEFAULT_REDACT_QUERY_KEYS: readonly string[] =
+  'access_token,api_key,apikey,auth,code,email,id_token,invite,jwt,key,otp,password,phone,pwd,reset,secret,session,sid,signature,state,token'.split(
+    ',',
+  )
 
-const SENSITIVE_KEY_PATTERN = /(pass(word|wd)?|secret|token|auth|session|email|phone|credential)/i
-const EMAIL_PATTERN = /[\w.+-]+@[\w-]+\.[\w.-]{2,}/g
-const DIGIT_RUN_PATTERN = /\d[\d\s().+-]{6,}\d/g
-
+/** `slice` already returns the string whole when it fits; no length check needed. */
 export function truncate(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max)
+  return value.slice(0, max)
 }
 
 /** Redact values that look like an email address, a phone/card number or a token. */
 export function redactText(value: string): string {
   return value
-    .replace(EMAIL_PATTERN, REDACTED)
-    .replace(DIGIT_RUN_PATTERN, (match) =>
+    .replace(/[\w.+-]+@[\w-]+\.[\w.-]{2,}/g, REDACTED)
+    .replace(/\d[\d\s().+-]{6,}\d/g, (match) =>
       match.replace(/\D/g, '').length >= 9 ? REDACTED : match,
     )
 }
-
-const REGEX_ESCAPE_PATTERN = /[.*+?^${}()|[\]\\]/g
 
 /**
  * Redact the VALUE of any sensitive query key appearing as `key=value` inside
@@ -71,21 +54,22 @@ const REGEX_ESCAPE_PATTERN = /[.*+?^${}()|[\]\\]/g
  * `page.url` (G-008, ADR-0057 D7).
  */
 export function redactQueryKeyValues(value: string, extraKeys: readonly string[] = []): string {
-  if (value.indexOf('=') === -1) return value
+  if (!value.includes('=')) return value
 
-  const keys = DEFAULT_REDACT_QUERY_KEYS.concat(
-    extraKeys.map((key) => key.toLowerCase()).filter((key) => key !== ''),
+  const keys = DEFAULT_REDACT_QUERY_KEYS.concat(extraKeys.filter(Boolean)).map((key) =>
+    key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
   )
-  const escaped = keys.map((key) => key.replace(REGEX_ESCAPE_PATTERN, '\\$&'))
-  const pattern = new RegExp(`\\b(${escaped.join('|')})=[^&#\\s]*`, 'gi')
+  const pattern = new RegExp(`\\b(${keys.join('|')})=[^&#\\s]*`, 'gi')
   return value.replace(pattern, `$1=${REDACTED}`)
 }
 
-function isRedactedKey(key: string, extra: readonly string[]): boolean {
+export function isRedactedKey(key: string, extra: readonly string[]): boolean {
   const normalized = key.toLowerCase()
-  if (DEFAULT_REDACT_QUERY_KEYS.indexOf(normalized) !== -1) return true
-  if (extra.indexOf(normalized) !== -1) return true
-  return SENSITIVE_KEY_PATTERN.test(normalized)
+  return (
+    DEFAULT_REDACT_QUERY_KEYS.includes(normalized) ||
+    extra.includes(normalized) ||
+    /(pass(word|wd)?|secret|token|auth|session|email|phone|credential)/i.test(normalized)
+  )
 }
 
 /**
@@ -102,7 +86,7 @@ export function sanitizeUrl(rawUrl: string, redactQueryKeys: readonly string[] =
     return ''
   }
 
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+  if (!/^https?:$/.test(parsed.protocol)) return ''
 
   parsed.hash = ''
   parsed.username = ''
@@ -111,13 +95,13 @@ export function sanitizeUrl(rawUrl: string, redactQueryKeys: readonly string[] =
   const kept = new URLSearchParams()
   parsed.searchParams.forEach((value, key) => {
     if (isRedactedKey(key, redactQueryKeys)) return
-    kept.append(key, truncate(redactText(value), LIMITS.propertyValueMaxLength))
+    kept.append(key, truncate(redactText(value), PROPERTY_VALUE_MAX_LENGTH))
   })
 
-  const search = kept.toString()
-  parsed.search = search === '' ? '' : `?${search}`
+  // The setter adds the `?` itself, and an empty string clears the query.
+  parsed.search = kept.toString()
 
-  return truncate(parsed.toString(), LIMITS.urlMaxLength)
+  return truncate(parsed.toString(), URL_MAX_LENGTH)
 }
 
 /** The document referrer, sanitized the same way; empty when absent or internal-only. */
@@ -126,7 +110,7 @@ export function sanitizeReferrer(
   redactQueryKeys: readonly string[] = [],
 ): string {
   if (referrer === '') return ''
-  return truncate(sanitizeUrl(referrer, redactQueryKeys), LIMITS.referrerMaxLength)
+  return truncate(sanitizeUrl(referrer, redactQueryKeys), REFERRER_MAX_LENGTH)
 }
 
 export type PropertyValue = string | number | boolean | null
@@ -147,23 +131,27 @@ export function sanitizeProperties(
   let count = 0
 
   for (const key of Object.keys(properties)) {
-    if (count >= LIMITS.maxPropertiesPerEvent) break
-    if (key.length === 0 || key.length > LIMITS.propertyKeyMaxLength) continue
-    if (key.toLowerCase().indexOf('oa_') === 0) continue
-    if (!/^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(key)) continue
-    if (isRedactedKey(key, redactQueryKeys)) continue
+    if (count >= MAX_PROPERTIES_PER_EVENT) break
+    if (
+      key.length > PROPERTY_KEY_MAX_LENGTH ||
+      /^oa_/i.test(key) ||
+      !/^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(key) ||
+      isRedactedKey(key, redactQueryKeys)
+    ) {
+      continue
+    }
 
     const value = properties[key]
 
     if (typeof value === 'string') {
-      out[key] = truncate(redactText(value), LIMITS.propertyValueMaxLength)
-      count += 1
+      out[key] = truncate(redactText(value), PROPERTY_VALUE_MAX_LENGTH)
+      count++
     } else if (typeof value === 'boolean' || value === null) {
       out[key] = value
-      count += 1
+      count++
     } else if (typeof value === 'number' && isFinite(value)) {
       out[key] = value
-      count += 1
+      count++
     }
     // Objects, arrays and non-finite numbers have no analytics column; they are
     // dropped rather than stringified into something the server cannot type.
@@ -172,12 +160,20 @@ export function sanitizeProperties(
   return count === 0 ? undefined : out
 }
 
-/** Event names must match the contract's pattern; an invalid name is not sent. */
+/**
+ * Event names must match the contract's pattern; an invalid name is not sent.
+ *
+ * `oa:` is the tracker's own namespace (`oa:outbound_link`, `oa:scroll_50`), in
+ * any case, and a name in it is refused from every site-facing door — `track`,
+ * `conversion`, `data-oa-event`, `data-oa-scroll` — so a site's event can never
+ * be counted as one of ours. The tracker emits its own past this check, and
+ * the collector refuses an `oa:` name it does not know.
+ */
 export function isValidEventName(name: unknown): name is string {
   return (
     typeof name === 'string' &&
-    name.length > 0 &&
-    name.length <= LIMITS.eventNameMaxLength &&
-    /^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(name)
+    name.length <= EVENT_NAME_MAX_LENGTH &&
+    /^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(name) &&
+    !/^oa:/i.test(name)
   )
 }

@@ -1,4 +1,5 @@
 import { ACTIVITY_WINDOW_MS } from './constants.ts'
+import { CAPTURE_PASSIVE, on } from './dom.ts'
 import type { EngagementPayload } from './types.ts'
 
 /**
@@ -21,14 +22,14 @@ export interface EngagementDeps {
   readonly now: () => number
 }
 
-const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'scroll', 'touchstart', 'wheel'] as const
-
 export function createEngagement(deps: EngagementDeps) {
   let visibleSince: number | null = null
   let visibleMs = 0
   let activeMs = 0
   let activeStart: number | null = null
   let activeUntil = 0
+  let offActivity: (() => void) | undefined
+  let offVisibility: (() => void) | undefined
 
   const isVisible = (): boolean => deps.document.visibilityState !== 'hidden'
 
@@ -66,17 +67,18 @@ export function createEngagement(deps: EngagementDeps) {
   return {
     start(): void {
       visibleSince = isVisible() ? deps.now() : null
-      for (const type of ACTIVITY_EVENTS) {
-        deps.window.addEventListener(type, onActivity, { passive: true, capture: true })
-      }
-      deps.document.addEventListener('visibilitychange', onVisibilityChange)
+      offActivity = on(
+        deps.window,
+        'pointerdown keydown scroll touchstart wheel',
+        onActivity,
+        CAPTURE_PASSIVE,
+      )
+      offVisibility = on(deps.document, 'visibilitychange', onVisibilityChange)
     },
 
     stop(): void {
-      for (const type of ACTIVITY_EVENTS) {
-        deps.window.removeEventListener(type, onActivity, { capture: true })
-      }
-      deps.document.removeEventListener('visibilitychange', onVisibilityChange)
+      offActivity?.()
+      offVisibility?.()
     },
 
     /**

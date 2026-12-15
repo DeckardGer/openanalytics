@@ -58,6 +58,8 @@ const EXPECTED_CONSTRAINTS = [
   // exactly-once guard carries the site dimension, NULLS NOT DISTINCT so rows
   // with a NULL site_id or usage_window_id keep it too.
   'usage_batch_deltas_batch_user_window_site_key',
+  // Migration 0055 (cookie mode): a site is cookieless or cookie, nothing else.
+  'site_ingest_settings_visitor_identity_check',
   // M5: the tracker-config bounds mirror the M4 contract, so a value outside
   // them fails at the database rather than reaching a browser.
   'site_ingest_settings_interaction_sampling_check',

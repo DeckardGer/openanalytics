@@ -1,9 +1,13 @@
 import {
+  ELEMENT_TEXT_MAX_LENGTH,
   INTERACTION_MAX_PER_PAGE,
   INTERACTION_THROTTLE_MS,
-  LIMITS,
-  VIEWPORT_BREAKPOINTS,
+  SELECTOR_MAX_LENGTH,
+  VIEWPORT_DESKTOP_MAX,
+  VIEWPORT_MOBILE_MAX,
+  VIEWPORT_TABLET_MAX,
 } from './constants.ts'
+import { CAPTURE_PASSIVE, on } from './dom.ts'
 import { redactQueryKeyValues, redactText, truncate } from './sanitize.ts'
 import type { InteractionPayload, ViewportClass } from './types.ts'
 
@@ -34,26 +38,34 @@ export interface InteractionDeps {
 }
 
 export function viewportClass(width: number): ViewportClass {
-  if (width <= VIEWPORT_BREAKPOINTS.mobile) return 'mobile'
-  if (width <= VIEWPORT_BREAKPOINTS.tablet) return 'tablet'
-  if (width <= VIEWPORT_BREAKPOINTS.desktop) return 'desktop'
+  if (width <= VIEWPORT_MOBILE_MAX) return 'mobile'
+  if (width <= VIEWPORT_TABLET_MAX) return 'tablet'
+  if (width <= VIEWPORT_DESKTOP_MAX) return 'desktop'
   return 'wide'
 }
 
-const VALUE_BEARING_TAGS = ['input', 'textarea', 'select', 'option'] as const
+export function bearsUserInput(element: Element): boolean {
+  return (
+    /^(?:input|textarea|select|option)$/i.test(element.tagName) ||
+    element.getAttribute('contenteditable') !== null
+  )
+}
 
 /**
- * Whether this element holds something a person typed.
+ * An element's visible text as the tracker may store it: never a form field's,
+ * whitespace collapsed, redacted, bounded — `undefined` when nothing is left.
  *
- * Exported because the no-code rule runtime (`rules.ts`) must apply exactly the
- * same test: two copies of "what counts as a form field" would eventually
- * disagree, and the direction that disagreement fails in is a captured input
- * value. One definition, two callers.
+ * Shared with the rule runtime for the same reason `bearsUserInput` is, and
+ * with the same redaction for both callers: the built-in PII patterns and the
+ * site's `redact_query_keys` (ADR-0057 D7). A rule's `text` property is the
+ * same visible text the heatmap stores, so one quoting `?token=` must not be
+ * the door the token leaves by.
  */
-export function bearsUserInput(element: Element): boolean {
-  const tag = element.tagName.toLowerCase()
-  if ((VALUE_BEARING_TAGS as readonly string[]).indexOf(tag) !== -1) return true
-  return element.getAttribute('contenteditable') !== null
+export function elementText(element: Element, extraKeys: readonly string[]): string | undefined {
+  if (bearsUserInput(element)) return undefined
+  const raw = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
+  const text = truncate(redactText(redactQueryKeyValues(raw, extraKeys)), ELEMENT_TEXT_MAX_LENGTH)
+  return text === '' ? undefined : text
 }
 
 /**
@@ -89,20 +101,16 @@ export function selectorFor(element: Element, maxDepth = 4): string {
       break
     }
 
-    const className = current.getAttribute('class')
-    const classes = (className ?? '')
-      .split(/\s+/)
-      .filter((entry) => entry !== '')
-      .slice(0, 2)
+    const classes = (current.getAttribute('class') ?? '').split(/\s+/).filter(Boolean).slice(0, 2)
 
     parts.unshift(classes.length > 0 ? `${tag}.${classes.join('.')}` : tag)
     current = current.parentElement
-    depth += 1
+    depth++
   }
 
   // Ids and class names are author-controlled and occasionally carry an email or
   // an account number; the selector is redacted like any other stored text.
-  const selector = truncate(redactText(parts.join('>')), LIMITS.selectorMaxLength)
+  const selector = truncate(redactText(parts.join('>')), SELECTOR_MAX_LENGTH)
   if (selector !== '') return selector
 
   // Nothing survived: the click landed on `body`/`html`, or redaction consumed
@@ -118,10 +126,9 @@ export function createInteractions(deps: InteractionDeps) {
   let reportedOnThisPage = 0
 
   const onClick = (event: Event): void => {
-    const pointer = event as MouseEvent
-    const target = pointer.target
+    const target = event.target as Element | null
 
-    if (!target || typeof (target as Element).tagName !== 'string') return
+    if (!target || typeof target.tagName !== 'string') return
     if (reportedOnThisPage >= INTERACTION_MAX_PER_PAGE) return
 
     const at = deps.now()
@@ -131,56 +138,36 @@ export function createInteractions(deps: InteractionDeps) {
     if (sampling <= 0) return
     if (sampling < 1 && deps.random() >= sampling) return
 
-    const element = target as Element
     const width = deps.window.innerWidth ?? 0
     const height = deps.window.innerHeight ?? 0
     if (width <= 0 || height <= 0) return
 
-    const clamp = (value: number): number => Math.min(100, Math.max(0, value))
-    const round = (value: number): number => Math.round(value * 100) / 100
+    const pct = (pos: number, size: number): number =>
+      Math.round(Math.min(100, Math.max(0, (pos / size) * 100)) * 100) / 100
 
-    // The site's configured keys join the built-in redaction patterns here, so
-    // a `?token=` quoted in a link's visible text is blurred the same way it
-    // would be on `page.url` (ADR-0057 D7).
     const extraKeys = deps.redactQueryKeys()
 
-    let text: string | undefined
-    if (!bearsUserInput(element)) {
-      const raw = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
-      if (raw !== '') {
-        const redacted = truncate(
-          redactText(redactQueryKeyValues(raw, extraKeys)),
-          LIMITS.elementTextMaxLength,
-        )
-        if (redacted !== '') text = redacted
-      }
-    }
-
     lastReportedAt = at
-    reportedOnThisPage += 1
+    reportedOnThisPage++
 
     deps.emit({
-      x_percent: round(clamp((pointer.clientX / width) * 100)),
-      y_percent: round(clamp((pointer.clientY / height) * 100)),
+      x_percent: pct((event as MouseEvent).clientX, width),
+      y_percent: pct((event as MouseEvent).clientY, height),
       viewport_class: viewportClass(width),
       viewport_width: Math.round(width),
-      // Key-value redaction substitutes rather than removes, so the non-empty
-      // guarantee `selectorFor` provides survives it; re-truncated because the
-      // substitution can lengthen the string past the contract limit.
-      selector: truncate(
-        redactQueryKeyValues(selectorFor(element), extraKeys),
-        LIMITS.selectorMaxLength,
-      ),
-      ...(text === undefined ? {} : { text }),
+      selector: truncate(redactQueryKeyValues(selectorFor(target), extraKeys), SELECTOR_MAX_LENGTH),
+      text: elementText(target, extraKeys),
     })
   }
 
+  let off: (() => void) | undefined
+
   return {
     start(): void {
-      deps.document.addEventListener('click', onClick, { capture: true, passive: true })
+      off = on(deps.document, 'click', onClick, CAPTURE_PASSIVE)
     },
     stop(): void {
-      deps.document.removeEventListener('click', onClick, { capture: true })
+      off?.()
     },
     /** The ceiling is per pageview, so an SPA route change resets it. */
     onRouteChange(): void {
