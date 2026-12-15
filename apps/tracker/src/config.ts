@@ -1,5 +1,6 @@
 import type { TrackerConfigPatch, TrackerRuntimeConfig } from './core.ts'
 import type { SafeStorage } from './storage.ts'
+import { endpoint } from './transport.ts'
 
 /**
  * Tracker configuration fetch (docs snapshot 02 §11).
@@ -214,9 +215,10 @@ export async function loadTrackerConfig(
   const fetchImpl = deps.fetchImpl
   if (!fetchImpl) return offline()
 
-  const url = `${deps.collectorUrl.replace(/\/+$/, '')}/v1/tracker/config?key=${encodeURIComponent(
-    deps.trackingKey,
-  )}`
+  const url = endpoint(
+    deps.collectorUrl,
+    `/v1/tracker/config?key=${encodeURIComponent(deps.trackingKey)}`,
+  )
 
   try {
     const response = await fetchImpl(url, {

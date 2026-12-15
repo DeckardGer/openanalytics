@@ -5,7 +5,7 @@ import {
   TRACKER_SCHEMA_VERSION,
 } from './constants.ts'
 import type { RetryQueue } from './storage.ts'
-import type { EventBatchBody, HeartbeatBody, TrackerContext, TrackerEvent } from './types.ts'
+import type { HeartbeatBody, TrackerContext, TrackerEvent } from './types.ts'
 
 /**
  * Batching and delivery.
@@ -42,8 +42,8 @@ export interface TransportDeps {
   readonly onError?: (reason: string) => void
 }
 
-function endpoint(base: string, path: string): string {
-  return `${base.replace(/\/+$/, '')}${path}`
+export function endpoint(base: string, path: string): string {
+  return base.replace(/\/+$/, '') + path
 }
 
 /** Split a run of events into batches inside both contract limits. */
@@ -91,17 +91,17 @@ export function createTransport(deps: TransportDeps) {
   let buffer: TrackerEvent[] = []
   let flushScheduled = false
 
-  const body = (events: readonly TrackerEvent[], visitorId?: string): string => {
-    const batch: EventBatchBody = {
+  const envelope = (fields: Record<string, unknown>, visitorId?: string): string =>
+    JSON.stringify({
       schema_version: TRACKER_SCHEMA_VERSION,
       tracking_key: deps.trackingKey,
       sent_at: new Date(deps.now()).toISOString(),
       client_visitor_id: visitorId,
-      context: deps.context,
-      events,
-    }
-    return JSON.stringify(batch)
-  }
+      ...fields,
+    })
+
+  const body = (events: readonly TrackerEvent[], visitorId?: string): string =>
+    envelope({ context: deps.context, events }, visitorId)
 
   const requeue = (events: readonly TrackerEvent[], reason: string): void => {
     deps.queue.push(events, deps.now())
@@ -218,14 +218,7 @@ export function createTransport(deps: TransportDeps) {
      * never retried (docs snapshot 02 §7.2, D-101: usage weight 0).
      */
     sendHeartbeat(payload: Omit<HeartbeatBody, 'schema_version' | 'tracking_key' | 'sent_at'>) {
-      const heartbeat: HeartbeatBody = {
-        client_visitor_id: deps.visitorId?.(),
-        schema_version: TRACKER_SCHEMA_VERSION,
-        tracking_key: deps.trackingKey,
-        sent_at: new Date(deps.now()).toISOString(),
-        ...payload,
-      }
-      const serialized = JSON.stringify(heartbeat)
+      const serialized = envelope(payload, deps.visitorId?.())
 
       const beaconImpl = deps.beaconImpl
       const fetchImpl = deps.fetchImpl
