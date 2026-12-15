@@ -82,7 +82,7 @@ export function redactQueryKeyValues(value: string, extraKeys: readonly string[]
   return value.replace(pattern, `$1=${REDACTED}`)
 }
 
-function isRedactedKey(key: string, extra: readonly string[]): boolean {
+export function isRedactedKey(key: string, extra: readonly string[]): boolean {
   const normalized = key.toLowerCase()
   if (DEFAULT_REDACT_QUERY_KEYS.indexOf(normalized) !== -1) return true
   if (extra.indexOf(normalized) !== -1) return true

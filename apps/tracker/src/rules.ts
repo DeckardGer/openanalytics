@@ -1,6 +1,14 @@
 import { LIMITS } from './constants.ts'
 import { elementText } from './interaction.ts'
-import { isValidEventName, redactText, sanitizeProperties, truncate } from './sanitize.ts'
+import {
+  isRedactedKey,
+  isValidEventName,
+  redactQueryKeyValues,
+  redactText,
+  sanitizeProperties,
+  sanitizeUrl,
+  truncate,
+} from './sanitize.ts'
 import type { PropertyValue } from './sanitize.ts'
 
 /**
@@ -139,31 +147,29 @@ function extract(
   element: Element | null,
   context: ExtractContext,
 ): string | undefined {
+  const arg = rule.argument ?? ''
   switch (rule.source) {
     case 'text':
       return element ? elementText(element, context.queryKeys) : undefined
     case 'element_tag':
-      return element ? element.tagName.toLowerCase() : undefined
+      return element?.tagName.toLowerCase()
     case 'page_path':
-      return context.path
+      return redactText(context.path)
     case 'page_url':
-      return context.url
+      return context.url || undefined
     case 'page_title':
-      return context.title === '' ? undefined : context.title
+      return redactText(context.title) || undefined
     case 'attribute': {
-      const name = rule.argument ?? ''
-      if (!element || !ATTRIBUTE_ALLOWED.test(name)) return undefined
-      const value = element.getAttribute(name)
-      return value === null ? undefined : truncate(redactText(value), LIMITS.propertyValueMaxLength)
+      if (!element || !ATTRIBUTE_ALLOWED.test(arg)) return undefined
+      const value = element.getAttribute(arg)
+      return value === null ? undefined : redactText(redactQueryKeyValues(value, context.queryKeys))
     }
     case 'url_param': {
-      const value = context.search?.get(rule.argument ?? '')
-      return value == null ? undefined : truncate(redactText(value), LIMITS.propertyValueMaxLength)
+      const value = isRedactedKey(arg, context.queryKeys) ? null : context.search?.get(arg)
+      return value == null ? undefined : redactText(value)
     }
     case 'constant':
-      return rule.argument === undefined
-        ? undefined
-        : truncate(rule.argument, LIMITS.propertyValueMaxLength)
+      return rule.argument
     default:
       // An unknown source is dropped rather than guessed at. A tracker cached in
       // a browser can be older than the server that published the rule.
@@ -182,7 +188,7 @@ function propertiesFor(
   for (const property of rule.properties) {
     const value = extract(property, element, context)
     if (value !== undefined) {
-      out[property.key] = value
+      out[property.key] = truncate(value, LIMITS.propertyValueMaxLength)
       any = true
     }
   }
@@ -227,12 +233,13 @@ export function createRules(deps: RulesDeps) {
     } catch {
       /* a malformed query string is no query string */
     }
+    const queryKeys = deps.redactQueryKeys()
     return {
       path: location.pathname,
-      url: location.href,
+      url: sanitizeUrl(location.href, queryKeys),
       title: deps.document.title ?? '',
       search,
-      queryKeys: deps.redactQueryKeys(),
+      queryKeys,
     }
   }
 

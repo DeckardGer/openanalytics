@@ -216,6 +216,58 @@ describe('no-code rules in the browser', () => {
     h.stop()
   })
 
+  it('sanitizes page_url, url_param, attribute, page_path and page_title rule properties', async () => {
+    resetBrowser(
+      `/users/jane@example.com/${'a'.repeat(260)}?token=s3cr3t&ref=partner-7&plan=pro#reset=xyz`,
+    )
+    document.title = `Welcome ${'t'.repeat(280)}`
+    html(
+      '<section class="pricing"><a class="cta" href="https://x.test/go?token=abc&ref=p1&plan=pro">Go</a></section>',
+    )
+    const h = withRules(
+      [
+        {
+          rule_id: 'r_ctx',
+          name: 'ctx_clicked',
+          version: 1,
+          trigger: 'click',
+          selector: 'a.cta',
+          properties: [
+            { key: 'url', source: 'page_url' },
+            { key: 'path', source: 'page_path' },
+            { key: 'title', source: 'page_title' },
+            { key: 'href', source: 'attribute', argument: 'href' },
+            { key: 'secret_param', source: 'url_param', argument: 'token' },
+            { key: 'site_param', source: 'url_param', argument: 'ref' },
+            { key: 'safe_param', source: 'url_param', argument: 'plan' },
+          ],
+        },
+      ],
+      { redactQueryKeys: ['ref'] },
+    )
+
+    document.querySelector('a')?.addEventListener('click', (event) => event.preventDefault())
+    document.querySelector('a')?.click()
+    await settle()
+    h.tracker.flush()
+    await settle()
+
+    const properties = h.eventsOfType('custom_event')[0]?.['properties'] as Record<string, string>
+    expect(properties['url']).not.toContain('s3cr3t')
+    expect(properties['url']).not.toContain('partner-7')
+    expect(properties['url']).not.toContain('reset=xyz')
+    expect(properties['url']?.length).toBeLessThanOrEqual(256)
+    expect(properties['path']).not.toContain('jane@example.com')
+    expect(properties['path']?.length).toBeLessThanOrEqual(256)
+    expect(properties['title']?.length).toBeLessThanOrEqual(256)
+    expect(properties['href']).toBe('https://x.test/go?token=[redacted]&ref=[redacted]&plan=pro')
+    expect(properties['secret_param']).toBeUndefined()
+    expect(properties['site_param']).toBeUndefined()
+    expect(properties['safe_param']).toBe('pro')
+
+    h.stop()
+  })
+
   it('fires a submit rule on the form, not on the button inside it', async () => {
     html('<form class="signup"><button type="submit">Go</button></form>')
     const h = withRules([
