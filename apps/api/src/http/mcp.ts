@@ -466,6 +466,68 @@ const mcpTools: McpToolDefinition[] = [
     scope: 'analytics:read',
   },
   {
+    name: 'ai_crawlers',
+    title: 'AI Crawlers',
+    description:
+      'Which AI crawlers fetched a site and what for. Crawlers run no JavaScript, so these are requests the site reported from its own server, never visitors, and they are in no visitor figure. Returns totals by purpose (answer = a live fetch a person triggered by asking an assistant, e.g. ChatGPT-User; index = AI search indexing, e.g. OAI-SearchBot; train = may feed model training, e.g. GPTBot; other), one row per crawler with its company, and hits per crawler over time. A hit is verified when its address was inside the ranges the vendor publishes, unverified (spoofed) when the vendor publishes ranges and it was not, unknown when nothing could be checked; spoofed_hits is reported whatever the filter. Empty when the site sends no crawler hits. At most 367 days.',
+    path: '/read/analytics/crawlers',
+    params: [
+      ...RANGE_PARAMS,
+      {
+        name: 'verdicts',
+        description:
+          'Which hits to count: "all", or a comma-separated list of verified, unverified, unknown. Omit for verified,unknown — everything not known to be spoofed.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'ai_crawled_pages',
+    title: 'AI Crawled Pages',
+    description:
+      'The paths AI crawlers fetched most, with how many distinct crawlers asked for each and how many answers were errors (4xx or 5xx). Paths carry no query string. Narrow with purpose (answer, index, train, other) or crawler (a key from ai_crawlers, e.g. gptbot).',
+    path: '/read/analytics/crawlers/pages',
+    params: [
+      ...RANGE_PARAMS,
+      LIMIT_PARAM,
+      {
+        name: 'verdicts',
+        description:
+          'Which hits to count: "all", or a comma-separated list of verified, unverified, unknown. Omit for verified,unknown — everything not known to be spoofed.',
+        required: false,
+      },
+      { name: 'purpose', description: 'answer, index, train or other.', required: false },
+      {
+        name: 'crawler',
+        description: 'A crawler key as ai_crawlers rows spell it, e.g. "claudebot".',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'ai_crawled_vs_referred',
+    title: 'AI Crawled vs. Referred',
+    description:
+      'Per page and AI company: how often the company’s crawlers fetched the page (crawler_hits) beside how many visitors its assistant sent there (referred_visitors, the same visits top_sources labels channel "ai"). Answers "are the pages OpenAI crawls the ones ChatGPT sends people to". A hit is a request and a visitor is a person; the two are not the same unit. At most 92 days, because the visits are read from raw events.',
+    path: '/read/analytics/crawlers/referrals',
+    params: [
+      ...RANGE_PARAMS,
+      LIMIT_PARAM,
+      {
+        name: 'verdicts',
+        description:
+          'Which hits to count: "all", or a comma-separated list of verified, unverified, unknown. Omit for verified,unknown — everything not known to be spoofed.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
     name: 'referrer_paths',
     title: 'Referrer Paths',
     description:

@@ -45,6 +45,7 @@ import {
   parseVisitorHash,
   recentWindow,
   type FunnelQuery,
+  crawlerRequest,
   parseFilters,
   parseLimit,
   parsePagesSort,
@@ -53,6 +54,7 @@ import {
   parseResolution,
   parseSourcesGroupBy,
 } from './analytics.ts'
+import { parseCrawlerKey, parseCrawlerPurpose } from '../analytics/crawlers.ts'
 import type { CredentialUseRecorder } from './credential-events.ts'
 import { bearerToken, canonicalSiteId } from './middleware.ts'
 import {
@@ -294,6 +296,8 @@ function clientIp(headerValue: string | undefined): string {
 
 /** The private key's scheme prefix (`packages/postgres` mints it). */
 const PRIVATE_KEY_PREFIX = 'oa_sk_'
+/** The schemes of the two key types that are never read credentials. */
+const NON_READ_KEY_SCHEME = /^oa_(?:pk|ik)_/
 
 /**
  * The site selector for a token-authenticated request (ADR-0043 D3).
@@ -461,6 +465,12 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
       await next()
       return
     }
+
+    // A key of one of the other two types is refused by its scheme, before it
+    // can be mistaken for an OAuth token and cost a lookup: the public tracking
+    // key (`oa_pk_`) and the server ingest key (`oa_ik_`, migration 0053) write,
+    // and neither reads anything on any endpoint.
+    if (NON_READ_KEY_SCHEME.test(token)) refuse()
 
     if (!OAUTH_TOKEN_SHAPE.test(token)) refuse()
     const grant = await resolveOAuthAccessToken(db, token)
@@ -990,6 +1000,36 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         limit: parseLimit(query),
         filters: parseFilters(query),
         groupBy: parseSourcesGroupBy(query),
+      }),
+    )
+  })
+  // The Crawlers report: AI crawler hits and nothing about any visitor, so it
+  // is open to a key as well as to a person (the same reads the dashboard's
+  // routes serve, through the same parser).
+  reads.get('/crawlers', async (c) => {
+    return c.json(
+      await analytics().crawlers(
+        crawlerRequest(c.get('readPrincipal').siteId, c.get('siteCacheEpoch'), c.req.query()),
+      ),
+    )
+  })
+  reads.get('/crawlers/pages', async (c) => {
+    const query = c.req.query()
+    return c.json(
+      await analytics().crawlerPages({
+        ...crawlerRequest(c.get('readPrincipal').siteId, c.get('siteCacheEpoch'), query),
+        purpose: parseCrawlerPurpose(query['purpose']),
+        crawler: parseCrawlerKey(query['crawler']),
+        limit: parseLimit(query),
+      }),
+    )
+  })
+  reads.get('/crawlers/referrals', async (c) => {
+    const query = c.req.query()
+    return c.json(
+      await analytics().crawlerReferrals({
+        ...crawlerRequest(c.get('readPrincipal').siteId, c.get('siteCacheEpoch'), query),
+        limit: parseLimit(query),
       }),
     )
   })

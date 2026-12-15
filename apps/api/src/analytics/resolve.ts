@@ -657,6 +657,10 @@ export const TIMEZONE_OPERATIONS: ReadonlySet<string> = new Set([
   'analytics.filtered_timeseries_hour',
   'analytics.filtered_timeseries_day',
   'analytics.filtered_timeseries_week',
+  // The crawler series (ClickHouse migration 0032) bucket hits in local time.
+  // The crawler totals and page lists have no bucket and take no zone.
+  'analytics.crawler_timeseries_hour',
+  'analytics.crawler_timeseries_day',
 ])
 
 /**

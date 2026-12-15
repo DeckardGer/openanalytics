@@ -909,24 +909,25 @@ Every tool is a request against the api's own routes with your token, so
 membership, roles, the site's status and the query budget apply exactly as
 they do in the dashboard. The read tools:
 
-| Tool                                                                                               | Scope            | Reads                                                                  |
-| -------------------------------------------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------- |
-| `list_sites`, `site_install`                                                                       | `site:read`      | Your sites; one site's snippet and tracking key                        |
-| `site_overview`, `site_timeseries`, `top_pages`, `top_sources`, `geography`, `devices`, `sessions` | `analytics:read` | The dashboard's aggregate reports                                      |
-| `custom_events`, `performance`                                                                     | `analytics:read` | Custom events with their labels; web vitals                            |
-| `custom_event_properties`                                                                          | `analytics:read` | One custom event's top property values per key, plus an `other` row    |
-| `referrer_paths`                                                                                   | `analytics:read` | The pages on a referring site that sent visits, at most 92 days        |
-| `funnel_results`                                                                                   | `analytics:read` | A stored funnel by id, or ad-hoc steps: counts and conversion per step |
-| `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's page trail          |
-| `list_funnels`, `list_event_definitions`, `list_widgets`, `share_settings`                         | `analytics:read` | A site's saved funnels, event definitions, widgets and share settings  |
-| `list_mentions`                                                                                    | `analytics:read` | Public X posts that mention a site, newest first                       |
-| `list_notes`                                                                                       | `analytics:read` | Notes the team pinned to moments on a site's chart, newest first       |
-| `revenue_summary`, `revenue_timeseries`                                                            | `revenue:read`   | Revenue totals and buckets. Owners only                                |
-| `revenue_by_source`, `events_before_purchase`                                                      | `revenue:read`   | Revenue by source or entry page; events before buying. Owners only     |
-| `revenue_segments`                                                                                 | `revenue:read`   | Visitor segments (source × country × device) by value. Owners only     |
-| `subscription_summary`, `subscription_timeseries`                                                  | `revenue:read`   | MRR, churn, trials and new vs renewal charges. Owners only             |
-| `ads_campaigns`                                                                                    | `revenue:read`   | Meta ad spend, revenue and ROAS per campaign. Owners only              |
-| `team_members`                                                                                     | `team:read`      | A site's members, with email addresses                                 |
+| Tool                                                                                               | Scope            | Reads                                                                                         |
+| -------------------------------------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------- |
+| `list_sites`, `site_install`                                                                       | `site:read`      | Your sites; one site's snippet and tracking key                                               |
+| `site_overview`, `site_timeseries`, `top_pages`, `top_sources`, `geography`, `devices`, `sessions` | `analytics:read` | The dashboard's aggregate reports                                                             |
+| `custom_events`, `performance`                                                                     | `analytics:read` | Custom events with their labels; web vitals                                                   |
+| `custom_event_properties`                                                                          | `analytics:read` | One custom event's top property values per key, plus an `other` row                           |
+| `referrer_paths`                                                                                   | `analytics:read` | The pages on a referring site that sent visits, at most 92 days                               |
+| `ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`                                        | `analytics:read` | AI crawler hits by purpose and crawler, the pages they fetched, and crawled vs. sent visitors |
+| `funnel_results`                                                                                   | `analytics:read` | A stored funnel by id, or ad-hoc steps: counts and conversion per step                        |
+| `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's page trail                                 |
+| `list_funnels`, `list_event_definitions`, `list_widgets`, `share_settings`                         | `analytics:read` | A site's saved funnels, event definitions, widgets and share settings                         |
+| `list_mentions`                                                                                    | `analytics:read` | Public X posts that mention a site, newest first                                              |
+| `list_notes`                                                                                       | `analytics:read` | Notes the team pinned to moments on a site's chart, newest first                              |
+| `revenue_summary`, `revenue_timeseries`                                                            | `revenue:read`   | Revenue totals and buckets. Owners only                                                       |
+| `revenue_by_source`, `events_before_purchase`                                                      | `revenue:read`   | Revenue by source or entry page; events before buying. Owners only                            |
+| `revenue_segments`                                                                                 | `revenue:read`   | Visitor segments (source × country × device) by value. Owners only                            |
+| `subscription_summary`, `subscription_timeseries`                                                  | `revenue:read`   | MRR, churn, trials and new vs renewal charges. Owners only                                    |
+| `ads_campaigns`                                                                                    | `revenue:read`   | Meta ad spend, revenue and ROAS per campaign. Owners only                                     |
+| `team_members`                                                                                     | `team:read`      | A site's members, with email addresses                                                        |
 
 The write tools need the matching write scope (`sites:write`, `funnels:write`,
 `events:write`, `widgets:write`, `share:write`, `notes:write`) and the role the
@@ -1038,6 +1039,76 @@ The metric `worker_meta_ads_sync{status}` counts syncs by outcome (`ok`,
 The Ad campaigns card and `ads_campaigns` read revenue for the 499
 `utm_campaign` values with the most last-touch revenue in the range; a campaign
 whose value ranks below them shows no revenue.
+
+### Server-side events and AI crawlers
+
+Two authenticated routes on the **collector** take data from a site's own
+backend instead of from a browser:
+
+- `POST /v1/server/events` — page views and custom events, batched and
+  idempotent.
+- `POST /v1/server/crawler-hits` — the requests AI crawlers (GPTBot, ClaudeBot,
+  ChatGPT-User, PerplexityBot, …) made to the site. Crawlers run no JavaScript,
+  so the tracker never sees them; the site reports them from its middleware or
+  its edge, and the overview's AI crawlers card shows them.
+
+Both are documented for site owners in the dashboard's docs (Server-side
+events, AI crawlers), and the drop-in senders are in
+[`docs/crawlers/`](docs/crawlers/README.md). What an operator needs to know:
+
+**The key.** Both routes take a `server_ingest` key (`oa_ik_…`) in
+`Authorization: Bearer`. An owner mints one under Settings → API keys. It is a
+third key type beside the tracking key and the read key: stored hashed, shown
+once, accepted on these two routes and nowhere else. The public tracking key
+is not accepted here, because these routes let the caller forward a visitor's
+address and user agent.
+
+**The forwarded address is never stored or logged.** On the events route it is
+used in memory for the country, the site's IP exclusions and the anonymous
+visitor hash, exactly as the visitor's own address is on the browser route. On
+the crawler route it is compared with the vendor's published ranges and only
+the verdict (`verified`, `unverified`, `unknown`) is kept. Neither route puts
+it on the queue, in ClickHouse, in a metric label or in an error.
+
+**Crawler hits are not visitors.** They are stored in `crawler_hits` and its
+fifteen-minute rollup `crawler_hits_15m` (ClickHouse migration 0032), never in
+`events_raw`, so no visitor, pageview, session or usage figure moves. Both
+tables are deleted with the site.
+
+**The worker fetches the vendors' published address ranges.** Once any site on
+the install has a server ingest key, the worker makes one anonymous `GET` per
+file per day to each vendor's own host and stores the result in Postgres
+(`crawler_ip_ranges`). The request carries nothing about any site or visitor.
+The hosts are `openai.com`, `claude.com`, `www.perplexity.ai`,
+`developers.google.com`, `www.bing.com`, `search.developer.apple.com`,
+`amzndevresources.com`, `mistral.ai`, `duckduckgo.com` and
+`index.commoncrawl.org`; allow outbound HTTPS to them from the worker if your
+network restricts egress. With no ingest key on the install it fetches
+nothing. A list that cannot be refreshed keeps serving for a week and then
+stops being used, at which point that vendor's hits are recorded `unknown`
+rather than `unverified`.
+
+| Variable                        | Where  | Default | What it does                                                                                               |
+| ------------------------------- | ------ | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `CRAWLER_RANGE_REFRESH_ENABLED` | worker | `true`  | `false` stops the daily fetch for every site. Crawler hits are still recorded, all with verdict `unknown`. |
+
+The metric `worker_crawler_range_fetch{source,status}` says which file was
+fetched and whether it parsed; `collector_crawler_hits_enqueued{crawler,verdict}`
+counts what was accepted and `collector_crawler_hits_ignored{reason}` what was
+not (an unknown user agent, or a path or address the site excludes).
+
+**Limits.** 100 events or 500 hits per request, 256 KiB decoded. The site's
+per-minute ceiling (`RATE_LIMIT_SITE_PER_MINUTE`) and daily safety ceiling
+apply; the per-address and per-visitor ceilings do not, because one backend
+speaks for every visitor.
+
+**Upgrading into it.** ClickHouse migration 0032 creates the two tables, and
+the worker needs `INSERT` and `SELECT` on `crawler_hits`. On the Docker
+Compose profile that grant is rendered when the ClickHouse container starts,
+so the container has to be **recreated**, not restarted
+(`docker compose up -d --force-recreate clickhouse`), as for every migration
+that adds a worker-written table. Until it is, a batch carrying crawler hits
+fails its insert and is retried; visitor events are unaffected.
 
 ### Health
 

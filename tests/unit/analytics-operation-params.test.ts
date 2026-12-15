@@ -65,6 +65,14 @@ const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
   // allowlist the api read from Postgres.
   'analytics.custom_event_properties_hour': { event_name: 'e', all_keys: true, keys: [] },
   'analytics.custom_event_properties_day': { event_name: 'e', all_keys: false, keys: ['plan'] },
+  // The crawler reads (ClickHouse migration 0032) always state which verdicts
+  // they sum over; the landings read takes the classifier's host and tag list.
+  'analytics.crawler_summary': { verdicts: ['verified', 'unknown'] },
+  'analytics.crawler_timeseries_hour': { verdicts: ['verified'] },
+  'analytics.crawler_timeseries_day': { verdicts: ['verified', 'unverified', 'unknown'] },
+  'analytics.crawler_pages': { verdicts: ['verified', 'unknown'] },
+  'analytics.crawler_page_companies': { verdicts: ['verified', 'unknown'] },
+  'analytics.ai_referral_landings': { needles: ['chatgpt.com', 'claude'] },
 }
 
 /**

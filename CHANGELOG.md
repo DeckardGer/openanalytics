@@ -8,6 +8,92 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## Unreleased
+
+New: server-side event ingest, and AI crawler tracking.
+
+**Upgrade notes. Read these before upgrading.**
+
+1. **Recreate the ClickHouse container, do not restart it.** ClickHouse
+   migration 0032 adds `crawler_hits` and `crawler_hits_15m`, and the worker
+   needs `INSERT` and `SELECT` on `crawler_hits`. On the Docker Compose profile
+   the grant is rendered when the container starts
+   (`infra/selfhost/clickhouse/oa-entrypoint.sh`), so after the upgrade run
+   `docker compose up -d --force-recreate clickhouse`. Until then a batch that
+   carries crawler hits fails its insert and is retried; visitor events are
+   not affected, and nothing is lost.
+2. **Upgrade the collector and the worker together.** Crawler hits travel on
+   the same queue as events. A worker older than this release does not know
+   the payload and drops it as invalid, so a new collector in front of an old
+   worker loses crawler hits (never visitor events). `upgrade.sh` already
+   upgrades both.
+3. **If you set `BOT_RULESET_VERSION` yourself, set it to `2` or remove it.**
+   The bot ruleset is now version 2, and a service refuses to start when the
+   variable names a version the build does not ship. It is unset in the
+   shipped examples, so most installs do nothing.
+4. **The worker makes new outbound requests, once a site uses the feature.**
+   When any site has a server ingest key, the worker fetches the address
+   ranges AI vendors publish for their crawlers: one anonymous `GET` per file
+   per day to `openai.com`, `claude.com`, `www.perplexity.ai`,
+   `developers.google.com`, `www.bing.com`, `search.developer.apple.com`,
+   `amzndevresources.com`, `mistral.ai`, `duckduckgo.com` and
+   `index.commoncrawl.org`. Nothing about a site or a visitor is sent. Set
+   `CRAWLER_RANGE_REFRESH_ENABLED=false` in `env/worker.env` to stop it;
+   crawler hits are then recorded with the verdict `unknown`.
+
+Postgres migration 0053 widens the `api_keys.type` check to admit
+`server_ingest` and adds `crawler_ip_ranges`; it changes no existing row and is
+safe to run ahead of the code. Nothing to do by hand.
+
+### Added
+
+- **Server-side events.** `POST /v1/server/events` on the collector takes page
+  views and custom events from a site's own backend: batched (100 per
+  request), idempotent on a caller-chosen `event_id` (an order number works; a
+  retry answers `duplicate`, a reused id with different content answers `409`),
+  and run through the same validation, rate ceilings, bot filter, exclusions
+  and queue as tracker events. A backend may forward the visitor's user agent,
+  address, URL, referrer and an opaque `visitor_id`. The forwarded address is
+  used for geography, exclusions and the anonymous visitor hash and then
+  dropped; it is never stored or logged.
+- **A third API key type, `server_ingest`** (`oa_ik_…`, scope `ingest:write`).
+  A secret, shown once, minted under Settings → API keys. It is accepted on the
+  two `/v1/server/*` routes and on no read endpoint; the tracking key and read
+  keys are not accepted in its place. Like a site-held read key, it is flagged
+  for rotation rather than revoked when the member who created it leaves.
+- **AI crawler tracking.** `POST /v1/server/crawler-hits` takes the requests AI
+  crawlers made to a site, as the site's server or edge saw them. Each hit is
+  classified against a directory of documented crawlers (company, product and
+  purpose: answer, index, train or other), and where the vendor publishes its
+  crawlers' address ranges the hit is marked verified or unverified. Only that
+  verdict is stored, never the address or the user-agent string. Hits are a
+  table of their own and never part of any visitor figure.
+- **An AI crawlers card on the overview**, with AI answers / Indexing /
+  Training tabs and their counts, hits over time per crawler, the crawler list
+  with company icons, the most-crawled pages, and each page's crawler hits
+  beside the visitors the same company's assistant sent. Verified and
+  unverifiable hits are shown by default; spoofed hits are counted separately
+  and can be shown instead. The empty state carries the setup steps.
+- **Drop-in senders** in `docs/crawlers/`: one dependency-free file for a
+  Next.js middleware or proxy, and a Cloudflare Worker example. Both report
+  after the response and never throw.
+- **Reads.** `GET /v1/sites/{site_id}/analytics/crawlers`, `…/crawlers/pages`
+  and `…/crawlers/referrals`, the same three under `/v1/read/analytics/` for a
+  read key or an OAuth token with `analytics:read`, and three MCP tools:
+  `ai_crawlers`, `ai_crawled_pages` and `ai_crawled_vs_referred`.
+
+### Changed
+
+- **The bot filter is ruleset version 2.** Every crawler in the new directory
+  is now also filtered out of visitor analytics. Version 1 already caught most
+  of them through its generic `…bot` rule, but not user-triggered fetchers
+  whose names end in `-User` or `-Agent` (`Claude-User`, `Amzn-User`,
+  `MistralAI-User`, `Google-Agent`, `Google-GeminiNotebook`). None of those
+  runs the tracker, so no existing number changes; it matters for server-side
+  events, where a site forwards every request's user agent.
+- **`/v1/read` refuses a tracking key or a server ingest key by its prefix**,
+  before any lookup. Both were already refused; this only makes it cheaper.
+
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
 **Upgrade notes: none.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics
