@@ -122,6 +122,7 @@ export {
   type ResolutionInput,
   type RollupResolution,
   type TimezoneAlignment,
+  type PreviousPeriodCut,
   type UtcRange,
 } from './analytics-query.ts'
 
@@ -159,12 +160,18 @@ export {
   computeFunnel,
   createFunnelRequestSchema,
   funnelConfigSchema,
+  funnelPagePatternToLike,
+  funnelPropertyText,
+  funnelStepMatches,
   funnelStepsSchema,
+  parseFunnelStep,
+  resolveFunnelUnits,
   updateFunnelRequestSchema,
   FUNNEL_NAME_MAX_LENGTH,
   FUNNEL_SCOPES,
   FUNNEL_STEP_KEY_MAX_LENGTH,
   MAX_FUNNEL_RANGE_MS,
+  MAX_FUNNEL_STEP_CONDITIONS,
   MAX_FUNNEL_STEPS,
   MAX_FUNNEL_WINDOW_MS,
   MIN_FUNNEL_STEPS,
@@ -172,7 +179,9 @@ export {
   type FunnelConfig,
   type FunnelEvent,
   type FunnelScope,
+  type FunnelStepCondition,
   type FunnelStepResult,
+  type FunnelStepSpec,
   type UpdateFunnelRequest,
 } from './funnel.ts'
 
@@ -369,7 +378,11 @@ export {
 } from './event-sanitize.ts'
 
 export {
+  MAX_REFERRER_PATH_LENGTH,
+  REFERRER_PATHS_MAX_HOSTS,
+  REFERRER_PATHS_MAX_PER_HOST,
   canonicalReferrerHost,
+  referrerPathForDisplay,
   resolveReferrer,
   type ReferrerAttribution,
   type ReferrerContext,
@@ -378,6 +391,19 @@ export {
 export { CLICK_ID_SOURCES, clickIdSourceOf, type ClickIdSource } from './click-id.ts'
 
 export { REF_SOURCE_ALIASES, refSourceOf, type RefSource } from './ref-source.ts'
+export {
+  AI_ASSISTANT_HOSTS,
+  AI_ASSISTANT_TAGS,
+  CHANNELS,
+  EMAIL_TOOL_TAGS,
+  SEARCH_ENGINE_HOSTS,
+  SOCIAL_HOSTS,
+  WEBMAIL_HOSTS,
+  classifyChannel,
+  isChannel,
+  type Channel,
+  type ChannelInput,
+} from './channel.ts'
 
 export {
   FILTER_DIMENSIONS,
@@ -625,7 +651,12 @@ export {
 
 export {
   createRevenueAdapterRegistry,
+  hasLifecycleSupport,
   type RevenueAdapter,
+  type RevenueLifecycleAdapter,
+  type RevenueLifecycleListOutcome,
+  type RevenueLifecycleListPage,
+  type RevenueSubscriptionFetchOutcome,
   type RevenueAdapterRegistry,
   type RevenueCredentialVerification,
   type RevenueEventContext,
@@ -663,6 +694,36 @@ export {
   type RevenueObservation,
   type RevenueSyncResource,
 } from './revenue-ingest.ts'
+
+export {
+  PURCHASE_KINDS,
+  REVENUE_LIFECYCLE_SYNC_RESOURCES,
+  SUBSCRIPTION_CHANGE_KINDS,
+  SUBSCRIPTION_INTERVALS,
+  SUBSCRIPTION_LIFECYCLE_KINDS,
+  isNewConversion,
+  isPayingStatus,
+  isRevenueLifecycleSyncResource,
+  isSubscriptionInterval,
+  monthlyAmountMinor,
+  planSubscriptionLifecycle,
+  purchaseKindFor,
+  revenueLifecycleBackfillEventId,
+  revenueSubscriptionHash,
+  subscriptionInterval,
+  subscriptionMrrMinor,
+  type PurchaseKind,
+  type RevenueInvoiceHint,
+  type RevenueLifecycleSyncResource,
+  type RevenueSubscriptionChange,
+  type RevenueSubscriptionItem,
+  type RevenueSubscriptionObservation,
+  type RevenueSubscriptionSnapshot,
+  type SubscriptionChangeKind,
+  type SubscriptionInterval,
+  type SubscriptionLifecycleFact,
+  type SubscriptionLifecycleKind,
+} from './subscription-lifecycle.ts'
 
 export {
   ECB_BASE_CURRENCY,
@@ -783,3 +844,145 @@ export {
   startOfUtcIsoWeek,
   type SiteCardWindow,
 } from './site-cards.ts'
+
+/**
+ * X mentions (migration 0048): the fxtwitter search parser, the link-to-site
+ * rule, the settings patch normalizer and the query builder the poller uses;
+ * and the author-picture rules (migration 0049): the host allowlist, the size
+ * rewrite and the magic-byte type check.
+ */
+export {
+  MENTION_AUTHOR_NAME_MAX_LENGTH,
+  MENTION_AVATAR_CONTENT_TYPES,
+  MENTION_AVATAR_HOST,
+  MENTION_AVATAR_MAX_AGE_MS,
+  MENTION_AVATAR_MAX_BYTES,
+  MENTION_PLATFORMS,
+  MENTION_POLL_ERRORS,
+  MENTION_TERMS_MAX,
+  MENTION_TERM_MAX_LENGTH,
+  MENTION_TERM_MIN_LENGTH,
+  MENTION_TEXT_MAX_LENGTH,
+  isMentionAuthorHandle,
+  isMentionAvatarUrl,
+  linksToSite,
+  mentionAvatarSourceUrl,
+  mentionQueries,
+  normalizeMentionSettingsPatch,
+  parseFxTwitterSearch,
+  sniffMentionAvatarType,
+  type FxTwitterSearchParse,
+  type MentionAvatarContentType,
+  type MentionPlatform,
+  type MentionPollError,
+  type MentionSettingsIssue,
+  type MentionSettingsPatch,
+  type MentionSettingsPatchResult,
+  type ParsedPost,
+} from './mentions.ts'
+
+/**
+ * Chart notes (migration 0050): the text rule and the create and patch body
+ * validators the notes routes use.
+ */
+export {
+  CHART_NOTES_LIST_LIMIT,
+  CHART_NOTE_TEXT_MAX_LENGTH,
+  normalizeChartNoteText,
+  parseChartNoteCreate,
+  parseChartNotePatch,
+  type ChartNoteCreateResult,
+  type ChartNoteFields,
+  type ChartNoteIssue,
+  type ChartNotePatchResult,
+  type ChartNoteTextIssue,
+  type ChartNoteTextResult,
+} from './chart-notes.ts'
+
+/**
+ * Meta Ads spend and ROAS (migration 0052): the insights parser, rate-limit
+ * reading, Graph error categories, sync windows and the campaign to
+ * `utm_campaign` join.
+ */
+export {
+  META_ADS_BACKFILL_CHUNK_DAYS,
+  META_ADS_ERRORS,
+  META_ADS_FIRST_SYNC_DAYS,
+  META_ADS_RESYNC_DAYS,
+  META_ADS_STATUSES,
+  META_ADS_SYNC_INTERVAL_HOURS,
+  META_ADS_USAGE_BACKOFF_PERCENT,
+  META_GRAPH_API_VERSION,
+  META_GRAPH_HOST,
+  classifyMetaGraphError,
+  convertCampaignSpend,
+  joinCampaignRevenue,
+  metaAdsCredentialAad,
+  metaBackfillChunk,
+  metaSyncWindow,
+  metaUsage,
+  normalizeMetaAccessToken,
+  normalizeMetaAdAccountId,
+  normalizeUtmCampaign,
+  parseMetaInsightsPage,
+  parseMetaSpendMinor,
+  spendDayRange,
+  type CampaignJoin,
+  type CampaignMatch,
+  type CampaignResult,
+  type CampaignSpend,
+  type HeaderReader,
+  type MetaAdsError,
+  type MetaAdsStatus,
+  type MetaInsightsParse,
+  type MetaSpendRow,
+  type MetaUsage,
+  type RoasUnavailable,
+  type UtmCampaignRevenue,
+} from './meta-ads.ts'
+
+/**
+ * Server-side ingest exclusions: IP ranges, paths, countries and hostnames a
+ * site's owner asked not to count. Normalised for storage by the API and
+ * compiled once per config version for matching by the collector.
+ */
+export {
+  EMPTY_INGEST_EXCLUSIONS,
+  EXCLUSION_REASONS,
+  INGEST_EXCLUSION_LIMITS,
+  compileIngestExclusions,
+  exclusionHostnameMatches,
+  normalizeExclusionCountry,
+  normalizeExclusionHostname,
+  normalizeExclusionIpRange,
+  normalizeExclusionPath,
+  normalizeIngestExclusions,
+  type CompiledIngestExclusions,
+  type ExclusionReason,
+  type ExclusionSubject,
+  type IngestExclusions,
+  type IngestExclusionsIssue,
+  type IngestExclusionsResult,
+} from './ingest-exclusions.ts'
+
+/** Revenue by segment (source × country × device): the smoothing maths. */
+export {
+  REVENUE_SEGMENT_CONFIDENCE_EDGES,
+  REVENUE_SEGMENT_MIN_VISITORS,
+  REVENUE_SEGMENT_PRIOR_K,
+  REVENUE_SEGMENTS_MAX_SPAN_DAYS,
+  REVENUE_SEGMENTS_MIN_BUYERS,
+  isRevenueSegmentShown,
+  rankRevenueSegments,
+  revenueSegmentConfidence,
+  revenueSegmentsStatus,
+  revenueSiteRates,
+  scoreRevenueSegment,
+  smoothTowardPrior,
+  withholdBesideLoneHidden,
+  type RevenueSegmentConfidence,
+  type RevenueSegmentCounts,
+  type RevenueSegmentScore,
+  type RevenueSegmentsPrior,
+  type RevenueSegmentsStatus,
+} from './revenue-segments.ts'

@@ -45,6 +45,26 @@ const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
   // without the bound one journey load scans every partition the site has ever
   // had, because the sort key leads on site and object id rather than on time.
   'analytics.revenue_order_objects': { object_id: 'ch_1' },
+  // Perier fork: revenue by source and events before purchase. The visitors denominator is bound to
+  // the dimension values the revenue read returned; the events-before-purchase
+  // read takes its look-back window.
+  ...Object.fromEntries(
+    ['referrer_domain', 'utm_source', 'utm_medium', 'utm_campaign', 'entry_page'].map((slug) => [
+      `analytics.revenue_attribution_visitors_${slug}`,
+      { values: ['google.com', "it's"] },
+    ]),
+  ),
+  'analytics.revenue_events_before_purchase': { window_ms: 86_400_000 },
+  // The referring pages behind a Sources row: the hosts are its subject.
+  'analytics.referrer_paths': { referrer_domains: ['lobste.rs'] },
+  'analytics.filtered_referrer_paths': { referrer_domains: ['lobste.rs'] },
+  // Revenue by segment: the site's value per visitor, which the rows are
+  // ranked against before the limit cuts them.
+  'analytics.revenue_segments': { prior_value_minor: 12.5 },
+  // One event's property breakdown: the event and the
+  // allowlist the api read from Postgres.
+  'analytics.custom_event_properties_hour': { event_name: 'e', all_keys: true, keys: [] },
+  'analytics.custom_event_properties_day': { event_name: 'e', all_keys: false, keys: ['plan'] },
 }
 
 /**

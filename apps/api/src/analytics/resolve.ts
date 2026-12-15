@@ -60,6 +60,21 @@ const snapForRollup: Record<RollupResolution, SnapUnit> = {
   '1d': 'day',
 }
 
+const SNAP_UNIT_MS: Record<SnapUnit, number> = {
+  minute: 60_000,
+  quarter: 900_000,
+  day: MS_PER_DAY,
+}
+
+/**
+ * The length of the bucket a read over `rollup` is snapped to: the step a
+ * comparison of a period still in progress is cut on (`derivePreviousPeriod`),
+ * so its end lands on a boundary the gateway accepts.
+ */
+export function snapStepMsForRollup(rollup: RollupResolution): number {
+  return SNAP_UNIT_MS[snapForRollup[rollup]]
+}
+
 function snapRange(
   from: string,
   to: string,
@@ -393,6 +408,18 @@ export function customEventSamplesOperationFor(sourceRollup: RollupResolution): 
 }
 
 /**
+ * The custom-event property breakdown operation for a resolved aggregate grain
+ * (ClickHouse migration 0030). Not a report, for the reason
+ * `customEventSamplesOperationFor` gives: it takes neither the zone nor the
+ * import parameters, and an imported day carries no properties to break down.
+ */
+export function customEventPropertiesOperationFor(sourceRollup: RollupResolution): string {
+  return sourceRollup === '1d'
+    ? 'analytics.custom_event_properties_day'
+    : 'analytics.custom_event_properties_hour'
+}
+
+/**
  * The entry/exit/bounce operation for a resolved aggregate grain (ADR-0075,
  * D-E1).
  *
@@ -614,6 +641,8 @@ export const TIMEZONE_OPERATIONS: ReadonlySet<string> = new Set([
   // bound to any of the three is a "bound unused parameter" rejection.
   'analytics.revenue_timeseries_hour',
   'analytics.revenue_timeseries_day_local',
+  // The subscription MRR chart (Perier gap 7) buckets in the site's local day.
+  'analytics.subscription_timeseries_day',
   // The filtered charts (ADR-0075). Only the four that bucket in local time:
   // the two UTC variants take no zone, and the filtered breakdowns and totals
   // have no bucket to label and no cutover to render, so a zone bound to any of

@@ -132,11 +132,23 @@ const EXPECTED_READ_TOOLS = [
   'site_timeseries',
   'top_pages',
   'top_sources',
+  'referrer_paths',
   'geography',
   'devices',
   'sessions',
+  'custom_events',
+  'custom_event_properties',
+  'performance',
+  'funnel_results',
+  'recent_visitors',
+  'visitor',
   'revenue_summary',
   'revenue_timeseries',
+  'revenue_by_source',
+  'events_before_purchase',
+  'revenue_segments',
+  'subscription_summary',
+  'subscription_timeseries',
   'site_install',
   'team_members',
   // `billing_usage` was here until the open-core split. It is registered by the
@@ -146,6 +158,9 @@ const EXPECTED_READ_TOOLS = [
   'list_event_definitions',
   'list_widgets',
   'share_settings',
+  'list_mentions',
+  'list_notes',
+  'ads_campaigns',
 ] as const
 
 const EXPECTED_WRITE_TOOLS = [
@@ -161,6 +176,9 @@ const EXPECTED_WRITE_TOOLS = [
   'create_widget',
   'update_widget',
   'update_share_settings',
+  'create_note',
+  'update_note',
+  'delete_note',
 ] as const
 
 describe('the tool roster is pinned by name, not derived', () => {
@@ -177,9 +195,18 @@ describe('the tool roster is pinned by name, not derived', () => {
     // the assistant's catalogue); D3 added seven management reads and twelve
     // writes. 10 + 19 = 29 was the arithmetic until the open-core split moved
     // `billing_usage` out to the surface that serves it, so a build with no such
-    // surface advertises 28.
-    expect(MCP_TOOLS).toHaveLength(28)
-    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(28)
+    // surface advertised 28. The person-only analytics reads (`custom_events`,
+    // `performance`, `funnel_results`, `recent_visitors`, `visitor`) make it 33,
+    // the Perier fork's revenue aggregates (`revenue_by_source`,
+    // `events_before_purchase`) and `custom_event_properties`
+    // 36, and its subscription reads (`subscription_summary`,
+    // `subscription_timeseries`, gap 7) 38, `list_mentions` (the X mentions
+    // list) 39, the chart notes (`list_notes`, `create_note`,
+    // `update_note`, `delete_note`) 43, `referrer_paths` (the referring
+    // pages behind a Sources row) 44, the Meta Ads campaigns read
+    // (`ads_campaigns`) 45, and revenue by segment (`revenue_segments`) 46.
+    expect(MCP_TOOLS).toHaveLength(46)
+    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(46)
     // The five that were missing until the roster was pinned. Named
     // individually so a regression says which one went.
     for (const name of [
@@ -198,13 +225,17 @@ describe('the tool roster is pinned by name, not derived', () => {
 })
 
 describe('annotations divide reads from writes', () => {
-  it('every named write tool is annotated not-read-only and non-destructive', () => {
+  it('every named write tool is annotated not-read-only, and only delete_note destructive', () => {
     for (const name of EXPECTED_WRITE_TOOLS) {
       const t = tool(name)
       expect(t.method, `${name} is a write and must carry a method`).not.toBe(undefined)
       expect(t.method, `${name} is a write`).not.toBe('GET')
       expect(isReadOnlyTool(t), `${name} must not be read-only`).toBe(false)
-      expect(t.annotations?.destructiveHint, `${name} exposes nothing destructive`).toBe(false)
+      // `delete_note` removes a row for good, so a client must be told: the
+      // hint is what makes it ask the human first, every time.
+      expect(t.annotations?.destructiveHint, `${name}'s destructive hint`).toBe(
+        name === 'delete_note',
+      )
     }
   })
 
@@ -227,6 +258,7 @@ describe('annotations divide reads from writes', () => {
       'events:write',
       'widgets:write',
       'share:write',
+      'notes:write',
     ] as const) {
       expect(writeScopes, `${scope} must be reachable from some tool`).toContain(scope)
     }
@@ -258,19 +290,33 @@ describe('annotations divide reads from writes', () => {
  * recomputed the filter would agree with any filter, including a widened one.
  */
 describe('the assistant sees the analytics and revenue reads, and nothing else', () => {
-  it('is exactly these ten tools', () => {
-    expect(ASSISTANT_TOOLS.map((t) => t.name)).toEqual([
-      'list_sites',
-      'site_overview',
-      'site_timeseries',
-      'top_pages',
-      'top_sources',
-      'geography',
-      'devices',
-      'sessions',
-      'revenue_summary',
-      'revenue_timeseries',
-    ])
+  it('is exactly these tools', () => {
+    expect([...ASSISTANT_TOOLS.map((t) => t.name)].sort()).toEqual(
+      [
+        'list_sites',
+        'site_overview',
+        'site_timeseries',
+        'top_pages',
+        'top_sources',
+        'referrer_paths',
+        'geography',
+        'devices',
+        'sessions',
+        'revenue_summary',
+        'revenue_timeseries',
+        'custom_events',
+        'custom_event_properties',
+        'performance',
+        'funnel_results',
+        'revenue_by_source',
+        'events_before_purchase',
+        // Segment aggregates (source × country × device), no person in them.
+        'revenue_segments',
+        // Perier gap 7: Kacper's decision, the assistant gets the subscription reads.
+        'subscription_summary',
+        'subscription_timeseries',
+      ].sort(),
+    )
   })
 
   it('excludes the management reads the session principal carries no scope for', () => {
@@ -278,6 +324,13 @@ describe('the assistant sees the analytics and revenue reads, and nothing else',
     // Read-only, so `isReadOnlyTool` alone would let all four through — these
     // are refused by the path allowlist, which is why it exists.
     for (const name of ['team_members', 'site_install', 'share_settings']) {
+      expect(names, `${name} must not reach the assistant`).not.toContain(name)
+    }
+  })
+
+  it('excludes the per-visitor reads (Perier fork: aggregates only for the assistant)', () => {
+    const names = ASSISTANT_TOOLS.map((t) => t.name)
+    for (const name of ['recent_visitors', 'visitor']) {
       expect(names, `${name} must not reach the assistant`).not.toContain(name)
     }
   })
@@ -291,6 +344,81 @@ describe('the assistant sees the analytics and revenue reads, and nothing else',
       'publish_event_definition',
       'rollback_event_definition',
     ]) {
+      expect(names, `${name} must not reach the assistant`).not.toContain(name)
+    }
+  })
+})
+
+describe('the Meta Ads campaigns tool', () => {
+  it('reads spend, revenue and ROAS from the business route under revenue:read', () => {
+    const req = build('ads_campaigns', {
+      site_id: SITE,
+      from: '2026-11-01T00:00:00Z',
+      to: '2026-11-15T00:00:00Z',
+      timezone: 'Europe/Warsaw',
+    })
+    expect(req.method).toBe('GET')
+    const url = new URL(req.url)
+    expect(url.pathname).toBe(`/v1/sites/${SITE}/marketing/campaigns`)
+    expect(url.searchParams.get('from')).toBe('2026-11-01T00:00:00Z')
+    expect(url.searchParams.get('to')).toBe('2026-11-15T00:00:00Z')
+    expect(url.searchParams.get('timezone')).toBe('Europe/Warsaw')
+    expect(tool('ads_campaigns').scope).toBe('revenue:read')
+    expect(isReadOnlyTool(tool('ads_campaigns'))).toBe(true)
+  })
+
+  it('stays out of the assistant, whose session reaches only the read arm', () => {
+    expect(ASSISTANT_TOOLS.map((t) => t.name)).not.toContain('ads_campaigns')
+  })
+})
+
+describe('the chart note tools', () => {
+  it('list_notes reads the range from the business route with analytics:read', () => {
+    const req = build('list_notes', {
+      site_id: SITE,
+      from: '2026-11-01T00:00:00Z',
+      to: '2026-11-15T00:00:00Z',
+    })
+    expect(req.method).toBe('GET')
+    const url = new URL(req.url)
+    expect(url.pathname).toBe(`/v1/sites/${SITE}/notes`)
+    expect(url.searchParams.get('from')).toBe('2026-11-01T00:00:00Z')
+    expect(url.searchParams.get('to')).toBe('2026-11-15T00:00:00Z')
+    expect(tool('list_notes').scope).toBe('analytics:read')
+  })
+
+  it('create_note posts { at, text } with notes:write', async () => {
+    const req = build('create_note', {
+      site_id: SITE,
+      body: { at: '2026-11-10T12:00:00.000Z', text: 'Launched v2' },
+    })
+    expect(req.method).toBe('POST')
+    expect(new URL(req.url).pathname).toBe(`/v1/sites/${SITE}/notes`)
+    expect(await req.json()).toEqual({ at: '2026-11-10T12:00:00.000Z', text: 'Launched v2' })
+    expect(tool('create_note').scope).toBe('notes:write')
+    const schema = inputSchema(tool('create_note')) as {
+      properties: { body: { required: string[]; properties: { text: { maxLength: number } } } }
+    }
+    expect(schema.properties.body.required).toEqual(['at', 'text'])
+    expect(schema.properties.body.properties.text.maxLength).toBe(280)
+  })
+
+  it('update_note and delete_note name the note in the path', async () => {
+    const update = build('update_note', { site_id: SITE, note_id: 'n/1', body: { text: 'x' } })
+    expect(update.method).toBe('PATCH')
+    expect(new URL(update.url).pathname).toBe(`/v1/sites/${SITE}/notes/n%2F1`)
+    const remove = build('delete_note', { site_id: SITE, note_id: 'n1' })
+    expect(remove.method).toBe('DELETE')
+    expect(new URL(remove.url).pathname).toBe(`/v1/sites/${SITE}/notes/n1`)
+    expect(await remove.text()).toBe('')
+    for (const name of ['update_note', 'delete_note']) {
+      expect(tool(name).scope).toBe('notes:write')
+    }
+  })
+
+  it('none of them reaches the assistant', () => {
+    const names = ASSISTANT_TOOLS.map((t) => t.name)
+    for (const name of ['list_notes', 'create_note', 'update_note', 'delete_note']) {
       expect(names, `${name} must not reach the assistant`).not.toContain(name)
     }
   })

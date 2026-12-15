@@ -10,6 +10,15 @@ import {
   isUtcDayAligned,
   isUtcMinuteAligned,
   isUtcQuarterAligned,
+  MAX_FUNNEL_STEP_CONDITIONS,
+  MAX_REFERRER_PATH_LENGTH,
+  REFERRER_PATHS_MAX_HOSTS,
+  REFERRER_PATHS_MAX_PER_HOST,
+  funnelPagePatternToLike,
+  funnelStepsSchema,
+  parseFunnelStep,
+  REVENUE_SEGMENT_MIN_VISITORS,
+  REVENUE_SEGMENT_PRIOR_K,
   type AnalyticsFilter,
   type RollupResolution,
 } from '@openanalytics/domain'
@@ -1059,6 +1068,150 @@ const customEventSampleOperations: readonly QueryOperation[] = [
 ]
 
 // ---------------------------------------------------------------------------
+// Custom-event property breakdowns (ClickHouse migration 0030).
+//
+// For one event name: per property key, the top `limit` values by events with
+// their unique visitors, and one `is_other` row per key that folds every value
+// below the cut. The rollup itself is uncapped (a view cannot keep per-bucket
+// rank state), so the cardinality cap is here, at read time:
+//
+//   - at most PROPERTY_BREAKDOWN_MAX_KEYS keys, the busiest first, which is the
+//     contract's per-event property maximum, so it only bites on an event name
+//     whose events disagree about their keys
+//   - at most `limit` values per key, plus the `other` row
+//
+// The definition allowlist is the api's to decide (it reads Postgres). It
+// arrives as `keys_json`, a JSON array of key names, and `all_keys` = 1 means
+// "no definition restricts this event". A JSON string rather than an array
+// parameter because the gateway binds scalars only. With `all_keys` = 0 and an
+// empty list nothing is served, which is the honest answer for a definition
+// that declares no property.
+//
+// `other.visitors` is a uniq over the folded values together, so a visitor who
+// sent two of them counts once there, as everywhere else in the family.
+// ---------------------------------------------------------------------------
+
+const PROPERTY_BREAKDOWN_MAX_KEYS = 32
+const PROPERTY_BREAKDOWN_MAX_VALUES = 50
+
+function defineCustomEventProperties(definition: {
+  id: string
+  table: string
+  source: RollupResolution
+  alignment: RangeAlignment
+  summary: string
+}): QueryOperation {
+  const keyFilter = [
+    '  AND t.event_name = {event_name:String}',
+    "  AND ({all_keys:UInt8} = 1 OR has(JSONExtract({keys_json:String}, 'Array(String)'), t.property_key))",
+  ]
+  return defineOperation({
+    id: definition.id,
+    summary: definition.summary,
+    requiresSiteScope: true,
+    params: z
+      .strictObject({
+        site_id: z.uuid(),
+        from: utcInstantSchema,
+        to: utcInstantSchema,
+        event_name: z.string().min(1).max(64),
+        all_keys: z.boolean(),
+        keys: z.array(z.string().min(1).max(64)).max(PROPERTY_BREAKDOWN_MAX_KEYS),
+        limit: z.number().int().min(1).max(PROPERTY_BREAKDOWN_MAX_VALUES).default(10),
+      })
+      .superRefine((value, ctx) => {
+        const fromMs = Date.parse(value.from)
+        const toMs = Date.parse(value.to)
+        if (fromMs >= toMs) {
+          ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+          return
+        }
+        if (toMs - fromMs > maxRangeFor[definition.source]) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `range span exceeds this operation's ${maxRangeFor[definition.source]}ms maximum`,
+          })
+        }
+        if (
+          !isAligned(definition.alignment, value.from) ||
+          !isAligned(definition.alignment, value.to)
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'range bounds are not aligned to the rollup grain',
+          })
+        }
+      }),
+    // Every aggregate is aliased to a name no source column has, so a later
+    // reference cannot resolve to the alias and nest one aggregate in another
+    // (the ILLEGAL_AGGREGATION trap RANGE_FILTER's comment records).
+    sql: [
+      'SELECT',
+      '  r.property_key AS property_key,',
+      "  if(r.value_rank <= {limit:UInt32}, r.value, '') AS property_value,",
+      '  toUInt8(r.value_rank > {limit:UInt32}) AS is_other,',
+      '  sum(r.value_events) AS events,',
+      '  uniqMerge(r.value_visitors) AS visitors',
+      'FROM (',
+      '  SELECT',
+      '    t.property_key AS property_key,',
+      '    t.property_value AS value,',
+      '    sum(t.events) AS value_events,',
+      '    uniqMergeState(t.visitors) AS value_visitors,',
+      '    row_number() OVER (PARTITION BY t.property_key ORDER BY sum(t.events) DESC, t.property_value ASC) AS value_rank',
+      `  FROM ${definition.table} AS t`,
+      '  ' + RANGE_FILTER.split('\n').join('\n  '),
+      ...keyFilter.map((line) => `  ${line}`),
+      '    AND t.property_key IN (',
+      '      SELECT k.property_key',
+      `      FROM ${definition.table} AS k`,
+      '      WHERE k.site_id = {site_id:UUID}',
+      "        AND k.bucket_start >= toDateTime64({from:String}, 3, 'UTC')",
+      "        AND k.bucket_start < toDateTime64({to:String}, 3, 'UTC')",
+      '        AND k.event_name = {event_name:String}',
+      "        AND ({all_keys:UInt8} = 1 OR has(JSONExtract({keys_json:String}, 'Array(String)'), k.property_key))",
+      '      GROUP BY k.property_key',
+      '      ORDER BY sum(k.events) DESC, k.property_key ASC',
+      `      LIMIT ${PROPERTY_BREAKDOWN_MAX_KEYS}`,
+      '    )',
+      '  GROUP BY t.property_key, t.property_value',
+      ') AS r',
+      'GROUP BY property_key, property_value, is_other',
+      'ORDER BY property_key ASC, is_other ASC, events DESC, property_value ASC',
+    ].join('\n'),
+    maxRows: PROPERTY_BREAKDOWN_MAX_KEYS * (PROPERTY_BREAKDOWN_MAX_VALUES + 1),
+    bind: (params) => ({
+      site_id: params.site_id,
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
+      event_name: params.event_name,
+      all_keys: params.all_keys ? 1 : 0,
+      keys_json: JSON.stringify(params.keys),
+      limit: params.limit,
+    }),
+  })
+}
+
+const customEventPropertyOperations: readonly QueryOperation[] = [
+  defineCustomEventProperties({
+    id: 'analytics.custom_event_properties_hour',
+    table: 'custom_event_properties_15m',
+    source: '15m',
+    alignment: 'quarter',
+    summary:
+      'Top property values per key for one custom event, with an other row per key. 15m rollup.',
+  }),
+  defineCustomEventProperties({
+    id: 'analytics.custom_event_properties_day',
+    table: 'custom_event_properties_1d',
+    source: '1d',
+    alignment: 'day',
+    summary:
+      'Top property values per key for one custom event, with an other row per key. UTC-day rollup.',
+  }),
+]
+
+// ---------------------------------------------------------------------------
 // Imported-only breakdowns (ADR-0032, D2b).
 //
 // **Breakdowns do not union in SQL, and that is the decision, not an omission.**
@@ -1625,28 +1778,70 @@ const pageSessionOperations: readonly QueryOperation[] = [
 // ---------------------------------------------------------------------------
 
 const FUNNEL_MAX_STEPS = 8
+const FUNNEL_MAX_CONDITIONS = MAX_FUNNEL_STEP_CONDITIONS
 
-/** `{step_count} >= k AND event_key = {step_k}` for each fixed slot. */
+/**
+ * A property's value as text, as a step condition compares it: a JSON string
+ * as itself, a number or boolean as its JSON text. `funnelPropertyText` in the
+ * domain is the reference, and the property breakdown stores the same text.
+ */
+function funnelPropertyValue(keyPlaceholder: string): string {
+  return (
+    `if(JSONType(er.properties, ${keyPlaceholder}) = 'String', ` +
+    `JSONExtractString(er.properties, ${keyPlaceholder}), ` +
+    `JSONExtractRaw(er.properties, ${keyPlaceholder}))`
+  )
+}
+
+/**
+ * One fixed slot per step, gated by `{step_count} >= k`. The step kind is a
+ * bound value, never SQL: `page` is a LIKE over pageview paths, `event` a name
+ * plus up to three property conditions (an unused condition binds an empty
+ * key and passes), and `key` is the original rule — the page path of a
+ * pageview or the name of anything else, exactly. Every funnel stored before
+ * step kinds existed binds `key` in every slot, so its statement differs only
+ * in the identity map below.
+ */
 function funnelStepConditions(): string {
   const conditions: string[] = []
   for (let k = 1; k <= FUNNEL_MAX_STEPS; k += 1) {
     const tail = k === FUNNEL_MAX_STEPS ? '' : ','
+    const where: string[] = []
+    for (let j = 1; j <= FUNNEL_MAX_CONDITIONS; j += 1) {
+      const key = `{step_${k}_where_${j}_key:String}`
+      where.push(
+        `(${key} = '' OR (JSONHas(er.properties, ${key}) AND ` +
+          `${funnelPropertyValue(key)} = {step_${k}_where_${j}_value:String}))`,
+      )
+    }
     conditions.push(
-      `      ({step_count:UInt8} >= ${k}) AND ` +
-        `(if(er.type = 'page_view', er.page_path, er.name) = {step_${k}:String})${tail}`,
+      `      ({step_count:UInt8} >= ${k}) AND multiIf(\n` +
+        `        {step_${k}_kind:String} = 'page', er.type = 'page_view' AND like(er.page_path, {step_${k}:String}),\n` +
+        `        {step_${k}_kind:String} = 'event', er.type != 'page_view' AND er.name = {step_${k}:String} AND ${where.join(' AND ')},\n` +
+        `        if(er.type = 'page_view', er.page_path, er.name) = {step_${k}:String})${tail}`,
     )
   }
   return conditions.join('\n')
 }
 
-/** `countIf(units.level >= k) AS step_k` for each fixed slot. */
-function funnelStepCounts(): string {
+/** Per-visitor unit counts, `countIf(units.level >= k) AS u_k`, for each slot. */
+function funnelUnitCounts(): string {
   const counts: string[] = []
   for (let k = 1; k <= FUNNEL_MAX_STEPS; k += 1) {
-    const tail = k === FUNNEL_MAX_STEPS ? '' : ','
-    counts.push(`  countIf(units.level >= ${k}) AS step_${k}${tail}`)
+    counts.push(`    countIf(units.level >= ${k}) AS u_${k},`)
   }
   return counts.join('\n')
+}
+
+/** The per-step outputs: units, buyers among them and those buyers' revenue. */
+function funnelStepOutputs(): string {
+  const outputs: string[] = []
+  for (let k = 1; k <= FUNNEL_MAX_STEPS; k += 1) {
+    outputs.push(`  sum(v.u_${k}) AS step_${k},`)
+    outputs.push(`  countIf(v.vlevel >= ${k} AND v.orders > 0) AS buyers_${k},`)
+    outputs.push(`  sumIf(v.revenue_minor, v.vlevel >= ${k}) AS revenue_${k},`)
+  }
+  return outputs.join('\n')
 }
 
 const FUNNEL_MAX_SPAN_MS = 92 * MS_PER_DAY
@@ -1657,8 +1852,12 @@ const funnelParamsSchema = z
     site_id: z.uuid(),
     from: utcInstantSchema,
     to: utcInstantSchema,
-    steps: z.array(z.string().min(1).max(512)).min(2).max(FUNNEL_MAX_STEPS),
+    // The domain schema, so a step the api accepted is a step this binds: the
+    // two cannot disagree on what a JSON step object may say.
+    steps: funnelStepsSchema,
     window_ms: z.number().int().min(1).max(FUNNEL_MAX_WINDOW_MS),
+    // Absent is "no revenue", which is every caller that predates it.
+    with_revenue: z.boolean().default(false),
   })
   .superRefine((value, ctx) => {
     const fromMs = Date.parse(value.from)
@@ -1675,6 +1874,31 @@ const funnelParamsSchema = z
     }
   })
 
+/**
+ * The anonymous id -> identify hash map, from the identify rows of the range.
+ *
+ * Read from one day before `from`, because the anonymous id rotates at UTC
+ * midnight: an identify earlier on the range's first day still names that
+ * day's id, and no earlier pairing can (the id did not exist yet). The latest
+ * pairing wins, as in `resolveFunnelUnits`. The scan is the funnel's own range
+ * plus that day, on the same `(site_id, occurred_at)` sort-key prefix.
+ */
+const FUNNEL_IDENTITY_MAP = [
+  '  LEFT JOIN (',
+  '    SELECT ix.anonymous_id AS anonymous_id, argMax(ix.user_id, ix.occurred_at) AS identified_as',
+  '    FROM events_raw AS ix',
+  '    WHERE ix.site_id = {site_id:UUID}',
+  "      AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC') - INTERVAL 1 DAY",
+  "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+  "      AND ix.type = 'identify'",
+  "      AND ix.user_id != ''",
+  '    GROUP BY ix.anonymous_id',
+  '  ) AS idm ON idm.anonymous_id = er.anonymous_id',
+].join('\n')
+
+/** The resolved identity — the key `revenue_attributions.visitor_id` carries. */
+const FUNNEL_VISITOR_KEY = "if(idm.identified_as != '', idm.identified_as, er.anonymous_id)"
+
 function defineFunnel(definition: {
   id: string
   unitExpr: string
@@ -1682,23 +1906,61 @@ function defineFunnel(definition: {
 }): QueryOperation {
   const sql = [
     'SELECT',
-    funnelStepCounts(),
+    funnelStepOutputs(),
+    // One currency per site by construction (the projection writes every fact
+    // in the site's reporting currency); empty when no buyer was found.
+    '  anyIf(v.currency, v.orders > 0) AS currency',
     'FROM (',
     '  SELECT',
-    '    windowFunnel({window_ms:UInt64})(',
+    '    units.vkey AS vkey,',
+    '    max(units.level) AS vlevel,',
+    funnelUnitCounts(),
+    '    any(rev.revenue_minor) AS revenue_minor,',
+    '    any(rev.orders) AS orders,',
+    '    any(rev.currency) AS currency',
+    '  FROM (',
+    '    SELECT',
+    `      ${definition.unitExpr} AS unit,`,
+    `      any(${FUNNEL_VISITOR_KEY}) AS vkey,`,
+    '      windowFunnel({window_ms:UInt64})(',
     // windowFunnel's timestamp argument accepts Date/DateTime and unsigned
     // integers; toUnixTimestamp64Milli returns Int64, so cast to UInt64 (the
     // value is always positive) to keep the millisecond window unit.
-    '      toUInt64(toUnixTimestamp64Milli(er.occurred_at)),',
+    '        toUInt64(toUnixTimestamp64Milli(er.occurred_at)),',
     funnelStepConditions(),
-    '    ) AS level',
-    '  FROM events_raw AS er',
-    '  WHERE er.site_id = {site_id:UUID}',
-    "    AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "    AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "    AND er.type IN ('page_view', 'custom_event', 'conversion')",
-    `  GROUP BY ${definition.unitExpr}`,
-    ') AS units',
+    '      ) AS level',
+    '    FROM events_raw AS er',
+    FUNNEL_IDENTITY_MAP,
+    '    WHERE er.site_id = {site_id:UUID}',
+    "      AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "      AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "      AND er.type IN ('page_view', 'custom_event', 'conversion')",
+    '    GROUP BY unit',
+    '  ) AS units',
+    // Attributed, converted charges of the range per resolved identity — the
+    // visitor-revenue read's own facts and eligibility rule. Gated by
+    // `{with_revenue}` so a caller who may not see money never has it read:
+    // the api binds it only for an owner whose credential carries
+    // revenue:read, and every other caller gets zeros it then drops.
+    '  LEFT JOIN (',
+    '    SELECT',
+    '      att.visitor_id AS visitor_key,',
+    '      sum(cur.reporting_gross_minor) AS revenue_minor,',
+    '      count() AS orders,',
+    '      any(cur.reporting_currency) AS currency',
+    '    FROM (',
+    VISITOR_REVENUE_FACTS,
+    '    ) AS cur',
+    '    INNER JOIN (',
+    VISITOR_REVENUE_ATTRIBUTIONS,
+    '    ) AS att ON att.object_id = cur.object_id',
+    VISITOR_REVENUE_ELIGIBLE,
+    "      AND cur.conversion_source != 'unavailable'",
+    '      AND {with_revenue:UInt8} = 1',
+    '    GROUP BY att.visitor_id',
+    '  ) AS rev ON rev.visitor_key = units.vkey',
+    '  GROUP BY units.vkey',
+    ') AS v',
   ].join('\n')
 
   return defineOperation({
@@ -1717,34 +1979,56 @@ function defineFunnel(definition: {
         to: toClickHouseInstant(params.to),
         window_ms: params.window_ms,
         step_count: steps.length,
+        with_revenue: params.with_revenue ? 1 : 0,
       }
       for (let k = 1; k <= FUNNEL_MAX_STEPS; k += 1) {
-        bound[`step_${k}`] = steps[k - 1] ?? ''
+        const raw = steps[k - 1]
+        const parsed = raw === undefined ? null : parseFunnelStep(raw)
+        const step = parsed?.ok === true ? parsed.step : null
+        bound[`step_${k}_kind`] = step?.kind ?? 'key'
+        bound[`step_${k}`] =
+          step === null
+            ? ''
+            : step.kind === 'key'
+              ? step.key
+              : step.kind === 'page'
+                ? funnelPagePatternToLike(step.pattern)
+                : step.name
+        const where = step?.kind === 'event' ? step.where : []
+        for (let j = 1; j <= FUNNEL_MAX_CONDITIONS; j += 1) {
+          bound[`step_${k}_where_${j}_key`] = where[j - 1]?.key ?? ''
+          bound[`step_${k}_where_${j}_value`] = where[j - 1]?.value ?? ''
+        }
       }
       return bound
     },
   })
 }
 
-const funnelOperations: readonly QueryOperation[] = [
-  // The unit is the D-102 anonymous id — the ADR-0036 D3 identity rule for
-  // unit-counting reads. This is byte-identical to the resolved-identity
-  // expression it replaces on every row the funnel can see: the population is
-  // page_view/custom_event/conversion, and `user_id` is non-empty only on
-  // identify-typed rows, which are excluded above. The old expression merely
-  // looked like it folded identity; the new one says what it counts.
-  defineFunnel({
-    id: 'analytics.funnel_visitor',
-    summary: 'Ordered step funnel over events_raw, one unit per anonymous visitor id.',
-    unitExpr: 'er.anonymous_id',
-  }),
-  defineFunnel({
-    id: 'analytics.funnel_session',
-    summary:
-      'Ordered step funnel over events_raw, one unit per (anonymous id, client session hint).',
-    unitExpr: '(er.anonymous_id, er.session_id)',
-  }),
-]
+/**
+ * Built on first use rather than at module load: the statement embeds the
+ * visitor-revenue fragments, which are declared further down this file.
+ */
+function funnelOperations(): readonly QueryOperation[] {
+  return [
+    // The unit is the resolved identity: the identify hash an anonymous id was
+    // paired with in the range, else the D-102 anonymous id (ADR-0036 D3). The
+    // funnel rows themselves never carry a `user_id` (only identify rows do),
+    // which is why the pairing is read from the identify rows by a join.
+    defineFunnel({
+      id: 'analytics.funnel_visitor',
+      summary:
+        'Ordered step funnel over events_raw, one unit per resolved visitor (identify hash, else anonymous id), with buyers and revenue per step.',
+      unitExpr: FUNNEL_VISITOR_KEY,
+    }),
+    defineFunnel({
+      id: 'analytics.funnel_session',
+      summary:
+        'Ordered step funnel over events_raw, one unit per (anonymous id, client session hint), with buyers and revenue per step.',
+      unitExpr: '(er.anonymous_id, er.session_id)',
+    }),
+  ]
+}
 
 // ---------------------------------------------------------------------------
 // Recent visitors (ADR-0024).
@@ -2414,8 +2698,76 @@ const revenueUnconvertedOperation = defineOperation({
  * with `confidence = 'none'`, it simply has no journey. An inner join would make
  * unmatched revenue invisible, which is precisely the failure the ADR spends a
  * paragraph refusing.
+ *
+ * ## The buyer's face: `visitor`
+ *
+ * The anonymous id the buyer had in the purchase's last-touch session, the same
+ * id the visitor surfaces show (`VISITOR_IDENTITY`), for drawing the same
+ * generated face. It rotates daily (D-102); two charges share it only when they
+ * share a last-touch session. Null when the charge matched no visitor. Never
+ * the identify() hash.
+ *
+ * "Only when they share a last-touch session" is a real case, not a corner:
+ * the last touch can be up to the attribution window before the charge, so a
+ * renewal, a plan change or a second purchase made without a new visit carries
+ * the same id as the purchase before it, on a different day.
+ *
+ * The attribution's own `visitor_id` is NOT that id for an identified buyer: it
+ * is the site-scoped `identify()` hash, stable across days, and exposing it
+ * would let a reader of this list join one person's purchases over time. So:
+ *
+ * - an `anonymous_day` attribution's key IS the rotating id, from the
+ *   conversion event itself, and is used as is (it is also the id the buyer
+ *   carried at the moment of purchase, which is what the live views show).
+ *   It can differ from the last-touch session's entry id when that session
+ *   crosses UTC midnight: the event carries the new day's id, the session
+ *   keeps the one it started with.
+ * - every other matched charge reads `anonymous_id` off its `lt_session_id`'s
+ *   current session fact (0013: the entry event's anonymous id)
+ * - anything else — unmatched, no last touch yet, a retracted session — is the
+ *   empty string, which the api renders as null.
+ *
+ * ## Page first
+ *
+ * The keyset order and the cap are applied to the transactions subquery
+ * (`cur`), so attribution and sessions are read only for the ≤201 rows of this
+ * page, never for the whole range: on a big site a month holds many thousand
+ * charges and as many last-touch sessions. The page is named again inside the
+ * two `IN` filters (same text, so ClickHouse builds the set once); the outer
+ * ORDER BY and LIMIT stay because a join does not keep its left side's order.
+ *
+ * The session is found by its sort key, `(site_id, session_id)`, through an IN
+ * over the page's attributed last touches, so the primary index prunes it. Its
+ * `session_start` is bounded to [from − 31 days, to): the last touch is at
+ * most the 30-day window before the charge, plus a day of slack, and never
+ * after it, so only those monthly partitions are opened and a last touch from
+ * before the range still resolves. No per-row subquery, and no read of raw
+ * events. Retraction is applied after the version pick, as 0013 requires.
  */
 const REVENUE_TRANSACTIONS_MAX_ROWS = 201
+
+/**
+ * The page's keys alone, newest first under the keyset — the same rows `cur`
+ * returns, for the `IN` filters that keep attribution and session reads to
+ * this page.
+ */
+const REVENUE_TRANSACTIONS_PAGE_KEYS = [
+  'SELECT pg.object_id FROM (',
+  ' SELECT',
+  '  re.object_id AS object_id,',
+  "  toDateTime64(argMax(re.occurred_at, re.version), 3, 'UTC') AS occurred_at",
+  ' FROM revenue_events AS re',
+  ' WHERE re.site_id = {site_id:UUID}',
+  "  AND re.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+  "  AND re.occurred_at < toDateTime64({to:String}, 3, 'UTC')",
+  "  AND (re.occurred_at < toDateTime64({cursor_occurred_at:String}, 3, 'UTC')",
+  "   OR (re.occurred_at = toDateTime64({cursor_occurred_at:String}, 3, 'UTC')",
+  '    AND re.object_id < {cursor_object_id:String}))',
+  ' GROUP BY re.site_id, re.provider, re.object_id',
+  ' ORDER BY occurred_at DESC, object_id DESC',
+  ' LIMIT {limit:UInt32}',
+  ') AS pg',
+].join('')
 
 const revenueTransactionsOperation = defineOperation({
   id: 'analytics.revenue_transactions',
@@ -2469,7 +2821,13 @@ const revenueTransactionsOperation = defineOperation({
     '  cur.product_name AS product_name,',
     '  att.matched_via AS matched_via,',
     '  att.confidence AS confidence,',
-    '  att.identity_scope AS identity_scope',
+    '  att.identity_scope AS identity_scope,',
+    // Perier gap 7: new / renewal / plan_change / one_off for a charge, '' for
+    // a refund or dispute. See `SUBSCRIPTION_INVOICE_KIND_MAP`.
+    `  ${purchaseKindExpr('cur.object_kind')} AS purchase_kind,`,
+    // See "The buyer's face" above. The pseudonyms it is chosen from never
+    // leave the statement as columns of their own.
+    "  if(att.identity_scope = 'anonymous_day' AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
     'FROM (',
     '  SELECT',
     '    re.object_id AS object_id,',
@@ -2499,19 +2857,48 @@ const revenueTransactionsOperation = defineOperation({
     "         OR (re.occurred_at = toDateTime64({cursor_occurred_at:String}, 3, 'UTC')",
     '             AND re.object_id < {cursor_object_id:String}))',
     '  GROUP BY re.site_id, re.provider, re.object_id',
+    '  ORDER BY occurred_at DESC, object_id DESC',
+    '  LIMIT {limit:UInt32}',
     ') AS cur',
     'LEFT JOIN (',
     '  SELECT',
     '    ra.object_id AS object_id,',
     '    argMax(ra.matched_via, ra.version) AS matched_via,',
     '    argMax(ra.confidence, ra.version) AS confidence,',
-    '    argMax(ra.identity_scope, ra.version) AS identity_scope',
+    '    argMax(ra.identity_scope, ra.version) AS identity_scope,',
+    '    argMax(ra.visitor_id, ra.version) AS visitor_id,',
+    '    argMax(ra.user_id, ra.version) AS user_id,',
+    '    argMax(ra.lt_session_id, ra.version) AS lt_session_id',
     '  FROM revenue_attributions AS ra',
     '  WHERE ra.site_id = {site_id:UUID}',
     "    AND ra.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
     "    AND ra.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    `    AND ra.object_id IN (${REVENUE_TRANSACTIONS_PAGE_KEYS})`,
     '  GROUP BY ra.site_id, ra.provider, ra.object_id',
     ') AS att ON att.object_id = cur.object_id',
+    'LEFT JOIN (',
+    '  SELECT',
+    '    sfv.session_id AS session_id,',
+    '    argMax(sfv.anonymous_id, sfv.version) AS anonymous_id',
+    '  FROM session_facts_versions AS sfv',
+    '  WHERE sfv.site_id = {site_id:UUID}',
+    "    AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC') - INTERVAL 31 DAY",
+    "    AND sfv.session_start < toDateTime64({to:String}, 3, 'UTC')",
+    // A superset of the page's current last touches (every version's), which
+    // is fine: the join below picks the one the current attribution names.
+    '    AND sfv.session_id IN (',
+    '      SELECT ra_lt.lt_session_id',
+    '      FROM revenue_attributions AS ra_lt',
+    '      WHERE ra_lt.site_id = {site_id:UUID}',
+    "        AND ra_lt.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "        AND ra_lt.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "        AND ra_lt.lt_session_id != ''",
+    `        AND ra_lt.object_id IN (${REVENUE_TRANSACTIONS_PAGE_KEYS})`,
+    '    )',
+    '  GROUP BY sfv.site_id, sfv.session_id',
+    '  HAVING argMax(sfv.retracted, sfv.version) = 0',
+    ') AS lts ON lts.session_id = att.lt_session_id',
+    ...purchaseKindJoins('cur.object_id', 'cur.order_id'),
     'ORDER BY cur.occurred_at DESC, cur.object_id DESC',
     'LIMIT {limit:UInt32}',
   ].join('\n'),
@@ -2735,6 +3122,1021 @@ const revenueOperations: readonly QueryOperation[] = [
   revenueTransactionsOperation,
   revenueTransactionJourneyOperation,
   revenueOrderObjectsOperation,
+]
+
+// ---------------------------------------------------------------------------
+// Revenue by source, campaign and entry page, and the custom events that came
+// before a purchase (Perier fork).
+//
+// Both families read the money FACTS and the attribution rows through the same
+// argMax-per-object rule the transactions list uses, never `FINAL`, and both
+// return aggregates only: a dimension value or an event name with counts, never
+// an object id, a visitor id or a customer.
+//
+// ## Revenue by dimension (gap 3)
+//
+// One operation per (touch, dimension), because the touch and the dimension are
+// column choices and a column is never a bound parameter here. A charge whose
+// attribution row is missing or unmatched lands in ONE row whose value is NULL,
+// ordered first so the row cap can never cut it: unattributed revenue is a
+// first-class outcome (ADR-0033 D6) and a breakdown that silently dropped it
+// would add up to less than the summary above it.
+//
+// `revenue_minor` sums the reporting-currency gross of CONVERTED charges only,
+// of every purchase kind: renewals and plan changes included, so the column
+// adds up to the summary's charge gross, and `recurring_revenue_minor` is the
+// part of it that renewals and plan changes brought. `orders` and `buyers`
+// count conversions only, a new subscription or a one-off purchase, by gap 7's
+// purchase-kind join: a renewal is not a source converting a visitor again.
+// `unconverted_orders` qualifies `revenue_minor`, so it counts every charge
+// kind with no usable rate, renewals included; such a charge is never folded
+// in as zero.
+//
+// ## Visitors per dimension value (the denominator)
+//
+// Read from the session facts, not from the sources rollup, and the reason is a
+// property of the rollup rather than a preference: `sources_*` counts every
+// page view under the referrer that page view carried, and an internal
+// navigation's self-referral is stored as the empty string -- so the rollup's
+// "direct" row is nearly every visitor the site had, and a conversion rate
+// against it would be meaningless. The session fact stores the ENTRY source of
+// each session, which is exactly what an attribution touchpoint is (migration
+// 0017 part A), so numerator and denominator count the same kind of thing. The
+// entry page has no rollup at all. Bound to the values the revenue read
+// returned, so the work is proportional to the rows shown, and capped at 92
+// days like every other fact-grain read.
+//
+// ## Events before purchase (gap 4)
+//
+// For each buyer (an attributed visitor with a new-subscription or one-off
+// charge in the range), the custom events their identity fired in the
+// `window_ms` before their FIRST such charge in the range. Renewals and plan
+// changes are not purchases here (gap 7's purchase-kind join), and a payer
+// whose only charges in the range were those is neither a buyer nor part of
+// the non-buyer baseline.
+//
+// Reads `events_raw`, so it opts in to `allowRawEvents` and earns it the way
+// the funnel does: site-scoped, range capped at 92 days, window capped at 30
+// days, custom events only (`name != ''`), one row per event name.
+//
+// The identity widening is the visitor-revenue rule run in the other direction:
+// an attribution keyed on an identify() hash also owns the anonymous ids that
+// hash was paired with inside the scanned window, so a `paywall_viewed` fired
+// before sign-in still counts for the buyer who signed in and paid.
+//
+// The baseline counts visitors who are NOT buyers and fired the event inside
+// the range itself. Its denominator (`visitors_total - payers_total`) comes from
+// the population operation and is approximate: `metrics_15m` stores `uniq`
+// state, and an identified visitor's pre-identify anonymous id is a separate
+// visitor there exactly as it is everywhere else in the dashboard.
+// ---------------------------------------------------------------------------
+
+/** Longest range the fact-grain revenue breakdown reads. Same cap as the remainder. */
+const REVENUE_ATTRIBUTION_MAX_SPAN_MS = MAX_SPAN_HOUR_MS
+/** Longest range a session-fact or events_raw read here may scan. */
+const REVENUE_FACT_SCAN_MAX_SPAN_MS = 92 * MS_PER_DAY
+/** Bounds on the look-back window before a purchase. */
+const EVENTS_BEFORE_PURCHASE_MIN_WINDOW_MS = 60_000
+const EVENTS_BEFORE_PURCHASE_MAX_WINDOW_MS = 30 * MS_PER_DAY
+const EVENTS_BEFORE_PURCHASE_MAX_ROWS = 200
+/** Most dimension values one visitors read may name. */
+const ATTRIBUTION_VISITOR_VALUES_MAX = TOP_N_MAX
+
+export const REVENUE_ATTRIBUTION_TOUCHES = ['first', 'last'] as const
+export type RevenueAttributionTouch = (typeof REVENUE_ATTRIBUTION_TOUCHES)[number]
+
+/**
+ * The dimensions a charge can be grouped by: the attribution column suffix and
+ * the session-fact column that carries the same value for a session entry.
+ */
+export const REVENUE_ATTRIBUTION_DIMENSIONS = [
+  { slug: 'referrer_domain', attribution: 'referrer_domain', session: 'referrer_domain' },
+  { slug: 'utm_source', attribution: 'utm_source', session: 'utm_source' },
+  { slug: 'utm_medium', attribution: 'utm_medium', session: 'utm_medium' },
+  { slug: 'utm_campaign', attribution: 'utm_campaign', session: 'utm_campaign' },
+  { slug: 'entry_page', attribution: 'entry_page', session: 'entry_page_path' },
+] as const
+export type RevenueAttributionDimension = (typeof REVENUE_ATTRIBUTION_DIMENSIONS)[number]['slug']
+
+/**
+ * A string list as a ClickHouse array-literal parameter. Dimension values are
+ * visitor-supplied text (a campaign name, a path), so every character the
+ * literal or the parameter's escaped text form gives meaning to is escaped.
+ */
+function toClickHouseStringArray(values: readonly string[]): string {
+  const escape = (value: string): string =>
+    value
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/\t/g, '\\t')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+  return `[${values.map((value) => `'${escape(value)}'`).join(',')}]`
+}
+
+function halfOpenSpan(
+  value: { from: string; to: string },
+  ctx: z.core.$RefinementCtx,
+  maxMs: number,
+  label: string,
+): void {
+  const fromMs = Date.parse(value.from)
+  const toMs = Date.parse(value.to)
+  if (fromMs >= toMs) {
+    ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+    return
+  }
+  if (toMs - fromMs > maxMs) {
+    ctx.addIssue({ code: 'custom', message: `${label} range span exceeds the ${maxMs}ms maximum` })
+  }
+  for (const key of ['from', 'to'] as const) {
+    if (!isUtcQuarterAligned(value[key])) {
+      ctx.addIssue({ code: 'custom', path: [key], message: `${key} must be quarter-hour-aligned` })
+    }
+  }
+}
+
+/**
+ * Current facts of the range, one row per object, each charge labelled with
+ * its purchase kind (new, renewal, plan_change, one_off) by gap 7's invoice
+ * join (`SUBSCRIPTION_INVOICE_KIND_MAP` via `purchaseKindJoins`, declared with
+ * the subscription block below; function declarations, so usable at load time).
+ *
+ * `is_conversion` is the rule the conversion counts here share: a new
+ * subscription or a one-off purchase is a conversion, a renewal or a plan
+ * change is not (Kacper, 13 Nov: renewals are labelled at read time and
+ * conversion counts exclude them). Money is not filtered by it.
+ */
+const ATTRIBUTION_CHARGE_FACTS = [
+  '  SELECT',
+  '    facts.object_id AS object_id,',
+  '    facts.object_kind AS object_kind,',
+  '    facts.occurred_at AS occurred_at,',
+  '    facts.status AS status,',
+  '    facts.reporting_gross_minor AS reporting_gross_minor,',
+  '    facts.conversion_source AS conversion_source,',
+  `    ${purchaseKindExpr('facts.object_kind')} AS purchase_kind,`,
+  "    toUInt8(purchase_kind IN ('new', 'one_off')) AS is_conversion",
+  '  FROM (',
+  '    SELECT',
+  '      re.object_id AS object_id,',
+  '      argMax(re.object_kind, re.version) AS object_kind,',
+  "      toDateTime64(argMax(re.occurred_at, re.version), 3, 'UTC') AS occurred_at,",
+  '      argMax(re.status, re.version) AS status,',
+  '      argMax(re.order_id, re.version) AS order_id,',
+  '      argMax(re.reporting_gross_minor, re.version) AS reporting_gross_minor,',
+  '      argMax(re.conversion_source, re.version) AS conversion_source',
+  '    FROM revenue_events AS re',
+  '    WHERE re.site_id = {site_id:UUID}',
+  "      AND re.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+  "      AND re.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+  '    GROUP BY re.site_id, re.provider, re.object_id',
+  '  ) AS facts',
+  ...purchaseKindJoins('facts.object_id', 'facts.order_id').map((line) => `  ${line}`),
+].join('\n')
+
+const ATTRIBUTION_CHARGE_ELIGIBLE = [
+  "cur.object_kind = 'charge'",
+  "cur.status NOT IN ('failed', 'canceled', 'cancelled')",
+]
+
+function defineRevenueAttribution(definition: {
+  touch: RevenueAttributionTouch
+  dimension: (typeof REVENUE_ATTRIBUTION_DIMENSIONS)[number]
+}): QueryOperation {
+  const prefix = definition.touch === 'first' ? 'ft_' : 'lt_'
+  const column = `${prefix}${definition.dimension.attribution}`
+  return defineOperation({
+    id: `analytics.revenue_attribution_${definition.touch}_${definition.dimension.slug}`,
+    summary: `Converted charge revenue, orders and buyers per ${definition.touch}-touch ${definition.dimension.slug}.`,
+    requiresSiteScope: true,
+    params: z
+      .strictObject({
+        site_id: z.uuid(),
+        from: utcInstantSchema,
+        to: utcInstantSchema,
+        limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
+      })
+      .superRefine((value, ctx) =>
+        halfOpenSpan(value, ctx, REVENUE_ATTRIBUTION_MAX_SPAN_MS, 'revenue attribution'),
+      ),
+    sql: [
+      'SELECT',
+      "  if(att.visitor_id = '', NULL, att.dim_value) AS value,",
+      // Revenue keeps every eligible charge, renewals and plan changes
+      // included, so the column adds up to the summary's charge gross;
+      // `recurring_revenue_minor` says how much of it was renewals and plan
+      // changes. Orders and buyers count conversions only (new + one-off).
+      "  sumIf(cur.reporting_gross_minor, cur.conversion_source != 'unavailable') AS revenue_minor,",
+      "  sumIf(cur.reporting_gross_minor, cur.conversion_source != 'unavailable' AND cur.is_conversion = 0) AS recurring_revenue_minor,",
+      '  countIf(cur.is_conversion = 1) AS orders,',
+      "  countIf(cur.conversion_source = 'unavailable') AS unconverted_orders,",
+      "  uniqExactIf(att.visitor_id, att.visitor_id != '' AND cur.is_conversion = 1) AS buyers",
+      'FROM (',
+      ATTRIBUTION_CHARGE_FACTS,
+      ') AS cur',
+      'LEFT JOIN (',
+      '  SELECT',
+      '    ra.object_id AS object_id,',
+      '    argMax(ra.visitor_id, ra.version) AS visitor_id,',
+      `    argMax(ra.${column}, ra.version) AS dim_value`,
+      '  FROM revenue_attributions AS ra',
+      '  WHERE ra.site_id = {site_id:UUID}',
+      "    AND ra.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+      "    AND ra.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+      '  GROUP BY ra.site_id, ra.provider, ra.object_id',
+      ') AS att ON att.object_id = cur.object_id',
+      `WHERE ${ATTRIBUTION_CHARGE_ELIGIBLE.join('\n  AND ')}`,
+      'GROUP BY value',
+      'ORDER BY isNull(value) DESC, revenue_minor DESC, orders DESC, value ASC',
+      'LIMIT {limit:UInt32}',
+    ].join('\n'),
+    maxRows: TOP_N_MAX,
+    bind: (params) => ({
+      site_id: params.site_id,
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
+      limit: params.limit,
+    }),
+  })
+}
+
+function defineRevenueAttributionVisitors(
+  dimension: (typeof REVENUE_ATTRIBUTION_DIMENSIONS)[number],
+): QueryOperation {
+  return defineOperation({
+    id: `analytics.revenue_attribution_visitors_${dimension.slug}`,
+    summary: `Unique visitors whose session entered with each named ${dimension.slug}, from the session facts.`,
+    requiresSiteScope: true,
+    cacheProfile: 'default',
+    params: z
+      .strictObject({
+        site_id: z.uuid(),
+        from: utcInstantSchema,
+        to: utcInstantSchema,
+        values: z.array(z.string().max(2048)).min(1).max(ATTRIBUTION_VISITOR_VALUES_MAX),
+      })
+      .superRefine((value, ctx) =>
+        halfOpenSpan(value, ctx, REVENUE_FACT_SCAN_MAX_SPAN_MS, 'attribution visitors'),
+      ),
+    sql: [
+      'SELECT',
+      '  cur.dim_value AS value,',
+      '  uniqExact(cur.visitor_id) AS visitors',
+      'FROM (',
+      '  SELECT',
+      `    argMax(sfv.${dimension.session}, sfv.version) AS dim_value,`,
+      '    argMax(sfv.visitor_id, sfv.version) AS visitor_id,',
+      '    argMax(sfv.retracted, sfv.version) AS retracted',
+      '  FROM session_facts_versions AS sfv',
+      '  WHERE sfv.site_id = {site_id:UUID}',
+      "    AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
+      "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+      '  GROUP BY sfv.site_id, sfv.session_id',
+      ') AS cur',
+      'WHERE cur.retracted = 0',
+      '  AND cur.dim_value IN {values:Array(String)}',
+      'GROUP BY value',
+      `LIMIT ${ATTRIBUTION_VISITOR_VALUES_MAX}`,
+    ].join('\n'),
+    maxRows: ATTRIBUTION_VISITOR_VALUES_MAX,
+    bind: (params) => ({
+      site_id: params.site_id,
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
+      values: toClickHouseStringArray(params.values),
+    }),
+  })
+}
+
+/**
+ * Payers of the range: every attributed identity with an eligible charge, the
+ * instant of its first CONVERSION (new subscription or one-off), and whether it
+ * had one. A payer whose only charges were renewals or plan changes has
+ * `converted = 0`: not a buyer for the events-before-purchase read, and not a
+ * non-buyer either, since they did pay.
+ */
+const PURCHASE_BUYERS = [
+  '  SELECT',
+  '    att.visitor_id AS buyer,',
+  '    minIf(cur.occurred_at, cur.is_conversion = 1) AS purchased_at,',
+  '    max(cur.is_conversion) AS converted',
+  '  FROM (',
+  ATTRIBUTION_CHARGE_FACTS.replace(/^/gm, '  '),
+  '  ) AS cur',
+  '  INNER JOIN (',
+  '    SELECT',
+  '      ra.object_id AS object_id,',
+  '      argMax(ra.visitor_id, ra.version) AS visitor_id',
+  '    FROM revenue_attributions AS ra',
+  '    WHERE ra.site_id = {site_id:UUID}',
+  "      AND ra.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+  "      AND ra.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+  '    GROUP BY ra.site_id, ra.provider, ra.object_id',
+  '  ) AS att ON att.object_id = cur.object_id',
+  `  WHERE ${ATTRIBUTION_CHARGE_ELIGIBLE.join('\n    AND ')}`,
+  "    AND att.visitor_id != ''",
+  '  GROUP BY att.visitor_id',
+].join('\n')
+
+const purchaseRangeParams = z
+  .strictObject({
+    site_id: z.uuid(),
+    from: utcInstantSchema,
+    to: utcInstantSchema,
+  })
+  .superRefine((value, ctx) =>
+    halfOpenSpan(value, ctx, REVENUE_FACT_SCAN_MAX_SPAN_MS, 'events before purchase'),
+  )
+
+/**
+ * The two denominators of the events-before-purchase read: distinct buyers in
+ * the range, and visitors the site had in it (the overview's own `uniq`).
+ */
+const revenuePurchasePopulationOperation = defineOperation({
+  id: 'analytics.revenue_purchase_population',
+  summary:
+    'Distinct attributed buyers (new or one-off), all payers, and total visitors in a range.',
+  requiresSiteScope: true,
+  params: purchaseRangeParams,
+  sql: [
+    'SELECT',
+    '  (SELECT countIf(pb.converted = 1) FROM (',
+    PURCHASE_BUYERS,
+    '  ) AS pb) AS buyers_total,',
+    '  (SELECT count() FROM (',
+    PURCHASE_BUYERS,
+    '  )) AS payers_total,',
+    '  (SELECT uniqMerge(t.visitors) FROM metrics_15m AS t',
+    '   WHERE t.site_id = {site_id:UUID}',
+    "     AND t.bucket_start >= toDateTime64({from:String}, 3, 'UTC')",
+    "     AND t.bucket_start <  toDateTime64({to:String}, 3, 'UTC')) AS visitors_total",
+  ].join('\n'),
+  maxRows: 1,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+  }),
+})
+
+const revenueEventsBeforePurchaseOperation = defineOperation({
+  id: 'analytics.revenue_events_before_purchase',
+  summary:
+    'Per custom event: buyers who fired it in a bounded window before their first charge, and non-buyers who fired it in the range.',
+  requiresSiteScope: true,
+  allowRawEvents: true,
+  params: z
+    .strictObject({
+      site_id: z.uuid(),
+      from: utcInstantSchema,
+      to: utcInstantSchema,
+      window_ms: z
+        .number()
+        .int()
+        .min(EVENTS_BEFORE_PURCHASE_MIN_WINDOW_MS)
+        .max(EVENTS_BEFORE_PURCHASE_MAX_WINDOW_MS),
+      limit: z.number().int().min(1).max(EVENTS_BEFORE_PURCHASE_MAX_ROWS).default(50),
+    })
+    .superRefine((value, ctx) =>
+      halfOpenSpan(value, ctx, REVENUE_FACT_SCAN_MAX_SPAN_MS, 'events before purchase'),
+    ),
+  sql: [
+    'SELECT',
+    '  ev.event_name AS event_name,',
+    '  ev.event_type AS event_type,',
+    '  uniqExactIf(ev.visitor_key, ev.before_purchase = 1) AS buyers,',
+    '  countIf(ev.before_purchase = 1) AS events,',
+    '  uniqExactIf(ev.visitor_key, ev.is_buyer = 0 AND ev.in_range = 1) AS non_buyer_visitors',
+    'FROM (',
+    '  SELECT',
+    '    keyed.event_name AS event_name,',
+    '    keyed.event_type AS event_type,',
+    '    keyed.visitor_key AS visitor_key,',
+    "    toUInt8(b.buyer != '') AS is_buyer,",
+    "    toUInt8(keyed.occurred_at >= toDateTime64({from:String}, 3, 'UTC')) AS in_range,",
+    "    toUInt8(b.buyer != '' AND b.converted = 1",
+    '      AND keyed.occurred_at < b.purchased_at',
+    '      AND keyed.occurred_at >= subtractMilliseconds(b.purchased_at, {window_ms:Int64})) AS before_purchase',
+    '  FROM (',
+    '    SELECT',
+    '      er.name AS event_name,',
+    '      er.type AS event_type,',
+    '      er.occurred_at AS occurred_at,',
+    "      if(er.user_id != '', er.user_id, if(link.user_id != '', link.user_id, er.anonymous_id)) AS visitor_key",
+    '    FROM events_raw AS er',
+    '    LEFT JOIN (',
+    '      SELECT l.anonymous_id AS anonymous_id, any(l.user_id) AS user_id',
+    '      FROM events_raw AS l',
+    '      WHERE l.site_id = {site_id:UUID}',
+    "        AND l.occurred_at >= toDateTime64({scan_from:String}, 3, 'UTC')",
+    "        AND l.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "        AND l.user_id != ''",
+    "        AND l.anonymous_id != ''",
+    '        AND l.user_id IN (SELECT pb.buyer FROM (',
+    PURCHASE_BUYERS.replace(/^/gm, '        '),
+    '        ) AS pb)',
+    '      GROUP BY l.anonymous_id',
+    '    ) AS link ON link.anonymous_id = er.anonymous_id',
+    '    WHERE er.site_id = {site_id:UUID}',
+    "      AND er.occurred_at >= toDateTime64({scan_from:String}, 3, 'UTC')",
+    "      AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "      AND er.name != ''",
+    '  ) AS keyed',
+    '  LEFT JOIN (',
+    PURCHASE_BUYERS.replace(/^/gm, '  '),
+    '  ) AS b ON b.buyer = keyed.visitor_key',
+    ') AS ev',
+    'GROUP BY ev.event_name, ev.event_type',
+    'HAVING buyers > 0 OR non_buyer_visitors > 0',
+    'ORDER BY buyers DESC, non_buyer_visitors DESC, event_name ASC, event_type ASC',
+    'LIMIT {limit:UInt32}',
+  ].join('\n'),
+  maxRows: EVENTS_BEFORE_PURCHASE_MAX_ROWS,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    // The scan reaches back one window below the range, because a buyer whose
+    // first charge is at the range's floor still has a whole window before it.
+    scan_from: toClickHouseInstant(
+      new Date(Date.parse(params.from) - params.window_ms).toISOString(),
+    ),
+    window_ms: params.window_ms,
+    limit: params.limit,
+  }),
+})
+
+// ---------------------------------------------------------------------------
+// Revenue by segment: which visitors convert, and what they are worth.
+//
+// A segment is (entry referrer domain, country, device type). Two operations,
+// both aggregates only -- a segment key with counts, never a visitor, an
+// order or a customer:
+//
+//   * `analytics.revenue_segment_totals` -- one row: the site's visitors,
+//     attributed buyers, orders and revenue over the range, the buyers left
+//     out because their last visit is not one of the range, and how many
+//     segments exist and how many fall under the shown threshold.
+//   * `analytics.revenue_segments` -- the shown segments, ranked by smoothed
+//     value per visitor toward the site's value per visitor (bound by the
+//     api from the totals read), so the limit cuts the right rows.
+//
+// Visitors per segment come from the session facts, exactly as the
+// attribution visitors read counts them (see "Visitors per dimension value"
+// above): uniqExact of `visitor_id` over current, unretracted sessions that
+// STARTED in the range, grouped by the session's entry referrer, country and
+// device. A visitor whose sessions entered two ways counts in both segments,
+// which is why the site total is its own uniqExact (the `()` grouping set)
+// rather than a sum.
+//
+// Buyers, orders and revenue come from the charge facts and their current
+// attribution row, last touch: the segment of a purchase is the referrer the
+// attribution's last touch names and the country and device of that same
+// session (`lt_session_id`, read by sort key inside the range).
+//
+// A purchase counts only when its last-touch session is a visit of the range:
+// the attribution says it started at or after `from`, and the session fact is
+// there and not retracted. Otherwise the buyer is not one of the visitors the
+// rate divides by, and counting them would push every rate up by buyers who
+// came from outside the population. Those buyers are counted instead, once
+// each, in `buyers_last_visit_before_range` (their last visit started before
+// the range) and `buyers_last_visit_missing` (it is retracted or was never
+// recorded), and a buyer with any counted purchase is in `buyers` only, so
+// the three add up to every attributed buyer of the range.
+//
+// Conversions only: a new subscription or a one-off purchase (gap 7's
+// purchase-kind join). Renewals and plan changes are neither orders nor
+// revenue here, unlike the by-source breakdown, so that average order value
+// is revenue over the orders that produced it and value per visitor is what a
+// visit turned into, not what a subscription renewed into later. Revenue is
+// the reporting-currency gross of converted charges; an order with no usable
+// rate is counted in `unconverted_orders` and never folded in as zero.
+// Unattributed charges have no segment and are not counted at all.
+//
+// One pass per source: the visitors, per segment and site-wide, come from one
+// read of the session facts by `GROUPING SETS ((src, ctry, dev), ())`, and the
+// purchases the same way, so each operation reads the session facts twice
+// (the visitors, and the last-touch sessions by id) rather than once per
+// figure.
+//
+// Range capped at 92 days, the session-fact scan cap every read here shares.
+// ---------------------------------------------------------------------------
+
+/** Most segments one ranked read returns. */
+const REVENUE_SEGMENTS_MAX_ROWS = TOP_N_MAX
+
+/** Current, unretracted sessions that started in the range, with their segment. */
+const SEGMENT_SESSIONS = [
+  '      SELECT',
+  '        argMax(sfv.referrer_domain, sfv.version) AS src,',
+  '        argMax(sfv.country, sfv.version) AS ctry,',
+  '        argMax(sfv.device_type, sfv.version) AS dev,',
+  '        argMax(sfv.visitor_id, sfv.version) AS visitor_id,',
+  '        argMax(sfv.retracted, sfv.version) AS retracted',
+  '      FROM session_facts_versions AS sfv',
+  '      WHERE sfv.site_id = {site_id:UUID}',
+  "        AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
+  "        AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+  '      GROUP BY sfv.site_id, sfv.session_id',
+].join('\n')
+
+/**
+ * Attributed conversions of the range, one row per charge, with their segment
+ * and whether they count: `counted` when the last-touch session is a visit of
+ * the range, `before_range` when it started before it. Neither is a last
+ * touch that is retracted or missing.
+ */
+const SEGMENT_PURCHASES = [
+  '      SELECT',
+  '        att.visitor_id AS visitor_id,',
+  '        att.src AS src,',
+  '        lts.ctry AS ctry,',
+  '        lts.dev AS dev,',
+  '        cur.reporting_gross_minor AS reporting_gross_minor,',
+  '        cur.conversion_source AS conversion_source,',
+  '        toUInt8(att.lt_in_range = 1 AND lts.found = 1) AS counted,',
+  '        toUInt8(att.lt_in_range = 0) AS before_range',
+  '      FROM (',
+  ATTRIBUTION_CHARGE_FACTS.replace(/^/gm, '      '),
+  '      ) AS cur',
+  '      INNER JOIN (',
+  '        SELECT',
+  '          ra.object_id AS object_id,',
+  '          argMax(ra.visitor_id, ra.version) AS visitor_id,',
+  '          argMax(ra.lt_referrer_domain, ra.version) AS src,',
+  '          argMax(ra.lt_session_id, ra.version) AS lt_session_id,',
+  "          toUInt8(argMax(ra.lt_session_start, ra.version) >= toDateTime64({from:String}, 3, 'UTC')) AS lt_in_range",
+  '        FROM revenue_attributions AS ra',
+  '        WHERE ra.site_id = {site_id:UUID}',
+  "          AND ra.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+  "          AND ra.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+  '        GROUP BY ra.site_id, ra.provider, ra.object_id',
+  '      ) AS att ON att.object_id = cur.object_id',
+  // A last touch of the range started inside it, so the session lookup needs
+  // no lookback; `found` is 0 on the rows the LEFT JOIN did not match.
+  '      LEFT JOIN (',
+  '        SELECT',
+  '          sfv.session_id AS session_id,',
+  '          argMax(sfv.country, sfv.version) AS ctry,',
+  '          argMax(sfv.device_type, sfv.version) AS dev,',
+  '          toUInt8(1) AS found',
+  '        FROM session_facts_versions AS sfv',
+  '        WHERE sfv.site_id = {site_id:UUID}',
+  "          AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
+  "          AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+  '          AND sfv.session_id IN (',
+  '            SELECT ra_lt.lt_session_id',
+  '            FROM revenue_attributions AS ra_lt',
+  '            WHERE ra_lt.site_id = {site_id:UUID}',
+  "              AND ra_lt.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+  "              AND ra_lt.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+  "              AND ra_lt.lt_session_id != ''",
+  '          )',
+  '        GROUP BY sfv.site_id, sfv.session_id',
+  '        HAVING argMax(sfv.retracted, sfv.version) = 0',
+  '      ) AS lts ON lts.session_id = att.lt_session_id',
+  `      WHERE ${ATTRIBUTION_CHARGE_ELIGIBLE.join('\n        AND ')}`,
+  '        AND cur.is_conversion = 1',
+  "        AND att.visitor_id != ''",
+].join('\n')
+
+/** A row of `SEGMENT_COUNTS` that is a segment with something in it, not the site row. */
+const SEGMENT_ROW = '(seg.site_row = 0 AND (seg.visitors > 0 OR seg.orders > 0))'
+
+/**
+ * Every segment of the range with its counts, plus one row for the whole site
+ * (`site_row = 1`, empty key). The session side and the purchase side each
+ * aggregate once over `GROUPING SETS ((src, ctry, dev), ())` -- the segment
+ * rows and the site row from the same pass -- and are unioned and summed per
+ * key, so a segment with visitors and no buyer and one with a buyer and no
+ * visitor in the range both appear. `grouping(...)` tells the site row from
+ * the segment whose key is all empty (Direct, unknown country and device),
+ * which a key comparison could not. A key that only excluded purchases
+ * produced has nothing in it; the readers below skip it.
+ */
+const SEGMENT_COUNTS = [
+  '  SELECT',
+  '    u.site_row AS site_row,',
+  '    u.src AS source,',
+  '    u.ctry AS country,',
+  '    u.dev AS device,',
+  '    sum(u.visitors) AS visitors,',
+  '    sum(u.buyers) AS buyers,',
+  '    sum(u.orders) AS orders,',
+  '    sum(u.revenue_minor) AS revenue_minor,',
+  '    sum(u.unconverted_orders) AS unconverted_orders,',
+  '    sum(u.buyers_before_range) AS buyers_before_range,',
+  '    sum(u.buyers_missing) AS buyers_missing',
+  '  FROM (',
+  '    SELECT',
+  '      toUInt8(grouping(src, ctry, dev) != 0) AS site_row,',
+  '      toString(s.src) AS src,',
+  '      toString(s.ctry) AS ctry,',
+  '      toString(s.dev) AS dev,',
+  '      toUInt64(uniqExact(s.visitor_id)) AS visitors,',
+  '      toUInt64(0) AS buyers,',
+  '      toUInt64(0) AS orders,',
+  '      toInt64(0) AS revenue_minor,',
+  '      toUInt64(0) AS unconverted_orders,',
+  '      toUInt64(0) AS buyers_before_range,',
+  '      toUInt64(0) AS buyers_missing',
+  '    FROM (',
+  SEGMENT_SESSIONS,
+  '    ) AS s',
+  '    WHERE s.retracted = 0',
+  '    GROUP BY GROUPING SETS ((src, ctry, dev), ())',
+  '    UNION ALL',
+  '    SELECT',
+  '      toUInt8(grouping(src, ctry, dev) != 0) AS site_row,',
+  '      toString(p.src) AS src,',
+  '      toString(p.ctry) AS ctry,',
+  '      toString(p.dev) AS dev,',
+  '      toUInt64(0) AS visitors,',
+  '      toUInt64(uniqExactIf(p.visitor_id, p.counted = 1)) AS buyers,',
+  '      toUInt64(countIf(p.counted = 1)) AS orders,',
+  "      toInt64(sumIf(p.reporting_gross_minor, p.counted = 1 AND p.conversion_source != 'unavailable')) AS revenue_minor,",
+  "      toUInt64(countIf(p.counted = 1 AND p.conversion_source = 'unavailable')) AS unconverted_orders,",
+  // Once per buyer: a buyer with any counted purchase is a buyer, one with an
+  // earlier last visit and none counted is "before the range", and the rest
+  // had a last touch that is retracted or missing.
+  '      toUInt64(uniqExactIf(p.visitor_id, p.counted = 1 OR p.before_range = 1) - uniqExactIf(p.visitor_id, p.counted = 1)) AS buyers_before_range,',
+  '      toUInt64(uniqExact(p.visitor_id) - uniqExactIf(p.visitor_id, p.counted = 1 OR p.before_range = 1)) AS buyers_missing',
+  '    FROM (',
+  SEGMENT_PURCHASES,
+  '    ) AS p',
+  '    GROUP BY GROUPING SETS ((src, ctry, dev), ())',
+  '  ) AS u',
+  '  GROUP BY site_row, source, country, device',
+].join('\n')
+
+const revenueSegmentRangeParams = {
+  site_id: z.uuid(),
+  from: utcInstantSchema,
+  to: utcInstantSchema,
+}
+
+const revenueSegmentTotalsOperation = defineOperation({
+  id: 'analytics.revenue_segment_totals',
+  summary:
+    'Site visitors, attributed buyers, orders and revenue in a range, the buyers left out, and how many referrer x country x device segments it has and hides.',
+  requiresSiteScope: true,
+  cacheProfile: 'default',
+  params: z
+    .strictObject(revenueSegmentRangeParams)
+    .superRefine((value, ctx) =>
+      halfOpenSpan(value, ctx, REVENUE_FACT_SCAN_MAX_SPAN_MS, 'revenue segments'),
+    ),
+  sql: [
+    'SELECT',
+    '  toUInt64(sumIf(seg.visitors, seg.site_row = 1)) AS visitors,',
+    '  toUInt64(sumIf(seg.buyers, seg.site_row = 1)) AS buyers,',
+    '  toUInt64(sumIf(seg.orders, seg.site_row = 1)) AS orders,',
+    '  toInt64(sumIf(seg.revenue_minor, seg.site_row = 1)) AS revenue_minor,',
+    '  toUInt64(sumIf(seg.unconverted_orders, seg.site_row = 1)) AS unconverted_orders,',
+    '  toUInt64(sumIf(seg.buyers_before_range, seg.site_row = 1)) AS buyers_last_visit_before_range,',
+    '  toUInt64(sumIf(seg.buyers_missing, seg.site_row = 1)) AS buyers_last_visit_missing,',
+    `  toUInt64(countIf(${SEGMENT_ROW})) AS segments,`,
+    `  toUInt64(countIf(${SEGMENT_ROW} AND seg.visitors < ${REVENUE_SEGMENT_MIN_VISITORS})) AS hidden_segments`,
+    'FROM (',
+    SEGMENT_COUNTS,
+    ') AS seg',
+  ].join('\n'),
+  maxRows: 1,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+  }),
+})
+
+const revenueSegmentsOperation = defineOperation({
+  id: 'analytics.revenue_segments',
+  summary:
+    'Referrer x country x device segments with visitors, attributed buyers, orders and revenue, ranked by smoothed value per visitor.',
+  requiresSiteScope: true,
+  cacheProfile: 'default',
+  params: z
+    .strictObject({
+      ...revenueSegmentRangeParams,
+      /** The site's value per visitor in the range, which the ranking smooths toward. */
+      prior_value_minor: z.number().finite().min(0),
+      limit: z.number().int().min(1).max(REVENUE_SEGMENTS_MAX_ROWS),
+    })
+    .superRefine((value, ctx) =>
+      halfOpenSpan(value, ctx, REVENUE_FACT_SCAN_MAX_SPAN_MS, 'revenue segments'),
+    ),
+  sql: [
+    'SELECT',
+    '  seg.source AS source,',
+    '  seg.country AS country,',
+    '  seg.device AS device,',
+    '  seg.visitors AS visitors,',
+    '  seg.buyers AS buyers,',
+    '  seg.orders AS orders,',
+    '  seg.revenue_minor AS revenue_minor,',
+    '  seg.unconverted_orders AS unconverted_orders',
+    'FROM (',
+    SEGMENT_COUNTS,
+    `  HAVING visitors >= ${REVENUE_SEGMENT_MIN_VISITORS} AND site_row = 0`,
+    ') AS seg',
+    // The api's own ranking (`rankRevenueSegments`), so the limit keeps the
+    // rows the api would have put first. Ties: bigger segment, then the key.
+    `ORDER BY (revenue_minor + ${REVENUE_SEGMENT_PRIOR_K} * {prior_value_minor:Float64}) / (visitors + ${REVENUE_SEGMENT_PRIOR_K}) DESC,`,
+    '  visitors DESC, source ASC, country ASC, device ASC',
+    'LIMIT {limit:UInt32}',
+  ].join('\n'),
+  maxRows: REVENUE_SEGMENTS_MAX_ROWS,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    prior_value_minor: params.prior_value_minor,
+    limit: params.limit,
+  }),
+})
+
+const revenueAttributionOperations: readonly QueryOperation[] = [
+  ...REVENUE_ATTRIBUTION_TOUCHES.flatMap((touch) =>
+    REVENUE_ATTRIBUTION_DIMENSIONS.map((dimension) =>
+      defineRevenueAttribution({ touch, dimension }),
+    ),
+  ),
+  ...REVENUE_ATTRIBUTION_DIMENSIONS.map((dimension) => defineRevenueAttributionVisitors(dimension)),
+  revenuePurchasePopulationOperation,
+  revenueEventsBeforePurchaseOperation,
+  revenueSegmentTotalsOperation,
+  revenueSegmentsOperation,
+]
+
+// ---------------------------------------------------------------------------
+// Subscription lifecycle and purchase kinds (Perier fork;
+// ClickHouse 0031).
+//
+// Three reads, kept in this block so neighbouring gaps can rebase around it:
+//
+//   * `subscription_lifecycle_totals` — MRR, active and trialing counts at the
+//     start and end of a range, and the movements inside it (new, expansion,
+//     contraction, churn; trials started/converted/expired; cancellations).
+//   * `subscription_timeseries_day` — the same movements per site-local day,
+//     which the api runs forward from the totals' `*_start` columns.
+//   * `revenue_purchase_kinds` — the range's charges split new / renewal /
+//     plan_change / one_off by the invoice join.
+//
+// MRR is a running sum from a subscription's first fact, so the lifecycle
+// reads scan every CURRENT fact of the site, not a range. That is bounded by
+// construction: a handful of facts per subscription the site has ever had,
+// never `events_raw`, never a fact table of money. The read rule is 0031's:
+// per subscription, only the rows of its highest generation, deduplicated per
+// position by `argMax`.
+//
+// The purchase-kind join is `SUBSCRIPTION_INVOICE_KIND_MAP` below, exported so
+// any other read that counts conversions (gap 3's revenue by source) can
+// exclude renewals with the same join instead of a second definition of it.
+// ---------------------------------------------------------------------------
+
+/** The current lifecycle facts of one site, as `f`. */
+const CURRENT_LIFECYCLE_FACTS = [
+  'FROM (',
+  '  SELECT',
+  '    sl.provider AS provider,',
+  '    sl.subscription_id AS subscription_id,',
+  '    sl.seq AS seq,',
+  '    max(sl.generation) AS generation,',
+  '    argMax(sl.kind, sl.generation) AS kind,',
+  '    argMax(sl.occurred_at, sl.generation) AS occurred_at,',
+  '    argMax(sl.reporting_mrr_delta_minor, sl.generation) AS mrr_delta,',
+  '    argMax(sl.active_delta, sl.generation) AS active_delta,',
+  '    argMax(sl.trial_delta, sl.generation) AS trial_delta,',
+  '    argMax(sl.conversion_source, sl.generation) AS conversion_source',
+  '  FROM subscription_lifecycle AS sl',
+  '  WHERE sl.site_id = {site_id:UUID}',
+  '  GROUP BY sl.provider, sl.subscription_id, sl.seq',
+  ') AS f',
+  'INNER JOIN (',
+  '  SELECT',
+  '    h.provider AS provider,',
+  '    h.subscription_id AS subscription_id,',
+  '    max(h.generation) AS head_generation',
+  '  FROM subscription_lifecycle AS h',
+  '  WHERE h.site_id = {site_id:UUID}',
+  '  GROUP BY h.provider, h.subscription_id',
+  ') AS heads ON heads.provider = f.provider AND heads.subscription_id = f.subscription_id',
+  'WHERE f.generation = heads.head_generation',
+].join('\n')
+
+const LC_FROM = "toDateTime64({from:String}, 3, 'UTC')"
+const LC_TO = "toDateTime64({to:String}, 3, 'UTC')"
+const LC_IN_RANGE = `f.occurred_at >= ${LC_FROM} AND f.occurred_at < ${LC_TO}`
+
+/** The movements of a set of facts, as SELECT items over `f`. `cond` narrows
+ * them (a range, or nothing). */
+function lifecycleMovements(cond: string): string[] {
+  const and = cond === '' ? '' : `${cond} AND `
+  return [
+    `  sumIf(f.mrr_delta, ${and}f.kind = 'started') AS new_mrr_minor,`,
+    `  sumIf(f.mrr_delta, ${and}f.kind = 'plan_changed' AND f.mrr_delta > 0) AS expansion_mrr_minor,`,
+    `  -sumIf(f.mrr_delta, ${and}f.kind = 'plan_changed' AND f.mrr_delta < 0) AS contraction_mrr_minor,`,
+    `  -sumIf(f.mrr_delta, ${and}f.kind = 'ended') AS churned_mrr_minor,`,
+    `  countIf(${and}f.kind = 'started') AS new_subscriptions,`,
+    `  countIf(${and}f.kind = 'ended') AS churned_subscriptions,`,
+    `  countIf(${and}f.kind = 'trial_started') AS trials_started,`,
+    `  countIf(${and}f.kind = 'trial_converted') AS trials_converted,`,
+    `  countIf(${and}f.kind = 'trial_expired') AS trials_expired,`,
+    `  countIf(${and}f.kind = 'cancel_scheduled') AS cancels_scheduled,`,
+    `  countIf(${and}f.kind = 'cancel_undone') AS cancels_undone`,
+  ]
+}
+
+const subscriptionLifecycleTotalsOperation = defineOperation({
+  id: 'analytics.subscription_lifecycle_totals',
+  summary:
+    'Subscription MRR, active and trialing counts at both ends of a range, and the movements in it.',
+  requiresSiteScope: true,
+  params: rangeParamsSchema({
+    maxRangeMs: MAX_SPAN_DAY_MS,
+    alignment: 'minute',
+    withTimezone: false,
+    withLimit: false,
+  }),
+  sql: [
+    'SELECT',
+    `  sumIf(f.mrr_delta, f.occurred_at < ${LC_FROM}) AS mrr_start_minor,`,
+    `  sumIf(f.mrr_delta, f.occurred_at < ${LC_TO}) AS mrr_end_minor,`,
+    `  sumIf(f.active_delta, f.occurred_at < ${LC_FROM}) AS active_start,`,
+    `  sumIf(f.active_delta, f.occurred_at < ${LC_TO}) AS active_end,`,
+    `  sumIf(f.trial_delta, f.occurred_at < ${LC_FROM}) AS trialing_start,`,
+    `  sumIf(f.trial_delta, f.occurred_at < ${LC_TO}) AS trialing_end,`,
+    "  uniqExactIf(tuple(f.provider, f.subscription_id), f.conversion_source = 'unavailable') AS unconverted_subscriptions,",
+    ...lifecycleMovements(LC_IN_RANGE),
+    CURRENT_LIFECYCLE_FACTS,
+  ].join('\n'),
+  maxRows: 1,
+  bind: (params: Record<string, unknown>) => ({
+    site_id: params['site_id'] as string,
+    from: toClickHouseInstant(params['from'] as string),
+    to: toClickHouseInstant(params['to'] as string),
+  }),
+})
+
+/** One row per site-local day of the range that has a movement. */
+const SUBSCRIPTION_TIMESERIES_MAX_ROWS = CONFIG.MAX_SPAN_DAY_DAYS + 1
+
+/**
+ * Movements per site-local day. The running MRR and active count the chart
+ * draws are the api's: it starts them from `subscription_lifecycle_totals`'
+ * `*_start` columns for the same range and adds these deltas day by day, so
+ * this statement can stay inside the range and the bucket keeps the registry's
+ * one local-day form.
+ */
+const subscriptionTimeseriesDayOperation = defineOperation({
+  id: 'analytics.subscription_timeseries_day',
+  summary: 'Subscription MRR movements per site-local day.',
+  requiresSiteScope: true,
+  params: rangeParamsSchema({
+    maxRangeMs: MAX_SPAN_DAY_MS,
+    alignment: 'minute',
+    withTimezone: true,
+    withLimit: false,
+  }),
+  sql: [
+    'SELECT',
+    "  toDateTime64(toStartOfDay(f.occurred_at, {tz:String}), 3, 'UTC') AS bucket,",
+    '  sum(f.mrr_delta) AS net_mrr_minor,',
+    '  sum(f.active_delta) AS active_delta,',
+    '  sum(f.trial_delta) AS trial_delta,',
+    ...lifecycleMovements(''),
+    CURRENT_LIFECYCLE_FACTS,
+    `  AND ${LC_IN_RANGE}`,
+    'GROUP BY bucket',
+    'ORDER BY bucket',
+  ].join('\n'),
+  maxRows: SUBSCRIPTION_TIMESERIES_MAX_ROWS,
+  bind: (params: Record<string, unknown>) => ({
+    site_id: params['site_id'] as string,
+    from: toClickHouseInstant(params['from'] as string),
+    to: toClickHouseInstant(params['to'] as string),
+    tz: params['timezone'] as string,
+  }),
+})
+
+/**
+ * Charge/PaymentIntent id → purchase kind, from the current generation of
+ * every invoice paid within a week of the range (an invoice is paid within
+ * seconds of its charge, so the margin is generous and keeps the scan to the
+ * range's neighbourhood). Invoices whose billing reason is still unknown are
+ * left out, so their charge reads as a one-off until `invoice.paid` lands.
+ *
+ * Use as `LEFT JOIN (SUBSCRIPTION_INVOICE_KIND_MAP) AS x ON x.join_key = <id>`
+ * and treat `x.purchase_kind = ''` as "no invoice". Binds `site_id`, `from`,
+ * `to`.
+ */
+export const SUBSCRIPTION_INVOICE_KIND_MAP = subscriptionInvoiceKindMapSql()
+
+/** A function rather than only the constant above, because the transactions
+ * operation earlier in this module is built at load time, before this block's
+ * constants are initialized. Declarations are hoisted, constants are not. */
+function subscriptionInvoiceKindMapSql(): string {
+  return [
+    'SELECT',
+    '  k.join_key AS join_key,',
+    '  argMax(k.purchase_kind, k.generation) AS purchase_kind',
+    'FROM (',
+    '  SELECT',
+    "    arrayJoin(arrayFilter(x -> x != '', [inv.order_id, inv.charge_id])) AS join_key,",
+    '    inv.purchase_kind AS purchase_kind,',
+    '    inv.generation AS generation',
+    '  FROM (',
+    '    SELECT',
+    '      argMax(si.order_id, si.generation) AS order_id,',
+    '      argMax(si.charge_id, si.generation) AS charge_id,',
+    '      argMax(si.purchase_kind, si.generation) AS purchase_kind,',
+    '      max(si.generation) AS generation',
+    '    FROM subscription_invoices AS si',
+    '    WHERE si.site_id = {site_id:UUID}',
+    "      AND si.occurred_at >= toDateTime64({from:String}, 3, 'UTC') - INTERVAL 7 DAY",
+    "      AND si.occurred_at <  toDateTime64({to:String}, 3, 'UTC') + INTERVAL 7 DAY",
+    '    GROUP BY si.provider, si.invoice_id',
+    '  ) AS inv',
+    "  WHERE inv.purchase_kind != ''",
+    ') AS k',
+    'GROUP BY k.join_key',
+  ].join('\n')
+}
+
+/** A charge's purchase kind from the two joins: by charge id, then by
+ * PaymentIntent, else a one-off. Refunds and disputes get ''. */
+function purchaseKindExpr(kindAlias: string): string {
+  return [
+    `if(${kindAlias} != 'charge', '',`,
+    "  if(pk_charge.purchase_kind != '', pk_charge.purchase_kind,",
+    "    if(pk_order.purchase_kind != '', pk_order.purchase_kind, 'one_off')))",
+  ].join(' ')
+}
+
+function purchaseKindJoins(objectIdExpr: string, orderIdExpr: string): string[] {
+  return [
+    `LEFT JOIN (${subscriptionInvoiceKindMapSql()}) AS pk_charge ON pk_charge.join_key = ${objectIdExpr}`,
+    `LEFT JOIN (${subscriptionInvoiceKindMapSql()}) AS pk_order ON pk_order.join_key = ${orderIdExpr}`,
+  ]
+}
+
+const revenuePurchaseKindsOperation = defineOperation({
+  id: 'analytics.revenue_purchase_kinds',
+  summary:
+    'Charges in a range split into new, renewal, plan change and one-off by the invoice join.',
+  requiresSiteScope: true,
+  params: rangeParamsSchema({
+    // A fact scan, like `revenue_unconverted`, so the hour-rollup cap.
+    maxRangeMs: MAX_SPAN_HOUR_MS,
+    alignment: 'minute',
+    withTimezone: false,
+    withLimit: false,
+  }),
+  sql: [
+    'SELECT',
+    '  kinds.purchase_kind AS purchase_kind,',
+    '  count() AS charges,',
+    '  sum(kinds.reporting_gross_minor) AS reporting_gross_minor,',
+    "  countIf(kinds.conversion_source = 'unavailable') AS unconverted_count",
+    'FROM (',
+    '  SELECT',
+    `    ${purchaseKindExpr('cur.object_kind')} AS purchase_kind,`,
+    '    cur.reporting_gross_minor AS reporting_gross_minor,',
+    '    cur.conversion_source AS conversion_source',
+    '  FROM (',
+    '    SELECT',
+    '      re.object_id AS object_id,',
+    '      argMax(re.object_kind, re.version) AS object_kind,',
+    '      argMax(re.status, re.version) AS status,',
+    '      argMax(re.order_id, re.version) AS order_id,',
+    '      argMax(re.reporting_gross_minor, re.version) AS reporting_gross_minor,',
+    '      argMax(re.conversion_source, re.version) AS conversion_source',
+    '    FROM revenue_events AS re',
+    '    WHERE re.site_id = {site_id:UUID}',
+    `      AND re.occurred_at >= ${LC_FROM}`,
+    `      AND re.occurred_at < ${LC_TO}`,
+    '    GROUP BY re.site_id, re.provider, re.object_id',
+    '  ) AS cur',
+    ...purchaseKindJoins('cur.object_id', 'cur.order_id').map((line) => `  ${line}`),
+    "  WHERE cur.object_kind = 'charge'",
+    "    AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
+    ') AS kinds',
+    'GROUP BY kinds.purchase_kind',
+    'ORDER BY kinds.purchase_kind',
+  ].join('\n'),
+  maxRows: 8,
+  bind: (params: Record<string, unknown>) => ({
+    site_id: params['site_id'] as string,
+    from: toClickHouseInstant(params['from'] as string),
+    to: toClickHouseInstant(params['to'] as string),
+  }),
+})
+
+const subscriptionOperations: readonly QueryOperation[] = [
+  subscriptionLifecycleTotalsOperation,
+  subscriptionTimeseriesDayOperation,
+  revenuePurchaseKindsOperation,
 ]
 
 // ---------------------------------------------------------------------------
@@ -3567,6 +4969,130 @@ const filteredPageSessionOperations: readonly QueryOperation[] = [
   }),
 ]
 
+// ---------------------------------------------------------------------------
+// Referring pages (the Sources card's referrer-path drill-down).
+//
+// The fourth family that reads `events_raw`, because nothing else carries the
+// column: `referrer_path` is stored on the raw event only — the sources rollups
+// group by host, and the session fact keeps the entry host but not its path. So
+// it earns the exception the way the filtered family does: a hard site filter,
+// a hard host list (at most `REFERRER_PATHS_MAX_HOSTS` hosts), the filtered
+// family's 92-day cap, page views only, and a row cap of `limit` paths per
+// host via `LIMIT n BY`.
+//
+// The query string, the fragment and any matrix parameter (`;jsessionid=…`)
+// are cut and the path is truncated **in the statement**, so the grouping is on
+// what is shown: two links to one page with different query strings are one
+// row, and a value that was stored with a token in its query never leaves
+// ClickHouse. `(?s)` matters: RE2's `.` stops at a newline by default, and a
+// path with a `\n` after its `?` would otherwise not match at all and keep its
+// whole query string. The api cuts again on the way out and also redacts token-
+// and email-shaped path segments (`referrerPathForDisplay`), which a regex here
+// cannot do the way `redactSensitiveText` does; it merges the rows that become
+// identical, so a per-host cap here can come back as fewer rows there. The `;`
+// is written `\x3B` (a ClickHouse string escape, so RE2 sees `;`) because no
+// statement here may contain a literal `;` (`defineOperation`). The
+// bare origin (`/`) and the empty path are dropped, because a list of them says
+// nothing the host row did not — most hosts send only their origin, and for
+// those this read returns no rows at all.
+// ---------------------------------------------------------------------------
+
+const REFERRER_PATH_EXPR = `substringUTF8(replaceRegexpOne(er.referrer_path, '(?s)[?#\\x3B].*', ''), 1, ${MAX_REFERRER_PATH_LENGTH})`
+
+function referrerPathsParamsSchema(filtered: boolean) {
+  const shape = {
+    site_id: z.uuid(),
+    from: utcInstantSchema,
+    to: utcInstantSchema,
+    referrer_domains: z
+      .array(z.string().min(1).max(MAX_FILTER_VALUE_LENGTH))
+      .min(1)
+      .max(REFERRER_PATHS_MAX_HOSTS),
+    limit: z.number().int().min(1).max(REFERRER_PATHS_MAX_PER_HOST).default(10),
+    ...(filtered
+      ? {
+          filters: z
+            .array(
+              z.strictObject({
+                dimension: z.enum(FILTER_DIMENSIONS),
+                operator: z.enum(FILTER_OPERATORS),
+                values: z
+                  .array(z.string().max(MAX_FILTER_VALUE_LENGTH))
+                  .min(1)
+                  .max(MAX_FILTER_VALUES),
+              }),
+            )
+            .min(1)
+            .max(MAX_FILTER_CLAUSES),
+        }
+      : {}),
+  }
+  return z.strictObject(shape).superRefine((value, ctx) => {
+    halfOpenSpan(value, ctx, FILTERED_MAX_SPAN_MS, 'referrer paths')
+  })
+}
+
+/**
+ * Visitors are `uniqExact`, as in every other read of `events_raw` here (the
+ * filtered reports, entry and exit pages): the rollups store `uniqState`
+ * because a state has to merge across buckets, and a raw read has no state to
+ * merge, so it counts exactly over a range the 92-day cap keeps small.
+ */
+function defineReferrerPaths(filtered: boolean): QueryOperation {
+  const source = filtered
+    ? filteredEventFilter(true)
+    : [
+        'FROM events_raw AS er',
+        'WHERE er.site_id = {site_id:UUID}',
+        "  AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+        "  AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+        "  AND er.type = 'page_view'",
+      ].join('\n')
+  const sql = [
+    'SELECT',
+    '  er.referrer_domain AS referrer_domain,',
+    `  ${REFERRER_PATH_EXPR} AS ref_path,`,
+    '  count() AS views,',
+    `  uniqExact(${FILTERED_VISITOR_EXPR}) AS visitors`,
+    source,
+    '  AND er.referrer_domain IN {referrer_domains:Array(String)}',
+    "  AND ref_path NOT IN ('', '/')",
+    'GROUP BY referrer_domain, ref_path',
+    'ORDER BY referrer_domain ASC, visitors DESC, views DESC, ref_path ASC',
+    'LIMIT {limit:UInt32} BY referrer_domain',
+  ].join('\n')
+
+  return defineOperation({
+    id: filtered ? 'analytics.filtered_referrer_paths' : 'analytics.referrer_paths',
+    summary: filtered
+      ? 'Top referring pages per referrer host for sessions matching a filter set, query string and fragment removed.'
+      : 'Top referring pages per referrer host, query string and fragment removed.',
+    requiresSiteScope: true,
+    allowRawEvents: true,
+    params: referrerPathsParamsSchema(filtered),
+    sql,
+    maxRows: REFERRER_PATHS_MAX_HOSTS * REFERRER_PATHS_MAX_PER_HOST,
+    bind: (params) => ({
+      site_id: params.site_id,
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
+      referrer_domains: toClickHouseStringArray(params.referrer_domains),
+      limit: params.limit,
+      ...(filtered
+        ? {
+            session_from: sessionWindowStart(params.from),
+            ...bindFilters((params as { filters: readonly AnalyticsFilter[] }).filters),
+          }
+        : {}),
+    }),
+  })
+}
+
+const referrerPathOperations: readonly QueryOperation[] = [
+  defineReferrerPaths(false),
+  defineReferrerPaths(true),
+]
+
 const filteredOperations: readonly QueryOperation[] = [
   ...filteredOverviewOperations,
   ...filteredTimeseriesOperations,
@@ -3580,13 +5106,17 @@ const OPERATIONS: readonly QueryOperation[] = [
   ...overviewOperations,
   ...reportOperations,
   ...customEventSampleOperations,
+  ...customEventPropertyOperations,
   ...importedReportOperations,
   ...sessionOperations,
   ...pageSessionOperations,
-  ...funnelOperations,
+  ...funnelOperations(),
   ...recentVisitorOperations,
   ...filteredOperations,
+  ...referrerPathOperations,
   ...revenueOperations,
+  ...revenueAttributionOperations,
+  ...subscriptionOperations,
   ...siteCardOperations,
   freshnessOperation,
 ]

@@ -7,6 +7,7 @@ import {
   createRevenueAttributionsStore,
   createRevenueEventsStore,
   createRevenueRollupsStore,
+  createSubscriptionLifecycleStore,
 } from '@openanalytics/clickhouse'
 import {
   createImportAdapterRegistry,
@@ -17,6 +18,9 @@ import {
 import {
   CredentialKeyringError,
   createCredentialVault,
+  createFxTwitterClient,
+  createMentionAvatarClient,
+  createMetaAdsClient,
   createS3ObjectStorage,
   createPolarRevenueAdapter,
   createStripeRevenueAdapter,
@@ -36,8 +40,11 @@ import { startRealtimeRevocationDrain } from './realtime-revocation-drain.ts'
 import { startCurrencyRates } from './revenue/currency-rates.ts'
 import { startRevenueAttribution } from './revenue/attribute.ts'
 import { startRevenueProjection } from './revenue/project.ts'
+import { startLifecycleProjection } from './revenue/project-lifecycle.ts'
 import { startRevenueReconcile } from './revenue/reconcile.ts'
 import { consumerNameFor, startIngest } from './ingest/index.ts'
+import { startMentionsPoller } from './mentions/poll.ts'
+import { startMetaAdsSync } from './ads/meta-sync.ts'
 
 /**
  * Worker entrypoint.
@@ -457,6 +464,39 @@ if (env.DATABASE_URL) {
         })
       : undefined
   /**
+   * The subscription lifecycle projection (Perier gap 7; Postgres 0047 →
+   * ClickHouse 0031). Gated exactly like the revenue projection, for the same
+   * reasons: it writes through `oa_ingest`, and it hashes the provider customer
+   * id with the identity secret so `customer_hash` matches `revenue_events`.
+   *
+   * Deploy note: `oa_ingest` needs INSERT on `subscription_lifecycle` and
+   * `subscription_invoices` (oa-entrypoint.sh) and a container recreate. Until
+   * then each tick logs `revenue_lifecycle_projection_failed` and marks
+   * nothing; the Postgres rows wait.
+   */
+  const subscriptionLifecycleStore =
+    env.CLICKHOUSE_URL && env.CLICKHOUSE_INGEST_USER && env.CLICKHOUSE_INGEST_PASSWORD
+      ? createSubscriptionLifecycleStore({
+          url: env.CLICKHOUSE_URL,
+          database: env.CLICKHOUSE_DB,
+          username: env.CLICKHOUSE_INGEST_USER,
+          password: env.CLICKHOUSE_INGEST_PASSWORD,
+        })
+      : undefined
+  const lifecycleProjection =
+    subscriptionLifecycleStore && env.ANONYMOUS_IDENTITY_SECRET
+      ? startLifecycleProjection({
+          db,
+          logger,
+          metrics: serviceMetrics.metrics,
+          store: subscriptionLifecycleStore,
+          identityKey: {
+            secret: env.ANONYMOUS_IDENTITY_SECRET,
+            keyVersion: env.ANONYMOUS_IDENTITY_KEY_VERSION,
+          },
+        })
+      : undefined
+  /**
    * The attribution job (ADR-0033, D6; ClickHouse 0017, Postgres 0036). CP4.
    *
    * Gated on exactly what the projection is gated on, and for the identical
@@ -574,6 +614,51 @@ if (env.DATABASE_URL) {
     logger.warn('backup_watch_not_started', { reason: 'OBJECT_STORAGE_* missing' })
   }
 
+  // The X mentions poller (migration 0048). It needs only the database and the
+  // search service; sites opt in one by one, and MENTIONS_ENABLED=false is the
+  // operator's switch to stop it for every site.
+  const mentionsPoller = env.MENTIONS_ENABLED
+    ? startMentionsPoller({
+        db,
+        logger,
+        metrics: serviceMetrics.metrics,
+        client: createFxTwitterClient({
+          baseUrl: env.MENTIONS_X_API_URL,
+          version: env.SERVICE_VERSION,
+        }),
+        // Author pictures (migration 0049): from `pbs.twimg.com` only, stored in
+        // Postgres and served by the API, so viewers never contact X.
+        avatars: createMentionAvatarClient({ version: env.SERVICE_VERSION }),
+        pollMinutes: env.MENTIONS_POLL_MINUTES,
+      })
+    : null
+  if (mentionsPoller) {
+    logger.info('mentions_poller_started', { poll_minutes: env.MENTIONS_POLL_MINUTES })
+  } else {
+    logger.info('mentions_poller_not_started', { reason: 'MENTIONS_ENABLED=false' })
+  }
+
+  // The Meta Ads spend sync (migration 0052). It decrypts each connected
+  // site's token, so it starts only with a usable keyring, beside the revenue
+  // sweep; a site connects from the dashboard, and nothing is sent to Meta for
+  // a site that has not.
+  const metaAdsSync = revenue
+    ? startMetaAdsSync({
+        db,
+        logger,
+        metrics: serviceMetrics.metrics,
+        client: createMetaAdsClient({ version: env.SERVICE_VERSION }),
+        vault: revenue.vault,
+      })
+    : null
+  if (metaAdsSync) {
+    logger.info('meta_ads_sync_started', {})
+  } else {
+    logger.info('meta_ads_sync_not_started', {
+      reason: 'OA_CREDENTIAL_KEYRING missing or unusable',
+    })
+  }
+
   // Batch ingest is the worker's other half (docs snapshot 02 §7.5). It needs
   // the queue and ClickHouse as well as the database, and returns null without
   // them rather than starting a consumer that could take delivery of events it
@@ -605,6 +690,7 @@ if (env.DATABASE_URL) {
     // what produces new object heads, so stopping it first means the projection
     // drains a set nothing is still adding to.
     await revenueProjection?.stop()
+    await lifecycleProjection?.stop()
     // After the projection, one level further down the same chain: the
     // projection is what produces the facts attribution reads, so stopping it
     // first means attribution drains a set nothing is still adding to.
@@ -614,6 +700,11 @@ if (env.DATABASE_URL) {
     for (const registered of registeredDrains) await registered.stop()
     await outbox.stop()
     await revocationDrain?.stop()
+    // Independent of every job above; it only reads settings and writes
+    // mention rows, so it stops wherever it is, before the pool closes.
+    await mentionsPoller?.stop()
+    // The same: it reads Meta and writes spend rows, and nothing waits on it.
+    await metaAdsSync?.stop()
     // Observes only; nothing waits on it, so it stops wherever it is.
     await backupWatch?.stop()
     // After every job, so the last tick's counters make the final push.
@@ -623,6 +714,7 @@ if (env.DATABASE_URL) {
     await importedAggregatesMaintenance?.close()
     await exportReader?.close()
     await revenueEventsStore?.close()
+    await subscriptionLifecycleStore?.close()
     await revenueAttributionsStore?.close()
     await revenueRollupsStore?.close()
     await deletionQueueClient?.quit()

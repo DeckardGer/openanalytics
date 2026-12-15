@@ -15,6 +15,7 @@ import { listSiteExportObjectKeys } from './export-runs.ts'
 import { listSiteImportObjectKeys } from './import-runs.ts'
 import { SITE_DELETION_JOB_TYPE, enqueueJob } from './jobs.ts'
 import { enqueueOutbox } from './outbox.ts'
+import { eraseSiteMetaAdsConnection } from './meta-ads.ts'
 import { eraseSiteRevenueCredentials } from './revenue-credentials.ts'
 import { apiKeys } from '../schema/api-keys.ts'
 import { funnels } from '../schema/funnels.ts'
@@ -23,6 +24,9 @@ import { exportRuns } from '../schema/exports.ts'
 import { importRuns, importUploads } from '../schema/imports.ts'
 import { ingestBatchItems, ingestBatchSites } from '../schema/ingest-batches.ts'
 import { siteIngestSettings } from '../schema/ingest.ts'
+import { chartNotes } from '../schema/chart-notes.ts'
+import { mentionAvatars, mentions, siteMentionSettings } from '../schema/mentions.ts'
+import { metaAdsConnections, metaAdsDailySpend } from '../schema/meta-ads.ts'
 import {
   deletionRequests,
   deletionTargets,
@@ -36,6 +40,9 @@ import {
   revenueAttributionState,
   revenueCredentials,
   revenueMatchHints,
+  revenueInvoices,
+  revenueSubscriptionChanges,
+  revenueSubscriptions,
   revenueObjects,
   revenueProviderEvents,
   revenueSyncState,
@@ -408,6 +415,10 @@ export async function startSiteDeletion(
     // key to a customer's payment provider for any part of that. The rows
     // themselves go with the `revenue_credentials` target.
     const revenueRevoked = await eraseSiteRevenueCredentials(tx, { siteId: input.siteId, now })
+    // The Meta Ads token (migration 0052), for the same reason: the connection
+    // row is dropped here, ciphertext and all, rather than in the purge. The
+    // spend it read stays for `postgres_purge`, which counts it.
+    const metaAdsRevoked = await eraseSiteMetaAdsConnection(tx, { siteId: input.siteId })
 
     await writeAudit(tx, {
       // A deletion nobody requested is the sweeper's, and recording it against a
@@ -425,6 +436,7 @@ export async function startSiteDeletion(
         targets: SITE_DELETION_TARGETS.length,
         revoked_api_keys: revoked.length,
         revoked_revenue_credentials: revenueRevoked,
+        revoked_meta_ads_connections: metaAdsRevoked,
       },
     })
 
@@ -791,6 +803,73 @@ export async function purgeSitePostgres(
         .delete(revenueMatchHints)
         .where(eq(revenueMatchHints.siteId, input.siteId))
         .returning({ id: revenueMatchHints.id }),
+    )
+    // The subscription lifecycle (Perier gap 7; migration 0047). Each table
+    // references only `sites`, so the order among the three is free.
+    await removeFrom('revenue_subscription_changes', () =>
+      tx
+        .delete(revenueSubscriptionChanges)
+        .where(eq(revenueSubscriptionChanges.siteId, input.siteId))
+        .returning({ id: revenueSubscriptionChanges.id }),
+    )
+    await removeFrom('revenue_subscriptions', () =>
+      tx
+        .delete(revenueSubscriptions)
+        .where(eq(revenueSubscriptions.siteId, input.siteId))
+        .returning({ id: revenueSubscriptions.id }),
+    )
+    await removeFrom('revenue_invoices', () =>
+      tx
+        .delete(revenueInvoices)
+        .where(eq(revenueInvoices.siteId, input.siteId))
+        .returning({ id: revenueInvoices.id }),
+    )
+    // X mentions (migration 0048). Both reference only `sites`, so the order is
+    // free; counted rather than left to the cascade, for the reason above.
+    await removeFrom('site_mention_settings', () =>
+      tx
+        .delete(siteMentionSettings)
+        .where(eq(siteMentionSettings.siteId, input.siteId))
+        // The site id is this table's primary key; aliased to `id` for the
+        // uniform shape `removeFrom` counts through.
+        .returning({ id: siteMentionSettings.siteId }),
+    )
+    await removeFrom('mentions', () =>
+      tx.delete(mentions).where(eq(mentions.siteId, input.siteId)).returning({ id: mentions.id }),
+    )
+    // The authors' pictures (migration 0049). The primary key is composite;
+    // the handle stands in as `id` for the shape `removeFrom` counts through.
+    await removeFrom('mention_avatars', () =>
+      tx
+        .delete(mentionAvatars)
+        .where(eq(mentionAvatars.siteId, input.siteId))
+        .returning({ id: mentionAvatars.authorHandle }),
+    )
+    // Chart notes (migration 0050). References only `sites` (and `users`,
+    // outward), so the order is free; counted rather than left to the cascade.
+    await removeFrom('chart_notes', () =>
+      tx
+        .delete(chartNotes)
+        .where(eq(chartNotes.siteId, input.siteId))
+        .returning({ id: chartNotes.id }),
+    )
+    // Meta Ads (migration 0052). Both reference only `sites`, so the order is
+    // free. The connection row normally went when the deletion started (its
+    // token with it), so this target usually counts zero; it is named so a
+    // connection that somehow outlived the start is still erased and counted.
+    await removeFrom('meta_ads_connections', () =>
+      tx
+        .delete(metaAdsConnections)
+        .where(eq(metaAdsConnections.siteId, input.siteId))
+        .returning({ id: metaAdsConnections.siteId }),
+    )
+    // The composite key has no single id; the campaign id stands in as `id`
+    // for the shape `removeFrom` counts through.
+    await removeFrom('meta_ads_daily_spend', () =>
+      tx
+        .delete(metaAdsDailySpend)
+        .where(eq(metaAdsDailySpend.siteId, input.siteId))
+        .returning({ id: metaAdsDailySpend.campaignId }),
     )
     // The attribution job's control row (ADR-0033, D6/D8; migration 0036).
     //

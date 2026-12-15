@@ -10,23 +10,21 @@ import {
 } from "@/components/dashboard/analytics-card";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { HoverList } from "@/components/dashboard/hover-list";
-import { InfoTip } from "@/components/dashboard/overview-stats";
+import { InfoTip } from "@/components/dashboard/stat-card";
 import {
   SeeAllModal,
   SeeAllSkeleton,
   useIntervalLabel,
 } from "@/components/dashboard/see-all-modal";
 import { useSourcesResource } from "@/components/dashboard/sources-resource";
-import {
-  sourceMark,
-  type FoldedRow,
-} from "@/components/dashboard/top-sources-card";
+import { sourceMark } from "@/components/dashboard/source-mark";
 import {
   SquircleCard,
   SquircleCardScroll,
 } from "@/components/ui/squircle-card";
 import type { AnalyticsMeta, SourceRow } from "@/lib/api";
-import { resolveAiUtm, resolveReferrer } from "@/lib/referrers";
+import { foldAiReferrals } from "@/lib/source-rows";
+import { trafficBars } from "@/lib/row-bars";
 
 /**
  * The visits AI assistants sent, cut out of the same sources read the
@@ -42,9 +40,12 @@ import { resolveAiUtm, resolveReferrer } from "@/lib/referrers";
  * named for what it can count.
  *
  * **How a tuple qualifies.** A sources row is the tuple referrer domain by
- * utm source, medium and campaign. It counts when its referrer is an
- * assistant, or, when it has no referrer at all, when the utm tag it carries
- * names one: ChatGPT appends `utm_source=chatgpt.com` to every link it hands
+ * utm source, medium and campaign, and the server labels each with its
+ * channel (`packages/domain/src/channel.ts`); this card is the `ai` rows,
+ * the same set the Sources card's Channels cut counts as AI. A tuple is `ai`
+ * when its referrer is an assistant, or, when it has no referrer at all, when
+ * the utm tag it carries names one, and no rule above AI (a paid, email or
+ * affiliate tag) claimed it first: ChatGPT appends `utm_source=chatgpt.com` to every link it hands
  * out, Claude appends `utm_source=Claude AI` with `utm_medium=claude.ai`,
  * and a click from their apps arrives with the tag and an empty referrer, so
  * it would otherwise sit under Direct. That is why the Referrers list can
@@ -64,39 +65,8 @@ import { resolveAiUtm, resolveReferrer } from "@/lib/referrers";
  * total joins it only in the See all modal's header.
  */
 
-/** The assistant rows, ranked by visitors. */
-export function foldAiReferrals(items: SourceRow[]): FoldedRow[] {
-  const byLabel = new Map<string, FoldedRow>();
-  for (const row of items) {
-    const referrer = row.referrer_domain
-      ? resolveReferrer(row.referrer_domain)
-      : null;
-    const source =
-      referrer !== null
-        ? referrer.kind === "ai"
-          ? referrer
-          : null
-        : resolveAiUtm(row.utm_source, row.utm_medium);
-    if (source === null) continue;
-    const bucket = byLabel.get(source.name) ?? {
-      label: source.name,
-      domain: source.domain,
-      direct: false,
-      views: 0,
-      visitors: 0,
-      raw: [],
-    };
-    bucket.views += row.views;
-    bucket.visitors += row.visitors;
-    // Only a referrer host is a filter value (ADR-0075 filters match the
-    // canonical host); a tuple that qualified by its tag alone adds none.
-    if (referrer !== null && !bucket.raw.includes(row.referrer_domain)) {
-      bucket.raw.push(row.referrer_domain);
-    }
-    byLabel.set(source.name, bucket);
-  }
-  return [...byLabel.values()].sort((a, b) => b.visitors - a.visitors);
-}
+/** The assistant rows, ranked by visitors (`lib/source-rows.ts`). */
+export { foldAiReferrals };
 
 /** The caveat beside the title, on the dashboard and on the public board. */
 export const AI_REFERRALS_CAVEAT =
@@ -171,6 +141,7 @@ export function AiReferralsCard() {
               rows.map((row) => row.visitors),
               data.meta.truncated
             );
+            const bar = trafficBars(rows.map((row) => row.visitors));
             return (
               <SquircleCardScroll>
                 <HoverList>
@@ -196,6 +167,7 @@ export function AiReferralsCard() {
                             }
                           : undefined
                       }
+                      bar={bar(row.visitors)}
                       pct={share(row.visitors)}
                       value={row.visitors.toLocaleString("en-US")}
                     />
@@ -237,6 +209,7 @@ function AiReferralsModal({
     rows === null ? [] : rows.map((row) => row.visitors),
     meta?.truncated ?? false
   );
+  const bar = trafficBars(rows === null ? [] : rows.map((row) => row.visitors));
   // The total and the share live in the header here, the one place the
   // card shows a figure that is not a row: "1,204 visitors · 4% of all
   // visitors · Last 30 days", or without the share when it is withheld.
@@ -269,6 +242,7 @@ function AiReferralsModal({
               icon={sourceMark(row)}
               key={row.label}
               name={row.label}
+              bar={bar(row.visitors)}
               pct={share(row.visitors)}
               value={row.visitors.toLocaleString("en-US")}
             />

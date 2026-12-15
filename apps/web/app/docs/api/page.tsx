@@ -52,8 +52,11 @@ export default function ReadApiDocsPage() {
           Ranges are full ISO-8601 UTC instants; date-only strings are a
           400. <Code>timezone</Code> is an IANA name and decides how days
           are bucketed. Optional: <Code>compare=true</Code> for the
-          preceding period, <Code>resolution</Code> (hour, day; the
-          timeseries adds week) to pick the grain explicitly.
+          preceding period (for a range still in progress, the same stretch
+          of the period before: at 09:00, today against 00:00–09:00 yesterday; the window is
+          in <Code>meta.comparison_range</Code>), <Code>resolution</Code>
+          (hour, day; the timeseries adds week) to pick the grain
+          explicitly.
         </DocNote>
       </DocSection>
 
@@ -66,11 +69,13 @@ export default function ReadApiDocsPage() {
             [<Code key="c">GET /v1/read/analytics/overview</Code>, "Totals for the range: events, pageviews, visitors."],
             [<Code key="d">GET /v1/read/analytics/timeseries</Code>, "The chart's series, at an honest grain; weekly uniques merged server-side."],
             [<Code key="e">GET /v1/read/analytics/pages</Code>, "Top pages."],
-            [<Code key="f">GET /v1/read/analytics/sources</Code>, "Referrers and campaigns."],
+            [<Code key="f">GET /v1/read/analytics/sources</Code>, "Referrers and campaigns, each row with its channel (paid, email, affiliate, ai, organic_search, social, referral, direct); group_by=channel for one row per channel."],
+            [<Code key="r">GET /v1/read/analytics/sources/referrer-paths</Code>, "The pages on a referring site that sent visits, for the hosts named in referrer_domain. At most 92 days."],
             [<Code key="g">GET /v1/read/analytics/geography</Code>, "Countries and cities."],
             [<Code key="h">GET /v1/read/analytics/devices</Code>, "Device types, browsers, operating systems."],
             [<Code key="i">GET /v1/read/analytics/sessions</Code>, "Bounce rate and visit duration."],
-            [<Code key="j">GET /v1/read/revenue/…</Code>, "Revenue aggregates (summary, timeseries), for the site owner."],
+            [<Code key="p">GET /v1/read/analytics/custom-events/properties</Code>, "One custom event's top values per property key, plus an other row. Person credentials only, never an API key."],
+            [<Code key="j">GET /v1/read/revenue/…</Code>, "Revenue aggregates (summary, timeseries, attribution by source or entry page, events before purchase) and subscription MRR and churn (subscriptions/summary, subscriptions/timeseries), for the site owner."],
             [<Code key="k">POST /v1/read/realtime/token</Code>, "A short-lived token for the realtime stream (OAuth credentials only)."],
           ]}
         />

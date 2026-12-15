@@ -451,11 +451,11 @@ describeIfPostgres('revenue attribution state', () => {
   })
 
   describe('deletion (D8)', () => {
-    it('snapshots 62 targets including `revenue_attribution_state`', () => {
+    it('snapshots 67 targets including `revenue_attribution_state`', () => {
       const names = SITE_DELETION_TARGETS.map((target) => `${target.store}:${target.target}`)
       expect(names).toContain('postgres:revenue_attribution_state')
       expect(names).toContain('clickhouse:revenue_attributions')
-      expect(SITE_DELETION_TARGETS).toHaveLength(62)
+      expect(SITE_DELETION_TARGETS).toHaveLength(75)
     })
 
     it('purges the control row with the site and leaves another site alone', async () => {
@@ -471,8 +471,8 @@ describeIfPostgres('revenue attribution state', () => {
       const targets = await listDeletionTargets(db, {
         deletionRequestId: started.deletionRequestId,
       })
-      // 62, not 63: `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
-      expect(targets).toHaveLength(62)
+      // 75, not 76 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050 and the two Meta Ads tables of Postgres 0052): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
+      expect(targets).toHaveLength(75)
 
       const result = await purgeSitePostgres(db, { siteId: doomed })
 

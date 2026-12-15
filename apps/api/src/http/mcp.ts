@@ -113,6 +113,12 @@ export interface McpToolDefinition {
     readonly name: string
     readonly description: string
     readonly required: boolean
+    /**
+     * `list` for a parameter the route reads as repeated `name=` values (a
+     * funnel's `steps`). The model sends a JSON array of strings, and each
+     * entry becomes one query parameter. Absent means a single string.
+     */
+    readonly list?: true
   }[]
   /**
    * For a write tool, the JSON Schema of its request body. The model supplies
@@ -160,19 +166,21 @@ const READ_ONLY: McpToolAnnotations = {
   idempotentHint: true,
 }
 
+const TIMEZONE_PARAM = {
+  name: 'timezone',
+  description:
+    'Optional IANA timezone the days and weeks are cut on (for example Asia/Kolkata). ' +
+    "Defaults to the site's own reporting timezone, which is the zone its owner reads " +
+    'the dashboard in — send one only to answer a question about a different calendar. ' +
+    'A UTC offset such as +05:30 is refused; the answer names the zone it used in ' +
+    '`meta.timezone`.',
+  required: false,
+} as const
+
 const RANGE_PARAMS = [
   { name: 'from', description: 'Range start, ISO-8601 UTC (inclusive).', required: true },
   { name: 'to', description: 'Range end, ISO-8601 UTC (exclusive).', required: true },
-  {
-    name: 'timezone',
-    description:
-      'Optional IANA timezone the days and weeks are cut on (for example Asia/Kolkata). ' +
-      "Defaults to the site's own reporting timezone, which is the zone its owner reads " +
-      'the dashboard in — send one only to answer a question about a different calendar. ' +
-      'A UTC offset such as +05:30 is refused; the answer names the zone it used in ' +
-      '`meta.timezone`.',
-    required: false,
-  },
+  TIMEZONE_PARAM,
 ] as const
 
 const LIMIT_PARAM = {
@@ -327,6 +335,36 @@ const EVENT_DEFINITION_CONTENT_PROPERTIES = {
   },
 } as const
 
+/** A chart note's fields, as the notes routes validate them (migration 0050). */
+const CHART_NOTE_PROPERTIES = {
+  at: {
+    type: 'string',
+    format: 'date-time',
+    description: 'The moment the note is pinned to, ISO-8601 UTC ending in Z.',
+  },
+  text: {
+    type: 'string',
+    minLength: 1,
+    maxLength: 280,
+    description:
+      'The note, 1 to 280 characters after trimming. Newlines are kept; other control characters are refused.',
+  },
+} as const
+
+const CHART_NOTE_BODY_SCHEMA_CREATE = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['at', 'text'],
+  properties: CHART_NOTE_PROPERTIES,
+}
+
+const CHART_NOTE_BODY_SCHEMA_UPDATE = {
+  type: 'object',
+  additionalProperties: false,
+  minProperties: 1,
+  properties: CHART_NOTE_PROPERTIES,
+}
+
 /**
  * The tools, as data.
  *
@@ -355,6 +393,14 @@ const EVENT_DEFINITION_CONTENT_PROPERTIES = {
  * principal that resolves to an owner of the selected site (ADR-0043 D5's
  * intersection). Everyone the dashboard refuses is refused here, and the
  * refusal arrives as tool content the model has to read.
+ *
+ * **The person-only reads** (`custom_events`, `custom_event_properties`,
+ * `performance`, `funnel_results`, `recent_visitors`, `visitor`) dispatch into `/v1/read/analytics/*` paths a
+ * private key cannot reach (`PERSON_ONLY_ANALYTICS_READS` in `read-key.ts`).
+ * Every MCP caller is a person, so for this surface they are ordinary reads.
+ * The visitor reads are pseudonymous rows, not customer rows: their route
+ * drops the journey entries the dashboard serves, and their revenue marker
+ * needs both the owner role and the `revenue:read` scope.
  *
  * Still deliberately **not** here: realtime. `/v1/read/realtime/token` mints a
  * *token*; a tool that hands a model a bearer credential is a category error
@@ -402,9 +448,44 @@ const mcpTools: McpToolDefinition[] = [
   {
     name: 'top_sources',
     title: 'Top Sources',
-    description: 'Where a site’s traffic came from — referrers and campaigns.',
+    description:
+      'Where a site’s traffic came from — referrers and campaigns. Each row is a referrer host × utm source/medium/campaign tuple with its `channel`: paid, email, affiliate, ai, organic_search, social, referral or direct. Pass group_by "channel" for one row per channel instead. An ad click that carried only a click id (gclid, fbclid) and no utm tag counts as organic_search or social, not paid, because the sources data does not keep click ids.',
     path: '/read/analytics/sources',
-    params: [...RANGE_PARAMS, LIMIT_PARAM, FILTERS_PARAM],
+    params: [
+      ...RANGE_PARAMS,
+      LIMIT_PARAM,
+      FILTERS_PARAM,
+      {
+        name: 'group_by',
+        description:
+          '"channel" to collapse the rows into one per channel, views and visitors summed. Omit for the tuple list.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'referrer_paths',
+    title: 'Referrer Paths',
+    description:
+      'The pages on a referring site that sent visits: for each named referrer host (as top_sources spells it), the top paths with views and unique visitors, ranked by visitors. Paths have no query string, fragment or ; parameters, a segment shaped like a token or an email address reads [redacted], and they are at most 200 characters. Most hosts send only their origin, and those return no rows. Read from raw events: the range is at most 92 days and covers live data only. Takes the same filters as top_sources.',
+    path: '/read/analytics/sources/referrer-paths',
+    params: [
+      ...RANGE_PARAMS,
+      {
+        name: 'referrer_domain',
+        description: 'One to 20 referrer hosts, e.g. ["lobste.rs"], as top_sources rows name them.',
+        required: true,
+        list: true,
+      },
+      {
+        name: 'limit',
+        description: 'Paths per host, 1 to 20. Defaults to 10.',
+        required: false,
+      },
+      FILTERS_PARAM,
+    ],
     needsSite: true,
     scope: 'analytics:read',
   },
@@ -437,6 +518,128 @@ const mcpTools: McpToolDefinition[] = [
     scope: 'analytics:read',
   },
   {
+    name: 'custom_events',
+    title: 'Custom Events',
+    description:
+      'Custom events on one site over a range, by count: event name and type, events, billable events and unique visitors, plus `display_name` and the unrendered `display_template` where the event has a dashboard definition (null where it has none). Use it to read conversions and other tracked actions. Takes no filters. Needs a person’s credential: a site API key is refused.',
+    path: '/read/analytics/custom-events',
+    params: [...RANGE_PARAMS, LIMIT_PARAM],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'custom_event_properties',
+    title: 'Custom Event Properties',
+    description:
+      'One custom event’s properties broken down by value over a range: for each property key, the values with the most events (with unique visitors) and an `other` row for the rest (null when nothing was cut). Use it for questions like which plan people picked or which trigger opened a paywall. A number or boolean value reads as its JSON text. Keys an event definition does not declare are left out when it declares any; order_id and the reserved oa_ keys never appear. Takes no filters. Needs a person’s credential: a site API key is refused.',
+    path: '/read/analytics/custom-events/properties',
+    params: [
+      ...RANGE_PARAMS,
+      {
+        name: 'event_name',
+        description: 'The custom event or conversion to break down, as custom_events names it.',
+        required: true,
+      },
+      {
+        name: 'limit',
+        description: 'Values per property key before the other row, 1 to 50. Defaults to 10.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'performance',
+    title: 'Web Vitals',
+    description:
+      'Web-vital measurements per metric and device type over a range: sample count, mean, p50/p75/p90/p95/p99 and the good / needs-improvement / poor split. Takes no filters. Needs a person’s credential: a site API key is refused.',
+    path: '/read/analytics/performance',
+    params: [...RANGE_PARAMS, LIMIT_PARAM],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'funnel_results',
+    title: 'Funnel Results',
+    description:
+      'Run a funnel over a range and return, per step, the units that reached it and the conversion rate from the first step. Either name a stored funnel with funnel_id (from list_funnels), which runs its own steps, scope and window, or give ad-hoc steps with window_ms and optionally scope — never both. A step is a page path or custom event name matched exactly, or a JSON step object: {"page":"/discount/*"} for a path pattern where * matches anything, or {"event":"plan_selected","where":{"plan":"yearly"}} for an event whose properties equal the given text (up to 3 conditions). With scope "visitor" a signed-in person’s days count as one unit through identify(). For an owner whose grant includes revenue:read each step also carries buyers (visitors who reached it and have an attributed charge in the range) and revenue_minor, with the response’s currency; otherwise those fields are absent, never zero. The range is at most 92 days. Needs a person’s credential: a site API key is refused.',
+    path: '/read/analytics/funnel',
+    params: [
+      ...RANGE_PARAMS,
+      {
+        name: 'funnel_id',
+        description: 'A stored funnel to run, as returned by list_funnels.',
+        required: false,
+      },
+      {
+        name: 'steps',
+        description:
+          'Ad-hoc steps, in order: 2 to 8 page paths, custom event names or JSON step objects ({"page":"/x/*"} or {"event":"name","where":{"key":"value"}}). Not with funnel_id.',
+        required: false,
+        list: true,
+      },
+      {
+        name: 'window_ms',
+        description:
+          'Ad-hoc conversion window in milliseconds (up to 30 days); a unit’s steps must fall within it. Required with steps.',
+        required: false,
+      },
+      {
+        name: 'scope',
+        description:
+          'Ad-hoc unit: "visitor" (default) or "session", the visitor plus the client session hint.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'recent_visitors',
+    title: 'Recent Visitors',
+    description:
+      'The individual visitors seen on one site in the last few hours (1 to 24, default 2), newest last-seen first: an anonymous visitor hash, country, device, browser, OS, first and last seen, pageviews. The hash rotates at UTC midnight, so one person can appear twice across midnight and the two rows cannot be linked; it is not a durable identity. Provisional data. For an owner whose grant includes revenue:read a row may carry a `revenue` marker (attributed revenue in the window); otherwise the field is absent, never zero. Needs a person’s credential: a site API key is refused.',
+    path: '/read/analytics/recent-visitors',
+    params: [
+      {
+        name: 'hours',
+        description: 'How many hours back to look, 1 to 24. Defaults to 2.',
+        required: false,
+      },
+      TIMEZONE_PARAM,
+      {
+        name: 'limit',
+        description: 'How many visitors to return, 1 to 200. Defaults to 100.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'visitor',
+    title: 'Visitor Trail',
+    description:
+      'One visitor’s page-by-page trail over the same recent window: their sessions, newest first, each with its page views in order (path, title, referrer domain). Takes the `visitor` hash from a recent_visitors row. An unknown or expired hash returns an empty list, not an error. Provisional data. An owner whose grant includes revenue:read also gets the summed `revenue` marker; individual payment entries are not returned by any tool. Needs a person’s credential: a site API key is refused.',
+    path: '/read/analytics/visitor',
+    params: [
+      {
+        name: 'hash',
+        description: 'The visitor hash, from a recent_visitors row.',
+        required: true,
+      },
+      {
+        name: 'hours',
+        description: 'How many hours back to look, 1 to 24. Defaults to 2.',
+        required: false,
+      },
+      TIMEZONE_PARAM,
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
     name: 'revenue_summary',
     title: 'Revenue Summary',
     description:
@@ -453,6 +656,101 @@ const mcpTools: McpToolDefinition[] = [
       'The same revenue measures bucketed over time, one point per hour or per day, for trends. Same currency, minor-unit and owner-only rules as revenue_summary, and the same `meta.revenue.connection_status` caveat. It returns no customer, order or transaction identifiers; individual transactions are not readable from any tool.',
     path: '/read/revenue/timeseries',
     params: [...RANGE_PARAMS, REVENUE_RESOLUTION_PARAM],
+    needsSite: true,
+    scope: 'revenue:read',
+  },
+  // Perier fork, revenue by source and events before purchase: two more owner-only aggregates on the
+  // same route subtree, with no customer, order or visitor id in either.
+  {
+    name: 'revenue_by_source',
+    title: 'Revenue by Source',
+    description:
+      'Revenue grouped by where buyers came from: per value of the first or last touch’s referrer domain, UTM source, medium or campaign, or entry page, the converted revenue (`revenue_minor`, integer minor units of `currency`, every charge including subscription renewals and plan changes; `recurring_revenue_minor` is the renewal and plan-change part), orders and distinct buyers (conversions only: new subscriptions and one-off purchases, never renewals or plan changes), and unconverted orders (charges of any kind with no exchange rate, missing from revenue_minor). The row with `value: null` is unattributed revenue and always comes first; an empty string means no referrer or no UTM tag. For ranges up to 92 days each row also has visitors (sessions that entered with that value), conversion_rate (buyers / visitors) and revenue_per_visitor_minor; above 92 days `visitors_available` is false and those are null, never zero. Same owner-only rule and `meta.revenue.connection_status` caveat as revenue_summary.',
+    path: '/read/revenue/attribution',
+    params: [
+      ...RANGE_PARAMS,
+      {
+        name: 'touch',
+        description: '"first" (default) or "last": which touch of the attribution to group by.',
+        required: false,
+      },
+      {
+        name: 'dimension',
+        description:
+          'referrer_domain (default), utm_source, utm_medium, utm_campaign or entry_page.',
+        required: false,
+      },
+      {
+        name: 'limit',
+        description: 'How many rows to return, 1 to 500. Defaults to 100.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'revenue:read',
+  },
+  {
+    name: 'events_before_purchase',
+    title: 'Events Before Purchase',
+    description:
+      'Which custom events buyers fired before paying. A purchase is a new subscription or a one-off charge; renewals and plan changes are not purchases, and a customer who only renewed is neither a buyer nor a non-buyer. Per event name: buyers who fired it in the window_ms before their first purchase in the range, how often, and buyer_rate (share of all buyers); beside it non_buyer_visitors and non_buyer_rate, the share of visitors who did not buy and fired it in the range. Compare the two rates to see which in-product moments go with buying; it is correlation, not cause. non_buyer_rate is approximate (its denominator is the overview’s visitor estimate). The range is at most 92 days and the window at most 30 days. Owner-only, like revenue_summary.',
+    path: '/read/revenue/events-before-purchase',
+    params: [
+      ...RANGE_PARAMS,
+      {
+        name: 'window_ms',
+        description:
+          'How far before each buyer’s first charge to look, in milliseconds: 60000 to 2592000000 (30 days). Defaults to 7 days.',
+        required: false,
+      },
+      {
+        name: 'limit',
+        description: 'How many event rows to return, 1 to 200. Defaults to 50.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'revenue:read',
+  },
+
+  // Revenue by segment: source × country × device, segment aggregates only.
+  {
+    name: 'revenue_segments',
+    title: 'Revenue Segments',
+    description:
+      'Which kinds of visitors convert and what a visit from each is worth: visitor segments of one site over a date range, one per entry referrer domain × country × device type (empty source is Direct, empty country or device is unknown), with visitors, attributed buyers, orders and revenue (new subscriptions and one-off purchases only, last-touch attribution, integer minor units of `currency`; `unconverted_orders` had no exchange rate and are missing from revenue), conversion_rate, average_order_value_minor and value_per_visitor_minor. Small segments are pulled toward the site average: `smoothed_conversion_rate` and `smoothed_value_per_visitor_minor` are (count + k × site rate) / (visitors + k) with k in `prior.k`; rows are sorted by smoothed value per visitor, and `confidence` is low, medium or high. Quote the smoothed figures and the confidence, not the raw rate of a low-confidence segment. Only buyers whose last visit was a session of the range count, so every buyer is one of the visitors; `site.buyers_last_visit_before_range` and `site.buyers_last_visit_missing` count the buyers left out. Segments under 20 visitors are left out and counted in `hidden_segments` (with exactly one, the smallest shown segment is left out too). With fewer than 10 attributed buyers `status` is `insufficient_data` and there are no segments. Segment-level only: no visitor or customer is scored. The range is at most 92 days. Same owner-only rule and `meta.revenue.connection_status` caveat as revenue_summary.',
+    path: '/read/revenue/segments',
+    params: [
+      ...RANGE_PARAMS,
+      {
+        name: 'limit',
+        description: 'How many segments to return, 1 to 500. Defaults to 100.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'revenue:read',
+  },
+
+  // Perier gap 7: subscription lifecycle. Aggregates only, owner-only, like
+  // the two revenue reads above.
+  {
+    name: 'subscription_summary',
+    title: 'Subscription Summary',
+    description:
+      'Subscriptions for one site over a date range: MRR, paying (`active_*`) and trialing subscriptions at the start and end of the range, and what moved in between — new, expansion, contraction and churned MRR, started and ended subscriptions, trials started/converted/expired, cancellations scheduled and undone. `purchase_kinds` splits the range’s charges into new, renewal, plan_change and one_off. MRR is list price normalized to a month, an integer in the minor unit of `totals.currency`; a churn rate is churned_subscriptions / active_start, computed by you. Owner-only and the same `meta.revenue.connection_status` caveat as revenue_summary. No subscription or customer identifiers are returned.',
+    path: '/read/revenue/subscriptions/summary',
+    params: [...RANGE_PARAMS],
+    needsSite: true,
+    scope: 'revenue:read',
+  },
+  {
+    name: 'subscription_timeseries',
+    title: 'Subscription Timeseries',
+    description:
+      'MRR, paying and trialing subscriptions per day in the site’s timezone, every day of the range present, with each day’s movements (new, expansion, contraction, churned MRR; started and ended subscriptions). Levels are end-of-day. Same currency, minor-unit and owner-only rules as subscription_summary.',
+    path: '/read/revenue/subscriptions/timeseries',
+    params: [...RANGE_PARAMS],
     needsSite: true,
     scope: 'revenue:read',
   },
@@ -532,9 +830,68 @@ const mcpTools: McpToolDefinition[] = [
     needsSite: false,
     scope: 'analytics:read',
   },
+  {
+    name: 'list_mentions',
+    title: 'List Mentions',
+    description:
+      'Public posts on X that mention one site, newest first, found by the mention poller for sites whose owner turned watching on. Each post carries its text, author handle and follower count (`author.avatar_url` is a path for the dashboard, which needs a browser session and cannot be fetched with this token), its like/repost/reply/quote/view counts as of `refreshed_at`, the term that found it (`matched_term`: the site domain or an extra search term), and `links_to_site` — true when the post links to the site rather than only naming it. Filter by `posted_at` in the half-open range [from, to). Page with the response’s `next_cursor` while `has_more` is true. An empty list can also mean watching is off for the site.',
+    path: '/sites/{site_id}/mentions',
+    params: [
+      { name: 'from', description: 'Range start, ISO-8601 UTC (inclusive).', required: true },
+      { name: 'to', description: 'Range end, ISO-8601 UTC (exclusive).', required: true },
+      {
+        name: 'cursor',
+        description: 'The `next_cursor` from a previous page. Omit for the first page.',
+        required: false,
+      },
+      {
+        name: 'limit',
+        description: 'How many posts to return, 1 to 200. Defaults to 50.',
+        required: false,
+      },
+      {
+        name: 'platform',
+        description: 'Only posts from this platform. `x` is the only one today.',
+        required: false,
+      },
+    ],
+    needsSite: false,
+    scope: 'analytics:read',
+    annotations: READ_ONLY,
+  },
+  {
+    name: 'list_notes',
+    title: 'List Notes',
+    description:
+      'Notes the site’s team pinned to moments on its overview chart (a launch, a pricing change), newest first, with `at` in the half-open range [from, to). At most 500 come back; narrow the range for more. Each note carries its text, the moment it is pinned to, and its author’s display name (`created_by.name`), or `created_by: null` once the author’s account is gone. Read these before explaining a change in traffic: a note often says what caused it.',
+    path: '/sites/{site_id}/notes',
+    params: [
+      { name: 'from', description: 'Range start, ISO-8601 UTC (inclusive).', required: true },
+      { name: 'to', description: 'Range end, ISO-8601 UTC (exclusive).', required: true },
+    ],
+    needsSite: false,
+    scope: 'analytics:read',
+    annotations: READ_ONLY,
+  },
+  // Meta Ads (migration 0052): an owner-only aggregate like the revenue reads,
+  // on the business route through the grant arm. No customer, order or
+  // visitor id; campaign ids and names are the owner's own.
+  {
+    name: 'ads_campaigns',
+    title: 'Ad Campaigns',
+    description:
+      'Meta ad spend per campaign for one site over a date range, beside the revenue it brought in and the return on ad spend. Spend is the ad account’s daily spend (`spend.amount_minor`, integer minor units of `spend.currency`, the ad account’s currency) and `spend_converted_minor` is the same spend in the site’s reporting currency (`currency`), converted at each day’s ECB rate, or null when a day had no rate. `revenue_minor` is last-touch revenue in the reporting currency whose utm_campaign equals the campaign’s name or id (trimmed, case-insensitive; `matched_by` says which). `roas` is revenue_minor / spend_converted_minor, null with `roas_unavailable` (`no_spend` or `no_rate`) when it cannot be computed — report it as unknown, never as zero. `unmatched` is spend of campaigns no utm_campaign matched. Revenue is read for the 499 utm_campaign values with the most revenue in the range; a campaign whose value ranks below them shows no revenue and counts as unmatched. `connection: null` means the site has no Meta Ads connection; `connection.status: needs_reconnect` means syncing stopped because Meta refused the token, and `connection.last_error: credential_undecryptable` means this install cannot read the stored token; either way recent spend may be missing. Owner-only: any other role is refused with FORBIDDEN.',
+    path: '/sites/{site_id}/marketing/campaigns',
+    params: [...RANGE_PARAMS],
+    needsSite: false,
+    scope: 'revenue:read',
+    annotations: READ_ONLY,
+  },
 
-  // --- Writes (ADR-0048 D3): narrow, additive, reversible. A client that is
-  // not read-only prompts the human for confirmation before each of these.
+  // --- Writes (ADR-0048 D3): narrow, and none deletes collected data. All are
+  // additive or reversible except `delete_note`, which removes a chart note
+  // (text people wrote by hand) for good and is annotated destructive. A client
+  // that is not read-only prompts the human for confirmation before each one.
   {
     name: 'create_site',
     title: 'Create Site',
@@ -784,6 +1141,50 @@ const mcpTools: McpToolDefinition[] = [
         'The full set of share flags (an omitted surface is turned off), plus rotate_slug:true to rotate the link. See share_settings for the current state.',
     },
   },
+
+  // Chart notes (migration 0050; allowlist rows in `grant-arm.ts`). Every
+  // member of the site sees a note on the overview chart, so the text should
+  // be something the team would write themselves.
+  {
+    name: 'create_note',
+    title: 'Create Note',
+    description:
+      'Pin a short note to a moment on one site’s overview chart, such as "Launched v2" or "Raised prices". Every member of the site sees it on the chart. The note is credited to the person who authorized this application. Requires owner or admin on the site.',
+    path: '/sites/{site_id}/notes',
+    method: 'POST',
+    params: [],
+    needsSite: false,
+    scope: 'notes:write',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    bodySchema: CHART_NOTE_BODY_SCHEMA_CREATE,
+  },
+  {
+    name: 'update_note',
+    title: 'Update Note',
+    description:
+      'Move a chart note to another moment, or change its text. Send only the fields to change. Get the note id from list_notes.',
+    path: '/sites/{site_id}/notes/{note_id}',
+    method: 'PATCH',
+    params: [],
+    needsSite: false,
+    scope: 'notes:write',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    bodySchema: CHART_NOTE_BODY_SCHEMA_UPDATE,
+  },
+  {
+    name: 'delete_note',
+    title: 'Delete Note',
+    description:
+      'Delete a chart note for good. It cannot be undone; to correct a note, use update_note instead. Get the note id from list_notes.',
+    path: '/sites/{site_id}/notes/{note_id}',
+    method: 'DELETE',
+    params: [],
+    needsSite: false,
+    scope: 'notes:write',
+    // The only destructive tool: the note is gone, not archived. The hint is
+    // what makes a client ask the human before every call.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+  },
 ]
 
 /**
@@ -841,7 +1242,10 @@ export function inputSchema(tool: McpToolDefinition): Record<string, unknown> {
     required.push('site_id')
   }
   for (const param of tool.params) {
-    properties[param.name] = { type: 'string', description: param.description }
+    properties[param.name] =
+      param.list === true
+        ? { type: 'array', items: { type: 'string' }, description: param.description }
+        : { type: 'string', description: param.description }
     if (param.required) required.push(param.name)
   }
   if (tool.bodySchema !== undefined) {
@@ -875,7 +1279,16 @@ export function toolArgumentRefusal(
     return `${tool.name} requires site_id (see list_sites)`
   }
   for (const param of tool.params) {
-    if (param.required && typeof args[param.name] !== 'string') {
+    const value = args[param.name]
+    if (param.list === true) {
+      // Refused rather than dropped: a funnel run on steps the model did not
+      // mean to send would answer a different question without saying so.
+      if (value === undefined) {
+        if (param.required) return `${tool.name} requires ${param.name}`
+      } else if (!Array.isArray(value) || !value.every((entry) => typeof entry === 'string')) {
+        return `${tool.name} needs ${param.name} as an array of strings`
+      }
+    } else if (param.required && typeof value !== 'string') {
       return `${tool.name} requires ${param.name}`
     }
   }
@@ -941,7 +1354,13 @@ export function buildToolRequest(input: {
   // model invented is not forwarded rather than being refused.
   for (const param of tool.params) {
     const value = args[param.name]
-    if (typeof value === 'string' && value.length > 0) url.searchParams.set(param.name, value)
+    if (param.list === true && Array.isArray(value)) {
+      for (const entry of value) {
+        if (typeof entry === 'string') url.searchParams.append(param.name, entry)
+      }
+    } else if (typeof value === 'string' && value.length > 0) {
+      url.searchParams.set(param.name, value)
+    }
   }
   // Every ranged read names a zone, because the read route requires one. The
   // model's own `timezone` argument is already on the URL if it sent one — it is
@@ -950,7 +1369,7 @@ export function buildToolRequest(input: {
   // reads the dashboard on, so "last week" means to a model what it means to
   // them. `UTC` remains the floor for a caller that could not resolve one, which
   // is a defined zone rather than one invented from a token.
-  if (tool.params.some((param) => param.name === 'from') && !url.searchParams.has('timezone')) {
+  if (tool.params.some((param) => param.name === 'timezone') && !url.searchParams.has('timezone')) {
     url.searchParams.set('timezone', input.siteTimezone ?? 'UTC')
   }
 
@@ -1007,8 +1426,21 @@ export interface McpRoutesDeps {
   /** The api's own public origin, for building the internal request's URL and
    * the RFC 9728 metadata. */
   readonly resourceUrl: string
-  /** The authorization server's issuer — Better Auth's base. */
+  /**
+   * The authorization server's issuer, exactly as its own metadata spells it.
+   *
+   * Better Auth issues as its configured `baseURL` — the api origin, not the
+   * `/api/auth` path its endpoints live under — and an OAuth client compares
+   * this string with the `issuer` in the document it fetches (RFC 8414 §3.3).
+   * Any other spelling is an "issuer mismatch" and no MCP host gets further.
+   */
   readonly authorizationServer: string
+  /**
+   * Where Better Auth serves its RFC 8414 document, which is not the issuer's
+   * well-known URL: the plugin mounts it under its own base path. The root
+   * aliases below forward here.
+   */
+  readonly authorizationServerMetadataUrl: string
   /**
    * Resolves a bearer to a live OAuth grant, or nothing.
    *
@@ -1056,19 +1488,18 @@ export function createMcpRoutes(deps: McpRoutesDeps): Hono<Env> {
   /**
    * RFC 8414 authorization-server metadata, at the origin's root (ADR-0047 D7).
    *
-   * The issuer is `<origin>/api/auth`, so RFC 8414 §3.1's well-known URL is the
-   * *path-insertion* spelling — `/.well-known/oauth-authorization-server/api/auth`
-   * — while many OAuth clients (MCP hosts among them) also try the bare root
-   * document. Both answer here, and neither is a second authorship: the request
+   * The issuer is the bare origin, so RFC 8414 §3.1's well-known URL is the
+   * root document; an issuer with a path gets the *path-insertion* spelling
+   * too. `/.well-known/oauth-authorization-server/api/auth` stays as an alias
+   * for clients that cached 0.8.0's advertisement of `<origin>/api/auth`. All of
+   * them answer here, and none is a second authorship: the request
    * is forwarded through `dispatch` to Better Auth's own document, which
    * carries the ADR-0047 overrides (`registration_endpoint`, the full scope
    * list). An alias that re-stated the JSON would age the first time the
    * plugin's document moved.
    */
   const forwardAuthorizationServerMetadata = async (): Promise<Response> => {
-    const response = await deps.dispatch(
-      new Request(`${deps.authorizationServer}/.well-known/oauth-authorization-server`),
-    )
+    const response = await deps.dispatch(new Request(deps.authorizationServerMetadataUrl))
     // Re-wrapped rather than returned as-is: the inner response is the
     // dispatched app's, and returning it directly would carry that route's
     // context headers into this one.
@@ -1077,8 +1508,13 @@ export function createMcpRoutes(deps: McpRoutesDeps): Hono<Env> {
       headers: { 'content-type': 'application/json' },
     })
   }
-  app.get('/.well-known/oauth-authorization-server', forwardAuthorizationServerMetadata)
-  app.get('/.well-known/oauth-authorization-server/api/auth', forwardAuthorizationServerMetadata)
+  const issuerPath = new URL(deps.authorizationServer).pathname.replace(/\/$/u, '')
+  const metadataPaths = new Set([
+    '/.well-known/oauth-authorization-server',
+    `/.well-known/oauth-authorization-server${issuerPath}`,
+    '/.well-known/oauth-authorization-server/api/auth',
+  ])
+  for (const path of metadataPaths) app.get(path, forwardAuthorizationServerMetadata)
 
   /**
    * `401` with the pointer RFC 9728 §5.1 requires.

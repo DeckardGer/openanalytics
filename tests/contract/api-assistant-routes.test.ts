@@ -588,14 +588,24 @@ describe('the tool loop is the read route (D3, D4, D9, D10)', () => {
     const app = buildApp({ client })
     await events(await ask(app, question()))
     expect(seen[0]?.tools?.map((tool) => tool.name).sort()).toEqual([
+      'custom_event_properties',
+      'custom_events',
       'devices',
+      'events_before_purchase',
+      'funnel_results',
       'geography',
       'list_sites',
+      'performance',
+      'referrer_paths',
+      'revenue_by_source',
+      'revenue_segments',
       'revenue_summary',
       'revenue_timeseries',
       'sessions',
       'site_overview',
       'site_timeseries',
+      'subscription_summary',
+      'subscription_timeseries',
       'top_pages',
       'top_sources',
     ])

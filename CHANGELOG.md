@@ -8,6 +8,434 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [0.11.1] - 2026-11-23 (perierhq fork)
+
+**Upgrade notes: none.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics
+./upgrade.sh --to v0.11.1` from the `v0.11.1` checkout.
+
+### Fixed
+
+- **The Meta Ads card works with content blockers.** Its API paths contained
+  `/ads/`, which browser ad and content blockers drop before the request is
+  sent, so the card always showed an error for most visitors. The routes are
+  now `/v1/sites/{site_id}/marketing/meta/connection` and
+  `/v1/sites/{site_id}/marketing/campaigns`; the `/ads/` paths keep working for
+  server-side clients and are deprecated.
+
+## [0.11.0] - 2026-11-23 (perierhq fork)
+
+New: channels and referring pages on the Sources card, Meta Ads spend and ROAS
+per campaign, and the most valuable traffic by segment. The Coolify and Dokploy
+blueprints now follow the fork's releases.
+
+**Upgrade notes.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics
+./upgrade.sh --to v0.11.0` from the `v0.11.0` checkout.
+
+Postgres migration 0052 adds two tables for Meta Ads (the ad account
+connection and the daily spend per campaign) and changes nothing that exists;
+nothing to do by hand. No new setting: Meta Ads uses the existing
+`OA_CREDENTIAL_KEYRING`, and it stays off for every site until the site's owner
+connects an ad account. Once one is connected, the worker and the API make
+outbound HTTPS requests to `graph.facebook.com`.
+
+**Coolify and Dokploy installs.** The blueprints now pull the fork's images
+(`ghcr.io/perierhq/openanalytics`) at `v0.11.0` by default. An install created
+from an earlier blueprint keeps pulling `v0.8.0` from OpenLabs' registry until
+you set `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics` and
+`OA_IMAGE_TAG=v0.11.0` in its Environment tab and redeploy.
+
+**API clients.** `SourceRow` has a new required `channel` field; a client that
+validates responses with `additionalProperties: false` must update.
+
+### Added
+
+- **Channels on the Sources card.** A Channels cut groups visits into Paid,
+  Email, Affiliate, AI, Organic search, Social, Referral and Direct, each with
+  its own mark. The server decides the channel from each source's referrer
+  and utm tags, so every sources row of the dashboard, `/v1/read` and the MCP
+  `top_sources` tool now carries a `channel` field, and `group_by=channel`
+  returns one row per channel. The AI referrals card counts the same visits
+  the Channels cut calls AI. An ad click with only a click id and no utm tag
+  counts as Organic search or Social, because the sources data does not keep
+  click ids; tag ad links with a paid `utm_medium` to count them as Paid.
+  Channels show no revenue.
+- **Referring pages.** In the Referrers list under See all, a site that sent
+  visits from a particular page opens to show those pages, without their
+  query string, for ranges up to 92 days. Also at
+  `GET /v1/sites/{site_id}/analytics/sources/referrer-paths`,
+  `GET /v1/read/analytics/sources/referrer-paths` and the MCP
+  `referrer_paths` tool. Each page is shown without its query string,
+  fragment or `;` parameters, and a path segment shaped like a token or an
+  email address is shown as `[redacted]`.
+
+- **Meta Ads spend and ROAS per campaign.** A site's owner connects a Meta ad
+  account with a System User token that has `ads_read` (Settings →
+  Integrations → Meta Ads). The worker reads daily spend per campaign every
+  six hours, 90 days back on the first sync (resumable if Meta throttles it),
+  and the overview gets an Ad campaigns card with spend, revenue and ROAS per
+  campaign, sortable by spend or ROAS. Revenue is last-touch revenue whose `utm_campaign` matches the
+  campaign's name or id, case-insensitively. Spend is converted to the
+  reporting currency at each day's ECB rate; without a rate, ROAS shows a dash
+  and says why. The token is stored encrypted and never returned. New routes
+  `GET/PUT/DELETE /v1/sites/{site_id}/ads/meta/connection` (owner-only,
+  session only) and `GET /v1/sites/{site_id}/ads/campaigns` (owner-only), and
+  an `ads_campaigns` MCP tool under `revenue:read`.
+
+- **Most valuable traffic.** For a site's owner with revenue connected, visitor
+  segments, one per source (referrer domain, Direct for none), country and
+  device, ranked by what a visit is worth: conversion rate, average order
+  value (over the orders whose currency converted) and value per visitor over
+  the range, from new subscriptions and one-off purchases at the last touch.
+  Small segments are pulled toward the site's average (an additive prior worth
+  200 visitors) so a handful of visits can't look like a sure thing; both raw
+  and smoothed figures are returned, the list is sorted by smoothed value per
+  visitor, and each segment carries a low, medium or high confidence band,
+  whose edges the response states and the card's ⓘ explains. A buyer counts only when their last
+  visit was in the range, so every buyer is one of the visitors the rate
+  divides by; those whose last visit came earlier are counted separately.
+  Segments under 20 visitors are left out and counted (with only one, the
+  smallest shown segment is left out too), and under 10 attributed buyers the
+  answer is `insufficient_data` with the counts. Segment-level only: no
+  visitor is scored. A "Most valuable traffic" card on the overview shows the top five,
+  the Revenue page the full sortable table. Read it at
+  `GET /v1/sites/{site_id}/revenue/segments`, `GET /v1/read/revenue/segments`
+  (`revenue:read`, owners only) and the MCP tool `revenue_segments`, which the
+  assistant also gets. Ranges of at most 92 days. No migration and no new
+  setting.
+
+### Changed
+
+- **The Coolify and Dokploy blueprints follow the fork's releases.** They were
+  still pinned to upstream `v0.8.0`, so a platform install missed every release
+  since. They now default to `ghcr.io/perierhq/openanalytics` at `v0.11.0`, the
+  Dokploy import blob is regenerated, and `meta.json` and the guides link to
+  this repository.
+
+- **AI referrals.** The AI referrals card now counts exactly the visits the
+  Channels cut calls AI. A visit from an assistant whose link is also tagged
+  paid, email or affiliate (`utm_medium=cpc`, `newsletter`, `partner`, …) is
+  counted under that channel instead and no longer appears on the AI card, and
+  an assistant's subdomains (`www.perplexity.ai`, `labs.perplexity.ai`) now
+  count as that assistant.
+- **`SourceRow` has a new required `channel` field** on
+  `/v1/sites/{site_id}/analytics/sources`, `/v1/read/analytics/sources`, the
+  public share and the MCP `top_sources` tool. A client that validates
+  responses against the previous schema with `additionalProperties: false`
+  rejects the new field and must update to the new schema.
+
+## [0.10.1] - 2026-11-22 (perierhq fork)
+
+**Upgrade notes: none.** Dashboard only; no migration and no new setting. Run
+`OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics ./upgrade.sh --to v0.10.1` from
+the `v0.10.1` checkout.
+
+### Changed
+
+- **Chart markers sit on the line.** Sales, mentions and notes are pinned to
+  their day's point on the chart's line with a thin stem, and follow whichever
+  metric the chart shows, instead of a row along the bottom. Busy charts show
+  small icons on the line without stems, opened with a click rather than on
+  hover so they stay out of the way while scrubbing.
+
+## [0.10.0] - 2026-11-22 (perierhq fork)
+
+New on the overview: X mentions, sales, buyer faces and notes on the chart,
+revenue bars, previous-period comparison with chartable tiles, bars behind
+breakdown rows, and server-side exclusions.
+
+**Upgrade notes.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics
+./upgrade.sh --to v0.10.0` from the `v0.10.0` checkout. Migrations run on their
+own with the rest, all additive:
+
+Postgres migration 0048 adds two tables for X mentions and changes nothing
+that exists. It runs with the usual `pnpm run migrate:postgres`; there is
+nothing to do by hand.
+
+Postgres migration 0049 adds one table, for the profile pictures of mention
+authors, and changes nothing that exists; nothing to do by hand.
+
+Postgres migration 0050 adds one table, for chart notes, and changes nothing
+that exists; nothing to do by hand. Existing `analytics:read` grants (MCP
+clients, the CLI) can now read the text of a site's chart notes and their
+authors' display names. Writing notes needs the new `notes:write` scope, which
+no existing grant has, so an MCP client has to connect again before it can
+add, edit or delete notes.
+
+Postgres migration 0051 adds four empty list columns to `site_ingest_settings`,
+for exclusions, and changes nothing that exists; nothing to do by hand.
+
+Mention watching is off for every site until an owner or admin turns it on. The
+worker's new settings all have defaults: `MENTIONS_X_API_URL` (default
+`https://api.fxtwitter.com`; point it at your own fxtwitter), `MENTIONS_ENABLED`
+(`false` stops mention polling for the whole install) and
+`MENTIONS_POLL_MINUTES` (default 60). Mention author pictures load in the
+dashboard when the dashboard and the API are on the same site, as
+`SELF-HOSTING.md` describes.
+
+### Added
+
+- **Revenue on the overview chart.** For owners with a payment provider
+  connected, net revenue per day (or hour) is drawn as bars on their own axis
+  behind the visitors line, with refunds as a dashed outline so they never read
+  as income. The day tooltip is now sectioned: traffic, then revenue (net,
+  gross, refunds, revenue per visitor), then that day's sales, mentions and
+  notes. Hovering dims everything to the right of the cursor, and the axis pill
+  says how long ago the hovered day was.
+
+- **Bars behind breakdown rows.** Every breakdown card (pages, sources,
+  countries, devices, AI referrals, custom events, their "See all" lists and the
+  public share board) draws a proportional bar behind each row. For owners, the
+  Sources card and Entry pages show each row's revenue, credited to the last
+  source before the purchase, can sort by it, and add a Revenue column to "See
+  all"; the row tooltip gives revenue per visitor and buyers.
+
+- **Compare and chartable tiles on the overview.** A Compare toggle next to the
+  range picker shows the previous period on every tile (as a change chip and the
+  previous value; bounce rate in points) and as dashed lines on the chart. Each
+  tile, Visitors, Pageviews, Bounce rate, Avg. visit and Revenue (owners), now
+  switches the chart to that metric. Both are kept in the URL (`?compare=1`,
+  `?metric=`). The public share board is unchanged.
+
+- **Exclusions.** An owner or admin can stop counting visits from IP addresses
+  or ranges (an office, their own devices), page paths (`/admin/*`), countries
+  and hostnames (a staging site; `*.example.com` covers its subdomains), in
+  Settings › General. The collector drops matching events before they are
+  queued, so they appear in no report, in no usage count and not in Realtime.
+  `POST /v1/events` answers an excluded event as it answers the same event
+  counted: a retry is a `duplicate`, a changed body under the same `event_id`
+  is a `409`, and a queue outage is a `503`. For that, the collector keeps a
+  payload hash and a time for each excluded event, under a hashed key, for the
+  dedup window (`INGEST_DEDUP_TTL_DAYS`); it never keeps the address or the
+  payload. What still differs: a request made only of excluded events can
+  answer faster, and an excluded heartbeat is a `204` even while the realtime
+  store is down. Hostnames are stored in their ASCII form (`bücher.de` becomes
+  `xn--bcher-kva.de`), country codes must name a country (`XX` and `T1` are
+  refused), an IPv6 range that covers `::ffff:0:0/96` is refused because IPv6
+  rules never match IPv4 visitors, and a path takes at most 10 `*`. A change applies
+  once the collector's ingest-config cache refreshes
+  (`INGEST_CONFIG_CACHE_TTL_SECONDS`, 30 seconds by default). The lists are
+  `exclusions` on `GET`/`PATCH /v1/sites/{site_id}/ingest-settings`; a `PATCH`
+  replaces all four. They are never part of the public tracker config.
+  Address exclusions use the same client address as geo, so they need the
+  trusted proxy headers `SELF-HOSTING.md` describes; country exclusions need a
+  country source, and `exclusions_country_active` says whether this install's
+  GeoIP database has resolved one in the last seven days. A country taken from
+  a platform header does not count toward it, because the collector cannot
+  tell a proxy's header from a visitor's, so behind such a platform it can read
+  `false` while country exclusions apply. Dropped events are counted in
+  `collector_events_excluded`, by reason only (`ip`, `country`, `hostname`,
+  `path`).
+
+- **X mentions.** An owner or admin can turn on mention watching for a site.
+  The worker then searches X for the site's domain and up to five extra terms
+  through an fxtwitter-compatible service, and stores the public posts it finds
+  (`GET /v1/sites/{site_id}/mentions`, and the `list_mentions` MCP tool). It is
+  off for every site until someone turns it on, because it sends the domain and
+  the terms to that service; nothing about visitors is sent.
+  `MENTIONS_X_API_URL` points it at your own fxtwitter, `MENTIONS_ENABLED=false`
+  stops it for the whole install, and `MENTIONS_POLL_MINUTES` (default 60) sets
+  how often each site is searched.
+
+- **Mention author pictures.** The mentions list shows each author's profile
+  picture. The worker downloads the small version from `pbs.twimg.com` (once a
+  week at most per author), stores it in Postgres, and the API serves it at
+  `GET /v1/sites/{site_id}/mentions/avatars/{platform}/{handle}`; each
+  mention's `author.avatar_url` points there. Viewers' browsers never contact X.
+
+- **Sales and mentions on the overview chart.** Days with sales or mentions get
+  a marker under the chart; opening one lists that day's sales (owners only,
+  since revenue is owner-only) and posts. A legend above the chart hides
+  either kind. The new Mentions tab lists every post in the period, and the
+  Integrations settings turn watching on and set the terms. Author pictures
+  are not loaded from X, so viewing the dashboard sends nothing to X. Sales
+  show the buyer's generated face, the same one the realtime views use. For
+  that, each item of `GET /v1/sites/{site_id}/revenue/transactions` has a new
+  `visitor` field: the anonymous id the buyer had in the purchase's last-touch
+  session, the same id the visitor surfaces show, for drawing the same
+  generated face. It rotates daily; two charges share it only when they share
+  a last-touch session. Null when the charge matched no visitor. Never the
+  `identify()` hash.
+
+- **Notes on the overview chart.** Owners and admins can pin a short note
+  (up to 280 characters) to a moment on the chart, such as a launch or a
+  pricing change, with "Add note" beside the chart's legend or from a
+  marker's popover. Every member sees notes as a small flag under the chart,
+  in the popover with the author's name and time, and as a line in the day
+  tooltip; the legend hides them like sales and mentions. Owners and admins
+  edit and delete them in the popover. The API is
+  `GET`/`POST /v1/sites/{site_id}/notes` and
+  `PATCH`/`DELETE /v1/sites/{site_id}/notes/{note_id}`; a note names its
+  author by display name only. MCP gains `list_notes` (`analytics:read`) and
+  `create_note`, `update_note` and `delete_note` under the new `notes:write`
+  scope. `delete_note` is the one MCP tool that deletes something, so it is
+  marked destructive and clients ask before running it. Deleting a site
+  deletes its notes.
+
+### Changed
+
+- **`compare=true` uses an equal-length previous window for a period still in
+  progress.** The overview, timeseries and revenue summary reads used to set an
+  unfinished range against the whole period before it, so at 09:00 "today"
+  was compared with all of yesterday. The previous period now starts where it
+  did and is cut at the same point the current one has reached by
+  `meta.freshness.as_of` (rounded up to the read's bucket): 00:00–09:00 today
+  against 00:00–09:00 yesterday. A finished range compares exactly as before,
+  and `meta.comparison_range` names the window either way. No operator action.
+
+## [0.9.0] - 2026-11-13 (perierhq fork)
+
+The perierhq fork's first release on its own version line, tagged `v0.9.0` and published to
+`ghcr.io/perierhq/openanalytics`. It is 0.8.1-perier.1 plus the fork's
+Revenue analytics work: revenue by source and entry page, events before purchase,
+custom-event property breakdowns, funnel step kinds with revenue per step, and
+subscription MRR and churn.
+
+**Upgrade notes.** Run `OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics
+./upgrade.sh` from the `v0.9.0` checkout, as for 0.8.1-perier.1. Then:
+
+1. **Migrations run on their own** with the rest: ClickHouse 0030
+   (`custom_event_properties_15m` / `_1d` and their views) and 0031
+   (`subscription_lifecycle`, `subscription_invoices`), and Postgres 0047
+   (`revenue_subscriptions`, `revenue_subscription_changes`,
+   `revenue_invoices`, and `subscriptions` / `invoices` in the sync state).
+   All additive. The worker writes the two 0031 tables, so ClickHouse needs
+   new `oa_ingest` grants. They are rendered when its container is created,
+   and the new image tag recreates it, so `./upgrade.sh` delivers them. If you
+   run your own ClickHouse image, recreate it
+   (`docker compose up -d --force-recreate clickhouse`). Until then the
+   lifecycle projection logs and retries, and nothing else is affected.
+2. **Fill the property breakdowns' history by hand.** 0030 only rolls up
+   events from the moment it runs. In the migrate image, run
+   `node packages/clickhouse/dist/cli.js backfill-event-properties --dry-run`
+   first, which counts what it would write, then the same command without
+   `--dry-run`. It fills the last 92 days, only for (site, bucket) pairs with
+   no row yet, so it can run with the worker up and a second run writes
+   nothing.
+3. **Subscriptions come from the Stripe sync.** There is no separate
+   backfill command. A Stripe connection made after the upgrade walks every
+   subscription since the account began (and 90 days of invoices) in its
+   first backfill, within the usual page budget. An existing connection's
+   regular sync only lists subscriptions created in its reconcile window
+   (`REVENUE_RECONCILE_WINDOW_HOURS`, 48 by default), and the webhook adds
+   others as they change. To load every existing subscription at once,
+   disconnect Stripe in Settings › Integrations and connect it again with the
+   same key: a disconnect keeps the revenue history, and the new connection
+   runs the full backfill. The new connection has a new webhook URL, so point
+   the Stripe endpoint at it and paste its new signing secret. For live
+   updates, add `invoice.paid`,
+   `invoice.payment_succeeded` and `invoice_payment.paid` to the Stripe
+   webhook endpoint's events (the `customer.subscription.*` events were
+   already on the list). The key needs `Invoices` and `Subscriptions` read,
+   which the connect guide already asked for.
+4. **Visitor-scope funnel counts change** (see Changed). Funnels counted per
+   visitor will show different numbers from the same data after the upgrade.
+
+### Changed
+
+- **Renewals are revenue, not conversions.** In revenue by source, `orders`,
+  `buyers` and the conversion rate count only new subscriptions and one-off
+  purchases. `revenue_minor` still includes every charge, so the rows add up
+  to the summary, and the new `recurring_revenue_minor` says how much of it
+  came from renewals and plan changes. Events before purchase measures the
+  window before a buyer's first new or one-off charge, and a customer who only
+  renewed is neither a buyer nor in the non-buyer baseline. A charge whose
+  invoice has not arrived yet counts as a one-off until it does.
+- **The in-app assistant gets the aggregate reads**: `custom_events`,
+  `custom_event_properties`, `performance`, `funnel_results`,
+  `revenue_by_source`, `events_before_purchase`, `subscription_summary` and
+  `subscription_timeseries`. The per-visitor reads (`recent_visitors`,
+  `visitor`) stay MCP-only, because the assistant's model provider is a third
+  party.
+- **Visitor-scope funnel numbers change.** A funnel counted per visitor now
+  treats someone who signed in (`identify()`) as one visitor across the days
+  they were signed in. Before, the anonymous id rotating at UTC midnight made
+  each of those days a separate visitor. Step counts for multi-day journeys
+  can go down, and conversion across days can go up. Session-scope funnels
+  are unchanged.
+
+### Added
+
+- **Revenue by source or entry page.**
+  `GET /v1/sites/{site_id}/revenue/attribution` and
+  `/v1/read/revenue/attribution` group revenue, orders and buyers by the first
+  or last touch's referrer domain, UTM source, medium or campaign, or entry
+  page, with the unattributed row first. For ranges up to 92 days each row
+  also has visitors (sessions that entered with that value), conversion rate
+  and revenue per visitor. Owner-only, like the other revenue reads. The
+  revenue page gains a card for it, and the MCP tool is `revenue_by_source`.
+- **Events before purchase.** `GET /v1/sites/{site_id}/revenue/events-before-purchase`
+  and its `/v1/read` twin list the custom events buyers fired in a window
+  (1 minute to 30 days, 7 by default) before their first purchase, beside the
+  share of non-buyers who fired them. Up to 92 days, owner-only. MCP tool
+  `events_before_purchase`.
+- **Subscription MRR and churn.** The Stripe connection now also reads
+  subscriptions and invoices. `GET /v1/sites/{site_id}/revenue/subscriptions/summary`
+  and `/timeseries` (and their `/v1/read` twins) return MRR, paying and
+  trialing subscriptions at both ends of a range, new, expansion, contraction
+  and churned MRR, trial and cancellation counts, and the range's charges
+  split into new, renewal, plan change and one-off. Each transaction carries
+  a `purchase_kind`. The revenue page shows a subscriptions card after the
+  overview, and the MCP tools are `subscription_summary` and
+  `subscription_timeseries`. All owner-only. Five new site deletion targets
+  hold the data (three Postgres, two ClickHouse), and a deleted site loses
+  them with everything else.
+- **Funnel step kinds.** A page step can use `*` (`/discount/*`), and an
+  event step can require property values (`plan=yearly`, up to three). Both
+  are stored as JSON step objects inside the existing step strings, so funnels
+  saved earlier run exactly as before. The funnels editor writes them.
+- **Buyers and revenue per funnel step, for owners.** Each step carries
+  `buyers` (visitors who reached it and have an attributed charge in the
+  range) and `revenue_minor`, plus the response's `currency`, on the
+  dashboard route and on `/v1/read/analytics/funnel`. Anyone else gets no
+  such fields, and the revenue facts are not read for them. On `/v1/read` the
+  credential also needs `revenue:read`. The funnels board shows them under
+  each step.
+- **Custom-event property breakdowns.**
+  `GET /v1/sites/{site_id}/analytics/custom-events/properties` and the
+  person-only `GET /v1/read/analytics/custom-events/properties` return, for
+  one event, the top values per property key with an `other` row, and the MCP
+  tool `custom_event_properties` reads the latter. When the event's
+  definition declares properties, only those keys are returned. `order_id`
+  and `oa_*` keys never are. ClickHouse migration 0030 adds the rollup, and
+  both of its tables are deletion targets.
+- **MCP has 38 tools** (26 reads, 12 writes): the five above are new.
+  `SELF-HOSTING.md` lists them.
+
+## Perier fork: [0.8.1-perier.1] - 2026-11-13
+
+The perierhq fork's build, tagged `v0.8.1-perier.1` and published to
+`ghcr.io/perierhq/openanalytics`. Upstream has not released 0.8.1; this build
+is upstream `main` after 0.8.0, which is everything under **Unreleased**
+below, plus the fork's own changes listed here.
+
+**Upgrade notes: name the fork's registry.** Run
+`OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics ./upgrade.sh` from the
+`v0.8.1-perier.1` checkout; without it `upgrade.sh` points `.env` at
+upstream's registry, which has no such tag. A host that hand-served
+`/.well-known/oauth-protected-resource` to work around the issuer mismatch
+drops that workaround with this upgrade. The Unreleased notes below apply
+too: only the `object-storage` profile has a manual step.
+
+### Added
+
+- **Five more MCP tools**: `custom_events`, `performance`, `funnel_results`
+  (a stored funnel by id, or ad-hoc steps), `recent_visitors` and `visitor`.
+  They read new `/v1/read/analytics/*` routes that serve the dashboard's own
+  responses to an OAuth token or a session; a private API key gets `403`
+  there. The visitor reads show the revenue marker only to an owner whose
+  grant includes `revenue:read`, and never return individual payments. The
+  in-app assistant's tools are unchanged.
+- **`SELF-HOSTING.md` lists the MCP tools**, and a test keeps the list in step
+  with the server.
+- **`infra/hermes/`**: the fork's production host profile (Cloudflare Tunnel
+  Caddyfile, ClickHouse and Valkey tuning, a compose overlay). It takes effect
+  only where `.env` names it.
+- **`release.yml` publishes to the `OA_IMAGE_REPO` repository variable** when
+  it is set; unset, the registry is upstream's as before.
+
+The issuer-mismatch fix is listed under Unreleased, where it would land
+upstream.
+
 ## [Unreleased]
 
 **Upgrade notes: only if you enabled the `object-storage` profile.** Create
@@ -34,6 +462,16 @@ Everyone else has nothing to do.
   Unlike MinIO it does not open CORS to every origin, which is why the setup
   now includes a bucket CORS rule. The old `minio-data` volume is left in
   place and nothing reads it.
+
+### Fixed
+
+- **MCP and OAuth clients no longer stop at "issuer mismatch".** The api's
+  `/.well-known/oauth-protected-resource` advertised `<api origin>/api/auth` as
+  its authorization server, while Better Auth's metadata names the api origin
+  (`AUTH_BASE_URL`) as the issuer, so a client that checks the two — RFC 8414
+  says it must — refused to sign in. The document now advertises the issuer
+  Better Auth uses. `/.well-known/oauth-authorization-server/api/auth` still
+  answers for clients that cached the old value.
 
 ## [0.8.0] - 2026-09-19
 

@@ -62,6 +62,12 @@ const EXPECTED_CONSTRAINTS = [
   // them fails at the database rather than reaching a browser.
   'site_ingest_settings_interaction_sampling_check',
   'site_ingest_settings_heartbeat_interval_seconds_check',
+  // Migration 0051: the exclusion lists' bounds mirror `IngestExclusions`, so a
+  // list nobody could have entered through the API cannot reach the collector.
+  'site_ingest_settings_exclude_ip_ranges_check',
+  'site_ingest_settings_exclude_paths_check',
+  'site_ingest_settings_exclude_countries_check',
+  'site_ingest_settings_exclude_hostnames_check',
   // M6: one queue message belongs to exactly one manifest (D-209 step 3), row
   // order inside a batch is a set of distinct positions (02 §7.5), and a site is
   // registered at most once per batch in the write fence (D-210).
@@ -213,6 +219,38 @@ const EXPECTED_CONSTRAINTS = [
   'widgets_row_limit_check',
   'widgets_title_length_check',
   'widgets_allowed_origins_check',
+  // X mentions (migration 0048): at most five terms and a known poll error on
+  // the settings; one row per post per site, a known platform, bounded text
+  // and https-only links on the posts.
+  'site_mention_settings_terms_count_check',
+  'site_mention_settings_last_error_check',
+  'mentions_platform_check',
+  'mentions_text_length_check',
+  'mentions_url_check',
+  'mentions_author_url_check',
+  'mentions_site_platform_post_key',
+  // Mention author pictures (migration 0049): one per author per site, a known
+  // platform, a handle fit for the API path, an image type that is never a
+  // document, at most 32 KB, and a source on pbs.twimg.com only.
+  'mention_avatars_pkey',
+  'mention_avatars_platform_check',
+  'mention_avatars_handle_check',
+  'mention_avatars_content_type_check',
+  'mention_avatars_bytes_size_check',
+  'mention_avatars_source_url_check',
+  // Chart notes (migration 0050): 1–280 characters, already trimmed, and no
+  // control character but the newline.
+  'chart_notes_text_length_check',
+  'chart_notes_text_trimmed_check',
+  'chart_notes_text_control_check',
+  // Meta Ads (migration 0052): the ad account id's shape, the two
+  // vocabularies the worker writes, and spend that is digits and never
+  // negative.
+  'meta_ads_connections_ad_account_id_check',
+  'meta_ads_connections_status_check',
+  'meta_ads_connections_last_error_check',
+  'meta_ads_daily_spend_campaign_id_check',
+  'meta_ads_daily_spend_spend_check',
 ]
 
 const declaredTables = schemaTableColumns()

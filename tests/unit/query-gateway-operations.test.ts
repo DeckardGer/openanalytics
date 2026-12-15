@@ -67,6 +67,8 @@ describe('operation registry', () => {
       // The custom-events decoration (ADR-0038, D5): a separate operation, so
       // the counts a public surface may read and the sample a member's
       // dashboard may read are not the same allowlist entry.
+      'analytics.custom_event_properties_day',
+      'analytics.custom_event_properties_hour',
       'analytics.custom_event_samples_day',
       'analytics.custom_event_samples_hour',
       'analytics.custom_events_day',
@@ -86,6 +88,10 @@ describe('operation registry', () => {
       'analytics.filtered_page_sessions_hour',
       'analytics.filtered_pages_day',
       'analytics.filtered_pages_hour',
+      // The referring pages behind a Sources row: raw events, 92 days, a host
+      // list and a per-host row cap. The filtered twin keeps a filtered card's
+      // paths on the card's own sessions.
+      'analytics.filtered_referrer_paths',
       'analytics.filtered_sources_day',
       'analytics.filtered_sources_hour',
       'analytics.filtered_timeseries_day',
@@ -121,12 +127,38 @@ describe('operation registry', () => {
       'analytics.performance_day',
       'analytics.performance_hour',
       'analytics.recent_visitors',
+      'analytics.referrer_paths',
       // The revenue read surface (ADR-0033, D7; CP5). Two bucket families over
       // the 0018 rollups, two object families over the 0016/0017 facts, and the
       // unconverted remainder — which reads facts for a range total because the
       // bucket cannot carry a currency dimension without breaking its own unit
       // of replacement.
+      // Revenue by first/last-touch dimension and its visitors denominator
+      // (Perier fork): aggregates only, one operation per
+      // (touch, dimension) because a column is never a bound parameter.
+      'analytics.revenue_attribution_first_entry_page',
+      'analytics.revenue_attribution_first_referrer_domain',
+      'analytics.revenue_attribution_first_utm_campaign',
+      'analytics.revenue_attribution_first_utm_medium',
+      'analytics.revenue_attribution_first_utm_source',
+      'analytics.revenue_attribution_last_entry_page',
+      'analytics.revenue_attribution_last_referrer_domain',
+      'analytics.revenue_attribution_last_utm_campaign',
+      'analytics.revenue_attribution_last_utm_medium',
+      'analytics.revenue_attribution_last_utm_source',
+      'analytics.revenue_attribution_visitors_entry_page',
+      'analytics.revenue_attribution_visitors_referrer_domain',
+      'analytics.revenue_attribution_visitors_utm_campaign',
+      'analytics.revenue_attribution_visitors_utm_medium',
+      'analytics.revenue_attribution_visitors_utm_source',
+      'analytics.revenue_events_before_purchase',
       'analytics.revenue_order_objects',
+      'analytics.revenue_purchase_kinds',
+      'analytics.revenue_purchase_population',
+      // Revenue by segment (referrer × country × device): the site totals with
+      // the hidden-segment count, and the shown segments ranked.
+      'analytics.revenue_segment_totals',
+      'analytics.revenue_segments',
       'analytics.revenue_summary_day',
       'analytics.revenue_summary_hour',
       'analytics.revenue_timeseries_day',
@@ -149,6 +181,9 @@ describe('operation registry', () => {
       'analytics.sites_all_time_revenue',
       'analytics.sources_day',
       'analytics.sources_hour',
+      // Perier gap 7: subscription lifecycle (ClickHouse 0031).
+      'analytics.subscription_lifecycle_totals',
+      'analytics.subscription_timeseries_day',
       'analytics.timeseries_day',
       'analytics.timeseries_day_utc',
       'analytics.timeseries_hour',
@@ -182,6 +217,10 @@ describe('operation registry', () => {
       // subquery (ADR-0036 CP7): the identify() hashes an anonymous id paired
       // inside the window, which only events_raw can answer.
       'analytics.visitor_revenue_entries',
+      // Perier fork: the custom events a buyer's identity fired
+      // before their first charge. Range capped at 92 days, look-back window at
+      // 30, custom events only, one row per event name.
+      'analytics.revenue_events_before_purchase',
       // ADR-0075 D-F3: a filter selects sessions on the fact table, but the
       // report it produces is over the events those sessions did — and no
       // rollup carries both halves. Each is capped at 92 days with a row cap and
@@ -202,6 +241,10 @@ describe('operation registry', () => {
       'analytics.filtered_geography_day',
       'analytics.filtered_devices_hour',
       'analytics.filtered_devices_day',
+      // `referrer_path` lives on the raw event only: no rollup and no session
+      // fact carries it. Host-listed, 92 days, `LIMIT n BY` host.
+      'analytics.referrer_paths',
+      'analytics.filtered_referrer_paths',
     ])
     for (const operation of QUERY_OPERATIONS.values()) {
       if (rawReaders.has(operation.id)) {
@@ -325,7 +368,13 @@ describe('operation registry', () => {
     )
     expect(recent.sql).not.toContain("if(er.user_id != '', er.user_id, er.anonymous_id)")
     expect(trail.sql).toContain('er.anonymous_id = {visitor:String}')
-    expect(funnel.sql).toContain('GROUP BY er.anonymous_id')
+    // The funnel's visitor unit is the anonymous id, or the identify hash it
+    // was paired with: a signed-in person's days are one unit, never a
+    // competing row identity next to their anonymous one.
+    expect(funnel.sql).toContain(
+      "if(idm.identified_as != '', idm.identified_as, er.anonymous_id) AS unit",
+    )
+    expect(funnel.sql).toContain('GROUP BY unit')
 
     const day = 24 * 3_600_000
     const from = '2026-07-23T00:00:00.000Z'
@@ -389,6 +438,41 @@ describe('operation registry', () => {
     expect(finalized?.sql).not.toMatch(/FINAL/i)
   })
 
+  it('gives a transaction its buyer’s rotating anonymous id, never the identify() hash', () => {
+    const sql = findOperation('analytics.revenue_transactions')!.sql
+    // One output identity, the same id the realtime surfaces key a visitor on.
+    expect(sql).toMatch(/ AS visitor,?\n/)
+    // An anonymous buyer's attribution key IS their rotating id; an identified
+    // buyer's is the stable hash, so theirs comes from the last-touch session.
+    expect(sql).toContain(
+      "if(att.identity_scope = 'anonymous_day' AND att.user_id = '', att.visitor_id, lts.anonymous_id) AS visitor",
+    )
+    // The session's current version, retraction applied after the version pick.
+    expect(sql).toContain('argMax(sfv.anonymous_id, sfv.version) AS anonymous_id')
+    expect(sql).toContain('HAVING argMax(sfv.retracted, sfv.version) = 0')
+    // Found by its key, so a last touch older than the range still resolves.
+    expect(sql).toContain('AND sfv.session_id IN (')
+    // Page first: the keyset order and cap sit on the transactions subquery,
+    // so attribution and sessions are read only for the rows on this page.
+    expect(sql).toMatch(
+      /ORDER BY occurred_at DESC, object_id DESC\n\s+LIMIT \{limit:UInt32\}\n\) AS cur\n/,
+    )
+    expect(sql).toContain('AND ra.object_id IN (SELECT pg.object_id FROM (')
+    expect(sql).toContain('AND ra_lt.object_id IN (SELECT pg.object_id FROM (')
+    // Partitions are pruned: a last touch is at most the 30-day window (plus a
+    // day of slack) before the range, and never after it.
+    expect(sql).toContain(
+      "AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC') - INTERVAL 31 DAY",
+    )
+    expect(sql).toContain("AND sfv.session_start < toDateTime64({to:String}, 3, 'UTC')")
+    // Neither pseudonym leaves the statement as a column of its own: the outer
+    // projection is the only two-space-indented one.
+    expect(sql).not.toMatch(/^ {2}\S.* AS (user_id|visitor_id),?$/m)
+    // Keyset and cap unchanged.
+    expect(sql).toContain('ORDER BY cur.occurred_at DESC, cur.object_id DESC')
+    expect(sql).toContain('LIMIT {limit:UInt32}')
+  })
+
   it('binds a bounded, deterministic funnel and pads unused step slots', () => {
     const funnel = findOperation('analytics.funnel_visitor')
     const bound = funnel?.bindParams({
@@ -400,9 +484,12 @@ describe('operation registry', () => {
     })
     expect(bound?.['step_count']).toBe(2)
     expect(bound?.['step_1']).toBe('/pricing')
+    expect(bound?.['step_1_kind']).toBe('key')
     expect(bound?.['step_2']).toBe('signup')
     // Unused slots are bound to an empty string, gated off by the step_count guard.
     expect(bound?.['step_8']).toBe('')
+    // Revenue is opt-in: a caller that predates it reads none.
+    expect(bound?.['with_revenue']).toBe(0)
     expect(funnel?.sql).toContain('windowFunnel({window_ms:UInt64})')
     // A range past the synchronous funnel cap is refused (async is a follow-up).
     expect(() =>
@@ -422,6 +509,88 @@ describe('operation registry', () => {
         to: '2026-07-02T00:00:00.000Z',
         steps: ['/a'],
         window_ms: 1_000,
+      }),
+    ).toThrow(ApiError)
+  })
+
+  it('binds step kinds as values, never SQL, and refuses a malformed step object', () => {
+    const funnel = findOperation('analytics.funnel_session')!
+    const bound = funnel.bindParams({
+      site_id: SITE,
+      from: '2026-07-01T00:00:00.000Z',
+      to: '2026-07-08T00:00:00.000Z',
+      steps: [
+        '{"page":"/de/discount/*"}',
+        '{"event":"plan_selected","where":{"plan":"yearly","trial":"true"}}',
+        '/100%_done',
+      ],
+      window_ms: 1_800_000,
+      with_revenue: true,
+    })
+    expect(bound['step_1_kind']).toBe('page')
+    expect(bound['step_1']).toBe('/de/discount/%')
+    expect(bound['step_2_kind']).toBe('event')
+    expect(bound['step_2']).toBe('plan_selected')
+    expect(bound['step_2_where_1_key']).toBe('plan')
+    expect(bound['step_2_where_1_value']).toBe('yearly')
+    expect(bound['step_2_where_2_key']).toBe('trial')
+    expect(bound['step_2_where_3_key']).toBe('')
+    // A legacy key is compared exactly, so its LIKE metacharacters stay literal.
+    expect(bound['step_3_kind']).toBe('key')
+    expect(bound['step_3']).toBe('/100%_done')
+    expect(bound['with_revenue']).toBe(1)
+    expect(funnel.sql).toContain('like(er.page_path, {step_1:String})')
+
+    for (const bad of ['{"page":"no-slash"}', '{nope', '{"event":"x","extra":1}']) {
+      expect(() =>
+        funnel.bindParams({
+          site_id: SITE,
+          from: '2026-07-01T00:00:00.000Z',
+          to: '2026-07-02T00:00:00.000Z',
+          steps: ['/a', bad],
+          window_ms: 1_000,
+        }),
+      ).toThrow(ApiError)
+    }
+  })
+
+  it('binds the property allowlist as a JSON value and caps keys and values', () => {
+    const op = findOperation('analytics.custom_event_properties_day')!
+    const bound = op.bindParams({
+      site_id: SITE,
+      from: '2026-07-01T00:00:00.000Z',
+      to: '2026-07-08T00:00:00.000Z',
+      event_name: 'plan_selected',
+      all_keys: false,
+      keys: ['plan', "it's"],
+      limit: 5,
+    })
+    expect(bound['all_keys']).toBe(0)
+    expect(bound['keys_json']).toBe('["plan","it\'s"]')
+    expect(bound['limit']).toBe(5)
+    expect(op.sql).toContain("JSONExtract({keys_json:String}, 'Array(String)')")
+    expect(op.sql).not.toContain('events_raw')
+    expect(op.maxRows).toBe(32 * 51)
+    // A quarter-aligned range is the hour twin's; the day twin refuses it.
+    expect(() =>
+      op.bindParams({
+        site_id: SITE,
+        from: '2026-07-01T00:15:00.000Z',
+        to: '2026-07-08T00:00:00.000Z',
+        event_name: 'plan_selected',
+        all_keys: true,
+        keys: [],
+      }),
+    ).toThrow(ApiError)
+    expect(() =>
+      op.bindParams({
+        site_id: SITE,
+        from: '2026-07-01T00:00:00.000Z',
+        to: '2026-07-08T00:00:00.000Z',
+        event_name: 'plan_selected',
+        all_keys: true,
+        keys: [],
+        limit: 51,
       }),
     ).toThrow(ApiError)
   })
@@ -1053,6 +1222,7 @@ describe('timezone binding', () => {
       'analytics.sessions_provisional_hour',
       'analytics.sources_day',
       'analytics.sources_hour',
+      'analytics.subscription_timeseries_day',
       'analytics.timeseries_day',
       'analytics.timeseries_hour',
       'analytics.timeseries_minute',

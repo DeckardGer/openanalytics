@@ -135,6 +135,34 @@ against the version it is a candidate for — `v0.2.0-rc.1` wants `0.2.0` in
 `package.json`, not `0.2.0-rc.1`, so a second attempt is a tag rather than
 another commit.
 
+## Releasing from a fork
+
+A fork can run the same workflow and publish its own images. Set the
+repository variable `OA_IMAGE_REPO` to the fork's registry path, in lower case
+(`ghcr.io/perierhq/openanalytics` for the perierhq fork); the workflow pushes
+there instead of `ghcr.io/openlabs-so/openanalytics`. Everything else in this
+file applies, including the package visibility check below.
+
+**The perierhq fork has its own version line** (decided 2026-11-13: upstream
+development has stopped and the fork is maintained on its own). Tags are plain
+`vX.Y.Z` from `v0.9.0` on, following the rules above, and move `latest` like
+upstream did. `v0.8.1-perier.1` is the one earlier pre-release-style tag. A
+deployment names the fork's registry when it upgrades, because `upgrade.sh`
+defaults to OpenLabs':
+
+```sh
+OA_IMAGE_REPO=ghcr.io/perierhq/openanalytics ./upgrade.sh --to v0.11.1
+```
+
+The Coolify and Dokploy blueprints default to the fork's registry, so their
+pins move with every release like the rest of step 2 in "Cutting one".
+
+The ten packages are linked to `perierhq/openanalytics` with Actions **Write**
+access (package settings, Manage Actions access). A package first pushed from
+a laptop is not linked, and the workflow then fails with `permission_denied`;
+the images also carry `org.opencontainers.image.source` so a new package links
+itself.
+
 ## Check that a new package is public. Do not assume either way
 
 A container package can be **private when it is first created**, whatever the

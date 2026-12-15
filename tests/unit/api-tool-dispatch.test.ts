@@ -201,15 +201,33 @@ describe('the revenue tool rows (ADR-0049 D2)', () => {
     }
   })
 
+  it('names the subscription aggregates under the same scope (Perier gap 7)', () => {
+    expect(tool('subscription_summary').path).toBe('/read/revenue/subscriptions/summary')
+    expect(tool('subscription_timeseries').path).toBe('/read/revenue/subscriptions/timeseries')
+    for (const name of ['subscription_summary', 'subscription_timeseries']) {
+      expect(tool(name).scope).toBe('revenue:read')
+      expect(tool(name).needsSite).toBe(true)
+    }
+  })
+
   it('has no row for a per-customer read, on any surface', () => {
     for (const entry of MCP_TOOLS) {
       expect(entry.path, entry.name).not.toContain('transactions')
       expect(entry.path, entry.name).not.toContain('journey')
-      expect(entry.path, entry.name).not.toContain('visitor')
       // Realtime mints a credential rather than returning a read, and a tool
       // that hands a model a bearer token is a category error.
       expect(entry.path, entry.name).not.toContain('realtime')
     }
+  })
+
+  it('names a visitor only in the two person-only visitor reads', () => {
+    // The visitor reads are pseudonymous rows (a rotating hash), not customer
+    // rows: the row-level revenue half stays out because the read route drops
+    // `revenue_events` (api-read-person-routes.test.ts). Any other path naming
+    // a visitor would be a read nobody has decided.
+    expect(
+      MCP_TOOLS.filter((entry) => entry.path.includes('visitor')).map((entry) => entry.path),
+    ).toEqual(['/read/analytics/recent-visitors', '/read/analytics/visitor'])
   })
 
   it('dispatches into the revenue route with the range, the site header and the site’s zone', () => {
@@ -266,5 +284,51 @@ describe('the shared argument refusal', () => {
 
   it('says nothing when an optional parameter is absent', () => {
     expect(toolArgumentRefusal(tool('top_pages'), { site_id: SITE, from: 'a', to: 'b' })).toBeNull()
+  })
+})
+
+describe('a list parameter (funnel_results.steps)', () => {
+  const args = {
+    site_id: SITE,
+    from: '2026-07-16T00:00:00.000Z',
+    to: '2026-07-23T00:00:00.000Z',
+    steps: ['/pricing', 'signup', '/welcome'],
+    window_ms: '86400000',
+  }
+
+  it('is an array of strings in the schema, so a model sends the steps as a list', () => {
+    const schema = inputSchema(tool('funnel_results')) as {
+      properties: Record<string, { type: string; items?: { type: string } }>
+      required: string[]
+    }
+    expect(schema.properties['steps']).toMatchObject({ type: 'array', items: { type: 'string' } })
+    expect(schema.properties['funnel_id']?.type).toBe('string')
+    // Neither form is required on its own: the route refuses both-or-neither.
+    expect(schema.required).not.toContain('steps')
+    expect(schema.required).not.toContain('funnel_id')
+  })
+
+  it('becomes repeated query parameters, in order', () => {
+    const request = buildToolRequest({
+      tool: tool('funnel_results'),
+      args,
+      resourceUrl: ORIGIN,
+      credential: { header: 'authorization', value: 'Bearer abc' },
+    })
+    const url = new URL(request.url)
+    expect(url.pathname).toBe('/v1/read/analytics/funnel')
+    expect(url.searchParams.getAll('steps')).toEqual(['/pricing', 'signup', '/welcome'])
+    expect(url.searchParams.get('window_ms')).toBe('86400000')
+    expect(request.headers.get(SITE_HEADER)).toBe(SITE)
+  })
+
+  it('is refused when it is not an array of strings, rather than dropped', () => {
+    expect(
+      toolArgumentRefusal(tool('funnel_results'), { ...args, steps: '/pricing,signup' }),
+    ).toContain('array of strings')
+    expect(toolArgumentRefusal(tool('funnel_results'), { ...args, steps: ['/a', 2] })).toContain(
+      'array of strings',
+    )
+    expect(toolArgumentRefusal(tool('funnel_results'), args)).toBeNull()
   })
 })

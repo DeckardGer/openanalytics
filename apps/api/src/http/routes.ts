@@ -20,6 +20,7 @@ import {
   type ReadScope,
   type RevenueAdapterRegistry,
   type ServiceEnv,
+  type IngestExclusions,
   type SiteTrackerSettings,
 } from '@openanalytics/domain'
 import {
@@ -27,6 +28,8 @@ import {
   buildInviteEmailPayload,
   type CredentialVault,
   type ObjectStorage,
+  createMetaAdsClient,
+  type MetaAdsClient,
   type OpenAiChatClient,
 } from '@openanalytics/integrations'
 import {
@@ -71,6 +74,9 @@ import type { AnalyticsService } from '../analytics/service.ts'
 import { createAnalyticsRoutes } from './analytics.ts'
 import { createEventDefinitionRoutes } from './event-definitions.ts'
 import { createFunnelRoutes } from './funnels.ts'
+import { createMentionRoutes } from './mentions.ts'
+import { createNoteRoutes } from './notes.ts'
+import { createAdsRoutes } from './ads.ts'
 import { createWidgetRoutes } from './widgets.ts'
 import { createExportRoutes } from './exports.ts'
 import { createImportCatalogRoutes, createImportRoutes } from './imports.ts'
@@ -167,6 +173,12 @@ export interface RoutesDeps {
    * ring and no revenue adapters still needs one.
    */
   readonly vault?: CredentialVault
+  /**
+   * The Meta Graph client the ads connection probes a token with (migration
+   * 0052). Injected by tests; absent, the real client is built when a keyring
+   * is present, because without one nothing can be stored to probe for.
+   */
+  readonly metaAds?: MetaAdsClient
   /** The deployment test-send ceiling. `app.ts` always supplies one. */
   readonly testEmailRateLimiter: RateLimiter
 }
@@ -591,6 +603,34 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
   // saving a definition is a Postgres write and needs no query gateway, so the
   // funnels screen keeps working on a deployment that has no gateway configured.
   authed.route('/', createFunnelRoutes({ db }))
+
+  // X mentions (migration 0048): settings and the stored posts. Unconditional
+  // like funnels: it is Postgres only, and the poller that fills it runs in the
+  // worker.
+  authed.route('/', createMentionRoutes({ db }))
+
+  // Chart notes (migration 0050): notes pinned to moments on the overview
+  // chart. Unconditional like mentions: Postgres only.
+  authed.route('/', createNoteRoutes({ db }))
+
+  // Meta Ads (migration 0052): the ad account connection and the campaigns
+  // read. The connection's GET and DELETE mount always; PUT needs the keyring
+  // to store a token; the campaigns read needs the gateway for its revenue.
+  authed.route(
+    '/',
+    createAdsRoutes({
+      db,
+      ...(deps.analytics ? { analytics: deps.analytics } : {}),
+      ...(deps.vault
+        ? {
+            write: {
+              vault: deps.vault,
+              client: deps.metaAds ?? createMetaAdsClient({ version: deps.env.SERVICE_VERSION }),
+            },
+          }
+        : {}),
+    }),
+  )
 
   // Embeddable widget configuration (ADR-0045, D13). Unconditional for the same
   // reason funnels is: a widget is stored configuration and needs no gateway,
@@ -1444,10 +1484,14 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
    * (ADR-0048): a settings toggle that changes what every visitor's browser does
    * is not a thing to hand to an agent on the strength of a scope name.
    */
-  const ingestSettingsJson = (result: {
-    settings: SiteTrackerSettings
-    configVersion: number
-  }) => ({
+  const ingestSettingsJson = (
+    result: {
+      settings: SiteTrackerSettings
+      exclusions: IngestExclusions
+      configVersion: number
+    },
+    countryActive: boolean | null,
+  ) => ({
     config_version: result.configVersion,
     timezone: result.settings.timezone,
     redact_query_keys: [...result.settings.redactQueryKeys],
@@ -1455,7 +1499,41 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
     heartbeat_interval_seconds: result.settings.heartbeatIntervalSeconds,
     features: { ...result.settings.features },
     attributed_revenue: result.settings.attributedRevenue,
+    exclusions: {
+      ip_ranges: [...result.exclusions.ipRanges],
+      paths: [...result.exclusions.paths],
+      countries: [...result.exclusions.countries],
+      hostnames: [...result.exclusions.hostnames],
+    },
+    exclusions_country_active: countryActive,
   })
+
+  /**
+   * Whether a country exclusion can match anything on this install.
+   *
+   * Countries are the collector's fact, and it leaves a deployment-wide mark
+   * in the realtime store when its own GeoIP database resolves one, the way it
+   * leaves tag sightings. A platform-header country leaves no mark (the
+   * collector cannot tell a proxy's header from a visitor's), so a deployment
+   * that gets countries only from a header reads `false` here; the contract
+   * says so. `null` is "could not tell":
+   * no realtime store here, or it did not answer. Never a reason to fail the
+   * read, and never reported as `false`, which would state as fact that geo
+   * is off.
+   */
+  const countryExclusionsActive = async (
+    logger: Logger | undefined,
+    siteId: string,
+  ): Promise<boolean | null> => {
+    const cache = deps.realtime?.cache
+    if (!cache) return null
+    try {
+      return (await cache.readGeoResolvedAt()) !== null
+    } catch (err) {
+      logger?.warn('geo_resolved_read_failed', { err, site_id: siteId, retryable: true })
+      return null
+    }
+  }
 
   authed.get(
     '/sites/:site_id/ingest-settings',
@@ -1467,7 +1545,9 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
       // The membership middleware already proved the site exists and the caller
       // is party to it, so a null here is a site deleted between the two reads.
       if (!current) throw new ApiError('SITE_NOT_FOUND', 'No such site')
-      return c.json(ingestSettingsJson(current))
+      return c.json(
+        ingestSettingsJson(current, await countryExclusionsActive(c.get('logger'), siteId)),
+      )
     },
   )
 
@@ -1497,7 +1577,9 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
 
       const current = await readSiteIngestSettings(db, siteId)
       if (!current) throw new ApiError('SITE_NOT_FOUND', 'No such site')
-      return c.json(ingestSettingsJson(current))
+      return c.json(
+        ingestSettingsJson(current, await countryExclusionsActive(c.get('logger'), siteId)),
+      )
     },
   )
 

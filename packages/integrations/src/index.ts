@@ -147,6 +147,7 @@ export {
 } from './credential-vault.ts'
 
 export {
+  STRIPE_LIFECYCLE_API_VERSION,
   STRIPE_LIST_PAGE_SIZE,
   STRIPE_REVENUE_PROVIDER_ID,
   createStripeRevenueAdapter,
@@ -242,3 +243,45 @@ export {
   type StripeSignatureFailure,
   type StripeSignatureResult,
 } from './stripe-signature.ts'
+
+/**
+ * X mentions search (migration 0048). An fxtwitter-compatible service at the
+ * operator's `MENTIONS_X_API_URL`; no auth, no SDK, typed outcomes only.
+ */
+export {
+  FXTWITTER_SEARCH_COUNT,
+  createFxTwitterClient,
+  type FxTwitterClient,
+  type FxTwitterClientConfig,
+  type FxTwitterSearchOptions,
+  type FxTwitterSearchPage,
+  type FxTwitterSearchResult,
+} from './fxtwitter.ts'
+
+/**
+ * Meta Ads spend (migration 0052): the ad account probe and the daily
+ * campaign insights, over `graph.facebook.com` with the token in a header.
+ */
+export {
+  META_INSIGHTS_PAGE_LIMIT,
+  createMetaAdsClient,
+  type MetaAccountResult,
+  type MetaAdsClient,
+  type MetaAdsClientConfig,
+  type MetaAdsRequestOptions,
+  type MetaInsightsInput,
+  type MetaInsightsResult,
+} from './meta-ads.ts'
+
+/**
+ * X mention author pictures (migration 0049): one capped GET to
+ * `pbs.twimg.com` and nowhere else, typed from the bytes.
+ */
+export {
+  MENTION_AVATAR_MAX_BYTES,
+  createMentionAvatarClient,
+  type MentionAvatarClient,
+  type MentionAvatarClientConfig,
+  type MentionAvatarFetchOptions,
+  type MentionAvatarFetchResult,
+} from './mention-avatar.ts'

@@ -284,6 +284,24 @@ export {
 } from './repositories/revenue-objects.ts'
 
 export {
+  applyRevenueSubscriptionObservation,
+  listSitesWithUnprojectedLifecycle,
+  listUnprojectedRevenueInvoices,
+  listUnprojectedRevenueSubscriptions,
+  markRevenueInvoicesProjected,
+  markRevenueSubscriptionsProjected,
+  readRevenueInvoice,
+  readRevenueSubscription,
+  readRevenueSubscriptionChanges,
+  recordRevenueInvoiceHints,
+  recordRevenueSubscriptionChanges,
+  type AppliedRevenueSubscription,
+  type ApplyRevenueSubscriptionInput,
+  type RevenueInvoiceRow,
+  type RevenueSubscriptionHeadRow,
+} from './repositories/revenue-subscriptions.ts'
+
+export {
   readRevenueMatchHint,
   readRevenueMatchHintsByOrder,
   recordRevenueMatchHints,
@@ -311,6 +329,7 @@ export {
 export {
   readCurrencyRate,
   readLatestCurrencyRateDate,
+  listCurrencyRatesBetween,
   upsertCurrencyRates,
   type CurrencyRateRow,
   type UpsertCurrencyRatesResult,
@@ -439,6 +458,59 @@ export {
 } from './repositories/funnels.ts'
 
 export {
+  avatarStateForHandles,
+  dbErrorFacts,
+  existingMentionPostIds,
+  listMentions,
+  listSitesDueForMentionPoll,
+  readMentionAvatar,
+  readMentionSettings,
+  recordMentionPoll,
+  upsertMentionAvatar,
+  upsertMentionSettings,
+  upsertMentions,
+  type DbErrorFacts,
+  type ListMentionsInput,
+  type MentionAvatarRecord,
+  type MentionAvatarState,
+  type MentionAvatarUpsert,
+  type MentionPollTarget,
+  type MentionRecord,
+  type MentionSettingsRecord,
+  type MentionUpsertRow,
+  type StoredMentionSettings,
+  type UpsertMentionSettingsInput,
+} from './repositories/mentions.ts'
+
+export {
+  createChartNote,
+  deleteChartNote,
+  listChartNotes,
+  updateChartNote,
+  type ChartNoteAuthorRecord,
+  type ChartNoteRecord,
+  type CreateChartNoteInput,
+  type ListChartNotesInput,
+  type UpdateChartNoteInput,
+} from './repositories/chart-notes.ts'
+
+export {
+  deleteMetaAdsConnection,
+  eraseSiteMetaAdsConnection,
+  listDueMetaAdsConnections,
+  listMetaAdsSpend,
+  readMetaAdsConnection,
+  recordMetaAdsSync,
+  saveMetaAdsConnection,
+  upsertMetaAdsSpend,
+  type MetaAdsConnectionRecord,
+  type RecordMetaAdsSyncInput,
+  type SaveMetaAdsConnectionInput,
+  type SaveMetaAdsConnectionResult,
+  type UpsertMetaAdsSpendInput,
+} from './repositories/meta-ads.ts'
+
+export {
   countWidgets,
   createWidget,
   deleteWidget,
@@ -458,6 +530,7 @@ export {
   createEventDefinition,
   getEventDefinition,
   getEventDefinitionVersion,
+  getEventPropertyAllowlist,
   listEventDefinitionVersions,
   listEventDefinitions,
   listEventDisplayNames,

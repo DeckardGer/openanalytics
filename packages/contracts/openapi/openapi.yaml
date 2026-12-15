@@ -73,6 +73,16 @@ tags:
       Status and download are separate operations on purpose - polling the first
       costs nothing, and only the second is audited. Mounted only where object
       storage is configured.
+  - name: mentions
+    description: |
+      Public posts that mention a site, found by a worker that searches X
+      through a configurable search service (fxtwitter by default). Off per site
+      until an owner or admin turns it on, because it sends the site's domain
+      and search terms to that service.
+  - name: notes
+    description: |
+      Short notes pinned to a moment on a site's chart, such as a launch or a
+      pricing change. Every member reads them; owners and admins write them.
   - name: revenue
     description: |
       Connecting a site to a payment provider so the dashboard can report real
@@ -83,6 +93,20 @@ tags:
       mounted only where the credential keyring is configured, and it stays
       reachable while a site is `suspended` — a blocked site must still be
       able to disconnect.
+  - name: marketing
+    description: |
+      Ad spend from the site owner's own Meta ad account, beside the revenue
+      each campaign brought in. The owner connects one ad account per site
+      with a System User token that has `ads_read`; the token is verified
+      against Meta before it is stored, stored encrypted, and never returned
+      by any operation. A worker reads daily spend per campaign from
+      `graph.facebook.com` every six hours. Owner-only, like every revenue
+      read, because return on ad spend is a statement about money.
+
+      The routes live under `/v1/sites/{site_id}/marketing/`. Browser ad and
+      content blockers drop any request whose URL contains `/ads/` before it
+      is sent, so the first paths under `/ads/` are deprecated and kept only
+      for server-side clients.
   - name: public
     description: |
       Unauthenticated public-dashboard reads, addressed by an opaque share slug
@@ -117,7 +141,8 @@ tags:
       table, filtered to the analytics and revenue reads: `list_sites`, the seven
       aggregate analytics reads, and — since ADR-0049 D3 — `revenue_summary` and
       `revenue_timeseries`, which are owner-only and carry no per-customer
-      dimension. **Realtime is still deliberately absent** (ADR-0046 D3), and so
+      dimension, joined by the subscription aggregates `subscription_summary`
+      and `subscription_timeseries` (Perier fork, gap 7) on the same terms. **Realtime is still deliberately absent** (ADR-0046 D3), and so
       is every management read and every write on that table: a session carries
       `site:read`, `analytics:read` and `revenue:read` and nothing else, so
       `team_members`, `billing_usage` and the event-definition tools are not
@@ -1387,6 +1412,217 @@ paths:
         '503':
           $ref: '#/components/responses/AnalyticsUnavailable'
 
+  /v1/read/revenue/attribution:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/RevenueAttributionTouch'
+      - $ref: '#/components/parameters/RevenueAttributionDimension'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: readRevenueAttribution
+      tags: [read-key]
+      summary: Revenue per first- or last-touch source or entry page for the selected site. Session or OAuth, and owner-only.
+      description: |
+        The same numbers, in the same shape, as
+        `GET /v1/sites/{site_id}/revenue/attribution`, behind the same two checks
+        as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+        owner-only capability. Aggregates only, which is why it travels to this
+        surface when `transactions` and `journey` do not (ADR-0049). Closed to
+        private keys for the reason the summary is.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: One row per dimension value, unattributed first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevenueAttributionResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+          # RANGE_TOO_LARGE shares this status; see ADR-0043 D7.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/revenue/events-before-purchase:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/EventsBeforePurchaseWindow'
+      - $ref: '#/components/parameters/EventsBeforePurchaseLimit'
+    get:
+      operationId: readRevenueEventsBeforePurchase
+      tags: [read-key]
+      summary: Custom events buyers fired before their first purchase, for the selected site. Session or OAuth, and owner-only.
+      description: |
+        The same numbers, in the same shape, as
+        `GET /v1/sites/{site_id}/revenue/events-before-purchase`, behind the same two checks
+        as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+        owner-only capability. Aggregates only, which is why it travels to this
+        surface when `transactions` and `journey` do not (ADR-0049). Closed to
+        private keys for the reason the summary is.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: One row per custom event, most buyers first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevenueEventsBeforePurchaseResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+          # RANGE_TOO_LARGE shares this status; see ADR-0043 D7.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/revenue/segments:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: readRevenueSegments
+      tags: [read-key]
+      summary: Visitor segments (source × country × device) by conversion and value per visitor, for the selected site. Session or OAuth, and owner-only.
+      description: |
+        The same numbers, in the same shape, as
+        `GET /v1/sites/{site_id}/revenue/segments`, behind the same two checks
+        as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+        owner-only capability. Aggregates only, which is why it travels to this
+        surface when `transactions` and `journey` do not (ADR-0049). Closed to
+        private keys for the reason the summary is.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: The site's rates and its segments, most valuable per visitor first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevenueSegmentsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+          # RANGE_TOO_LARGE shares this status; see ADR-0043 D7.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/revenue/subscriptions/summary:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: readSubscriptionSummary
+      tags: [read-key]
+      summary: Subscription MRR, churn and purchase kinds for the selected site. Session or OAuth, and owner-only.
+      description: |
+        The same numbers, in the same shape, as
+        `GET /v1/sites/{site_id}/revenue/subscriptions/summary`, behind the same
+        two checks as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+        owner-only `revenue:read` capability. Aggregates only; no subscription,
+        customer or invoice id is returned.
+      # The same credentials as `/v1/read/revenue/summary`, for the same reason:
+      # MRR is money, owner-only, and a private read key has no role to check.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: Subscription totals at both ends of the range and the purchase-kind split.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionSummaryResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+          # RANGE_TOO_LARGE shares this status; see ADR-0043 D7.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/revenue/subscriptions/timeseries:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: readSubscriptionTimeseries
+      tags: [read-key]
+      summary: Subscription MRR per local day for the selected site. Session or OAuth, and owner-only.
+      description: |
+        The same shape as
+        `GET /v1/sites/{site_id}/revenue/subscriptions/timeseries`, behind the
+        same two checks as `/v1/read/revenue/summary`.
+      # The same credentials as `/v1/read/revenue/summary`, for the same reason:
+      # MRR is money, owner-only, and a private read key has no role to check.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: MRR, active and trialing subscriptions per site-local day.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionTimeseriesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+          # RANGE_TOO_LARGE shares this status; see ADR-0043 D7.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/read/realtime/token:
     parameters:
       - $ref: '#/components/parameters/SiteSelector'
@@ -1571,6 +1807,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
       - $ref: '#/components/parameters/AnalyticsFilters'
+      - $ref: '#/components/parameters/SourcesGroupBy'
     get:
       operationId: readAnalyticsSources
       tags: [read-key]
@@ -1586,6 +1823,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AnalyticsSourcesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/sources/referrer-paths:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/ReferrerDomains'
+      - $ref: '#/components/parameters/ReferrerPathsLimit'
+      - $ref: '#/components/parameters/AnalyticsFilters'
+    get:
+      operationId: readAnalyticsReferrerPaths
+      tags: [read-key]
+      summary: Top referring pages for one or more referrer hosts.
+      description: |
+        The same read as `GET /v1/sites/{site_id}/analytics/sources/referrer-paths`,
+        under the same rules: at most 92 days, live data only, query strings,
+        fragments and `;` parameters removed, token- and email-shaped segments
+        redacted.
+
+        Requires the `analytics:read` scope.
+      security:
+        - privateApiKey: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: Top referring pages per host.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReferrerPathsResponse'
         '400':
           $ref: '#/components/responses/AnalyticsBadRange'
         '401':
@@ -1704,6 +1984,327 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AnalyticsSessionsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/custom-events:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: readAnalyticsCustomEvents
+      tags: [read-key]
+      summary: Top custom events by count, with their dashboard labels. Session or OAuth.
+      description: |
+        The same response as `GET /v1/sites/{site_id}/analytics/custom-events`,
+        including `display_name` and the unrendered `display_template` of every
+        event that has a dashboard definition. No `filters`: custom events have
+        no filtered operation (ADR-0075, D-F2).
+
+        **A person's read, not a key's.** ADR-0042 D4 kept this report off the
+        site-bound key surface, and it stays off it: a private key gets `403`.
+        An OAuth token and a session resolve to a user whose live membership is
+        re-checked on every request, which is the check the dashboard route makes.
+
+        Requires the `analytics:read` scope.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: Top custom events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsCustomEventsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/custom-events/properties:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/CustomEventName'
+      - $ref: '#/components/parameters/PropertyValueLimit'
+    get:
+      operationId: readAnalyticsCustomEventProperties
+      tags: [read-key]
+      summary: One custom event's property values by count. Session or OAuth.
+      description: |
+        The same response as
+        `GET /v1/sites/{site_id}/analytics/custom-events/properties`.
+
+        One custom event's properties broken down by value: for each property
+        key, the `limit` values with the most events (each with its unique
+        visitors) and an `other` row folding every value below the cut, or
+        `other: null` when nothing was cut. Keys are ordered by their events.
+        At most 32 keys, the busiest first.
+
+        Values are text: a string as itself, a number or boolean as its JSON
+        text (`12`, `true`), cut to 100 characters. The reserved `oa_*` keys
+        and `order_id` are never broken down. When the event has a dashboard
+        definition that declares properties (`property_schema`), only those
+        keys are returned; without a definition, or with one that declares
+        none, every key is. Counts start when the property rollup was
+        installed (ClickHouse migration 0030) plus its 92-day history fill, and
+        imported provider data carries no properties.
+
+        A person's read, not a key's, for the reason `custom-events` gives: a
+        private key gets `403`.
+
+        Requires the `analytics:read` scope.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: The event's property breakdown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsCustomEventPropertiesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/performance:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: readAnalyticsPerformance
+      tags: [read-key]
+      summary: Web-vital percentiles, mean and rating distribution per metric. Session or OAuth.
+      description: |
+        The same response as `GET /v1/sites/{site_id}/analytics/performance`.
+        A person's read, not a key's, for the reason `custom-events` gives: a
+        private key gets `403`.
+
+        Requires the `analytics:read` scope.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: Performance metrics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsPerformanceResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/funnel:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - name: funnel_id
+        in: query
+        required: false
+        description: |
+          A stored funnel on the selected site (`GET /v1/sites/{site_id}/funnels`).
+          Its own steps, scope and window are run. Cannot be combined with
+          `steps`, `window_ms` or `scope`.
+        schema:
+          type: string
+          format: uuid
+      - name: steps
+        in: query
+        required: false
+        description: |
+          Ad-hoc step keys, as repeated `steps=` parameters (2–8), when no
+          `funnel_id` is given. Each key matches a pageview's path or another
+          event's name.
+        schema:
+          type: array
+          minItems: 2
+          maxItems: 8
+          items:
+            type: string
+            minLength: 1
+            maxLength: 512
+        style: form
+        explode: true
+      - name: window_ms
+        in: query
+        required: false
+        description: Ad-hoc conversion window in milliseconds. Required with `steps`.
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 2592000000
+      - $ref: '#/components/parameters/FunnelScope'
+    get:
+      operationId: readAnalyticsFunnel
+      tags: [read-key]
+      summary: Run a stored or ad-hoc funnel over a range. Session or OAuth.
+      description: |
+        The same computation and response as
+        `GET /v1/sites/{site_id}/analytics/funnel`: per-step unit counts and the
+        conversion rate from the first step. Either name a stored funnel with
+        `funnel_id` or give ad-hoc `steps` and `window_ms`; both at once is
+        `VALIDATION_FAILED`. A `funnel_id` that is not a funnel on the selected
+        site, including a malformed one, is `NOT_FOUND`.
+
+        A person's read, not a key's, for the reason `custom-events` gives: a
+        private key gets `403`.
+
+        `buyers` and `revenue_minor` per step, and `currency`, are served to an
+        **owner** (ADR-0036 CP7) whose credential also carries `revenue:read`,
+        as the visitor reads' `revenue` marker is; for anyone else they are
+        absent, never zero.
+
+        Requires the `analytics:read` scope.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: Per-step unit counts and conversion rates.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsFunnelResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/recent-visitors:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RecentWindowHours'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/RecentVisitorsLimit'
+    get:
+      operationId: readAnalyticsRecentVisitors
+      tags: [read-key]
+      summary: Individual visitors seen in a short recent window. Session or OAuth.
+      description: |
+        The same response as `GET /v1/sites/{site_id}/analytics/recent-visitors`:
+        one row per anonymous visitor hash, which rotates at UTC midnight and
+        is not a durable handle on a person (ADR-0036).
+
+        A person's read, not a key's: a private key gets `403`. ADR-0042 D4 kept
+        individual visitors off the site-bound key surface, and they stay off it.
+
+        The `revenue` marker is served to an **owner** (ADR-0036 CP7) whose
+        credential also carries `revenue:read`; for anyone else it is absent,
+        never zero. The scope is a ceiling on the capability, as on the revenue
+        reads (ADR-0043 D4).
+
+        Requires the `analytics:read` scope.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: Recent visitors, newest last-seen first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsRecentVisitorsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/visitor:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/VisitorHash'
+      - $ref: '#/components/parameters/RecentWindowHours'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: readAnalyticsVisitor
+      tags: [read-key]
+      summary: One visitor's page-by-page trail over the recent window. Session or OAuth.
+      description: |
+        The same response as `GET /v1/sites/{site_id}/analytics/visitor`, with
+        one subtraction: **`revenue_events` is never served here.** Those
+        entries are the transaction journey's vocabulary, and the journey stays
+        off `/v1/read` for every credential (ADR-0043 D15). The summed `revenue`
+        marker follows the rule `recent-visitors` gives.
+
+        A person's read, not a key's: a private key gets `403`.
+
+        Requires the `analytics:read` scope.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: The visitor's sessions and the pages in each.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsVisitorResponse'
         '400':
           $ref: '#/components/responses/AnalyticsBadRange'
         '401':
@@ -2545,6 +3146,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
       - $ref: '#/components/parameters/AnalyticsFilters'
+      - $ref: '#/components/parameters/SourcesGroupBy'
     get:
       operationId: getAnalyticsSources
       tags: [analytics]
@@ -2556,6 +3158,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AnalyticsSourcesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SiteSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/analytics/sources/referrer-paths:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/ReferrerDomains'
+      - $ref: '#/components/parameters/ReferrerPathsLimit'
+      - $ref: '#/components/parameters/AnalyticsFilters'
+    get:
+      operationId: getAnalyticsReferrerPaths
+      tags: [analytics]
+      summary: Top referring pages for one or more referrer hosts.
+      description: |
+        The pages on a referrer host that sent visits, for the hosts named in
+        `referrer_domain`: the path only, with the query string, fragment and
+        `;` parameters removed, token- and email-shaped segments redacted, and
+        at most 200 characters, ranked by visitors, at most `limit` per host.
+
+        A host that sent only its origin (`/`) or no path at all has no rows,
+        and most hosts are like that: a browser's default referrer policy
+        trims a cross-origin referrer to the origin. Read from the raw events,
+        so the range is at most 92 days and the read is live data only
+        (imported days carry no referrer path). Filters apply as on every other
+        breakdown.
+      responses:
+        '200':
+          description: Top referring pages per host.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReferrerPathsResponse'
         '400':
           $ref: '#/components/responses/AnalyticsBadRange'
         '401':
@@ -2659,6 +3304,51 @@ paths:
         '503':
           $ref: '#/components/responses/AnalyticsUnavailable'
 
+  /v1/sites/{site_id}/analytics/custom-events/properties:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/CustomEventName'
+      - $ref: '#/components/parameters/PropertyValueLimit'
+    get:
+      operationId: getAnalyticsCustomEventProperties
+      tags: [analytics]
+      summary: One custom event's property values by count.
+      description: |
+        One custom event's properties broken down by value: for each property
+        key, the `limit` values with the most events (each with its unique
+        visitors) and an `other` row folding every value below the cut, or
+        `other: null` when nothing was cut. Keys are ordered by their events.
+        At most 32 keys, the busiest first.
+
+        Values are text: a string as itself, a number or boolean as its JSON
+        text (`12`, `true`), cut to 100 characters. The reserved `oa_*` keys
+        and `order_id` are never broken down. When the event has a dashboard
+        definition that declares properties (`property_schema`), only those
+        keys are returned; without a definition, or with one that declares
+        none, every key is. Counts start when the property rollup was
+        installed (ClickHouse migration 0030) plus its 92-day history fill, and
+        imported provider data carries no properties.
+      responses:
+        '200':
+          description: The event's property breakdown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsCustomEventPropertiesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SiteSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/sites/{site_id}/analytics/performance:
     parameters:
       - $ref: '#/components/parameters/SiteIdPath'
@@ -2742,12 +3432,19 @@ paths:
       summary: An ordered multi-step funnel over the canonical event facts.
       description: |
         Ordered steps matched per unit within a window (docs snapshot 02 §15, plan
-        Milestone 8 item 7). The unit is the resolved visitor identity (`scope=
-        visitor`) or that identity paired with the client session hint (`scope=
-        session`). Each event's funnel key is the page path for a pageview and the
-        event name otherwise. Steps are ordered by `(occurred_at, event_id)` — a
-        deterministic tie-break. The synchronous range is bounded; a larger range
-        is an async job (a documented follow-up).
+        Milestone 8 item 7). With `scope=visitor` the unit is the resolved
+        visitor: the `identify()` hash an anonymous id was paired with in the
+        range, else the anonymous id, so a signed-in person's days are one unit
+        although the anonymous id rotates at UTC midnight. With `scope=session`
+        it is the anonymous id paired with the client session hint. Steps are
+        plain keys or JSON step objects (see the `steps` parameter) and are
+        ordered by `(occurred_at, event_id)` — a deterministic tie-break. The
+        synchronous range is bounded; a larger range is an async job (a
+        documented follow-up).
+
+        For a caller holding `revenue:read` (owner-only) each step also carries
+        `buyers` and `revenue_minor`, and the response its `currency`; for anyone
+        else those fields are absent, never zero.
       responses:
         '200':
           description: Per-step unit counts and conversion rates.
@@ -3355,6 +4052,9 @@ paths:
         query keys stripped in the browser, the heatmap sampling fraction, the
         realtime interval, the signal feature flags and `attributed_revenue`.
 
+        It also carries the site's server-side `exclusions`, which are never
+        part of the tracker config: the collector reads them, no browser does.
+
         A site that has never written these has no settings row at all, and this
         endpoint answers with the product defaults rather than a 404 — that is
         the state most sites are in, and it is not an error.
@@ -3394,6 +4094,13 @@ paths:
         no browser sends the `order_id` linking hint, from anybody. It is off by
         default for every site created after 2026-08-13; sites that had already
         connected a revenue provider were backfilled to `true` (Postgres 0045).
+
+        `exclusions`, when present, **replaces the whole set** — all four lists
+        are required, and an empty list clears that kind. Entries are
+        normalised (IP addresses become CIDR, hosts are lowercased, countries
+        uppercased) and de-duplicated; the response shows them as stored. A bad
+        entry is a `400` naming the list and the entry's index, for example
+        `exclusions.ip_ranges.2`.
       requestBody:
         required: true
         content:
@@ -3608,6 +4315,338 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: No widget with this id on this site (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /v1/sites/{site_id}/mentions/settings:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    get:
+      operationId: getSiteMentionSettings
+      tags: [mentions]
+      summary: Whether the site watches X for mentions, and for which terms. Readable by every member.
+      description: |
+        A site that has never written these has no settings row, and this
+        endpoint answers with the defaults (`x_enabled: false`, no terms) rather
+        than a 404.
+
+        `domain` is the site's own domain. It is always searched once watching is
+        on, so it is reported here and never stored as a term.
+
+        `last_polled_at` and `last_error` describe the most recent poll, so the
+        settings screen can say plainly when a search last ran and why it failed.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Current settings, or the defaults when no row exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteMentionSettings'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+    patch:
+      operationId: updateSiteMentionSettings
+      tags: [mentions]
+      summary: Turn mention watching on or off, and set the extra search terms (owner or admin).
+      description: |
+        Every field is optional and absent means "leave it alone"; an empty body
+        is a `400`, matching `PATCH /v1/sites/{site_id}/ingest-settings`.
+
+        Turning `x_enabled` on sends the site's domain and its terms to the
+        configured X search service (`MENTIONS_X_API_URL`, fxtwitter by default)
+        on every poll. Nothing about the site's visitors is sent. It is off by
+        default for that reason.
+
+        `terms` replaces the whole list. Terms are trimmed, compared
+        case-insensitively for duplicates, and a term equal to the site's
+        domain is dropped, since the domain is always searched.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSiteMentionSettingsRequest'
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The settings as stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteMentionSettings'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+  /v1/sites/{site_id}/mentions/avatars/{platform}/{handle}:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - name: platform
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/MentionPlatform'
+      - name: handle
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[A-Za-z0-9_]{1,15}$'
+    get:
+      operationId: getSiteMentionAvatar
+      tags: [mentions]
+      summary: A mention author's stored profile picture. Readable by every member.
+      description: |
+        The small copy of the author's picture the mention poller stored for
+        this site. Served from this API so a dashboard viewer's browser never
+        requests anything from the platform. `404` when the site has no
+        picture for that author.
+
+        The body is the image bytes (`image/jpeg`, `image/png` or
+        `image/webp`, at most 32 KB) with `Cache-Control: private, max-age=86400`
+        and `X-Content-Type-Options: nosniff`.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The picture.
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: |
+            No such site is visible to the caller (`SITE_NOT_FOUND`), or the site
+            has no picture stored for that author (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /v1/sites/{site_id}/mentions:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/PageLimit'
+    get:
+      operationId: listSiteMentions
+      tags: [mentions]
+      summary: Public posts that mention the site, newest first. Readable by every member.
+      description: |
+        Posts found by the mention poller whose `posted_at` falls in the
+        half-open range `[from, to)`. Cursor-paginated with the same contract
+        as `GET /v1/sites/{site_id}/revenue/transactions`: keyset on
+        `(posted_at, id)` descending, `has_more` exact because the server
+        over-fetches by one, and a malformed cursor is `VALIDATION_FAILED`.
+
+        `links_to_site` is true when the post contains a link to the site's
+        domain or one of its subdomains, as opposed to only naming one of the
+        terms. Counts (`likes`, `reposts`, ...) are as of `refreshed_at`, the
+        last time a poll saw the post.
+
+        Mentions are kept when watching is turned off; only deleting the site
+        removes them.
+      parameters:
+        - name: platform
+          in: query
+          required: false
+          description: Only posts from this platform. Absent means every platform.
+          schema:
+            $ref: '#/components/schemas/MentionPlatform'
+      # ADR-0048 D2: this route carries a `GRANT_WRITE_ALLOWLIST` row, so an OAuth
+      # grant may reach it as well as a browser session (the `list_mentions` MCP tool).
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: One page of mentions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MentionsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+  /v1/sites/{site_id}/notes:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    get:
+      operationId: listSiteChartNotes
+      tags: [notes]
+      summary: Notes pinned to moments on the site's chart, newest first. Readable by every member.
+      description: |
+        Notes whose `at` falls in the half-open range `[from, to)`, newest
+        first (`at` descending, then `id`). At most 500 come back and there is
+        no pagination: notes are written by hand, and a range that holds more
+        than 500 of them is better narrowed than paged.
+
+        `created_by` names the author by display name only. It is `null` once
+        the author's account is deleted; no user id or email address is ever
+        returned for a note.
+      parameters:
+        - $ref: '#/components/parameters/RangeFrom'
+        - $ref: '#/components/parameters/RangeTo'
+      # ADR-0048 D2: this route carries a `GRANT_WRITE_ALLOWLIST` row, so an OAuth
+      # grant may reach it as well as a browser session (the `list_notes` MCP tool).
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: The notes in the range, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChartNotesResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+    post:
+      operationId: createSiteChartNote
+      tags: [notes]
+      summary: Pin a note to a moment on the chart. Requires the `site:settings` capability.
+      description: |
+        `text` is trimmed, then must be 1 to 280 characters with no control
+        characters other than a newline.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChartNoteRequest'
+      # ADR-0048 D2: this route carries a `GRANT_WRITE_ALLOWLIST` row, so an OAuth
+      # grant may reach it as well as a browser session. The scope is a ceiling;
+      # the capability check on the route is the authority and still refuses a viewer.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['notes:write']
+      responses:
+        '201':
+          description: The stored note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChartNote'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/notes/{note_id}:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - name: note_id
+        in: path
+        required: true
+        description: A note id. One that is not a UUID answers `404`, like an unknown one.
+        schema:
+          type: string
+          format: uuid
+    patch:
+      operationId: updateSiteChartNote
+      tags: [notes]
+      summary: Move a note or change its text. Requires the `site:settings` capability.
+      description: |
+        A partial update; an empty body is a `400`. The text rules are the
+        create's. The author stays the person who wrote the note.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateChartNoteRequest'
+      # ADR-0048 D2: this route carries a `GRANT_WRITE_ALLOWLIST` row, so an OAuth
+      # grant may reach it as well as a browser session. The scope is a ceiling;
+      # the capability check on the route is the authority and still refuses a viewer.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['notes:write']
+      responses:
+        '200':
+          description: The updated note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChartNote'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No note with this id on this site (`NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    delete:
+      operationId: deleteSiteChartNote
+      tags: [notes]
+      summary: Delete a note. Requires the `site:settings` capability.
+      description: |
+        The note is removed for good. A second `DELETE` answers `404`.
+      # ADR-0048 D2: this route carries a `GRANT_WRITE_ALLOWLIST` row, so an OAuth
+      # grant may reach it as well as a browser session. The scope is a ceiling;
+      # the capability check on the route is the authority and still refuses a viewer.
+      # A note is the one deletion with a grant row: it is a line of text the
+      # site's own people or their agent wrote, and removing it touches no data.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['notes:write']
+      responses:
+        '204':
+          description: The note is gone.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No note with this id on this site (`NOT_FOUND`).
           content:
             application/json:
               schema:
@@ -4784,6 +5823,313 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthenticated'
 
+  /v1/sites/{site_id}/marketing/meta/connection:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    get:
+      operationId: getSiteMarketingMetaConnection
+      tags: [marketing]
+      summary: The site's Meta ad account connection. Owner-only.
+      description: |
+        Never returns the token: `token_last4` and `status` are the whole read
+        surface of the credential. `{ "status": "not_connected" }` when the
+        site has no connection.
+
+        `status: needs_reconnect` means Meta refused the token (revoked,
+        expired, or without access to the ad account) and syncing has stopped
+        until the owner connects again. `last_error` is the category of the
+        most recent failed sync, cleared by the next successful one.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The connection, or an explicit "not connected".
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/MetaAdsConnection'
+                  - $ref: '#/components/schemas/MetaAdsNotConnected'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+    put:
+      operationId: connectSiteMarketingMeta
+      tags: [marketing]
+      summary: Connect (or reconnect) a Meta ad account. Owner-only.
+      description: |
+        The token is **checked against Meta before anything is stored**, with
+        one read of the ad account's name, currency and status. A refusal
+        leaves an existing connection unchanged.
+
+        Connecting the same ad account again replaces the token and keeps the
+        spend already read. Connecting a different ad account replaces the
+        connection and deletes the previous account's spend; the first sync
+        then reads the last 90 days.
+
+        The token must be able to read the ad account (`ads_read`). A System
+        User token from Meta Business Settings is the intended kind: it
+        belongs to the business, not to a person.
+
+        - `422 ADS_CREDENTIAL_REJECTED`: Meta refused the token or the token
+          cannot see that ad account. Retrying unchanged will not help.
+        - `503 PROVIDER_UNAVAILABLE`: Meta did not answer, or asked us to slow
+          down. Retryable, and nothing was stored.
+        - `404 NOT_FOUND`: this deployment has no credential keyring, so it
+          cannot store a token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectMetaAdsRequest'
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Connected. The token is stored encrypted and never returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetaAdsConnection'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '422':
+          $ref: '#/components/responses/AdsCredentialRejected'
+        '503':
+          description: Meta did not answer or is throttling; nothing was stored (`PROVIDER_UNAVAILABLE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    delete:
+      operationId: disconnectSiteMarketingMeta
+      tags: [marketing]
+      summary: Disconnect the Meta ad account. Owner-only.
+      description: |
+        Deletes the stored token and the spend read with it. Nothing is sent
+        to Meta. Answers `404` when there is no connection.
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Disconnected.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/marketing/campaigns:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: getSiteMarketingCampaigns
+      tags: [marketing]
+      summary: Spend, attributed revenue and ROAS per Meta campaign. Requires `revenue:read` (owner-only).
+      description: |
+        One row per campaign that has spend recorded on a day in the range,
+        largest spend first. The range's days are read in `timezone`; a spend
+        day is a day in the ad account's own timezone.
+
+        **Revenue is last-touch revenue by `utm_campaign`** (the same numbers
+        `/revenue/attribution?touch=last&dimension=utm_campaign` returns). A
+        `utm_campaign` value matches a campaign when, trimmed and compared
+        case-insensitively, it equals the campaign's **name** or its **id**
+        (tag links with `utm_campaign={{campaign.id}}` to survive renames).
+        Each value counts once: an id match wins, and a name shared by several
+        campaigns goes to the one that spent the most in the range.
+
+        **Currency.** Spend is reported in the ad account's currency
+        (`spend`) and converted to the site's reporting currency
+        (`spend_converted_minor`) at each day's ECB reference rate, the rates
+        revenue is converted with. When a day has no rate the converted spend
+        is `null`, and so is `roas`, with `roas_unavailable: no_rate`; it is
+        never a guess. `roas` is revenue divided by converted spend, and `null`
+        with `no_spend` when nothing was spent.
+
+        `unmatched` is the spend of campaigns that matched no `utm_campaign`
+        value with revenue in the range.
+
+        **Cap.** Revenue is read for the 499 `utm_campaign` values with the
+        most last-touch revenue in the range (the gateway returns 500 rows and
+        the unattributed row takes one). A campaign whose value ranks below
+        them shows no revenue and counts as unmatched.
+
+        `connection` is `null` when the site has no Meta connection, and the
+        lists are then empty.
+      # ADR-0048 D2: this route carries a `GRANT_WRITE_ALLOWLIST` row, so an OAuth
+      # grant may reach it as well as a browser session (the `ads_campaigns` MCP tool).
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: Campaigns, totals and unmatched spend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdCampaignsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/ads/meta/connection:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    get:
+      operationId: getSiteMetaAdsConnection
+      deprecated: true
+      tags: [marketing]
+      summary: The site's Meta ad account connection. Owner-only.
+      description: |
+        Deprecated: browser content blockers drop URLs containing /ads/. Use
+        /v1/sites/{site_id}/marketing/... instead; this path keeps working for
+        server-side clients.
+
+        Same handler, auth and responses as `getSiteMarketingMetaConnection`.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The connection, or an explicit "not connected".
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/MetaAdsConnection'
+                  - $ref: '#/components/schemas/MetaAdsNotConnected'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+    put:
+      operationId: connectSiteMetaAds
+      deprecated: true
+      tags: [marketing]
+      summary: Connect (or reconnect) a Meta ad account. Owner-only.
+      description: |
+        Deprecated: browser content blockers drop URLs containing /ads/. Use
+        /v1/sites/{site_id}/marketing/... instead; this path keeps working for
+        server-side clients.
+
+        Same handler, auth and responses as `connectSiteMarketingMeta`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectMetaAdsRequest'
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Connected. The token is stored encrypted and never returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetaAdsConnection'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '422':
+          $ref: '#/components/responses/AdsCredentialRejected'
+        '503':
+          description: Meta did not answer or is throttling; nothing was stored (`PROVIDER_UNAVAILABLE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    delete:
+      operationId: disconnectSiteMetaAds
+      deprecated: true
+      tags: [marketing]
+      summary: Disconnect the Meta ad account. Owner-only.
+      description: |
+        Deprecated: browser content blockers drop URLs containing /ads/. Use
+        /v1/sites/{site_id}/marketing/... instead; this path keeps working for
+        server-side clients.
+
+        Same handler, auth and responses as `disconnectSiteMarketingMeta`.
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Disconnected.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/ads/campaigns:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: getSiteAdCampaigns
+      deprecated: true
+      tags: [marketing]
+      summary: Spend, attributed revenue and ROAS per Meta campaign. Requires `revenue:read` (owner-only).
+      description: |
+        Deprecated: browser content blockers drop URLs containing /ads/. Use
+        /v1/sites/{site_id}/marketing/... instead; this path keeps working for
+        server-side clients.
+
+        Same handler, auth and responses as `getSiteMarketingCampaigns`.
+      # ADR-0048 D2: this route carries a `GRANT_WRITE_ALLOWLIST` row, so an OAuth
+      # grant may reach it as well as a browser session (the `ads_campaigns` MCP tool).
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['revenue:read']
+      responses:
+        '200':
+          description: Campaigns, totals and unmatched spend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdCampaignsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/sites/{site_id}/revenue/connection:
     parameters:
       - $ref: '#/components/parameters/SiteIdPath'
@@ -5069,6 +6415,97 @@ paths:
         '503':
           $ref: '#/components/responses/AnalyticsUnavailable'
 
+  /v1/sites/{site_id}/revenue/subscriptions/summary:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: getSubscriptionSummary
+      tags: [revenue]
+      summary: Subscription MRR, churn and new vs renewal charges. Requires `revenue:read` (owner-only).
+      description: |
+        Monthly recurring revenue, active and trialing subscriptions at the start
+        and the end of the range, and what moved in between: new, expansion,
+        contraction and churned MRR, started and ended subscriptions, trials and
+        scheduled cancellations. Plus the range's charges split by **purchase
+        kind** (`new`, `renewal`, `plan_change`, `one_off`), read from the
+        provider's invoice billing reason.
+
+        **MRR is list price, normalized to a month.** A yearly price is divided
+        by twelve, once per subscription, rounded half-up to the minor unit.
+        Discounts and metered items are not in it. It is in the site's
+        `reporting_currency`, converted at each lifecycle fact's own date; a
+        subscription whose currency had no usable rate is counted in
+        `totals.unconverted_subscriptions` and contributes zero MRR.
+
+        **Nothing is pre-divided.** A churn rate is
+        `churned_subscriptions / active_start` at read time.
+
+        **A purchase kind is a label, never an amount.** Renewals are still
+        charges and still count in every revenue total; the split only says which
+        charges were renewals. A charge whose invoice has not arrived yet reads as
+        `one_off` until it does.
+
+        The range is capped like the revenue summary. `purchase_kinds` reads
+        transaction facts, so past 400 days it is empty and `meta.partial` is true.
+      responses:
+        '200':
+          description: Subscription totals at both ends of the range and the purchase-kind split.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionSummaryResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/revenue/subscriptions/timeseries:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+    get:
+      operationId: getSubscriptionTimeseries
+      tags: [revenue]
+      summary: Subscription MRR per site-local day. Requires `revenue:read` (owner-only).
+      description: |
+        One point per local day of the range in `timezone`, every day present,
+        days without a movement included. `mrr_minor`, `active` and `trialing`
+        are the levels at the **end** of the day; the movement fields are what
+        happened during it. The first day's level is the summary's
+        `mrr_start_minor` plus that day's movements, so the last point's
+        `mrr_minor` equals the summary's `mrr_end_minor` for the same range.
+
+        Day grain only: MRR moves a few times a day at most, and an hourly line
+        would be a staircase of the same numbers.
+      responses:
+        '200':
+          description: MRR, active and trialing subscriptions per site-local day.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionTimeseriesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/sites/{site_id}/revenue/transactions:
     parameters:
       - $ref: '#/components/parameters/SiteIdPath'
@@ -5193,6 +6630,213 @@ paths:
         '503':
           $ref: '#/components/responses/AnalyticsUnavailable'
 
+  /v1/sites/{site_id}/revenue/attribution:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/RevenueAttributionTouch'
+      - $ref: '#/components/parameters/RevenueAttributionDimension'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: getRevenueAttribution
+      tags: [revenue]
+      summary: Revenue, orders and buyers per first- or last-touch source or entry page. Requires `revenue:read` (owner-only).
+      description: |
+        Converted charge revenue, orders and buyers grouped by one dimension of
+        the attribution's first or last touch: referrer domain, UTM source,
+        medium or campaign, or entry page. Read from the per-charge attribution
+        rows (ADR-0033, D6), so every number here is about charges, not about
+        page views. Aggregates only: no customer, order or visitor id.
+
+        **Unattributed revenue is one row with `value: null`, always first.**
+        A charge whose attribution is unmatched, or not computed yet, lands
+        there rather than being dropped, so the rows add up to the same
+        revenue the summary counts. An empty string is a real value: no
+        referrer (direct) or no UTM tag on the touch.
+
+        **Renewals count as revenue, not as orders.** Each charge gets a
+        purchase kind from the subscription invoice join (the one
+        `/revenue/subscriptions/summary` uses): `new`, `renewal`,
+        `plan_change` or `one_off`. `revenue_minor` sums the reporting-currency
+        gross of every converted charge, renewals and plan changes included,
+        and `recurring_revenue_minor` is the renewal and plan-change part of
+        it. `orders`, `buyers` and so `conversion_rate` count conversions only:
+        a charge that started a subscription or was a one-off purchase. A
+        charge whose invoice is not known yet reads as a one-off until it is.
+        A charge with no usable exchange rate counts in `unconverted_orders`
+        (any kind) and never as zero revenue. Failed and canceled charges are
+        neither revenue nor orders.
+
+        **Visitors, conversion rate and revenue per visitor** come from the
+        session facts: the unique visitors whose session *entered* with the
+        row's value, the same kind of entry an attribution touch records. They
+        are only computed for ranges of at most 92 days; above that,
+        `visitors_available` is false and the three fields are `null`, never
+        zero. The unattributed row has no visitors either. A buyer and a
+        visitor are counted on different identities (an identified buyer is
+        their identify() hash, a visitor is the daily anonymous id), so treat
+        the rate as an estimate, not a reconciliation.
+      responses:
+        '200':
+          description: One row per dimension value, unattributed first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevenueAttributionResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/revenue/events-before-purchase:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/EventsBeforePurchaseWindow'
+      - $ref: '#/components/parameters/EventsBeforePurchaseLimit'
+    get:
+      operationId: getRevenueEventsBeforePurchase
+      tags: [revenue]
+      summary: Custom events buyers fired before their first purchase, against non-buyers. Requires `revenue:read` (owner-only).
+      description: |
+        For every buyer in the range (an attributed purchase, keyed on the
+        attribution's identity), the custom events that identity fired in the
+        `window_ms` before their **first** purchase in the range, one row per
+        event name and type. A purchase is a charge that started a
+        subscription or was a one-off; renewals and plan changes are not
+        purchases here (purchase kinds from the subscription invoice join), and
+        a customer whose only charges in the range were renewals is neither a
+        buyer nor a non-buyer. An identity keyed on an identify() hash also owns
+        the anonymous ids it was paired with inside the scanned window, so an
+        event fired before sign-in counts for the buyer who signed in and paid.
+
+        Next to it, the baseline: visitors with no charge in the range who
+        fired the event inside the range itself. `buyer_rate` is
+        `buyers / totals.buyers` and `non_buyer_rate` is
+        `non_buyer_visitors / (totals.visitors - payers)`, payers being the
+        buyers plus the renewal-only customers. The visitor total is the overview's own estimate
+        (`uniq`), so the baseline rate is approximate; both rates are `null`
+        when their denominator is zero.
+
+        Reads the raw event table, so it is bounded the way the funnel is: the
+        range is at most 92 days (`RANGE_TOO_LARGE` above that), the window at
+        most 30 days, custom events only, at most 200 rows. Aggregates only:
+        no visitor, customer or order id.
+      responses:
+        '200':
+          description: One row per custom event, most buyers first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevenueEventsBeforePurchaseResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/revenue/segments:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: getRevenueSegments
+      tags: [revenue]
+      summary: Which visitor segments convert, and what a visit from each is worth. Requires `revenue:read` (owner-only).
+      description: |
+        Visitor segments over the range, one per (entry referrer domain,
+        country, device type), with their visitors, attributed buyers, orders
+        and revenue, conversion rate, average order value and value per
+        visitor. Segment-level only: no visitor, customer or order id, and no
+        score on any person.
+
+        **Visitors** are the unique visitors whose session started in the
+        range, keyed by that session's entry referrer, country and device (the
+        session facts, as `/revenue/attribution` counts them). A visitor who
+        entered two ways counts in both segments, so the segments do not add
+        up to `site.visitors`.
+
+        **Buyers, orders and revenue** come from the charges' attribution,
+        last touch: the segment of a purchase is the last touch's referrer and
+        the country and device of that session. Conversions only: a charge
+        that started a subscription or was a one-off purchase. Renewals and
+        plan changes are neither orders nor revenue here. Revenue is the
+        reporting-currency gross of converted charges; an order with no usable
+        exchange rate is counted in `unconverted_orders` and is missing from
+        the revenue, never folded in as zero. So `average_order_value_minor`
+        is revenue over the converted orders that produced it, `orders -
+        unconverted_orders`. Failed, canceled and unattributed charges count
+        nowhere.
+
+        **Only buyers who are visitors of the range.** A purchase counts when
+        its last-touch session started inside the range and is still in the
+        session facts, so every buyer is one of the visitors the rates divide
+        by. A buyer whose last visit started before the range is left out and
+        counted in `site.buyers_last_visit_before_range`; one whose last-touch
+        session was retracted or never recorded, in
+        `site.buyers_last_visit_missing`. A buyer with any purchase that counts
+        is in `site.buyers` only, so the three add up to every attributed
+        buyer of the range.
+
+        **Smoothing.** Small segments are pulled toward the site's own rate so
+        a handful of visits cannot look like a sure thing:
+        `smoothed = (count + k × site_rate) / (visitors + k)` with
+        `k = prior.k` (200), for the conversion rate (toward
+        `site.conversion_rate`) and for value per visitor (toward
+        `site.value_per_visitor_minor`). Rows come sorted by
+        `smoothed_value_per_visitor_minor`, highest first; both the raw and
+        the smoothed figures are returned.
+
+        **What is left out.** A segment with fewer than
+        `thresholds.min_segment_visitors` (20) visitors is not returned;
+        `hidden_segments` says how many there were. When exactly one is, the
+        smallest shown segment is withheld with it and counted there too, so
+        no hidden segment can be worked out by subtracting the shown ones from
+        `site`. With fewer than
+        `thresholds.min_buyers` (10) attributed buyers in the range, or no
+        visitors at all, `status` is `insufficient_data`, `segments` is empty
+        and `site` still carries the counts.
+
+        The range is at most 92 days (`RANGE_TOO_LARGE` above that), the
+        session-fact cap every visitors read shares.
+      responses:
+        '200':
+          description: The site's rates and its segments, most valuable per visitor first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevenueSegmentsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/revenue/webhooks/{provider}/{webhook_token}:
     parameters:
       - name: provider
@@ -5300,7 +6944,9 @@ paths:
         (ADR-0046, D3): `list_sites`, `site_overview`, `site_timeseries`,
         `top_pages`, `top_sources`, `geography`, `devices`, `sessions`, and —
         since ADR-0049 — the two owner-only revenue aggregates,
-        `revenue_summary` and `revenue_timeseries`. Each tool call is dispatched
+        `revenue_summary` and `revenue_timeseries`, plus the owner-only
+        subscription aggregates `subscription_summary` and
+        `subscription_timeseries` (Perier fork, gap 7). Each tool call is dispatched
         as a real request against this API's own `/v1/read/*` route carrying the
         caller's session, so it re-runs the live-membership check, the scope
         ceiling (`site:read` + `analytics:read` + `revenue:read` and nothing
@@ -5477,7 +7123,9 @@ components:
         default-deny allowlist of ordinary business routes: the operations marked
         with this scheme alongside `sessionCookie`. A route not marked here is
         unreachable with a token whatever its scope string says, which is where
-        deletion, member management, credentials and money all sit.
+        deletion, member management, credentials and money all sit. The one
+        deletion with a row is a chart note's (`notes:write`): a line of text
+        people wrote by hand, whose removal touches no collected data.
 
         A write scope is a **ceiling, never an authority**. Every allowlisted
         route re-runs its own capability check against live membership, so a
@@ -5490,7 +7138,7 @@ components:
           refreshUrl: /api/auth/oauth2/token
           scopes:
             'site:read': The sites you may select, and their install details.
-            'analytics:read': The seven aggregate reads.
+            'analytics:read': The analytics reads under /v1/read/analytics.
             'realtime:read': A realtime token for the selected site.
             'revenue:read': Revenue on the selected site, if you own it.
             'team:read': A site's members and invites, including their email addresses.
@@ -5499,6 +7147,7 @@ components:
             'events:write': Create, draft, publish and roll back event definitions.
             'widgets:write': Create, edit, enable and disable widgets.
             'share:write': Change a public dashboard's surfaces and rotate its link.
+            'notes:write': Add, edit and delete notes on a site's chart.
     realtimeBearer:
       type: http
       scheme: bearer
@@ -5538,6 +7187,7 @@ components:
         - EXPORT_EXPIRED
         - REVENUE_ALREADY_CONNECTED
         - REVENUE_CREDENTIAL_REJECTED
+        - ADS_CREDENTIAL_REJECTED
         - RATE_LIMITED
         - RANGE_TOO_LARGE
         - RESOLUTION_NOT_AVAILABLE
@@ -6705,8 +8355,11 @@ components:
           (`GET /v1/read/site`) and the selectable-site list
           (`GET /v1/read/sites`). The minimum, always implied, and the default
           when a create request names no scopes.
-        - `analytics:read` — the seven aggregate reads under
-          `/v1/read/analytics/`. Never granted implicitly.
+        - `analytics:read` — the aggregate reads under `/v1/read/analytics/`:
+          seven for a key, plus the person-only reads (custom events,
+          performance, funnels, recent visitors and one visitor's trail) for
+          an OAuth token or a session. Never granted
+          implicitly.
         - `realtime:read` — a realtime token for the selected site
           (`POST /v1/read/realtime/token`).
         - `revenue:read` — the revenue reads on the selected site.
@@ -8524,7 +10177,13 @@ components:
           oneOf:
             - $ref: '#/components/schemas/DateRange'
             - type: 'null'
-          description: The preceding equal-length period, present only when compared.
+          description: |
+            The previous period the comparison was read over, present only when
+            compared: from one range-length before `effective_range.from`, as
+            long as the part of the range that had happened by
+            `freshness.as_of` (see the `compare` parameter). For a finished
+            range that is the whole equal-length period ending at
+            `effective_range.from`.
         truncated:
           type: boolean
           description: True when the gateway capped the row set.
@@ -8669,7 +10328,10 @@ components:
         totals:
           $ref: '#/components/schemas/OverviewTotals'
         comparison:
-          description: Totals for the preceding equal-length period, or null.
+          description: |
+            Totals for the previous period (`meta.comparison_range`), or null.
+            For a range still in progress the previous period is cut at the
+            same point, so the two cover equal stretches.
           oneOf:
             - type: object
               additionalProperties: false
@@ -8763,6 +10425,10 @@ components:
           items:
             $ref: '#/components/schemas/TimeseriesPoint'
         comparison:
+          description: |
+            The previous period's buckets (`meta.comparison_range`), or null.
+            For a range still in progress they stop at the same offset the
+            current buckets have reached.
           oneOf:
             - type: object
               additionalProperties: false
@@ -8846,10 +10512,43 @@ components:
           items:
             $ref: '#/components/schemas/PageRow'
 
+    SourceChannel:
+      type: string
+      enum: [paid, email, affiliate, ai, organic_search, social, referral, direct]
+      description: |
+        The channel a source tuple belongs to, computed by the server from the
+        tuple's referrer host, `utm_source` and `utm_medium`. Rules are tried in
+        this order and the first match wins:
+
+        - `paid`: a paid `utm_medium` (cpc, ppc, paid, paidsearch, paid_search,
+          paidsocial, paid_social, paid_media, display, banner, cpm, ads).
+        - `email`: `utm_medium` email or newsletter, a `utm_source` naming a
+          newsletter or email tool, a `utm_source` of email or newsletter with
+          no `utm_medium`, or a webmail referrer.
+        - `affiliate`: `utm_medium` affiliate or partner.
+        - `ai`: an AI assistant referrer, or with no referrer a utm tag naming
+          one.
+        - `organic_search`: a search-engine referrer, `utm_medium` organic, or
+          with no referrer a `utm_source` naming an engine.
+        - `social`: a social-network referrer, a social `utm_medium`, or with no
+          referrer a `utm_source` naming a network.
+        - `referral`: any other referrer, or a visit with a `utm_source` or
+          `utm_medium` no rule matched.
+        - `direct`: no referrer, no `utm_source` and no `utm_medium`.
+          `utm_campaign` is not read: a link tagged with only a campaign and
+          no referrer is `direct`.
+
+        utm values compare case-insensitively, with `-`, `_` and spaces as one
+        separator. **An ad click without utm tags is not `paid` here**: a visit
+        that arrived with only a click id (`gclid`, `fbclid`, …) is stored under
+        the platform's host, and the sources rollup does not keep the click id,
+        so it reads as `organic_search` or `social`. Tag ad links with a paid
+        `utm_medium` to count them as `paid`.
+
     SourceRow:
       type: object
       additionalProperties: false
-      required: [referrer_domain, utm_source, utm_medium, utm_campaign, views, visitors]
+      required: [referrer_domain, utm_source, utm_medium, utm_campaign, channel, views, visitors]
       properties:
         referrer_domain:
           type: string
@@ -8865,6 +10564,8 @@ components:
           type: string
         utm_campaign:
           type: string
+        channel:
+          $ref: '#/components/schemas/SourceChannel'
         views:
           type: integer
           format: int64
@@ -8887,6 +10588,45 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SourceRow'
+
+    ReferrerPathRow:
+      type: object
+      additionalProperties: false
+      required: [referrer_domain, path, views, visitors]
+      properties:
+        referrer_domain:
+          type: string
+          description: The referrer host this page is on, as `SourceRow.referrer_domain` spells it.
+        path:
+          type: string
+          maxLength: 200
+          description: |
+            The referring page's path: no query string, no fragment and no
+            `;` parameters, at most 200 characters. A segment shaped like a
+            token or an email address reads `[redacted]`, and paths that become
+            the same after that are one row with their counts summed. Never
+            empty and never `/`.
+        views:
+          type: integer
+          format: int64
+        visitors:
+          type: integer
+          format: int64
+
+    ReferrerPathsResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, items]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        items:
+          type: array
+          description: |
+            Grouped by host in the order the hosts were named, each host's paths
+            ranked by visitors. Empty when no named host sent a path.
+          items:
+            $ref: '#/components/schemas/ReferrerPathRow'
 
     GeographyRow:
       type: object
@@ -9242,6 +10982,67 @@ components:
           items:
             $ref: '#/components/schemas/CustomEventRow'
 
+    AnalyticsCustomEventPropertiesResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, event_name, properties]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        event_name:
+          type: string
+        properties:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/CustomEventPropertyBreakdown'
+
+    CustomEventPropertyBreakdown:
+      type: object
+      additionalProperties: false
+      required: [key, values, other]
+      properties:
+        key:
+          type: string
+        values:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/CustomEventPropertyValue'
+        other:
+          description: Every value below the cut, together; null when nothing was cut.
+          oneOf:
+            - $ref: '#/components/schemas/CustomEventPropertyCounts'
+            - type: 'null'
+
+    CustomEventPropertyValue:
+      type: object
+      additionalProperties: false
+      required: [value, events, visitors]
+      properties:
+        value:
+          type: string
+          maxLength: 100
+        events:
+          type: integer
+          format: int64
+        visitors:
+          type: integer
+          format: int64
+
+    CustomEventPropertyCounts:
+      type: object
+      additionalProperties: false
+      required: [events, visitors]
+      properties:
+        events:
+          type: integer
+          format: int64
+        visitors:
+          type: integer
+          format: int64
+          description: Unique visitors across the folded values, each counted once.
+
     PerformanceRow:
       type: object
       additionalProperties: false
@@ -9462,6 +11263,26 @@ components:
         conversion_rate:
           type: number
           description: count / step-1 count, in [0, 1]; 0 when the funnel entry is empty.
+        buyers:
+          type: integer
+          format: int64
+          description: |
+            Resolved visitors (the `identify()` hash where one was paired in the
+            range, else the anonymous id) who reached at least this step and have
+            at least one attributed, converted charge in the range. Counted per
+            visitor in both scopes, because a charge is attributed to a visitor,
+            not to a session. The charge need not come after the step.
+
+            **Owner-only, like `VisitorRevenue`:** present only for a caller
+            holding `revenue:read` (on `/v1/read`, also as a granted scope);
+            absent, never `0`, for anyone else.
+        revenue_minor:
+          type: integer
+          format: int64
+          description: |
+            Gross amount of those buyers' attributed, converted charges in the
+            range, in the site's reporting currency (`currency` on the response),
+            minor units. Present exactly when `buyers` is.
 
     FunnelMeta:
       type: object
@@ -9494,16 +11315,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FunnelStep'
+        currency:
+          description: |
+            The site's reporting currency for every step's `revenue_minor`, or
+            null when no step had a buyer. Present exactly when the steps carry
+            `buyers` and `revenue_minor` (owner-only).
+          oneOf:
+            - $ref: '#/components/schemas/Currency'
+            - type: 'null'
 
     FunnelStepKeys:
       type: array
       minItems: 2
       maxItems: 8
       description: |
-        Ordered funnel step keys, each matching a pageview's path or another
-        event's name. Exactly the shape
+        Ordered funnel steps. Exactly the shape
         `GET /v1/sites/{site_id}/analytics/funnel` takes as repeated `steps=`
         parameters, so a stored definition can be handed to it unchanged.
+
+        A step is either a plain key, matching a pageview's path or another
+        event's name exactly, or a JSON step object (it starts with `{`):
+        `{"page":"/discount/*"}` matches pageviews whose path fits the pattern,
+        `*` standing for any run of characters; `{"event":"plan_selected",
+        "where":{"plan":"yearly"}}` matches that custom event or conversion
+        when every listed property equals the given text (a number or boolean
+        compares as its JSON text), at most 3 conditions per step.
       items:
         type: string
         minLength: 1
@@ -9923,6 +11759,257 @@ components:
         one. `disabled` — disconnected: the stored secrets are erased, the
         recorded revenue is untouched, and nothing new arrives.
 
+    MetaAdsError:
+      type: string
+      enum: [unauthorized, credential_undecryptable, rate_limited, unavailable, invalid_response]
+      description: |
+        Why the last sync failed: Meta refused the token (`unauthorized`),
+        this install's credential keyring cannot decrypt the stored token
+        (`credential_undecryptable`: a key was removed from
+        `OA_CREDENTIAL_KEYRING`; syncing goes on and recovers once the key is
+        restored and the worker restarted, or the owner reconnects), Meta
+        asked us to slow down (`rate_limited`), did not answer
+        (`unavailable`), or sent something that could not be read
+        (`invalid_response`). Never Meta's own message.
+
+    MetaAdsConnection:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - ad_account_id
+        - ad_account_name
+        - ad_account_active
+        - currency
+        - token_last4
+        - connected_at
+        - last_attempted_at
+        - last_synced_at
+        - next_sync_at
+        - last_error
+      description: |
+        A site's Meta ad account connection. **No field carries the token.**
+      properties:
+        status:
+          type: string
+          enum: [active, needs_reconnect]
+          description: |
+            `active` is synced every six hours. `needs_reconnect` means Meta
+            refused the token and syncing has stopped until the owner connects
+            again.
+        ad_account_id:
+          type: string
+          pattern: '^act_[0-9]{1,20}$'
+        ad_account_name:
+          type: string
+          description: The account's name as Meta reported it on connect.
+        ad_account_active:
+          type: [boolean, 'null']
+          description: |
+            Whether Meta reported the ad account active (`account_status` 1)
+            when it was connected. `false` for a disabled, closed or unsettled
+            account, which can be connected but has no new spend to read;
+            `null` when Meta did not say.
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: The ad account's currency; spend is reported in it.
+        token_last4:
+          type: string
+          description: The last four characters of the stored token, for display. Empty for a short token.
+        connected_at:
+          type: string
+          format: date-time
+        last_attempted_at:
+          type: [string, 'null']
+          format: date-time
+        last_synced_at:
+          type: [string, 'null']
+          format: date-time
+          description: The last sync that read its whole window. Not moved by a failure.
+        next_sync_at:
+          type: string
+          format: date-time
+        last_error:
+          oneOf:
+            - $ref: '#/components/schemas/MetaAdsError'
+            - type: 'null'
+
+    MetaAdsNotConnected:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [not_connected]
+
+    ConnectMetaAdsRequest:
+      type: object
+      additionalProperties: false
+      required: [ad_account_id, access_token]
+      properties:
+        ad_account_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The ad account id, `act_` plus digits. Bare digits are accepted.
+        access_token:
+          type: string
+          minLength: 20
+          maxLength: 1024
+          writeOnly: true
+          description: A token with `ads_read` on the ad account. Stored encrypted, never returned.
+
+    AdSpend:
+      type: object
+      additionalProperties: false
+      required: [amount_minor, currency]
+      properties:
+        amount_minor:
+          type: integer
+          minimum: 0
+          description: Integer minor units of `currency`.
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+
+    AdRoasUnavailable:
+      type: string
+      enum: [no_spend, no_rate]
+      description: |
+        Why `roas` is null: nothing was spent (`no_spend`), or the spend could
+        not be converted to the reporting currency because a day had no ECB
+        rate (`no_rate`).
+
+    AdCampaignRow:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - spend
+        - spend_converted_minor
+        - revenue_minor
+        - orders
+        - roas
+        - roas_unavailable
+        - matched_by
+      properties:
+        id:
+          type: string
+          description: Meta's campaign id.
+        name:
+          type: string
+          description: The campaign's newest name in the range; empty when Meta sent none.
+        spend:
+          $ref: '#/components/schemas/AdSpend'
+        spend_converted_minor:
+          type: [integer, 'null']
+          description: Spend in the reporting currency; null when a day had no rate.
+        revenue_minor:
+          type: integer
+          description: Last-touch revenue whose `utm_campaign` matched, in the reporting currency.
+        orders:
+          type: integer
+          minimum: 0
+        roas:
+          type: [number, 'null']
+          description: revenue_minor / spend_converted_minor.
+        roas_unavailable:
+          oneOf:
+            - $ref: '#/components/schemas/AdRoasUnavailable'
+            - type: 'null'
+        matched_by:
+          type: [string, 'null']
+          enum: [id, name, id_and_name, null]
+          description: How revenue was matched to this campaign; null when nothing matched.
+
+    AdCampaignsResponse:
+      type: object
+      additionalProperties: false
+      required: [connection, currency, from_day, to_day, campaigns, totals, unmatched]
+      properties:
+        connection:
+          oneOf:
+            - $ref: '#/components/schemas/MetaAdsConnectionSummary'
+            - type: 'null'
+        currency:
+          type: string
+          description: The site's reporting currency; revenue and converted spend are in it.
+        from_day:
+          type: string
+          format: date
+          description: The first spend day read, inclusive.
+        to_day:
+          type: string
+          format: date
+          description: The last spend day read, inclusive.
+        campaigns:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdCampaignRow'
+        totals:
+          type: object
+          additionalProperties: false
+          required:
+            - spend
+            - spend_converted_minor
+            - revenue_minor
+            - orders
+            - roas
+            - roas_unavailable
+          properties:
+            spend:
+              $ref: '#/components/schemas/AdSpend'
+            spend_converted_minor:
+              type: [integer, 'null']
+              description: Null when any campaign's spend could not be converted.
+            revenue_minor:
+              type: integer
+            orders:
+              type: integer
+              minimum: 0
+            roas:
+              type: [number, 'null']
+            roas_unavailable:
+              oneOf:
+                - $ref: '#/components/schemas/AdRoasUnavailable'
+                - type: 'null'
+        unmatched:
+          type: object
+          additionalProperties: false
+          required: [campaigns, spend, spend_converted_minor]
+          description: Campaigns that spent and matched no `utm_campaign` value with revenue.
+          properties:
+            campaigns:
+              type: integer
+              minimum: 0
+            spend:
+              $ref: '#/components/schemas/AdSpend'
+            spend_converted_minor:
+              type: [integer, 'null']
+
+    MetaAdsConnectionSummary:
+      type: object
+      additionalProperties: false
+      required: [status, ad_account_name, currency, last_synced_at, last_error]
+      properties:
+        status:
+          type: string
+          enum: [active, needs_reconnect]
+        ad_account_name:
+          type: string
+        currency:
+          type: string
+        last_synced_at:
+          type: [string, 'null']
+          format: date-time
+        last_error:
+          oneOf:
+            - $ref: '#/components/schemas/MetaAdsError'
+            - type: 'null'
+
     RevenueConnection:
       type: object
       additionalProperties: false
@@ -10263,7 +12350,10 @@ components:
         totals:
           $ref: '#/components/schemas/RevenueTotals'
         comparison:
-          description: Totals for the preceding equal-length period, or null.
+          description: |
+            Totals for the previous period (`meta.comparison_range`), or null.
+            For a range still in progress the previous period is cut at the
+            same point, so the two cover equal stretches.
           oneOf:
             - type: object
               additionalProperties: false
@@ -10280,6 +12370,395 @@ components:
             answers "up or down", which a per-currency residue cannot.
           items:
             $ref: '#/components/schemas/RevenueUnconvertedCurrency'
+
+    RevenueAttributionTouch:
+      type: string
+      enum: [first, last]
+      default: first
+    RevenueAttributionDimension:
+      type: string
+      enum: [referrer_domain, utm_source, utm_medium, utm_campaign, entry_page]
+      default: referrer_domain
+    RevenueAttributionRow:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          value,
+          revenue_minor,
+          recurring_revenue_minor,
+          orders,
+          unconverted_orders,
+          buyers,
+          visitors,
+          conversion_rate,
+          revenue_per_visitor_minor,
+        ]
+      properties:
+        value:
+          type: [string, 'null']
+          description: |
+            The touch's value for this dimension. `null` is the unattributed
+            row (no matched attribution); the empty string is a real value
+            (no referrer, no UTM tag).
+        revenue_minor:
+          type: integer
+          format: int64
+          description: |
+            Converted gross of every eligible charge in this row, in the minor
+            unit of the response's `currency`: new subscriptions, one-off
+            purchases, renewals and plan changes alike, so the rows add up to
+            the summary's charge gross. `recurring_revenue_minor` is the part
+            renewals and plan changes brought.
+        recurring_revenue_minor:
+          type: integer
+          format: int64
+          description: |
+            The part of `revenue_minor` from subscription renewals and plan
+            changes (the purchase kind from the invoice join of
+            `/revenue/subscriptions/summary`). `revenue_minor -
+            recurring_revenue_minor` is first-purchase revenue.
+        orders:
+          type: integer
+          format: int64
+          description: |
+            Conversions: charges that started a subscription or were a one-off
+            purchase, converted to the reporting currency or not. Renewals and
+            plan changes are not counted. A charge whose invoice has not been
+            seen yet reads as a one-off.
+        unconverted_orders:
+          type: integer
+          format: int64
+          description: |
+            Charges of any purchase kind, renewals included, with no usable
+            exchange rate: missing from `revenue_minor`, never folded in as zero.
+        buyers:
+          type: integer
+          format: int64
+          description: |
+            Distinct attributed identities with a conversion (new subscription
+            or one-off purchase) in this row. A customer who only renewed is
+            not a buyer here.
+        visitors:
+          type: [integer, 'null']
+          format: int64
+          description: |
+            Unique visitors whose session entered with this value. `null` on
+            the unattributed row and when `visitors_available` is false.
+        conversion_rate:
+          type: [number, 'null']
+          description: '`buyers / visitors`, or `null` where `visitors` is null or zero.'
+        revenue_per_visitor_minor:
+          type: [number, 'null']
+          description: |
+            `revenue_minor / visitors`, unrounded, or `null` where `visitors`
+            is null or zero. Renewals are in `revenue_minor`, so this is
+            revenue per visitor, not first-purchase revenue per visitor.
+    RevenueAttributionResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, touch, dimension, currency, visitors_available, rows]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        touch:
+          $ref: '#/components/schemas/RevenueAttributionTouch'
+        dimension:
+          $ref: '#/components/schemas/RevenueAttributionDimension'
+        currency:
+          type: string
+          description: The site's reporting currency, which every `*_minor` field is in.
+        visitors_available:
+          type: boolean
+          description: |
+            Whether visitors, conversion rate and revenue per visitor were
+            computed. False above 92 days, and when the visitors read failed
+            (then `meta.partial` is true as well).
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/RevenueAttributionRow'
+    RevenueEventBeforePurchaseRow:
+      type: object
+      additionalProperties: false
+      required:
+        [event_name, event_type, buyers, events, buyer_rate, non_buyer_visitors, non_buyer_rate]
+      properties:
+        event_name:
+          type: string
+        event_type:
+          type: string
+        buyers:
+          type: integer
+          format: int64
+          description: |
+            Buyers who fired the event inside the window before their first
+            purchase in the range. A purchase is a charge that started a
+            subscription or was a one-off; renewals and plan changes are not.
+        events:
+          type: integer
+          format: int64
+          description: How many times those buyers fired it inside that window.
+        buyer_rate:
+          type: [number, 'null']
+          description: '`buyers / totals.buyers`, or `null` when there were no buyers.'
+        non_buyer_visitors:
+          type: integer
+          format: int64
+          description: |
+            Visitors with no charge of any kind in the range (renewing
+            customers are excluded too) who fired the event inside the range.
+        non_buyer_rate:
+          type: [number, 'null']
+          description: |
+            `non_buyer_visitors / (totals.visitors - payers)`, where payers are
+            `totals.buyers` plus customers who only renewed, or `null` when that
+            difference is not positive. Approximate.
+    RevenueEventsBeforePurchaseResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, window_ms, totals, rows]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        window_ms:
+          type: integer
+          format: int64
+        totals:
+          type: object
+          additionalProperties: false
+          required: [buyers, visitors]
+          properties:
+            buyers:
+              type: integer
+              format: int64
+              description: |
+                Distinct attributed buyers in the range: identities with a new
+                subscription or one-off charge. A customer whose only charges in
+                the range were renewals or plan changes is not counted, and is
+                not a non-buyer either.
+            visitors:
+              type: integer
+              format: int64
+              description: Visitors in the range, the overview's estimate.
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/RevenueEventBeforePurchaseRow'
+
+    RevenueSegmentConfidence:
+      type: string
+      enum: [low, medium, high]
+      description: |
+        How far a segment's own numbers can be trusted: `low` under 100
+        visitors or under 3 buyers, `high` at 1,000 visitors and 10 buyers or
+        more, `medium` in between. The response's `thresholds.confidence` carries
+        these edges.
+    RevenueSegment:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          source,
+          country,
+          device,
+          visitors,
+          buyers,
+          orders,
+          revenue_minor,
+          unconverted_orders,
+          conversion_rate,
+          smoothed_conversion_rate,
+          average_order_value_minor,
+          value_per_visitor_minor,
+          smoothed_value_per_visitor_minor,
+          confidence,
+        ]
+      properties:
+        source:
+          type: string
+          description: The session's entry referrer domain. The empty string is Direct (no referrer).
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2 country of the session, or the empty string when unknown.
+        device:
+          type: string
+          description: Device type of the session (`desktop`, `mobile`, `tablet`, …), or the empty string when unknown.
+        visitors:
+          type: integer
+          format: int64
+          description: Unique visitors whose session started in the range in this segment.
+        buyers:
+          type: integer
+          format: int64
+          description: Distinct attributed identities with a conversion whose last touch is in this segment.
+        orders:
+          type: integer
+          format: int64
+          description: Conversions (new subscriptions and one-off purchases), converted to the reporting currency or not.
+        revenue_minor:
+          type: integer
+          format: int64
+          description: Reporting-currency gross of the converted orders, in the minor unit of `currency`.
+        unconverted_orders:
+          type: integer
+          format: int64
+          description: Orders with no usable exchange rate, missing from `revenue_minor`.
+        conversion_rate:
+          type: [number, 'null']
+          description: '`buyers / visitors`, unsmoothed; `null` with no visitors.'
+        smoothed_conversion_rate:
+          type: number
+          description: '`(buyers + k × site.conversion_rate) / (visitors + k)`.'
+        average_order_value_minor:
+          type: [number, 'null']
+          description: '`revenue_minor / (orders - unconverted_orders)`, unrounded: revenue over the converted orders that produced it, since an unconverted order is missing from `revenue_minor`. `null` when no order converted.'
+        value_per_visitor_minor:
+          type: [number, 'null']
+          description: '`revenue_minor / visitors`, unsmoothed and unrounded; `null` with no visitors.'
+        smoothed_value_per_visitor_minor:
+          type: number
+          description: '`(revenue_minor + k × site.value_per_visitor_minor) / (visitors + k)`, unrounded. The sort key.'
+        confidence:
+          $ref: '#/components/schemas/RevenueSegmentConfidence'
+    RevenueSegmentsResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, status, currency, site, segments, hidden_segments, thresholds, prior]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        status:
+          type: string
+          enum: [ok, insufficient_data]
+          description: |
+            `insufficient_data` when the range has fewer than
+            `thresholds.min_buyers` attributed buyers or no visitors; then
+            `segments` is empty and `site` says how far off it is.
+        currency:
+          type: string
+          description: The site's reporting currency, which every `*_minor` field is in.
+        site:
+          type: object
+          additionalProperties: false
+          required:
+            [
+              visitors,
+              buyers,
+              orders,
+              revenue_minor,
+              unconverted_orders,
+              buyers_last_visit_before_range,
+              buyers_last_visit_missing,
+              conversion_rate,
+              value_per_visitor_minor,
+            ]
+          description: The whole site over the range, the rates every segment is smoothed toward.
+          properties:
+            visitors:
+              type: integer
+              format: int64
+              description: Unique visitors with a session in the range.
+            buyers:
+              type: integer
+              format: int64
+              description: |
+                Distinct attributed identities with a conversion in the range
+                whose last visit was a session of the range.
+            orders:
+              type: integer
+              format: int64
+              description: |
+                Conversions only: new subscriptions and one-off purchases in the
+                range whose last visit was a session of the range. Renewals and
+                plan changes are not orders here, so this is not the site's
+                order count.
+            revenue_minor:
+              type: integer
+              format: int64
+              description: |
+                Reporting-currency gross of the converted `orders`, in the minor
+                unit of `currency`: new revenue from conversions, not the
+                site's revenue. Renewals and plan changes are not in it.
+            unconverted_orders:
+              type: integer
+              format: int64
+              description: Of `orders`, those with no usable exchange rate, missing from `revenue_minor`.
+            buyers_last_visit_before_range:
+              type: integer
+              format: int64
+              description: |
+                Attributed buyers with a conversion in the range whose last
+                visit started before it, and none after: not in `buyers`,
+                `orders` or `revenue_minor`, because they are not visitors of
+                the range.
+            buyers_last_visit_missing:
+              type: integer
+              format: int64
+              description: |
+                Attributed buyers left out because their last-touch session was
+                retracted or never recorded, and who are in neither `buyers` nor
+                `buyers_last_visit_before_range`.
+            conversion_rate:
+              type: [number, 'null']
+              description: '`buyers / visitors`; `null` with no visitors.'
+            value_per_visitor_minor:
+              type: [number, 'null']
+              description: '`revenue_minor / visitors`, unrounded; `null` with no visitors.'
+        segments:
+          type: array
+          description: Shown segments, highest `smoothed_value_per_visitor_minor` first, at most `limit`.
+          items:
+            $ref: '#/components/schemas/RevenueSegment'
+        hidden_segments:
+          type: integer
+          format: int64
+          description: |
+            Segments left out: those with fewer than
+            `thresholds.min_segment_visitors` visitors and, when exactly one
+            is, the smallest shown segment with it, so the site totals minus
+            the shown segments are never one hidden segment's own counts.
+        thresholds:
+          type: object
+          additionalProperties: false
+          required: [min_buyers, min_segment_visitors, confidence]
+          properties:
+            min_buyers:
+              type: integer
+              description: Attributed buyers the range needs before any segment is ranked (10).
+            min_segment_visitors:
+              type: integer
+              description: Visitors a segment needs to be shown (20).
+            confidence:
+              type: object
+              additionalProperties: false
+              required: [low_visitors, low_buyers, high_visitors, high_buyers]
+              description: |
+                The edges of `RevenueSegmentConfidence`: a segment is `low`
+                under `low_visitors` visitors or under `low_buyers` buyers,
+                `high` at `high_visitors` visitors and `high_buyers` buyers or
+                more, `medium` in between.
+              properties:
+                low_visitors:
+                  type: integer
+                  description: Under this many visitors a segment is `low` (100).
+                low_buyers:
+                  type: integer
+                  description: Under this many buyers a segment is `low` (3).
+                high_visitors:
+                  type: integer
+                  description: A `high` segment has at least this many visitors (1,000).
+                high_buyers:
+                  type: integer
+                  description: A `high` segment has at least this many buyers (10).
+        prior:
+          type: object
+          additionalProperties: false
+          required: [k]
+          properties:
+            k:
+              type: integer
+              description: How many visitors' worth of weight the site-wide rate carries in the smoothing (200).
 
     RevenueTimeseriesPoint:
       type: object
@@ -10352,6 +12831,254 @@ components:
           items:
             $ref: '#/components/schemas/RevenueTimeseriesPoint'
 
+    SubscriptionTotals:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          currency,
+          mrr_start_minor,
+          mrr_end_minor,
+          active_start,
+          active_end,
+          trialing_start,
+          trialing_end,
+          new_mrr_minor,
+          expansion_mrr_minor,
+          contraction_mrr_minor,
+          churned_mrr_minor,
+          new_subscriptions,
+          churned_subscriptions,
+          trials_started,
+          trials_converted,
+          trials_expired,
+          cancels_scheduled,
+          cancels_undone,
+          unconverted_subscriptions,
+        ]
+      description: |
+        Subscription levels at both ends of a range and the movements inside
+        it (Perier fork, gap 7). Money is MRR in the site's `reporting_currency`
+        as integer minor units, list price normalized to a month. Movements are
+        additive, so `mrr_end = mrr_start + new + expansion - contraction - churned`
+        holds whenever no subscription's currency was unconverted.
+      properties:
+        currency:
+          $ref: '#/components/schemas/ReportingCurrency'
+        mrr_start_minor:
+          type: integer
+          format: int64
+          description: MRR at the start of the range.
+        mrr_end_minor:
+          type: integer
+          format: int64
+          description: MRR at the end of the range.
+        active_start:
+          type: integer
+          format: int64
+          description: Paying subscriptions at the start of the range (trials excluded).
+        active_end:
+          type: integer
+          format: int64
+          description: Paying subscriptions at the end of the range (trials excluded).
+        trialing_start:
+          type: integer
+          format: int64
+        trialing_end:
+          type: integer
+          format: int64
+        new_mrr_minor:
+          type: integer
+          format: int64
+          description: MRR added by subscriptions that started.
+        expansion_mrr_minor:
+          type: integer
+          format: int64
+          description: MRR added by plan changes, as a positive amount.
+        contraction_mrr_minor:
+          type: integer
+          format: int64
+          description: MRR removed by plan changes, as a positive amount.
+        churned_mrr_minor:
+          type: integer
+          format: int64
+          description: MRR removed by subscriptions that ended, as a positive amount.
+        new_subscriptions:
+          type: integer
+          format: int64
+          description: Subscriptions that started (a trial counts when it converts, not when it starts).
+        churned_subscriptions:
+          type: integer
+          format: int64
+          description: Subscriptions that ended.
+        trials_started:
+          type: integer
+          format: int64
+        trials_converted:
+          type: integer
+          format: int64
+        trials_expired:
+          type: integer
+          format: int64
+          description: Trials that ended without converting.
+        cancels_scheduled:
+          type: integer
+          format: int64
+          description: Cancellations set to take effect at the period end.
+        cancels_undone:
+          type: integer
+          format: int64
+          description: Scheduled cancellations that were withdrawn.
+        unconverted_subscriptions:
+          type: integer
+          format: int64
+          description: Subscriptions with a lifecycle fact whose currency had no usable rate. Their MRR is not in the totals.
+
+    SubscriptionPurchaseKind:
+      type: string
+      enum: [new, renewal, plan_change, one_off]
+      description: |
+        What a charge paid for, from the invoice's billing reason. `new` is a
+        subscription's first invoice, `renewal` a later cycle, `plan_change` a
+        proration or update invoice, and `one_off` a charge with no subscription
+        invoice (a one-time purchase, or a charge whose invoice has not arrived).
+
+    SubscriptionPurchaseKindRow:
+      type: object
+      additionalProperties: false
+      required: [purchase_kind, charges, charge_gross_minor, unconverted_count]
+      properties:
+        purchase_kind:
+          $ref: '#/components/schemas/SubscriptionPurchaseKind'
+        charges:
+          type: integer
+          format: int64
+        charge_gross_minor:
+          type: integer
+          format: int64
+          description: Gross of those charges in the site's `reporting_currency`. Refunds are not netted here.
+        unconverted_count:
+          type: integer
+          format: int64
+          description: Charges of this kind whose currency had no usable rate, so not in `charge_gross_minor`.
+
+    SubscriptionSummaryResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, totals, purchase_kinds]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        totals:
+          $ref: '#/components/schemas/SubscriptionTotals'
+        purchase_kinds:
+          type: array
+          description: |
+            One row per purchase kind that had a charge in the range, in enum
+            order. Empty with `meta.partial` true when the split could not be read.
+          items:
+            $ref: '#/components/schemas/SubscriptionPurchaseKindRow'
+
+    SubscriptionTimeseriesPoint:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          bucket,
+          currency,
+          mrr_minor,
+          active,
+          trialing,
+          net_mrr_minor,
+          new_mrr_minor,
+          expansion_mrr_minor,
+          contraction_mrr_minor,
+          churned_mrr_minor,
+          new_subscriptions,
+          churned_subscriptions,
+          trials_started,
+          trials_converted,
+          trials_expired,
+          cancels_scheduled,
+          cancels_undone,
+        ]
+      description: One site-local day. Levels are end-of-day; movements are the day's.
+      properties:
+        bucket:
+          $ref: '#/components/schemas/UtcInstant'
+        currency:
+          $ref: '#/components/schemas/ReportingCurrency'
+        mrr_minor:
+          type: integer
+          format: int64
+          description: MRR at the end of the day.
+        active:
+          type: integer
+          format: int64
+          description: Paying subscriptions at the end of the day.
+        trialing:
+          type: integer
+          format: int64
+          description: Trialing subscriptions at the end of the day.
+        net_mrr_minor:
+          type: integer
+          format: int64
+          description: The day's net MRR movement.
+        new_mrr_minor:
+          type: integer
+          format: int64
+          description: MRR added by subscriptions that started.
+        expansion_mrr_minor:
+          type: integer
+          format: int64
+          description: MRR added by plan changes, as a positive amount.
+        contraction_mrr_minor:
+          type: integer
+          format: int64
+          description: MRR removed by plan changes, as a positive amount.
+        churned_mrr_minor:
+          type: integer
+          format: int64
+          description: MRR removed by subscriptions that ended, as a positive amount.
+        new_subscriptions:
+          type: integer
+          format: int64
+          description: Subscriptions that started (a trial counts when it converts, not when it starts).
+        churned_subscriptions:
+          type: integer
+          format: int64
+          description: Subscriptions that ended.
+        trials_started:
+          type: integer
+          format: int64
+        trials_converted:
+          type: integer
+          format: int64
+        trials_expired:
+          type: integer
+          format: int64
+          description: Trials that ended without converting.
+        cancels_scheduled:
+          type: integer
+          format: int64
+          description: Cancellations set to take effect at the period end.
+        cancels_undone:
+          type: integer
+          format: int64
+          description: Scheduled cancellations that were withdrawn.
+
+    SubscriptionTimeseriesResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, series]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        series:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionTimeseriesPoint'
+
     RevenueTransaction:
       type: object
       additionalProperties: false
@@ -10374,6 +13101,8 @@ components:
           product_name,
           matched_via,
           confidence,
+          purchase_kind,
+          visitor,
         ]
       properties:
         object_id:
@@ -10462,6 +13191,24 @@ components:
           $ref: '#/components/schemas/RevenueMatchedVia'
         confidence:
           $ref: '#/components/schemas/RevenueMatchConfidence'
+        purchase_kind:
+          description: |
+            For a charge, what it paid for (Perier fork, gap 7): `new`,
+            `renewal`, `plan_change` or `one_off`, from the provider's invoice.
+            Null on a refund or a dispute, which have no purchase of their own.
+          oneOf:
+            - $ref: '#/components/schemas/SubscriptionPurchaseKind'
+            - type: 'null'
+        visitor:
+          description: |
+            The anonymous id the buyer had in the purchase's last-touch session,
+            the same id the visitor surfaces show, for drawing the same
+            generated face. It rotates daily; two charges share it only when
+            they share a last-touch session. Null when the charge matched no
+            visitor. Never the identify() hash.
+          oneOf:
+            - type: string
+            - type: 'null'
 
     RevenueMatchedVia:
       type: string
@@ -11282,6 +14029,244 @@ components:
             the same conditions as `revenue`; absent — not empty — for
             callers without `revenue:read`.
 
+    MentionPlatform:
+      type: string
+      enum: [x]
+      description: |
+        Where a mention was posted. `x` only for now; the column and this enum
+        exist so other platforms can be added without a new resource.
+
+    SiteMentionSettings:
+      type: object
+      additionalProperties: false
+      required: [domain, x_enabled, terms, last_polled_at, last_error]
+      properties:
+        domain:
+          type: string
+          description: The site's domain. Always searched while watching is on; never stored as a term.
+        x_enabled:
+          type: boolean
+          description: Whether the poller searches X for this site.
+        terms:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            minLength: 2
+            maxLength: 64
+          description: Extra search terms besides the domain, such as the product name.
+        last_polled_at:
+          description: When the last poll for this site finished, or null if it never ran.
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        last_error:
+          description: |
+            Why the last poll failed, or null when it succeeded or never ran.
+            `unavailable` means the search service did not answer or returned
+            an error status; `invalid_response` means it answered with something
+            that could not be read.
+          oneOf:
+            - type: string
+              enum: [unavailable, invalid_response]
+            - type: 'null'
+
+    UpdateSiteMentionSettingsRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        x_enabled:
+          type: boolean
+        terms:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            minLength: 2
+            maxLength: 64
+
+    MentionAuthor:
+      type: object
+      additionalProperties: false
+      required: [handle, name, followers, url, avatar_url]
+      properties:
+        handle:
+          type: string
+          description: The account's handle, without the leading `@`.
+        name:
+          type: string
+        followers:
+          type: [integer, 'null']
+          minimum: 0
+        url:
+          type: string
+          format: uri
+        avatar_url:
+          description: |
+            Path of the author's profile picture on this API
+            (`/v1/sites/{site_id}/mentions/avatars/{platform}/{handle}`), or null
+            when no picture has been stored yet. The picture is downloaded by the
+            worker and served from here, so showing it never contacts the
+            platform from the viewer's browser.
+          type: [string, 'null']
+
+    Mention:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - platform
+        - post_id
+        - url
+        - text
+        - author
+        - posted_at
+        - matched_term
+        - links_to_site
+        - likes
+        - reposts
+        - replies
+        - quotes
+        - views
+        - first_seen_at
+        - refreshed_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        platform:
+          $ref: '#/components/schemas/MentionPlatform'
+        post_id:
+          type: string
+          description: The platform's own post id.
+        url:
+          type: string
+          format: uri
+        text:
+          type: string
+          maxLength: 1000
+          description: The post text with shortened links expanded, cut at 1000 characters.
+        author:
+          $ref: '#/components/schemas/MentionAuthor'
+        posted_at:
+          $ref: '#/components/schemas/UtcInstant'
+        matched_term:
+          type: string
+          description: The search term (the domain or one of the extra terms) that first found this post.
+        links_to_site:
+          type: boolean
+        likes:
+          type: [integer, 'null']
+          minimum: 0
+        reposts:
+          type: [integer, 'null']
+          minimum: 0
+        replies:
+          type: [integer, 'null']
+          minimum: 0
+        quotes:
+          type: [integer, 'null']
+          minimum: 0
+        views:
+          type: [integer, 'null']
+          minimum: 0
+        first_seen_at:
+          $ref: '#/components/schemas/UtcInstant'
+        refreshed_at:
+          $ref: '#/components/schemas/UtcInstant'
+
+    MentionsResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, has_more]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mention'
+        next_cursor:
+          description: Pass as `cursor` for the next page, or null on the last one.
+          oneOf:
+            - type: string
+            - type: 'null'
+        has_more:
+          type: boolean
+
+    ChartNoteText:
+      type: string
+      minLength: 1
+      maxLength: 280
+      description: |
+        The note, trimmed, 1 to 280 characters. No control characters other
+        than a newline (`\n`).
+
+    ChartNoteAuthor:
+      type: object
+      additionalProperties: false
+      required: [name]
+      description: Who wrote the note, by display name only.
+      properties:
+        name:
+          type: [string, 'null']
+          description: The account's display name. Null when it was never set.
+
+    ChartNote:
+      type: object
+      additionalProperties: false
+      required: [id, at, text, created_by, created_at, updated_at]
+      description: |
+        A short note pinned to a moment on the site's chart: a launch, a
+        pricing change. Shown to every member of the site.
+      properties:
+        id:
+          type: string
+          format: uuid
+        at:
+          $ref: '#/components/schemas/UtcInstant'
+        text:
+          $ref: '#/components/schemas/ChartNoteText'
+        created_by:
+          description: The author, or null once their account is deleted.
+          oneOf:
+            - $ref: '#/components/schemas/ChartNoteAuthor'
+            - type: 'null'
+        created_at:
+          $ref: '#/components/schemas/UtcInstant'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+
+    ChartNotesResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/ChartNote'
+
+    CreateChartNoteRequest:
+      type: object
+      additionalProperties: false
+      required: [at, text]
+      properties:
+        at:
+          $ref: '#/components/schemas/UtcInstant'
+        text:
+          $ref: '#/components/schemas/ChartNoteText'
+
+    UpdateChartNoteRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        at:
+          $ref: '#/components/schemas/UtcInstant'
+        text:
+          $ref: '#/components/schemas/ChartNoteText'
+
     SiteIngestSettings:
       type: object
       additionalProperties: false
@@ -11293,11 +14278,16 @@ components:
         - heartbeat_interval_seconds
         - features
         - attributed_revenue
+        - exclusions
+        - exclusions_country_active
       description: |
         A site's tracker/ingest settings — the stored values `GET
         /v1/tracker/config` is projected from. A site with no settings row is
         served the product defaults, and this shape does not distinguish the two:
         what a browser gets is the same either way.
+
+        `exclusions` and `exclusions_country_active` are the exception: they
+        are read by the collector and never projected into the tracker config.
       properties:
         config_version:
           type: integer
@@ -11351,6 +14341,117 @@ components:
             the `order_id` property of a `conversion` event (ADR-0064 D4a).
             Off by default, and not a substitute for consent: the obligation
             that comes with linking a visitor to an order is the site's.
+        exclusions:
+          $ref: '#/components/schemas/IngestExclusions'
+        exclusions_country_active:
+          description: |
+            Whether country exclusions can take effect on this install: `true`
+            when the collector's own GeoIP database has resolved a country for
+            any request in the last seven days. `false` means it has not, so on
+            an install that resolves countries only that way, country
+            exclusions are stored but match nothing. `null` when it could not
+            be determined (no realtime store configured, or it did not answer).
+            Never a reason to refuse a write.
+
+            A country taken from a platform header (`cf-ipcountry`,
+            `x-vercel-ip-country`, `fly-client-country`) does not set this:
+            the collector cannot tell whether the deployment's proxy set that
+            header or a visitor did. Such a header country is still matched
+            against country exclusions, so a deployment that gets countries
+            only from a platform header can show `false` while its country
+            exclusions apply.
+          oneOf:
+            - type: boolean
+            - type: 'null'
+
+    IngestExclusions:
+      type: object
+      additionalProperties: false
+      required: [ip_ranges, paths, countries, hostnames]
+      description: |
+        Traffic the site does not count. Enforced in the collector: an event
+        that matches any entry is dropped before it is queued or stored, does
+        not reach realtime, and is not counted anywhere — not in reports, not
+        in usage.
+
+        `POST /v1/events` answers an excluded event exactly as it answers the
+        same event counted. The first delivery counts as `accepted`; a retry
+        within the dedup window counts as `duplicate`; a changed body under the
+        same `event_id` is a `409`; and when the queue is unavailable or the
+        batch is refused, the excluded event gets the same `503` or refusal.
+        To make that possible the collector keeps, for the dedup window, a
+        payload hash and an acceptance time under a hash of
+        `(site_id, event_id)` — never the address or the payload.
+
+        Two differences remain. A request made only of excluded events skips
+        the stream write, the usage increment and the realtime update, so it
+        can answer measurably faster than the same request counted. And an
+        excluded `POST /v1/realtime/heartbeat` answers `204` without touching
+        the realtime store, so while that store is down it is still a `204`
+        where a counted heartbeat is a `503`.
+
+        A change takes effect when the collector's ingest-config cache picks up
+        the new `config_version`, the same as every other ingest setting.
+
+        Independent of the tracker's browser-side opt-out (`#oa-ignore`).
+      properties:
+        ip_ranges:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 64
+          description: |
+            IPv4 or IPv6 addresses or CIDR ranges, stored as CIDR with host
+            bits cleared (`203.0.113.7` becomes `203.0.113.7/32`). An
+            IPv4-mapped IPv6 entry is stored as IPv4. Matched against the
+            client address the collector reads from the trusted proxy headers,
+            the same address geo uses; the address is never stored.
+
+            An IPv4 client is matched as IPv4, including one a proxy reports
+            as `::ffff:a.b.c.d`, so IPv6 rules never match IPv4 clients. An
+            IPv6 range shorter than /96 that covers `::ffff:0:0/96` (such as
+            `::/0`) is refused with `covers_ipv4_mapped`.
+        paths:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+            pattern: '^/'
+          description: |
+            Page paths, each starting with `/`. `*` matches any run of
+            characters including `/`; everything else is literal, and the
+            match covers the whole path (`/admin/*` matches `/admin/users` but
+            not `/admin`). Query strings and fragments are not part of the path.
+            At most 10 `*` per entry; more is refused with `too_many_wildcards`.
+        countries:
+          type: array
+          maxItems: 250
+          items:
+            type: string
+            pattern: '^[A-Z]{2}$'
+          description: |
+            ISO 3166-1 alpha-2 codes: the officially assigned codes plus `XK`
+            (Kosovo, as GeoIP databases report it). Placeholder codes such as
+            `XX` and `T1` are refused. Matched against the country the
+            collector resolved for the request; with no country source this
+            has no effect (see `exclusions_country_active`).
+        hostnames:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            minLength: 1
+            maxLength: 255
+          description: |
+            Lowercase hosts, matched against the page's host (or the request's
+            `Origin` for an event with no page). A leading `*.` matches every
+            subdomain and not the domain itself: `*.example.com` matches
+            `staging.example.com` but not `example.com`. An internationalised
+            host is stored in the ASCII form a URL carries: `bücher.de` is
+            stored and returned as `xn--bcher-kva.de`.
 
     UpdateSiteIngestSettingsRequest:
       type: object
@@ -11392,6 +14493,8 @@ components:
               type: boolean
         attributed_revenue:
           type: boolean
+        exclusions:
+          $ref: '#/components/schemas/IngestExclusions'
 
     PublicDashboardSettings:
       type: object
@@ -12082,7 +15185,18 @@ components:
       name: compare
       in: query
       required: false
-      description: When true, also return the equal-length preceding period.
+      description: |
+        When true, also return the previous period. It starts one range-length
+        before `from` and is as long as the part of the range that has
+        happened by `meta.freshness.as_of`: a finished range is compared with
+        the whole equal-length period before it, and a range still in progress
+        with the same stretch of the period before it — at 09:00, "today"
+        (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+        all of yesterday. The cut is rounded up to the end of the read's own
+        bucket (minute, quarter-hour, or UTC day for reads served from the day
+        rollup), and `meta.comparison_range` names the exact window. A range
+        that has not started yet has nothing to compare: `comparison` and
+        `meta.comparison_range` are `null`.
       schema:
         type: boolean
         default: false
@@ -12149,6 +15263,25 @@ components:
       schema:
         type: string
         enum: [hour, day]
+    CustomEventName:
+      name: event_name
+      in: query
+      required: true
+      description: The custom event or conversion name to break down.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    PropertyValueLimit:
+      name: limit
+      in: query
+      required: false
+      description: Values per property key before the `other` row.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 10
     TopNLimit:
       name: limit
       in: query
@@ -12159,6 +15292,44 @@ components:
         minimum: 1
         maximum: 500
         default: 100
+    RevenueAttributionTouch:
+      name: touch
+      in: query
+      required: false
+      description: |
+        Which touch of the attribution to group by: the entry of the buyer's
+        first session in the attribution window, or of their last.
+      schema:
+        $ref: '#/components/schemas/RevenueAttributionTouch'
+    RevenueAttributionDimension:
+      name: dimension
+      in: query
+      required: false
+      description: Which field of the touch to group by.
+      schema:
+        $ref: '#/components/schemas/RevenueAttributionDimension'
+    EventsBeforePurchaseWindow:
+      name: window_ms
+      in: query
+      required: false
+      description: |
+        How far before a buyer's first charge to look, in milliseconds. One
+        minute to 30 days; defaults to 7 days.
+      schema:
+        type: integer
+        minimum: 60000
+        maximum: 2592000000
+        default: 604800000
+    EventsBeforePurchaseLimit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum event rows, 1–200. Defaults to 50.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
     AnalyticsFilters:
       name: filters
       in: query
@@ -12215,6 +15386,53 @@ components:
       schema:
         type: string
       example: '[{"dimension":"country","operator":"in","values":["US","CA"]}]'
+    SourcesGroupBy:
+      name: group_by
+      in: query
+      required: false
+      description: |
+        `channel` collapses the source tuples into one row per channel
+        (`SourceRow.channel`), with the referrer and utm fields empty and
+        `views` and `visitors` summed over the channel's tuples. A visitor who
+        arrived through two tuples of one channel counts twice, the same
+        over-count the dashboard's own folds make. The collapse reads the
+        deepest tuple list the report serves (500 live tuples, and 500 imported
+        ones on a range that reaches imported days), so the totals do not
+        depend on `limit`, and every tuple read counts towards its channel.
+        `meta.truncated` is true when a tuple list came back full, so there may
+        be tuples past it and the totals are a floor. Omitted, the response is
+        the tuple list, each row carrying its channel.
+      schema:
+        type: string
+        enum: [channel]
+    ReferrerDomains:
+      name: referrer_domain
+      in: query
+      required: true
+      description: |
+        The referrer hosts to read paths for, as repeated `referrer_domain=`
+        parameters (1–20), spelled as `SourceRow.referrer_domain` spells them.
+        A Sources row that folds several hosts (`x.com`, `t.co`) names them all.
+      schema:
+        type: array
+        minItems: 1
+        maxItems: 20
+        items:
+          type: string
+          minLength: 1
+          maxLength: 128
+      style: form
+      explode: true
+    ReferrerPathsLimit:
+      name: limit
+      in: query
+      required: false
+      description: The most paths returned per host, 1 to 20.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 20
+        default: 10
     PagesSort:
       name: sort
       in: query
@@ -12277,8 +15495,15 @@ components:
       in: query
       required: true
       description: |
-        Ordered funnel step keys, as repeated `steps=` parameters (2–8). Each key
-        matches a pageview's path or another event's name.
+        Ordered funnel steps, as repeated `steps=` parameters (2–8).
+
+        A step is either a plain key, matching a pageview's path or another
+        event's name exactly, or a JSON step object (it starts with `{`):
+        `{"page":"/discount/*"}` matches pageviews whose path fits the pattern,
+        `*` standing for any run of characters; `{"event":"plan_selected",
+        "where":{"plan":"yearly"}}` matches that custom event or conversion
+        when every listed property equals the given text (a number or boolean
+        compares as its JSON text), at most 3 conditions per step.
       schema:
         type: array
         minItems: 2
@@ -12486,6 +15711,17 @@ components:
         (`EXPORT_EXPIRED`). Permanent: request a new export rather than retrying.
         The export row and its audit trail survive, so `GET .../exports/{id}`
         still answers with `phase: expired`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    AdsCredentialRejected:
+      description: |
+        Meta refused the token during the connect check
+        (`ADS_CREDENTIAL_REJECTED`): it is revoked, expired, missing
+        `ads_read`, or cannot see that ad account. **Nothing was stored**, and
+        an existing connection is unchanged. The remedy is in Meta Business
+        Settings, not in the request.
       content:
         application/json:
           schema:

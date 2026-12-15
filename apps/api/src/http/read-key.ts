@@ -15,6 +15,7 @@ import {
 import {
   chargeReadCost,
   getFinalizerState,
+  getFunnel,
   getLiveTrackingToken,
   getMembership,
   getSiteBasics,
@@ -33,16 +34,33 @@ import type { AnalyticsReportRequest, AnalyticsService } from '../analytics/serv
 import {
   OVERVIEW_RESOLUTIONS,
   TIMESERIES_RESOLUTIONS,
+  customEventPropertiesWithAllowlist,
+  customEventsWithLabels,
+  parseCustomEventPropertiesQuery,
   parseCompare,
+  parseFunnel,
+  parseRecentHours,
+  parseRecentLimit,
+  parseTimezone,
+  parseVisitorHash,
+  recentWindow,
+  type FunnelQuery,
   parseFilters,
   parseLimit,
   parsePagesSort,
   parseRange,
+  parseReferrerPathsQuery,
   parseResolution,
+  parseSourcesGroupBy,
 } from './analytics.ts'
 import type { CredentialUseRecorder } from './credential-events.ts'
 import { bearerToken, canonicalSiteId } from './middleware.ts'
-import { readConnection } from './revenue-analytics.ts'
+import {
+  parseEventsBeforePurchase,
+  parseRevenueAttribution,
+  parseRevenueSegments,
+  readConnection,
+} from './revenue-analytics.ts'
 import type { RateLimiter } from './rate-limit.ts'
 
 /**
@@ -62,6 +80,20 @@ import type { RateLimiter } from './rate-limit.ts'
  * depend on a value we invent per request — the fabricated role would be the
  * only thing standing between a key and the revenue fields.
  */
+
+/**
+ * The `/v1/read/analytics/*` paths only a person may read: an OAuth token or a
+ * session, never a site-bound API key. Exported so the tests pin the same list
+ * the middleware enforces.
+ */
+export const PERSON_ONLY_ANALYTICS_READS: readonly string[] = [
+  '/custom-events',
+  '/custom-events/properties',
+  '/performance',
+  '/funnel',
+  '/recent-visitors',
+  '/visitor',
+]
 
 /**
  * Who is asking, and what they are allowed to ask for.
@@ -840,6 +872,31 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
   // Everything below reads analytics, so it needs the scope, the site's gates,
   // the cost gate, and a configured gateway.
   const reads = new Hono<Env>()
+  /**
+   * The dashboard's remaining analytics reads, for a **person** only.
+   *
+   * ADR-0042 D4 kept custom events, performance, funnels and the visitor
+   * reads off this surface, which was a surface for site-bound keys and
+   * unattended integrations. An OAuth token and a session are neither: each
+   * resolves to a user whose live membership `selectSite` re-reads on every
+   * request, which is exactly what the dashboard's own route checks. So these
+   * paths take the person arms and refuse a key with `403`, the way the revenue
+   * reads do — a key still reads what D4 gave it and nothing more.
+   *
+   * Registered before the `'*'` gate, so a key is refused before it is
+   * charged to the cost ledger or reaches the gateway.
+   */
+  for (const path of PERSON_ONLY_ANALYTICS_READS) {
+    reads.use(path, async (c, next) => {
+      if (c.get('readCredential').kind === 'api_key') {
+        throw new ApiError(
+          'FORBIDDEN',
+          'This read needs a credential that belongs to a person; an API key belongs to a site. Use an OAuth token or a signed-in session.',
+        )
+      }
+      await next()
+    })
+  }
   reads.use('*', requireScope('analytics:read'), selectSite, requireSiteReadable, costGate)
 
   reads.get('/overview', async (c) => {
@@ -920,7 +977,35 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
       }),
     )
   })
-  report('sources', (s, req) => s.sources(req))
+  // Sources takes `group_by=channel`, and its referring pages are a read of
+  // their own; both are what the dashboard's sources routes serve.
+  reads.get('/sources', async (c) => {
+    const query = c.req.query()
+    return c.json(
+      await analytics().sources({
+        siteId: c.get('readPrincipal').siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        limit: parseLimit(query),
+        filters: parseFilters(query),
+        groupBy: parseSourcesGroupBy(query),
+      }),
+    )
+  })
+  reads.get('/sources/referrer-paths', async (c) => {
+    const query = c.req.query()
+    return c.json(
+      await analytics().referrerPaths({
+        siteId: c.get('readPrincipal').siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        filters: parseFilters(query),
+        ...parseReferrerPathsQuery(query, c.req.queries('referrer_domain')),
+      }),
+    )
+  })
   report('geography', (s, req) => s.geography(req))
   report('devices', (s, req) => s.devices(req))
 
@@ -945,6 +1030,163 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         finalizedThrough: state ? state.finalizedThrough : null,
       }),
     )
+  })
+
+  // Custom events with their dashboard labels, and web vitals. Person-only
+  // (see `PERSON_ONLY_ANALYTICS_READS`); neither takes `filters`, because
+  // neither has a filtered operation (ADR-0075, D-F2).
+  reads.get('/custom-events', async (c) => {
+    const query = c.req.query()
+    return c.json(
+      await customEventsWithLabels(db, analytics(), {
+        siteId: c.get('readPrincipal').siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        limit: parseLimit(query),
+      }),
+    )
+  })
+
+  // One custom event's property values. Person-only, like
+  // the custom-events report it breaks down.
+  reads.get('/custom-events/properties', async (c) => {
+    const query = c.req.query()
+    return c.json(
+      await customEventPropertiesWithAllowlist(db, analytics(), {
+        siteId: c.get('readPrincipal').siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        ...parseCustomEventPropertiesQuery(query),
+      }),
+    )
+  })
+
+  reads.get('/performance', async (c) => {
+    const query = c.req.query()
+    return c.json(
+      await analytics().performance({
+        siteId: c.get('readPrincipal').siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        limit: parseLimit(query),
+      }),
+    )
+  })
+
+  /**
+   * A funnel over a range: a stored one by `funnel_id`, or ad-hoc steps.
+   *
+   * A stored funnel is a saved question (migration 0024), and running it is
+   * the same computation the dashboard runs with the definition's steps, scope
+   * and window. Reading the definition here, under the caller's own site, is
+   * what lets a caller say "run my checkout funnel" without restating it. The
+   * lookup is site-scoped, so another site's funnel id reads as absent.
+   *
+   * Both forms at once is refused rather than merged: which steps were run
+   * would otherwise depend on a precedence rule nobody asked for.
+   */
+  reads.get('/funnel', async (c) => {
+    const principal = c.get('readPrincipal')
+    const { siteId } = principal
+    const query = c.req.query()
+    const range = parseRange(query)
+    const funnelId = query['funnel_id']
+    const steps = c.req.queries('steps') ?? []
+
+    let funnel: FunnelQuery
+    if (funnelId !== undefined) {
+      if (steps.length > 0 || query['window_ms'] !== undefined || query['scope'] !== undefined) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          'Name a stored funnel with funnel_id, or give steps, window_ms and scope — not both',
+          {
+            details: {
+              issues: [{ path: 'funnel_id', message: 'cannot be combined with ad-hoc steps' }],
+            },
+          },
+        )
+      }
+      // A malformed id and a missing one are the same answer, for the reason a
+      // site id is: a 400 for one would tell them apart.
+      const id = canonicalSiteId(funnelId)
+      const stored = id === null ? null : await getFunnel(db, { id, siteId })
+      if (!stored) throw new ApiError('NOT_FOUND', 'No funnel with this id on this site')
+      funnel = { steps: stored.steps, scope: stored.scope, windowMs: stored.windowMs }
+    } else {
+      funnel = parseFunnel(steps, query)
+    }
+
+    return c.json(
+      await analytics().funnel({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...range,
+        ...funnel,
+        // Buyers and revenue per step follow the visitor reads' revenue rule.
+        withRevenue: servesVisitorRevenue(principal),
+      }),
+    )
+  })
+
+  /**
+   * Whether this caller is served the visitor reads' revenue marker.
+   *
+   * The dashboard's rule is the owner-only capability (ADR-0036 CP7). Here the
+   * scope is a ceiling on top of it, as on the revenue reads (ADR-0043 D4): an
+   * owner whose client never asked for `revenue:read` is not shown money
+   * through `analytics:read`. Absent, never zero, either way.
+   */
+  const servesVisitorRevenue = (principal: ReadPrincipal): boolean =>
+    principal.kind !== 'api_key' &&
+    roleHasCapability(principal.role, 'revenue:read') &&
+    hasReadScope(principal.scopes, 'revenue:read')
+
+  /**
+   * Recent visitors and one visitor's trail (ADR-0024), for a person.
+   *
+   * The dashboard's own reads, with one subtraction: `revenue_events` is never
+   * served here. Those entries are the transaction journey's vocabulary, and
+   * the journey stays off `/v1/read` for every credential (ADR-0043 D15). The
+   * summed `revenue` marker, an aggregate with no customer or order in it,
+   * follows `servesVisitorRevenue`.
+   */
+  reads.get('/recent-visitors', async (c) => {
+    const principal = c.get('readPrincipal')
+    const query = c.req.query()
+    const timezone = parseTimezone(query)
+    const window = recentWindow(parseRecentHours(query), new Date())
+    return c.json(
+      await analytics().recentVisitors({
+        siteId: principal.siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...window,
+        timezone,
+        limit: parseRecentLimit(query),
+        includeRevenue: servesVisitorRevenue(principal),
+      }),
+    )
+  })
+
+  reads.get('/visitor', async (c) => {
+    const principal = c.get('readPrincipal')
+    const query = c.req.query()
+    const timezone = parseTimezone(query)
+    const window = recentWindow(parseRecentHours(query), new Date())
+    const { revenue_events: _journeyEntries, ...trail } = await analytics().visitorTrail({
+      siteId: principal.siteId,
+      cacheEpoch: c.get('siteCacheEpoch'),
+      importPointer: c.get('siteImportPointer'),
+      ...window,
+      timezone,
+      visitor: parseVisitorHash(query),
+      includeRevenue: servesVisitorRevenue(principal),
+    })
+    return c.json(trail)
   })
 
   app.route('/read/analytics', reads)
@@ -1041,6 +1283,84 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         connection: await readConnection(db, siteId),
         ...parseRange(query),
         resolution: parseResolution(query, REVENUE_RESOLUTIONS),
+      }),
+    )
+  })
+
+  // Perier fork: revenue by source and events before purchase. Aggregates only — a dimension value or
+  // an event name with counts, never a customer, order or visitor id — so they
+  // travel here on the same footing as `summary` and `timeseries` (ADR-0049).
+  revenue.get('/attribution', async (c) => {
+    const { siteId } = c.get('readPrincipal')
+    const query = c.req.query()
+    return c.json(
+      await analytics().revenueAttribution({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(query),
+        ...parseRevenueAttribution(query),
+      }),
+    )
+  })
+
+  // Revenue by segment (source × country × device): segment aggregates, no
+  // visitor, customer or order id, so it travels on the same footing.
+  revenue.get('/segments', async (c) => {
+    const { siteId } = c.get('readPrincipal')
+    const query = c.req.query()
+    return c.json(
+      await analytics().revenueSegments({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(query),
+        ...parseRevenueSegments(query),
+      }),
+    )
+  })
+
+  revenue.get('/events-before-purchase', async (c) => {
+    const { siteId } = c.get('readPrincipal')
+    const query = c.req.query()
+    return c.json(
+      await analytics().revenueEventsBeforePurchase({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(query),
+        ...parseEventsBeforePurchase(query),
+      }),
+    )
+  })
+
+  // Perier gap 7: subscription MRR and churn. Aggregates only, so they travel
+  // with summary and timeseries; no subscription or customer id is returned.
+  revenue.get('/subscriptions/summary', async (c) => {
+    const { siteId } = c.get('readPrincipal')
+    return c.json(
+      await analytics().subscriptionSummary({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(c.req.query()),
+      }),
+    )
+  })
+
+  revenue.get('/subscriptions/timeseries', async (c) => {
+    const { siteId } = c.get('readPrincipal')
+    return c.json(
+      await analytics().subscriptionTimeseries({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(c.req.query()),
       }),
     )
   })

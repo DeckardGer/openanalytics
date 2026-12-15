@@ -127,6 +127,14 @@ export const DELETION_CLICKHOUSE_TARGETS = [
   // it sounds, because nothing recomputes a bucket whose facts are gone: the
   // last stored generation would simply stand forever.
   'revenue_1d',
+  // The subscription lifecycle facts and invoice purchase kinds (Perier gap 7,
+  // ClickHouse migration 0031). Keyed by `site_id`, so the existing
+  // delete-by-site statement covers them unchanged. Targets in their own right
+  // for the rollups' reason: they are derived rows nothing recomputes once the
+  // Postgres heads are gone, and they hold a site's MRR history and a
+  // pseudonymous customer hash per subscription.
+  'subscription_lifecycle',
+  'subscription_invoices',
   // What a custom-events row may say beyond a count (ADR-0038, D5/D8;
   // ClickHouse migration 0021).
   //
@@ -168,6 +176,17 @@ export const DELETION_CLICKHOUSE_TARGETS = [
   // purged. Listed as literals, per this list's standing rule.
   'session_rollups_15m',
   'revenue_15m',
+  // The custom-event property breakdowns (ClickHouse
+  // migration 0030).
+  //
+  // Site-scoped view targets like the rest of the family, so the existing
+  // delete-by-site statement covers them unchanged. Targets in their own right
+  // for the rollup reason: an aggregate outlives the raw rows it came from, and
+  // a deleted site whose breakdowns survived would leave every property value
+  // its events carried, per event name and quarter hour, readable from a table
+  // nothing else points at. Listed as literals, per this list's standing rule.
+  'custom_event_properties_15m',
+  'custom_event_properties_1d',
 ] as const
 export type DeletionClickhouseTarget = (typeof DELETION_CLICKHOUSE_TARGETS)[number]
 
@@ -344,6 +363,34 @@ export const DELETION_POSTGRES_TARGETS = [
   // telemetry about the customer's own infrastructure, and a deletion that left
   // them would leave a record of where a deleted site was administered from.
   'credential_sources',
+  // The subscription lifecycle (Perier gap 7; migration 0047): subscription
+  // heads, their event-only changes and the invoice hints. Site-scoped, each
+  // referencing only `sites`, so no ordering constraint among them or against
+  // their neighbours. Named rather than left to the `sites` cascade, for this
+  // list's standing rule: the target row records how many rows *this name*
+  // removed.
+  'revenue_subscriptions',
+  'revenue_subscription_changes',
+  'revenue_invoices',
+  // X mentions (migration 0048): the per-site watch settings and the stored
+  // posts. Each references only `sites` (and the settings row `users`, outward),
+  // so there is no ordering constraint. Named rather than left to the `sites`
+  // cascade, for this list's standing rule: the target row records how many
+  // rows *this name* removed.
+  'site_mention_settings',
+  'mentions',
+  // The authors' pictures (migration 0049). References only `sites`; named for
+  // the same standing rule.
+  'mention_avatars',
+  // Chart notes (migration 0050). References only `sites` (and `users`,
+  // outward); named for the same standing rule.
+  'chart_notes',
+  // Meta Ads (migration 0052): the ad account connection (its token is
+  // already gone, dropped when the deletion started) and the daily campaign
+  // spend read from it. Both reference only `sites`; named for the same
+  // standing rule.
+  'meta_ads_connections',
+  'meta_ads_daily_spend',
 ] as const
 export type DeletionPostgresTarget = (typeof DELETION_POSTGRES_TARGETS)[number]
 
@@ -371,8 +418,8 @@ export interface DeletionTargetName {
 }
 
 /**
- * The full snapshot a site deletion writes: 35 ClickHouse + 5 Redis + 23
- * Postgres + 1 object target, in that order. **64**, and the number changes on
+ * The full snapshot a site deletion writes: 38 ClickHouse + 5 Redis + 31
+ * Postgres + 1 object target, in that order. **75**, and the number changes on
  * purpose as stores are added — the assertions that name it are the contract.
  *
  * How it got here, kept because each step is a decision somebody can check:
@@ -452,7 +499,33 @@ export interface DeletionTargetName {
  *   read them, the 15m backfill's equality gate, compares with `events_raw`
  *   now. They leave this list in the same release that drops them: a target
  *   naming a table that no longer exists would fail every deletion, and a
- *   dropped table listed a release late would leave nothing to purge anyway.
+ *   dropped table listed a release late would leave nothing to purge anyway;
+ * - ClickHouse migration 0030 (Perier fork) added the
+ *   custom-event property breakdowns, `custom_event_properties_15m` and
+ *   `custom_event_properties_1d` — so 34 became **36** and the site total 62
+ *   became **64** (63 became **65** on hosted);
+ * - the Perier fork's subscription lifecycle added
+ *   `revenue_subscriptions`, `revenue_subscription_changes` and
+ *   `revenue_invoices` (Postgres migration 0047) and `subscription_lifecycle`
+ *   and `subscription_invoices` (ClickHouse migration 0031), so the site total
+ *   64 became **69** (Postgres 22 → 25, ClickHouse 36 → 38; 65 became **70**
+ *   on hosted);
+ * - X mentions added `site_mention_settings` and `mentions` (Postgres
+ *   migration 0048), so Postgres 25 became **27** and the site total 69
+ *   became **71** (70 became **72** on hosted). ClickHouse, Redis and the
+ *   object store did not move: a mention is a Postgres row and nothing else;
+ * - the mention authors' pictures added `mention_avatars` (Postgres migration
+ *   0049), so Postgres 27 became **28** and the site total 71 became **72**
+ *   (72 became **73** on hosted). The pictures are `bytea` in Postgres, not
+ *   objects, so the object store did not move either;
+ * - chart notes added `chart_notes` (Postgres migration 0050), so Postgres 28
+ *   became **29** and the site total 72 became **73** (73 became **74** on
+ *   hosted). A note is a Postgres row and nothing else;
+ * - Meta Ads added `meta_ads_connections` and `meta_ads_daily_spend`
+ *   (Postgres migration 0052), so Postgres 29 became **31** and the site total
+ *   73 became **75** (74 became **76** on hosted). Spend is a Postgres row and
+ *   nothing else, and neither table references `users`, so account deletion
+ *   did not move.
  *
  * `currency_rates` (migration 0034) is deliberately **not** here and never will
  * be. It is global reference data — one row per `(rate_date, currency)`, with no
@@ -657,13 +730,24 @@ export const ACCOUNT_DELETION_POSTGRES_TARGETS = [
   // teardown is one transaction and the position is a reading order, not an
   // ordering constraint.
   'credential_sources_user',
+  // The authorship of the chart notes this person wrote (migration 0050).
+  //
+  // An unlink, not a delete, for the reason `invites` gives: the note is the
+  // *site's* (a launch, a pricing change) and the site survives this account;
+  // only the link to the person goes. `created_by_user_id` declares
+  // `ON DELETE SET NULL`, and like every other cascade from `users` it never
+  // fires, because `user_tombstone` below scrubs the row rather than deleting
+  // it. This statement is what actually severs the link, so the API answers
+  // `created_by: null` rather than an author with no name.
+  'chart_notes_unlink',
   'user_tombstone',
 ] as const
 export type AccountDeletionPostgresTarget = (typeof ACCOUNT_DELETION_POSTGRES_TARGETS)[number]
 
 /**
- * The full snapshot an account deletion writes: one `stripe` target and
- * eighteen `postgres` ones.
+ * The full snapshot an account deletion writes: sixteen `postgres` targets in
+ * this build, plus whatever a registered surface adds (the hosted one adds a
+ * `stripe` target).
  *
  * No `clickhouse` and no `redis` row, and the absence is the design rather than
  * an omission: an account owns no analytics data of its own. Everything stored

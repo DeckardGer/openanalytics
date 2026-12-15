@@ -1,5 +1,6 @@
 import {
   ApiError,
+  eventNameSchema,
   resolutionSchema,
   timezoneSchema,
   utcInstantSchema,
@@ -7,14 +8,27 @@ import {
 } from '@openanalytics/contracts'
 import {
   funnelConfigSchema,
+  MAX_FILTER_VALUE_LENGTH,
   parseAnalyticsFilters,
+  REFERRER_PATHS_MAX_HOSTS,
+  REFERRER_PATHS_MAX_PER_HOST,
   roleHasCapability,
   type AnalyticsFilter,
   type FunnelScope,
 } from '@openanalytics/domain'
-import { getFinalizerState, listEventDisplayNames, type Database } from '@openanalytics/postgres'
+import {
+  getEventPropertyAllowlist,
+  getFinalizerState,
+  listEventDisplayNames,
+  type Database,
+} from '@openanalytics/postgres'
 import { Hono } from 'hono'
-import type { AnalyticsReportRequest, AnalyticsService, PagesSort } from '../analytics/service.ts'
+import type {
+  AnalyticsRequest,
+  AnalyticsReportRequest,
+  AnalyticsService,
+  PagesSort,
+} from '../analytics/service.ts'
 import { requireAnalyticsAccess, siteMembership, type ApiVariables } from './middleware.ts'
 
 /**
@@ -159,6 +173,51 @@ export function parsePagesSort(query: Record<string, string | undefined>): Pages
   })
 }
 
+/** `group_by=channel` on the sources report; absent is the tuple list. */
+export function parseSourcesGroupBy(
+  query: Record<string, string | undefined>,
+): 'channel' | undefined {
+  const raw = query['group_by']
+  if (raw === undefined || raw === '') return undefined
+  if (raw === 'channel') return raw
+  throw new ApiError('VALIDATION_FAILED', 'group_by must be: channel', {
+    details: { issues: [{ path: 'group_by', message: 'must be: channel' }] },
+  })
+}
+
+/**
+ * The referrer-paths read's own parameters: the repeated `referrer_domain`
+ * hosts (1 to `REFERRER_PATHS_MAX_HOSTS`) and a per-host `limit` (1 to
+ * `REFERRER_PATHS_MAX_PER_HOST`, default 10).
+ */
+export function parseReferrerPathsQuery(
+  query: Record<string, string | undefined>,
+  hosts: readonly string[] | undefined,
+): { referrerDomains: string[]; limit: number } {
+  const invalid = (path: string, message: string): never => {
+    throw new ApiError('VALIDATION_FAILED', `${path} ${message}`, {
+      details: { issues: [{ path, message }] },
+    })
+  }
+  const referrerDomains = (hosts ?? []).map((host) => host.trim()).filter((host) => host !== '')
+  if (referrerDomains.length === 0) invalid('referrer_domain', 'is required')
+  if (referrerDomains.length > REFERRER_PATHS_MAX_HOSTS) {
+    invalid('referrer_domain', `may name at most ${REFERRER_PATHS_MAX_HOSTS} hosts`)
+  }
+  if (referrerDomains.some((host) => host.length > MAX_FILTER_VALUE_LENGTH)) {
+    invalid('referrer_domain', `must be at most ${MAX_FILTER_VALUE_LENGTH} characters`)
+  }
+  const raw = query['limit']
+  let limit = 10
+  if (raw !== undefined) {
+    limit = Number(raw)
+    if (!Number.isInteger(limit) || limit < 1 || limit > REFERRER_PATHS_MAX_PER_HOST) {
+      invalid('limit', `must be an integer in [1, ${REFERRER_PATHS_MAX_PER_HOST}]`)
+    }
+  }
+  return { referrerDomains, limit }
+}
+
 export function parseLimit(query: Record<string, string | undefined>): number {
   const raw = query['limit']
   if (raw === undefined) return 100
@@ -176,7 +235,7 @@ const RECENT_WINDOW_MAX_HOURS = 24
 const RECENT_WINDOW_DEFAULT_HOURS = 2
 const RECENT_VISITORS_MAX_LIMIT = 200
 
-function parseRecentHours(query: Record<string, string | undefined>): number {
+export function parseRecentHours(query: Record<string, string | undefined>): number {
   const raw = query['hours']
   if (raw === undefined) return RECENT_WINDOW_DEFAULT_HOURS
   const hours = Number(raw)
@@ -196,7 +255,7 @@ function parseRecentHours(query: Record<string, string | undefined>): number {
   return hours
 }
 
-function parseRecentLimit(query: Record<string, string | undefined>): number {
+export function parseRecentLimit(query: Record<string, string | undefined>): number {
   const raw = query['limit']
   if (raw === undefined) return 100
   const n = Number(raw)
@@ -216,7 +275,7 @@ function parseRecentLimit(query: Record<string, string | undefined>): number {
   return n
 }
 
-function parseVisitorHash(query: Record<string, string | undefined>): string {
+export function parseVisitorHash(query: Record<string, string | undefined>): string {
   const hash = query['hash']
   if (hash === undefined || hash.length === 0 || hash.length > 128) {
     throw new ApiError(
@@ -253,14 +312,14 @@ function parseVisitorHash(query: Record<string, string | undefined>): string {
  * rollup ranges where a whole-minute boundary is both harmless and the thing
  * that makes the cache work.
  */
-function recentWindow(hours: number, now: Date): { from: string; to: string } {
+export function recentWindow(hours: number, now: Date): { from: string; to: string } {
   return {
     from: new Date(now.getTime() - hours * 3_600_000).toISOString(),
     to: now.toISOString(),
   }
 }
 
-interface FunnelQuery {
+export interface FunnelQuery {
   readonly scope: FunnelScope
   readonly steps: readonly string[]
   readonly windowMs: number
@@ -271,7 +330,7 @@ interface FunnelQuery {
  * step count, window bound and scope enum are validated in one place shared with
  * the gateway operation. Steps are passed as repeated `steps=` query parameters.
  */
-function parseFunnel(
+export function parseFunnel(
   steps: readonly string[],
   query: Record<string, string | undefined>,
 ): FunnelQuery {
@@ -305,6 +364,98 @@ export function parseTimezone(query: Record<string, string | undefined>): string
     })
   }
   return timezone.data
+}
+
+/**
+ * Custom events, decorated with their dashboard labels (ADR-0034, D7).
+ *
+ * The decoration happens in the route layer rather than in the analytics
+ * service because the service talks only to the query gateway — giving it a
+ * Postgres handle to fetch labels would put a database read inside the one
+ * component D-208 keeps free of them. Shared by the dashboard route and the
+ * `/v1/read` route, so the two doors cannot label one event differently.
+ *
+ * `display_template` is returned **unrendered**. Rendering a sentence needs
+ * one event's properties, and this surface is an aggregate grouped by name —
+ * there is no single event to render. The template travels so the per-event
+ * surfaces can render it against the events they do have.
+ */
+export async function customEventsWithLabels(
+  db: Database,
+  service: AnalyticsService,
+  req: AnalyticsReportRequest,
+) {
+  const [report, labels] = await Promise.all([
+    service.customEvents(req),
+    listEventDisplayNames(db, req.siteId),
+  ])
+
+  const byName = new Map(labels.map((label) => [label.eventName, label]))
+  return {
+    ...report,
+    items: report.items.map((item) => {
+      const label = byName.get(item.event_name)
+      return {
+        ...item,
+        // Required-and-nullable, the ADR-0027 convention: `null` states "this
+        // event has no dashboard definition", which is a fact a client renders
+        // differently from "we did not look".
+        display_name: label?.displayName ?? null,
+        display_template: label?.displayTemplate ?? null,
+      }
+    }),
+  }
+}
+
+/** Values per key before the `other` row, as the gateway operation caps it. */
+const PROPERTY_VALUES_MAX = 50
+const PROPERTY_VALUES_DEFAULT = 10
+
+/** The event name and the per-key value count of a property breakdown read. */
+export function parseCustomEventPropertiesQuery(query: Record<string, string | undefined>): {
+  eventName: string
+  limit: number
+} {
+  const name = eventNameSchema.safeParse(query['event_name'])
+  if (!name.success) {
+    throw new ApiError('VALIDATION_FAILED', 'event_name must be a custom event name', {
+      details: { issues: [{ path: 'event_name', message: 'required, a custom event name' }] },
+    })
+  }
+  const raw = query['limit']
+  const limit = raw === undefined ? PROPERTY_VALUES_DEFAULT : Number(raw)
+  if (!Number.isInteger(limit) || limit < 1 || limit > PROPERTY_VALUES_MAX) {
+    throw new ApiError(
+      'VALIDATION_FAILED',
+      `limit must be an integer in [1, ${PROPERTY_VALUES_MAX}]`,
+      {
+        details: {
+          issues: [{ path: 'limit', message: `must be an integer in [1, ${PROPERTY_VALUES_MAX}]` }],
+        },
+      },
+    )
+  }
+  return { eventName: name.data, limit }
+}
+
+/**
+ * One custom event's property breakdown, under its definition's allowlist.
+ *
+ * The allowlist is read here, at read time, rather than at ingest: the rollup
+ * keeps every sanitized key, and a definition that declares its properties
+ * decides which of them a breakdown shows. Both the dashboard route and the
+ * `/v1/read` one go through this, so the two cannot disagree on it.
+ */
+export async function customEventPropertiesWithAllowlist(
+  db: Database,
+  service: AnalyticsService,
+  req: AnalyticsRequest & { eventName: string; limit: number },
+) {
+  const allowedKeys = await getEventPropertyAllowlist(db, {
+    siteId: req.siteId,
+    eventName: req.eventName,
+  })
+  return await service.customEventProperties({ ...req, allowedKeys })
 }
 
 export function createAnalyticsRoutes(deps: {
@@ -409,51 +560,68 @@ export function createAnalyticsRoutes(deps: {
       }),
     )
   })
-  reportRoute('sources', (s, req) => s.sources(req), { filterable: true })
-  reportRoute('geography', (s, req) => s.geography(req), { filterable: true })
-  reportRoute('devices', (s, req) => s.devices(req), { filterable: true })
-  /**
-   * Custom events, decorated with their dashboard labels (ADR-0034, D7).
-   *
-   * The decoration happens here rather than in the analytics service because
-   * the service talks only to the query gateway — giving it a Postgres handle
-   * to fetch labels would put a database read inside the one component D-208
-   * keeps free of them.
-   *
-   * `display_template` is returned **unrendered**. Rendering a sentence needs
-   * one event's properties, and this surface is an aggregate grouped by name —
-   * there is no single event to render. The template travels so the per-event
-   * surfaces can render it against the events they do have.
-   */
-  app.get(`${base}/custom-events`, async (c) => {
+  // Sources, with its `group_by=channel` collapse; spelled out for the same
+  // reason pages is: it is the one report besides pages with a parameter of
+  // its own.
+  app.get(`${base}/sources`, async (c) => {
     const { siteId } = c.get('membership')
-    const range = parseRange(c.req.query())
-    const [report, labels] = await Promise.all([
-      service.customEvents({
+    const query = c.req.query()
+    return c.json(
+      await service.sources({
         siteId,
         cacheEpoch: c.get('siteCacheEpoch'),
         importPointer: c.get('siteImportPointer'),
-        ...range,
-        limit: parseLimit(c.req.query()),
+        ...parseRange(query),
+        limit: parseLimit(query),
+        filters: parseFilters(query),
+        groupBy: parseSourcesGroupBy(query),
       }),
-      listEventDisplayNames(db, siteId),
-    ])
-
-    const byName = new Map(labels.map((label) => [label.eventName, label]))
-    return c.json({
-      ...report,
-      items: report.items.map((item) => {
-        const label = byName.get(item.event_name)
-        return {
-          ...item,
-          // Required-and-nullable, the ADR-0027 convention: `null` states "this
-          // event has no dashboard definition", which is a fact a client renders
-          // differently from "we did not look".
-          display_name: label?.displayName ?? null,
-          display_template: label?.displayTemplate ?? null,
-        }
+    )
+  })
+  // The referring pages behind a Sources row (raw events, 92 days at most).
+  app.get(`${base}/sources/referrer-paths`, async (c) => {
+    const { siteId } = c.get('membership')
+    const query = c.req.query()
+    return c.json(
+      await service.referrerPaths({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        filters: parseFilters(query),
+        ...parseReferrerPathsQuery(query, c.req.queries('referrer_domain')),
       }),
-    })
+    )
+  })
+  reportRoute('geography', (s, req) => s.geography(req), { filterable: true })
+  reportRoute('devices', (s, req) => s.devices(req), { filterable: true })
+  // Custom events, with their dashboard labels; see `customEventsWithLabels`.
+  app.get(`${base}/custom-events`, async (c) => {
+    const { siteId } = c.get('membership')
+    const query = c.req.query()
+    return c.json(
+      await customEventsWithLabels(db, service, {
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        limit: parseLimit(query),
+      }),
+    )
+  })
+  // One custom event's property values.
+  app.get(`${base}/custom-events/properties`, async (c) => {
+    const { siteId } = c.get('membership')
+    const query = c.req.query()
+    return c.json(
+      await customEventPropertiesWithAllowlist(db, service, {
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...parseRange(query),
+        ...parseCustomEventPropertiesQuery(query),
+      }),
+    )
   })
   reportRoute('performance', (s, req) => s.performance(req))
 
@@ -519,7 +687,7 @@ export function createAnalyticsRoutes(deps: {
 
   // Funnels: ordered step sequence over the event facts, bounded and cached (§15).
   app.get(`${base}/funnel`, async (c) => {
-    const { siteId } = c.get('membership')
+    const { siteId, role } = c.get('membership')
     const range = parseRange(c.req.query())
     const steps = c.req.queries('steps') ?? []
     const funnel = parseFunnel(steps, c.req.query())
@@ -530,6 +698,9 @@ export function createAnalyticsRoutes(deps: {
         importPointer: c.get('siteImportPointer'),
         ...range,
         ...funnel,
+        // Buyers and revenue per step are owner-only (ADR-0036 CP7): absent,
+        // never zero, for anyone else.
+        withRevenue: roleHasCapability(role, 'revenue:read'),
       }),
     )
   })

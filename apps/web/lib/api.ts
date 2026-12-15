@@ -15,42 +15,14 @@ import {
  * shell over it — no response shapes are re-declared here.
  */
 
-/**
- * The three service origins this browser talks to, and the one place they are
- * named.
- *
- * Deployment configuration with **no default**, deliberately. They used to
- * fall back to our own hosts, which is fine right up until somebody else runs
- * this build: their dashboard would then read our api, their tracker would
- * post events to our collector, and nothing on screen would say so. An empty
- * value makes every call relative, which fails on the first request instead of
- * succeeding against the wrong deployment.
- *
- * `NEXT_PUBLIC_*` is inlined at build time — set them for the build, not for
- * the container.
- */
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
-export const REALTIME_BASE_URL = process.env.NEXT_PUBLIC_REALTIME_URL ?? "";
-/** The collector host — serves the tracker bundle and takes events (ADR-0020). */
-export const COLLECTOR_BASE_URL = process.env.NEXT_PUBLIC_COLLECTOR_URL ?? "";
-
-/**
- * One switch between the mock data every screen was built on and the live api.
- *
- * **Live is the default, and mock is what you opt into.** It used to be the
- * other way around (`NEXT_PUBLIC_LIVE_API=1` turned live on), and on
- * 2026-07-26 that variable went missing from a production build: the deployed
- * app quietly became a demo — fake numbers, and `SessionGate` standing aside so
- * `/dashboard` opened for anyone, with nothing on the page saying so.
- *
- * A forgotten variable has to fail towards the safe side. Forgetting this one
- * now costs a designer their local fixtures; forgetting the old one exposed an
- * unguarded dashboard to the internet.
- *
- * Set `NEXT_PUBLIC_MOCK_API=1` in `.env.local` to work against the fixtures
- * with no api behind them.
- */
-export const LIVE_API = process.env.NEXT_PUBLIC_MOCK_API !== "1";
+export {
+  API_BASE_URL,
+  COLLECTOR_BASE_URL,
+  LIVE_API,
+  REALTIME_BASE_URL,
+} from "./api-config";
+import { API_BASE_URL, COLLECTOR_BASE_URL } from "./api-config";
+import { sourcesReadParams } from "./source-rows";
 
 /** Auth cookies are host-only on the api host, so every call includes them. */
 export const api = new OpenAnalyticsClient({
@@ -98,6 +70,9 @@ export type AnalyticsPagesResponse = Schemas["AnalyticsPagesResponse"];
 export type PageRow = Schemas["PageRow"];
 export type AnalyticsSourcesResponse = Schemas["AnalyticsSourcesResponse"];
 export type SourceRow = Schemas["SourceRow"];
+export type SourceChannel = Schemas["SourceChannel"];
+export type ReferrerPathsResponse = Schemas["ReferrerPathsResponse"];
+export type ReferrerPathRow = Schemas["ReferrerPathRow"];
 export type AnalyticsGeographyResponse = Schemas["AnalyticsGeographyResponse"];
 export type GeographyRow = Schemas["GeographyRow"];
 export type AnalyticsDevicesResponse = Schemas["AnalyticsDevicesResponse"];
@@ -215,6 +190,12 @@ export type RevenueSummaryResponse = Schemas["RevenueSummaryResponse"];
 export type RevenueTimeseriesPoint = Schemas["RevenueTimeseriesPoint"];
 export type RevenueTimeseriesResponse = Schemas["RevenueTimeseriesResponse"];
 export type RevenueTransaction = Schemas["RevenueTransaction"];
+/** Subscription lifecycle (Perier fork, gap 7). Owner-only, like the money. */
+export type SubscriptionTotals = Schemas["SubscriptionTotals"];
+export type SubscriptionSummaryResponse = Schemas["SubscriptionSummaryResponse"];
+export type SubscriptionTimeseriesPoint = Schemas["SubscriptionTimeseriesPoint"];
+export type SubscriptionTimeseriesResponse =
+  Schemas["SubscriptionTimeseriesResponse"];
 export type RevenueTransactionsResponse = Schemas["RevenueTransactionsResponse"];
 export type RevenueMatchedVia = Schemas["RevenueMatchedVia"];
 export type RevenueMatchConfidence = Schemas["RevenueMatchConfidence"];
@@ -223,6 +204,32 @@ export type RevenueJourneyResponse = Schemas["RevenueJourneyResponse"];
 export type RevenueJourneyEntry = Schemas["RevenueJourneyEntry"];
 export type RevenueJourneyDisplay = Schemas["RevenueJourneyDisplay"];
 export type RevenueTouch = Schemas["RevenueTouch"];
+export type RevenueAttributionTouch = Schemas["RevenueAttributionTouch"];
+export type RevenueAttributionDimension = Schemas["RevenueAttributionDimension"];
+export type RevenueAttributionRow = Schemas["RevenueAttributionRow"];
+export type RevenueAttributionResponse = Schemas["RevenueAttributionResponse"];
+/** Revenue by segment: entry referrer × country × device, smoothed. */
+export type RevenueSegment = Schemas["RevenueSegment"];
+export type RevenueSegmentConfidence = Schemas["RevenueSegmentConfidence"];
+export type RevenueSegmentsResponse = Schemas["RevenueSegmentsResponse"];
+export type Money = Schemas["Money"];
+export type SiteMentionSettings = Schemas["SiteMentionSettings"];
+export type UpdateSiteMentionSettings =
+  Schemas["UpdateSiteMentionSettingsRequest"];
+export type Mention = Schemas["Mention"];
+export type MentionAuthor = Schemas["MentionAuthor"];
+export type MentionsResponse = Schemas["MentionsResponse"];
+export type MetaAdsConnection = Schemas["MetaAdsConnection"];
+export type MetaAdsConnectionState =
+  | MetaAdsConnection
+  | Schemas["MetaAdsNotConnected"];
+export type MetaAdsError = Schemas["MetaAdsError"];
+export type AdCampaignsResponse = Schemas["AdCampaignsResponse"];
+export type AdCampaignRow = Schemas["AdCampaignRow"];
+/** A note pinned to a moment on the overview chart (migration 0050). */
+export type ChartNote = Schemas["ChartNote"];
+export type ChartNotesResponse = Schemas["ChartNotesResponse"];
+
 /** Revenue charts take hour or day only — not the traffic chart's picker. */
 export type RevenueResolution = "hour" | "day";
 
@@ -493,6 +500,36 @@ export const revenue = {
   },
 
   /**
+   * MRR, active and trialing subscriptions at both ends of the range, what
+   * moved in between, and the range's charges split new / renewal /
+   * plan_change / one_off (Perier fork, gap 7). Owner-only.
+   */
+  subscriptionSummary: (
+    siteId: string,
+    range: AnalyticsRange,
+    options?: RequestOptions
+  ) =>
+    analyticsRevenueGet<SubscriptionSummaryResponse>(
+      siteId,
+      "subscriptions/summary",
+      range,
+      options
+    ),
+
+  /** MRR per site-local day, every day present; levels are end-of-day. */
+  subscriptionTimeseries: (
+    siteId: string,
+    range: AnalyticsRange,
+    options?: RequestOptions
+  ) =>
+    analyticsRevenueGet<SubscriptionTimeseriesResponse>(
+      siteId,
+      "subscriptions/timeseries",
+      range,
+      options
+    ),
+
+  /**
    * The app's first cursor-paginated list. The cursor is **opaque**: pass it
    * back verbatim, never parse one and never build one. A malformed cursor is
    * `400 VALIDATION_FAILED` with `details.issues[].path = 'cursor'` rather
@@ -515,6 +552,54 @@ export const revenue = {
         ...(cursor ? { cursor } : {}),
         ...(limit ? { limit: String(limit) } : {}),
       }
+    );
+  },
+
+  /**
+   * Revenue, orders and buyers per first- or last-touch source or entry page.
+   * The `value: null` row is unattributed revenue and comes first. Visitors and
+   * the two rates are `null` above 92 days (`visitors_available: false`).
+   */
+  attribution: (
+    siteId: string,
+    range: AnalyticsRange,
+    options?: RequestOptions & {
+      touch?: RevenueAttributionTouch;
+      dimension?: RevenueAttributionDimension;
+      limit?: number;
+    }
+  ) => {
+    const { touch, dimension, limit, ...rest } = options ?? {};
+    return analyticsRevenueGet<RevenueAttributionResponse>(
+      siteId,
+      "attribution",
+      range,
+      rest,
+      {
+        ...(touch ? { touch } : {}),
+        ...(dimension ? { dimension } : {}),
+        ...(limit ? { limit: String(limit) } : {}),
+      }
+    );
+  },
+
+  /**
+   * Visitor segments (entry referrer × country × device), ranked by smoothed
+   * value per visitor. `status: 'insufficient_data'` under 10 attributed
+   * buyers, with no segments and the site's counts. At most 92 days.
+   */
+  segments: (
+    siteId: string,
+    range: AnalyticsRange,
+    options?: RequestOptions & { limit?: number }
+  ) => {
+    const { limit, ...rest } = options ?? {};
+    return analyticsRevenueGet<RevenueSegmentsResponse>(
+      siteId,
+      "segments",
+      range,
+      rest,
+      limit ? { limit: String(limit) } : undefined
     );
   },
 
@@ -1227,6 +1312,149 @@ export const publicDashboard = {
  * config for about thirty seconds, and any screen that writes this should say
  * so rather than let somebody test it on their own site and conclude it broke.
  */
+/**
+ * Whether a site watches X for posts that mention it, and for which extra
+ * terms. Readable by every member; `update` is owner or admin, and a viewer's
+ * `PATCH` is a `403`, so the settings block disables its controls for them
+ * rather than letting the first click find out.
+ *
+ * A `PATCH` like the ingest settings: send only the field the control owns.
+ */
+export const mentionSettings = {
+  get: (siteId: string, options?: RequestOptions) =>
+    api.get<SiteMentionSettings>(
+      `/v1/sites/${encodeURIComponent(siteId)}/mentions/settings`,
+      options
+    ),
+  update: (siteId: string, body: UpdateSiteMentionSettings) =>
+    send<SiteMentionSettings>(
+      "PATCH",
+      `/v1/sites/${encodeURIComponent(siteId)}/mentions/settings`,
+      { body }
+    ),
+};
+
+/**
+ * Public posts that mention the site, newest first, by `posted_at` inside the
+ * half-open range. No `timezone`: the list is instants, not buckets.
+ *
+ * Cursor-paginated the same way as the revenue transactions: the cursor is
+ * opaque, passed back verbatim, and a malformed one is `VALIDATION_FAILED`.
+ */
+export const mentions = {
+  list: (
+    siteId: string,
+    range: Pick<AnalyticsRange, "from" | "to">,
+    options?: RequestOptions & {
+      cursor?: string;
+      limit?: number;
+      platform?: Mention["platform"];
+    }
+  ) => {
+    const { cursor, limit, platform, ...rest } = options ?? {};
+    const query = new URLSearchParams({
+      from: range.from,
+      to: range.to,
+      ...(cursor ? { cursor } : {}),
+      ...(limit ? { limit: String(limit) } : {}),
+      ...(platform ? { platform } : {}),
+    });
+    return api.get<MentionsResponse>(
+      `/v1/sites/${encodeURIComponent(siteId)}/mentions?${query}`,
+      rest
+    );
+  },
+};
+
+/**
+ * Meta Ads (migration 0052). **Owner-only on every call**: the connection and
+ * the campaigns read both need `revenue:read`, so an admin's or a viewer's is
+ * a `403` and the screens do not ask for them.
+ *
+ * `connect` is a live check against Meta and slow by nature. It is registered
+ * only where the deployment holds a credential keyring, so a `404` from it
+ * means "this deployment cannot store a token", never a bad site id. The token
+ * goes in and never comes back: the connection carries its last four
+ * characters only.
+ *
+ * The paths are under `/marketing/`, never `/ads/`: browser ad and content
+ * blockers drop a request whose URL contains `/ads/` before it is sent.
+ */
+export const metaAds = {
+  state: (siteId: string, options?: RequestOptions) =>
+    api.get<MetaAdsConnectionState>(
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/meta/connection`,
+      options
+    ),
+  connect: (
+    siteId: string,
+    body: { ad_account_id: string; access_token: string }
+  ) =>
+    send<MetaAdsConnection>(
+      "PUT",
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/meta/connection`,
+      { body }
+    ),
+  /** Deletes the stored token and the spend read with it. */
+  disconnect: (siteId: string) =>
+    send<null>(
+      "DELETE",
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/meta/connection`
+    ),
+  /**
+   * Spend, last-touch revenue by `utm_campaign`, and ROAS per campaign.
+   * `connection: null` means the site has no Meta connection.
+   */
+  campaigns: (
+    siteId: string,
+    range: AnalyticsRange,
+    options?: RequestOptions
+  ) => {
+    const query = new URLSearchParams({
+      from: range.from,
+      to: range.to,
+      timezone: range.timezone,
+    });
+    return api.get<AdCampaignsResponse>(
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/campaigns?${query}`,
+      options
+    );
+  },
+};
+
+/**
+ * Notes pinned to moments on the overview chart, newest first, by `at` inside
+ * the half-open range; at most 500 and no cursor. Every member reads them;
+ * the writes are `site:settings` (owner or admin), so a viewer's dashboard
+ * offers none. `remove` is not idempotent: a second DELETE is a `404`.
+ */
+export const notes = {
+  list: (
+    siteId: string,
+    range: Pick<AnalyticsRange, "from" | "to">,
+    options?: RequestOptions
+  ) => {
+    const query = new URLSearchParams({ from: range.from, to: range.to });
+    return api.get<ChartNotesResponse>(
+      `/v1/sites/${encodeURIComponent(siteId)}/notes?${query}`,
+      options
+    );
+  },
+  create: (siteId: string, body: { at: string; text: string }) =>
+    send<ChartNote>("POST", `/v1/sites/${encodeURIComponent(siteId)}/notes`, { body }),
+  update: (siteId: string, noteId: string, body: { at?: string; text?: string }) =>
+    send<ChartNote>(
+      "PATCH",
+      `/v1/sites/${encodeURIComponent(siteId)}/notes/${encodeURIComponent(noteId)}`,
+      { body }
+    ),
+  remove: (siteId: string, noteId: string) =>
+    send<null>(
+      "DELETE",
+      `/v1/sites/${encodeURIComponent(siteId)}/notes/${encodeURIComponent(noteId)}`
+    ),
+};
+
 export const ingestSettings = {
   get: (siteId: string, options?: RequestOptions) =>
     api.get<SiteIngestSettings>(
@@ -1398,9 +1626,13 @@ function analyticsGet<T>(
 export function getAnalyticsOverview(
   siteId: string,
   range: AnalyticsRange,
-  options?: RequestOptions & { resolution?: "hour" | "day"; filters?: string }
+  options?: RequestOptions & {
+    resolution?: "hour" | "day";
+    filters?: string;
+    compare?: boolean;
+  }
 ): Promise<AnalyticsOverviewResponse> {
-  const { resolution, filters, ...rest } = options ?? {};
+  const { resolution, filters, compare, ...rest } = options ?? {};
   return analyticsGet<AnalyticsOverviewResponse>(
     siteId,
     "overview",
@@ -1409,11 +1641,18 @@ export function getAnalyticsOverview(
     {
       ...(resolution ? { resolution } : {}),
       ...(filters ? { filters } : {}),
+      ...(compare ? { compare: "true" } : {}),
     }
   );
 }
 
 /**
+ * `compare` (here and on the overview) asks for the previous period beside
+ * the range: `comparison` and `meta.comparison_range` come back filled
+ * instead of `null`. For a range still in progress the server cuts that
+ * period at the point the range has reached, so read the window from
+ * `meta.comparison_range` rather than computing it.
+ *
  * `resolution` picks the grain explicitly; omitted, the server's span-based
  * selection applies. A grain the range/timezone cannot carry answers
  * `RESOLUTION_NOT_AVAILABLE` (not retryable); forcing one coarser than the
@@ -1422,9 +1661,13 @@ export function getAnalyticsOverview(
 export function getAnalyticsTimeseries(
   siteId: string,
   range: AnalyticsRange,
-  options?: RequestOptions & { resolution?: Resolution; filters?: string }
+  options?: RequestOptions & {
+    resolution?: Resolution;
+    filters?: string;
+    compare?: boolean;
+  }
 ): Promise<AnalyticsTimeseriesResponse> {
-  const { resolution, filters, ...rest } = options ?? {};
+  const { resolution, filters, compare, ...rest } = options ?? {};
   return analyticsGet<AnalyticsTimeseriesResponse>(
     siteId,
     "timeseries",
@@ -1433,6 +1676,7 @@ export function getAnalyticsTimeseries(
     {
       ...(resolution ? { resolution } : {}),
       ...(filters ? { filters } : {}),
+      ...(compare ? { compare: "true" } : {}),
     }
   );
 }
@@ -1550,15 +1794,54 @@ export function getVisitorTrail(
 export function getAnalyticsSources(
   siteId: string,
   range: AnalyticsRange,
-  options?: RequestOptions & { filters?: string }
+  options?: RequestOptions & { filters?: string; groupBy?: "channel" }
 ): Promise<AnalyticsSourcesResponse> {
-  const { filters, ...rest } = options ?? {};
+  const { filters, groupBy, ...rest } = options ?? {};
   return analyticsGet<AnalyticsSourcesResponse>(
     siteId,
     "sources",
     range,
     rest,
-    filters ? { filters } : undefined
+    sourcesReadParams({ groupBy, filters })
+  );
+}
+
+/**
+ * Sources with `group_by=channel`: one row per channel, summed by the api
+ * over the deepest tuple list it serves. The Channels cut reads this rather
+ * than folding the card's own top-100 tuple read.
+ */
+export function getAnalyticsChannels(
+  siteId: string,
+  range: AnalyticsRange,
+  options?: RequestOptions & { filters?: string }
+): Promise<AnalyticsSourcesResponse> {
+  return getAnalyticsSources(siteId, range, { ...options, groupBy: "channel" });
+}
+
+/**
+ * The referring pages behind a Sources row: the top paths per named host,
+ * query string and fragment removed. Read from the raw events, so the range
+ * is at most 92 days; filters apply as on the sources read itself.
+ */
+export function getReferrerPaths(
+  siteId: string,
+  range: AnalyticsRange,
+  hosts: readonly string[],
+  options?: RequestOptions & { filters?: string; limit?: number }
+): Promise<ReferrerPathsResponse> {
+  const { filters, limit, ...rest } = options ?? {};
+  const query = new URLSearchParams({
+    from: range.from,
+    to: range.to,
+    timezone: range.timezone,
+  });
+  for (const host of hosts) query.append("referrer_domain", host);
+  if (limit !== undefined) query.set("limit", String(limit));
+  if (filters) query.set("filters", filters);
+  return api.get<ReferrerPathsResponse>(
+    `/v1/sites/${encodeURIComponent(siteId)}/analytics/sources/referrer-paths?${query}`,
+    rest
   );
 }
 
@@ -1812,6 +2095,11 @@ const PRESENTATIONS: Record<string, Omit<ErrorPresentation, "retryable">> = {
     kind: "conflict",
     title: "This site already has a provider",
     body: "Replace its key, or disconnect the current one first.",
+  },
+  ADS_CREDENTIAL_REJECTED: {
+    kind: "conflict",
+    title: "Meta refused that token",
+    body: "It is wrong, expired, missing ads_read, or can't see that ad account. Nothing was saved. Check the System User's access to the ad account in Meta Business Settings and make a new token.",
   },
   PROVIDER_UNAVAILABLE: {
     kind: "unavailable",

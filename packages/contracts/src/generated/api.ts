@@ -830,7 +830,19 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Forces the revenue bucket grain. `hour` or `day` only — those are the two
@@ -970,6 +982,315 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/read/revenue/attribution": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which touch of the attribution to group by: the entry of the buyer's
+                 *     first session in the attribution window, or of their last.
+                 */
+                touch?: components["parameters"]["RevenueAttributionTouch"];
+                /** @description Which field of the touch to group by. */
+                dimension?: components["parameters"]["RevenueAttributionDimension"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Revenue per first- or last-touch source or entry page for the selected site. Session or OAuth, and owner-only.
+         * @description The same numbers, in the same shape, as
+         *     `GET /v1/sites/{site_id}/revenue/attribution`, behind the same two checks
+         *     as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+         *     owner-only capability. Aggregates only, which is why it travels to this
+         *     surface when `transactions` and `journey` do not (ADR-0049). Closed to
+         *     private keys for the reason the summary is.
+         */
+        get: operations["readRevenueAttribution"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/revenue/events-before-purchase": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description How far before a buyer's first charge to look, in milliseconds. One
+                 *     minute to 30 days; defaults to 7 days.
+                 */
+                window_ms?: components["parameters"]["EventsBeforePurchaseWindow"];
+                /** @description Maximum event rows, 1–200. Defaults to 50. */
+                limit?: components["parameters"]["EventsBeforePurchaseLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Custom events buyers fired before their first purchase, for the selected site. Session or OAuth, and owner-only.
+         * @description The same numbers, in the same shape, as
+         *     `GET /v1/sites/{site_id}/revenue/events-before-purchase`, behind the same two checks
+         *     as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+         *     owner-only capability. Aggregates only, which is why it travels to this
+         *     surface when `transactions` and `journey` do not (ADR-0049). Closed to
+         *     private keys for the reason the summary is.
+         */
+        get: operations["readRevenueEventsBeforePurchase"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/revenue/segments": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Visitor segments (source × country × device) by conversion and value per visitor, for the selected site. Session or OAuth, and owner-only.
+         * @description The same numbers, in the same shape, as
+         *     `GET /v1/sites/{site_id}/revenue/segments`, behind the same two checks
+         *     as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+         *     owner-only capability. Aggregates only, which is why it travels to this
+         *     surface when `transactions` and `journey` do not (ADR-0049). Closed to
+         *     private keys for the reason the summary is.
+         */
+        get: operations["readRevenueSegments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/revenue/subscriptions/summary": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Subscription MRR, churn and purchase kinds for the selected site. Session or OAuth, and owner-only.
+         * @description The same numbers, in the same shape, as
+         *     `GET /v1/sites/{site_id}/revenue/subscriptions/summary`, behind the same
+         *     two checks as `/v1/read/revenue/summary`: the `revenue:read` scope and the
+         *     owner-only `revenue:read` capability. Aggregates only; no subscription,
+         *     customer or invoice id is returned.
+         */
+        get: operations["readSubscriptionSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/revenue/subscriptions/timeseries": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Subscription MRR per local day for the selected site. Session or OAuth, and owner-only.
+         * @description The same shape as
+         *     `GET /v1/sites/{site_id}/revenue/subscriptions/timeseries`, behind the
+         *     same two checks as `/v1/read/revenue/summary`.
+         */
+        get: operations["readSubscriptionTimeseries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/read/realtime/token": {
         parameters: {
             query?: never;
@@ -1040,7 +1361,19 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Force the rollup the totals are read from. Absent = automatic selection.
@@ -1163,7 +1496,19 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Force the bucket grain. Absent = automatic selection. A grain the
@@ -1461,6 +1806,20 @@ export interface paths {
                  * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
+                /**
+                 * @description `channel` collapses the source tuples into one row per channel
+                 *     (`SourceRow.channel`), with the referrer and utm fields empty and
+                 *     `views` and `visitors` summed over the channel's tuples. A visitor who
+                 *     arrived through two tuples of one channel counts twice, the same
+                 *     over-count the dashboard's own folds make. The collapse reads the
+                 *     deepest tuple list the report serves (500 live tuples, and 500 imported
+                 *     ones on a range that reaches imported days), so the totals do not
+                 *     depend on `limit`, and every tuple read counts towards its channel.
+                 *     `meta.truncated` is true when a tuple list came back full, so there may
+                 *     be tuples past it and the totals are a floor. Omitted, the response is
+                 *     the tuple list, each row carrying its channel.
+                 */
+                group_by?: components["parameters"]["SourcesGroupBy"];
             };
             header?: {
                 /**
@@ -1498,6 +1857,125 @@ export interface paths {
          * @description Requires the `analytics:read` scope.
          */
         get: operations["readAnalyticsSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/sources/referrer-paths": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The referrer hosts to read paths for, as repeated `referrer_domain=`
+                 *     parameters (1–20), spelled as `SourceRow.referrer_domain` spells them.
+                 *     A Sources row that folds several hosts (`x.com`, `t.co`) names them all.
+                 */
+                referrer_domain: components["parameters"]["ReferrerDomains"];
+                /** @description The most paths returned per host, 1 to 20. */
+                limit?: components["parameters"]["ReferrerPathsLimit"];
+                /**
+                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
+                 *     of `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read` and through MCP.
+                 *
+                 *     ## Grammar
+                 *
+                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
+                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
+                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
+                 *       ignored clause.
+                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
+                 *       `in`.
+                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
+                 *       the value the SESSION ENTRY carried.
+                 *
+                 *     Clauses are combined with **AND only**. There is no OR across
+                 *     dimensions, no negation, no regex and no free text in v1. Within one
+                 *     dimension the values are an OR, which is what `in` is; two clauses on
+                 *     the same dimension are merged into one rather than intersected to
+                 *     nothing.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     Custom events and performance do not accept a filter yet; sending one is
+                 *     `VALIDATION_FAILED` naming the report.
+                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Top referring pages for one or more referrer hosts.
+         * @description The same read as `GET /v1/sites/{site_id}/analytics/sources/referrer-paths`,
+         *     under the same rules: at most 92 days, live data only, query strings,
+         *     fragments and `;` parameters removed, token- and email-shaped segments
+         *     redacted.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsReferrerPaths"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1778,6 +2256,436 @@ export interface paths {
          *     Requires the `analytics:read` scope.
          */
         get: operations["readAnalyticsSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/custom-events": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Top custom events by count, with their dashboard labels. Session or OAuth.
+         * @description The same response as `GET /v1/sites/{site_id}/analytics/custom-events`,
+         *     including `display_name` and the unrendered `display_template` of every
+         *     event that has a dashboard definition. No `filters`: custom events have
+         *     no filtered operation (ADR-0075, D-F2).
+         *
+         *     **A person's read, not a key's.** ADR-0042 D4 kept this report off the
+         *     site-bound key surface, and it stays off it: a private key gets `403`.
+         *     An OAuth token and a session resolve to a user whose live membership is
+         *     re-checked on every request, which is the check the dashboard route makes.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsCustomEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/custom-events/properties": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description The custom event or conversion name to break down. */
+                event_name: components["parameters"]["CustomEventName"];
+                /** @description Values per property key before the `other` row. */
+                limit?: components["parameters"]["PropertyValueLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One custom event's property values by count. Session or OAuth.
+         * @description The same response as
+         *     `GET /v1/sites/{site_id}/analytics/custom-events/properties`.
+         *
+         *     One custom event's properties broken down by value: for each property
+         *     key, the `limit` values with the most events (each with its unique
+         *     visitors) and an `other` row folding every value below the cut, or
+         *     `other: null` when nothing was cut. Keys are ordered by their events.
+         *     At most 32 keys, the busiest first.
+         *
+         *     Values are text: a string as itself, a number or boolean as its JSON
+         *     text (`12`, `true`), cut to 100 characters. The reserved `oa_*` keys
+         *     and `order_id` are never broken down. When the event has a dashboard
+         *     definition that declares properties (`property_schema`), only those
+         *     keys are returned; without a definition, or with one that declares
+         *     none, every key is. Counts start when the property rollup was
+         *     installed (ClickHouse migration 0030) plus its 92-day history fill, and
+         *     imported provider data carries no properties.
+         *
+         *     A person's read, not a key's, for the reason `custom-events` gives: a
+         *     private key gets `403`.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsCustomEventProperties"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/performance": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Web-vital percentiles, mean and rating distribution per metric. Session or OAuth.
+         * @description The same response as `GET /v1/sites/{site_id}/analytics/performance`.
+         *     A person's read, not a key's, for the reason `custom-events` gives: a
+         *     private key gets `403`.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsPerformance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/funnel": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A stored funnel on the selected site (`GET /v1/sites/{site_id}/funnels`).
+                 *     Its own steps, scope and window are run. Cannot be combined with
+                 *     `steps`, `window_ms` or `scope`.
+                 */
+                funnel_id?: string;
+                /**
+                 * @description Ad-hoc step keys, as repeated `steps=` parameters (2–8), when no
+                 *     `funnel_id` is given. Each key matches a pageview's path or another
+                 *     event's name.
+                 */
+                steps?: string[];
+                /** @description Ad-hoc conversion window in milliseconds. Required with `steps`. */
+                window_ms?: number;
+                /** @description The aggregation unit — resolved visitor identity, or that identity plus the client session hint. */
+                scope?: components["parameters"]["FunnelScope"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Run a stored or ad-hoc funnel over a range. Session or OAuth.
+         * @description The same computation and response as
+         *     `GET /v1/sites/{site_id}/analytics/funnel`: per-step unit counts and the
+         *     conversion rate from the first step. Either name a stored funnel with
+         *     `funnel_id` or give ad-hoc `steps` and `window_ms`; both at once is
+         *     `VALIDATION_FAILED`. A `funnel_id` that is not a funnel on the selected
+         *     site, including a malformed one, is `NOT_FOUND`.
+         *
+         *     A person's read, not a key's, for the reason `custom-events` gives: a
+         *     private key gets `403`.
+         *
+         *     `buyers` and `revenue_minor` per step, and `currency`, are served to an
+         *     **owner** (ADR-0036 CP7) whose credential also carries `revenue:read`,
+         *     as the visitor reads' `revenue` marker is; for anyone else they are
+         *     absent, never zero.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsFunnel"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/recent-visitors": {
+        parameters: {
+            query: {
+                /**
+                 * @description How many hours back the recent-visitor window reaches. Capped well below
+                 *     the other read ranges because these operations read the event facts per
+                 *     visitor rather than a rollup.
+                 */
+                hours?: components["parameters"]["RecentWindowHours"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum visitors to return. */
+                limit?: components["parameters"]["RecentVisitorsLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Individual visitors seen in a short recent window. Session or OAuth.
+         * @description The same response as `GET /v1/sites/{site_id}/analytics/recent-visitors`:
+         *     one row per anonymous visitor hash, which rotates at UTC midnight and
+         *     is not a durable handle on a person (ADR-0036).
+         *
+         *     A person's read, not a key's: a private key gets `403`. ADR-0042 D4 kept
+         *     individual visitors off the site-bound key surface, and they stay off it.
+         *
+         *     The `revenue` marker is served to an **owner** (ADR-0036 CP7) whose
+         *     credential also carries `revenue:read`; for anyone else it is absent,
+         *     never zero. The scope is a ceiling on the capability, as on the revenue
+         *     reads (ADR-0043 D4).
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsRecentVisitors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/visitor": {
+        parameters: {
+            query: {
+                /**
+                 * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
+                 *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
+                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 */
+                hash: components["parameters"]["VisitorHash"];
+                /**
+                 * @description How many hours back the recent-visitor window reaches. Capped well below
+                 *     the other read ranges because these operations read the event facts per
+                 *     visitor rather than a rollup.
+                 */
+                hours?: components["parameters"]["RecentWindowHours"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One visitor's page-by-page trail over the recent window. Session or OAuth.
+         * @description The same response as `GET /v1/sites/{site_id}/analytics/visitor`, with
+         *     one subtraction: **`revenue_events` is never served here.** Those
+         *     entries are the transaction journey's vocabulary, and the journey stays
+         *     off `/v1/read` for every credential (ADR-0043 D15). The summed `revenue`
+         *     marker follows the rule `recent-visitors` gives.
+         *
+         *     A person's read, not a key's: a private key gets `403`.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsVisitor"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2184,7 +3092,19 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Force the rollup the totals are read from. Absent = automatic selection.
@@ -2278,7 +3198,19 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Force the bucket grain. Absent = automatic selection. A grain the
@@ -2529,6 +3461,20 @@ export interface paths {
                  * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
+                /**
+                 * @description `channel` collapses the source tuples into one row per channel
+                 *     (`SourceRow.channel`), with the referrer and utm fields empty and
+                 *     `views` and `visitors` summed over the channel's tuples. A visitor who
+                 *     arrived through two tuples of one channel counts twice, the same
+                 *     over-count the dashboard's own folds make. The collapse reads the
+                 *     deepest tuple list the report serves (500 live tuples, and 500 imported
+                 *     ones on a range that reaches imported days), so the totals do not
+                 *     depend on `limit`, and every tuple read counts towards its channel.
+                 *     `meta.truncated` is true when a tuple list came back full, so there may
+                 *     be tuples past it and the totals are a floor. Omitted, the response is
+                 *     the tuple list, each row carrying its channel.
+                 */
+                group_by?: components["parameters"]["SourcesGroupBy"];
             };
             header?: never;
             path: {
@@ -2538,6 +3484,105 @@ export interface paths {
         };
         /** Top acquisition sources (referrer domain and UTM tuple) by views. */
         get: operations["getAnalyticsSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/analytics/sources/referrer-paths": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The referrer hosts to read paths for, as repeated `referrer_domain=`
+                 *     parameters (1–20), spelled as `SourceRow.referrer_domain` spells them.
+                 *     A Sources row that folds several hosts (`x.com`, `t.co`) names them all.
+                 */
+                referrer_domain: components["parameters"]["ReferrerDomains"];
+                /** @description The most paths returned per host, 1 to 20. */
+                limit?: components["parameters"]["ReferrerPathsLimit"];
+                /**
+                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
+                 *     of `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read` and through MCP.
+                 *
+                 *     ## Grammar
+                 *
+                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
+                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
+                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
+                 *       ignored clause.
+                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
+                 *       `in`.
+                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
+                 *       the value the SESSION ENTRY carried.
+                 *
+                 *     Clauses are combined with **AND only**. There is no OR across
+                 *     dimensions, no negation, no regex and no free text in v1. Within one
+                 *     dimension the values are an OR, which is what `in` is; two clauses on
+                 *     the same dimension are merged into one rather than intersected to
+                 *     nothing.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     Custom events and performance do not accept a filter yet; sending one is
+                 *     `VALIDATION_FAILED` naming the report.
+                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Top referring pages for one or more referrer hosts.
+         * @description The pages on a referrer host that sent visits, for the hosts named in
+         *     `referrer_domain`: the path only, with the query string, fragment and
+         *     `;` parameters removed, token- and email-shaped segments redacted, and
+         *     at most 200 characters, ranked by visitors, at most `limit` per host.
+         *
+         *     A host that sent only its origin (`/`) or no path at all has no rows,
+         *     and most hosts are like that: a browser's default referrer policy
+         *     trims a cross-origin referrer to the origin. Read from the raw events,
+         *     so the range is at most 92 days and the read is live data only
+         *     (imported days carry no referrer path). Filters apply as on every other
+         *     breakdown.
+         */
+        get: operations["getAnalyticsReferrerPaths"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2738,6 +3783,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sites/{site_id}/analytics/custom-events/properties": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description The custom event or conversion name to break down. */
+                event_name: components["parameters"]["CustomEventName"];
+                /** @description Values per property key before the `other` row. */
+                limit?: components["parameters"]["PropertyValueLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One custom event's property values by count.
+         * @description One custom event's properties broken down by value: for each property
+         *     key, the `limit` values with the most events (each with its unique
+         *     visitors) and an `other` row folding every value below the cut, or
+         *     `other: null` when nothing was cut. Keys are ordered by their events.
+         *     At most 32 keys, the busiest first.
+         *
+         *     Values are text: a string as itself, a number or boolean as its JSON
+         *     text (`12`, `true`), cut to 100 characters. The reserved `oa_*` keys
+         *     and `order_id` are never broken down. When the event has a dashboard
+         *     definition that declares properties (`property_schema`), only those
+         *     keys are returned; without a definition, or with one that declares
+         *     none, every key is. Counts start when the property rollup was
+         *     installed (ClickHouse migration 0030) plus its 92-day history fill, and
+         *     imported provider data carries no properties.
+         */
+        get: operations["getAnalyticsCustomEventProperties"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sites/{site_id}/analytics/performance": {
         parameters: {
             query: {
@@ -2814,8 +3905,15 @@ export interface paths {
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
-                 * @description Ordered funnel step keys, as repeated `steps=` parameters (2–8). Each key
-                 *     matches a pageview's path or another event's name.
+                 * @description Ordered funnel steps, as repeated `steps=` parameters (2–8).
+                 *
+                 *     A step is either a plain key, matching a pageview's path or another
+                 *     event's name exactly, or a JSON step object (it starts with `{`):
+                 *     `{"page":"/discount/*"}` matches pageviews whose path fits the pattern,
+                 *     `*` standing for any run of characters; `{"event":"plan_selected",
+                 *     "where":{"plan":"yearly"}}` matches that custom event or conversion
+                 *     when every listed property equals the given text (a number or boolean
+                 *     compares as its JSON text), at most 3 conditions per step.
                  */
                 steps: components["parameters"]["FunnelSteps"];
                 /** @description Conversion window in milliseconds; a unit's steps must fall within it. */
@@ -2832,12 +3930,19 @@ export interface paths {
         /**
          * An ordered multi-step funnel over the canonical event facts.
          * @description Ordered steps matched per unit within a window (docs snapshot 02 §15, plan
-         *     Milestone 8 item 7). The unit is the resolved visitor identity (`scope=
-         *     visitor`) or that identity paired with the client session hint (`scope=
-         *     session`). Each event's funnel key is the page path for a pageview and the
-         *     event name otherwise. Steps are ordered by `(occurred_at, event_id)` — a
-         *     deterministic tie-break. The synchronous range is bounded; a larger range
-         *     is an async job (a documented follow-up).
+         *     Milestone 8 item 7). With `scope=visitor` the unit is the resolved
+         *     visitor: the `identify()` hash an anonymous id was paired with in the
+         *     range, else the anonymous id, so a signed-in person's days are one unit
+         *     although the anonymous id rotates at UTC midnight. With `scope=session`
+         *     it is the anonymous id paired with the client session hint. Steps are
+         *     plain keys or JSON step objects (see the `steps` parameter) and are
+         *     ordered by `(occurred_at, event_id)` — a deterministic tie-break. The
+         *     synchronous range is bounded; a larger range is an async job (a
+         *     documented follow-up).
+         *
+         *     For a caller holding `revenue:read` (owner-only) each step also carries
+         *     `buyers` and `revenue_minor`, and the response its `currency`; for anyone
+         *     else those fields are absent, never zero.
          */
         get: operations["getAnalyticsFunnel"];
         put?: never;
@@ -3403,6 +4508,9 @@ export interface paths {
          *     query keys stripped in the browser, the heatmap sampling fraction, the
          *     realtime interval, the signal feature flags and `attributed_revenue`.
          *
+         *     It also carries the site's server-side `exclusions`, which are never
+         *     part of the tracker config: the collector reads them, no browser does.
+         *
          *     A site that has never written these has no settings row at all, and this
          *     endpoint answers with the product defaults rather than a 404 — that is
          *     the state most sites are in, and it is not an error.
@@ -3431,6 +4539,13 @@ export interface paths {
          *     no browser sends the `order_id` linking hint, from anybody. It is off by
          *     default for every site created after 2026-08-13; sites that had already
          *     connected a revenue provider were backfilled to `true` (Postgres 0045).
+         *
+         *     `exclusions`, when present, **replaces the whole set** — all four lists
+         *     are required, and an empty list clears that kind. Entries are
+         *     normalised (IP addresses become CIDR, hosts are lowercased, countries
+         *     uppercased) and de-duplicated; the response shows them as stored. A bad
+         *     entry is a `400` naming the list and the entry's index, for example
+         *     `exclusions.ip_ranges.2`.
          */
         patch: operations["updateSiteIngestSettings"];
         trace?: never;
@@ -3531,6 +4646,191 @@ export interface paths {
          *     (ADR-0045, D2).
          */
         patch: operations["updateSiteWidget"];
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/mentions/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether the site watches X for mentions, and for which terms. Readable by every member.
+         * @description A site that has never written these has no settings row, and this
+         *     endpoint answers with the defaults (`x_enabled: false`, no terms) rather
+         *     than a 404.
+         *
+         *     `domain` is the site's own domain. It is always searched once watching is
+         *     on, so it is reported here and never stored as a term.
+         *
+         *     `last_polled_at` and `last_error` describe the most recent poll, so the
+         *     settings screen can say plainly when a search last ran and why it failed.
+         */
+        get: operations["getSiteMentionSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Turn mention watching on or off, and set the extra search terms (owner or admin).
+         * @description Every field is optional and absent means "leave it alone"; an empty body
+         *     is a `400`, matching `PATCH /v1/sites/{site_id}/ingest-settings`.
+         *
+         *     Turning `x_enabled` on sends the site's domain and its terms to the
+         *     configured X search service (`MENTIONS_X_API_URL`, fxtwitter by default)
+         *     on every poll. Nothing about the site's visitors is sent. It is off by
+         *     default for that reason.
+         *
+         *     `terms` replaces the whole list. Terms are trimmed, compared
+         *     case-insensitively for duplicates, and a term equal to the site's
+         *     domain is dropped, since the domain is always searched.
+         */
+        patch: operations["updateSiteMentionSettings"];
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/mentions/avatars/{platform}/{handle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                platform: components["schemas"]["MentionPlatform"];
+                handle: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A mention author's stored profile picture. Readable by every member.
+         * @description The small copy of the author's picture the mention poller stored for
+         *     this site. Served from this API so a dashboard viewer's browser never
+         *     requests anything from the platform. `404` when the site has no
+         *     picture for that author.
+         *
+         *     The body is the image bytes (`image/jpeg`, `image/png` or
+         *     `image/webp`, at most 32 KB) with `Cache-Control: private, max-age=86400`
+         *     and `X-Content-Type-Options: nosniff`.
+         */
+        get: operations["getSiteMentionAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/mentions": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /**
+                 * @description An opaque cursor from a previous response's `next_cursor`. Omit it for
+                 *     the first page. Its encoding is a server implementation detail; a
+                 *     malformed value is `VALIDATION_FAILED`, never a silent restart.
+                 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Page size, 1–200. Defaults to 50. */
+                limit?: components["parameters"]["PageLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Public posts that mention the site, newest first. Readable by every member.
+         * @description Posts found by the mention poller whose `posted_at` falls in the
+         *     half-open range `[from, to)`. Cursor-paginated with the same contract
+         *     as `GET /v1/sites/{site_id}/revenue/transactions`: keyset on
+         *     `(posted_at, id)` descending, `has_more` exact because the server
+         *     over-fetches by one, and a malformed cursor is `VALIDATION_FAILED`.
+         *
+         *     `links_to_site` is true when the post contains a link to the site's
+         *     domain or one of its subdomains, as opposed to only naming one of the
+         *     terms. Counts (`likes`, `reposts`, ...) are as of `refreshed_at`, the
+         *     last time a poll saw the post.
+         *
+         *     Mentions are kept when watching is turned off; only deleting the site
+         *     removes them.
+         */
+        get: operations["listSiteMentions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Notes pinned to moments on the site's chart, newest first. Readable by every member.
+         * @description Notes whose `at` falls in the half-open range `[from, to)`, newest
+         *     first (`at` descending, then `id`). At most 500 come back and there is
+         *     no pagination: notes are written by hand, and a range that holds more
+         *     than 500 of them is better narrowed than paged.
+         *
+         *     `created_by` names the author by display name only. It is `null` once
+         *     the author's account is deleted; no user id or email address is ever
+         *     returned for a note.
+         */
+        get: operations["listSiteChartNotes"];
+        put?: never;
+        /**
+         * Pin a note to a moment on the chart. Requires the `site:settings` capability.
+         * @description `text` is trimmed, then must be 1 to 280 characters with no control
+         *     characters other than a newline.
+         */
+        post: operations["createSiteChartNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                /** @description A note id. One that is not a UUID answers `404`, like an unknown one. */
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a note. Requires the `site:settings` capability.
+         * @description The note is removed for good. A second `DELETE` answers `404`.
+         */
+        delete: operations["deleteSiteChartNote"];
+        options?: never;
+        head?: never;
+        /**
+         * Move a note or change its text. Requires the `site:settings` capability.
+         * @description A partial update; an empty body is a `400`. The text rules are the
+         *     create's. The author stays the person who wrote the note.
+         */
+        patch: operations["updateSiteChartNote"];
         trace?: never;
     };
     "/v1/sites/{site_id}/funnels": {
@@ -4195,6 +5495,199 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sites/{site_id}/marketing/meta/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The site's Meta ad account connection. Owner-only.
+         * @description Never returns the token: `token_last4` and `status` are the whole read
+         *     surface of the credential. `{ "status": "not_connected" }` when the
+         *     site has no connection.
+         *
+         *     `status: needs_reconnect` means Meta refused the token (revoked,
+         *     expired, or without access to the ad account) and syncing has stopped
+         *     until the owner connects again. `last_error` is the category of the
+         *     most recent failed sync, cleared by the next successful one.
+         */
+        get: operations["getSiteMarketingMetaConnection"];
+        /**
+         * Connect (or reconnect) a Meta ad account. Owner-only.
+         * @description The token is **checked against Meta before anything is stored**, with
+         *     one read of the ad account's name, currency and status. A refusal
+         *     leaves an existing connection unchanged.
+         *
+         *     Connecting the same ad account again replaces the token and keeps the
+         *     spend already read. Connecting a different ad account replaces the
+         *     connection and deletes the previous account's spend; the first sync
+         *     then reads the last 90 days.
+         *
+         *     The token must be able to read the ad account (`ads_read`). A System
+         *     User token from Meta Business Settings is the intended kind: it
+         *     belongs to the business, not to a person.
+         *
+         *     - `422 ADS_CREDENTIAL_REJECTED`: Meta refused the token or the token
+         *       cannot see that ad account. Retrying unchanged will not help.
+         *     - `503 PROVIDER_UNAVAILABLE`: Meta did not answer, or asked us to slow
+         *       down. Retryable, and nothing was stored.
+         *     - `404 NOT_FOUND`: this deployment has no credential keyring, so it
+         *       cannot store a token.
+         */
+        put: operations["connectSiteMarketingMeta"];
+        post?: never;
+        /**
+         * Disconnect the Meta ad account. Owner-only.
+         * @description Deletes the stored token and the spend read with it. Nothing is sent
+         *     to Meta. Answers `404` when there is no connection.
+         */
+        delete: operations["disconnectSiteMarketingMeta"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/marketing/campaigns": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Spend, attributed revenue and ROAS per Meta campaign. Requires `revenue:read` (owner-only).
+         * @description One row per campaign that has spend recorded on a day in the range,
+         *     largest spend first. The range's days are read in `timezone`; a spend
+         *     day is a day in the ad account's own timezone.
+         *
+         *     **Revenue is last-touch revenue by `utm_campaign`** (the same numbers
+         *     `/revenue/attribution?touch=last&dimension=utm_campaign` returns). A
+         *     `utm_campaign` value matches a campaign when, trimmed and compared
+         *     case-insensitively, it equals the campaign's **name** or its **id**
+         *     (tag links with `utm_campaign={{campaign.id}}` to survive renames).
+         *     Each value counts once: an id match wins, and a name shared by several
+         *     campaigns goes to the one that spent the most in the range.
+         *
+         *     **Currency.** Spend is reported in the ad account's currency
+         *     (`spend`) and converted to the site's reporting currency
+         *     (`spend_converted_minor`) at each day's ECB reference rate, the rates
+         *     revenue is converted with. When a day has no rate the converted spend
+         *     is `null`, and so is `roas`, with `roas_unavailable: no_rate`; it is
+         *     never a guess. `roas` is revenue divided by converted spend, and `null`
+         *     with `no_spend` when nothing was spent.
+         *
+         *     `unmatched` is the spend of campaigns that matched no `utm_campaign`
+         *     value with revenue in the range.
+         *
+         *     **Cap.** Revenue is read for the 499 `utm_campaign` values with the
+         *     most last-touch revenue in the range (the gateway returns 500 rows and
+         *     the unattributed row takes one). A campaign whose value ranks below
+         *     them shows no revenue and counts as unmatched.
+         *
+         *     `connection` is `null` when the site has no Meta connection, and the
+         *     lists are then empty.
+         */
+        get: operations["getSiteMarketingCampaigns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/ads/meta/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The site's Meta ad account connection. Owner-only.
+         * @deprecated
+         * @description Deprecated: browser content blockers drop URLs containing /ads/. Use
+         *     /v1/sites/{site_id}/marketing/... instead; this path keeps working for
+         *     server-side clients.
+         *
+         *     Same handler, auth and responses as `getSiteMarketingMetaConnection`.
+         */
+        get: operations["getSiteMetaAdsConnection"];
+        /**
+         * Connect (or reconnect) a Meta ad account. Owner-only.
+         * @deprecated
+         * @description Deprecated: browser content blockers drop URLs containing /ads/. Use
+         *     /v1/sites/{site_id}/marketing/... instead; this path keeps working for
+         *     server-side clients.
+         *
+         *     Same handler, auth and responses as `connectSiteMarketingMeta`.
+         */
+        put: operations["connectSiteMetaAds"];
+        post?: never;
+        /**
+         * Disconnect the Meta ad account. Owner-only.
+         * @deprecated
+         * @description Deprecated: browser content blockers drop URLs containing /ads/. Use
+         *     /v1/sites/{site_id}/marketing/... instead; this path keeps working for
+         *     server-side clients.
+         *
+         *     Same handler, auth and responses as `disconnectSiteMarketingMeta`.
+         */
+        delete: operations["disconnectSiteMetaAds"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/ads/campaigns": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Spend, attributed revenue and ROAS per Meta campaign. Requires `revenue:read` (owner-only).
+         * @deprecated
+         * @description Deprecated: browser content blockers drop URLs containing /ads/. Use
+         *     /v1/sites/{site_id}/marketing/... instead; this path keeps working for
+         *     server-side clients.
+         *
+         *     Same handler, auth and responses as `getSiteMarketingCampaigns`.
+         */
+        get: operations["getSiteAdCampaigns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sites/{site_id}/revenue/connection": {
         parameters: {
             query?: never;
@@ -4297,7 +5790,19 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Forces the revenue bucket grain. `hour` or `day` only — those are the two
@@ -4395,6 +5900,95 @@ export interface paths {
          *     summary, which is the only surface that can act on them.
          */
         get: operations["getRevenueTimeseries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/revenue/subscriptions/summary": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Subscription MRR, churn and new vs renewal charges. Requires `revenue:read` (owner-only).
+         * @description Monthly recurring revenue, active and trialing subscriptions at the start
+         *     and the end of the range, and what moved in between: new, expansion,
+         *     contraction and churned MRR, started and ended subscriptions, trials and
+         *     scheduled cancellations. Plus the range's charges split by **purchase
+         *     kind** (`new`, `renewal`, `plan_change`, `one_off`), read from the
+         *     provider's invoice billing reason.
+         *
+         *     **MRR is list price, normalized to a month.** A yearly price is divided
+         *     by twelve, once per subscription, rounded half-up to the minor unit.
+         *     Discounts and metered items are not in it. It is in the site's
+         *     `reporting_currency`, converted at each lifecycle fact's own date; a
+         *     subscription whose currency had no usable rate is counted in
+         *     `totals.unconverted_subscriptions` and contributes zero MRR.
+         *
+         *     **Nothing is pre-divided.** A churn rate is
+         *     `churned_subscriptions / active_start` at read time.
+         *
+         *     **A purchase kind is a label, never an amount.** Renewals are still
+         *     charges and still count in every revenue total; the split only says which
+         *     charges were renewals. A charge whose invoice has not arrived yet reads as
+         *     `one_off` until it does.
+         *
+         *     The range is capped like the revenue summary. `purchase_kinds` reads
+         *     transaction facts, so past 400 days it is empty and `meta.partial` is true.
+         */
+        get: operations["getSubscriptionSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/revenue/subscriptions/timeseries": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Subscription MRR per site-local day. Requires `revenue:read` (owner-only).
+         * @description One point per local day of the range in `timezone`, every day present,
+         *     days without a movement included. `mrr_minor`, `active` and `trialing`
+         *     are the levels at the **end** of the day; the movement fields are what
+         *     happened during it. The first day's level is the summary's
+         *     `mrr_start_minor` plus that day's movements, so the last point's
+         *     `mrr_minor` equals the summary's `mrr_end_minor` for the same range.
+         *
+         *     Day grain only: MRR moves a few times a day at most, and an hourly line
+         *     would be a staircase of the same numbers.
+         */
+        get: operations["getSubscriptionTimeseries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4521,6 +6115,220 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sites/{site_id}/revenue/attribution": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which touch of the attribution to group by: the entry of the buyer's
+                 *     first session in the attribution window, or of their last.
+                 */
+                touch?: components["parameters"]["RevenueAttributionTouch"];
+                /** @description Which field of the touch to group by. */
+                dimension?: components["parameters"]["RevenueAttributionDimension"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Revenue, orders and buyers per first- or last-touch source or entry page. Requires `revenue:read` (owner-only).
+         * @description Converted charge revenue, orders and buyers grouped by one dimension of
+         *     the attribution's first or last touch: referrer domain, UTM source,
+         *     medium or campaign, or entry page. Read from the per-charge attribution
+         *     rows (ADR-0033, D6), so every number here is about charges, not about
+         *     page views. Aggregates only: no customer, order or visitor id.
+         *
+         *     **Unattributed revenue is one row with `value: null`, always first.**
+         *     A charge whose attribution is unmatched, or not computed yet, lands
+         *     there rather than being dropped, so the rows add up to the same
+         *     revenue the summary counts. An empty string is a real value: no
+         *     referrer (direct) or no UTM tag on the touch.
+         *
+         *     **Renewals count as revenue, not as orders.** Each charge gets a
+         *     purchase kind from the subscription invoice join (the one
+         *     `/revenue/subscriptions/summary` uses): `new`, `renewal`,
+         *     `plan_change` or `one_off`. `revenue_minor` sums the reporting-currency
+         *     gross of every converted charge, renewals and plan changes included,
+         *     and `recurring_revenue_minor` is the renewal and plan-change part of
+         *     it. `orders`, `buyers` and so `conversion_rate` count conversions only:
+         *     a charge that started a subscription or was a one-off purchase. A
+         *     charge whose invoice is not known yet reads as a one-off until it is.
+         *     A charge with no usable exchange rate counts in `unconverted_orders`
+         *     (any kind) and never as zero revenue. Failed and canceled charges are
+         *     neither revenue nor orders.
+         *
+         *     **Visitors, conversion rate and revenue per visitor** come from the
+         *     session facts: the unique visitors whose session *entered* with the
+         *     row's value, the same kind of entry an attribution touch records. They
+         *     are only computed for ranges of at most 92 days; above that,
+         *     `visitors_available` is false and the three fields are `null`, never
+         *     zero. The unattributed row has no visitors either. A buyer and a
+         *     visitor are counted on different identities (an identified buyer is
+         *     their identify() hash, a visitor is the daily anonymous id), so treat
+         *     the rate as an estimate, not a reconciliation.
+         */
+        get: operations["getRevenueAttribution"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/revenue/events-before-purchase": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description How far before a buyer's first charge to look, in milliseconds. One
+                 *     minute to 30 days; defaults to 7 days.
+                 */
+                window_ms?: components["parameters"]["EventsBeforePurchaseWindow"];
+                /** @description Maximum event rows, 1–200. Defaults to 50. */
+                limit?: components["parameters"]["EventsBeforePurchaseLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Custom events buyers fired before their first purchase, against non-buyers. Requires `revenue:read` (owner-only).
+         * @description For every buyer in the range (an attributed purchase, keyed on the
+         *     attribution's identity), the custom events that identity fired in the
+         *     `window_ms` before their **first** purchase in the range, one row per
+         *     event name and type. A purchase is a charge that started a
+         *     subscription or was a one-off; renewals and plan changes are not
+         *     purchases here (purchase kinds from the subscription invoice join), and
+         *     a customer whose only charges in the range were renewals is neither a
+         *     buyer nor a non-buyer. An identity keyed on an identify() hash also owns
+         *     the anonymous ids it was paired with inside the scanned window, so an
+         *     event fired before sign-in counts for the buyer who signed in and paid.
+         *
+         *     Next to it, the baseline: visitors with no charge in the range who
+         *     fired the event inside the range itself. `buyer_rate` is
+         *     `buyers / totals.buyers` and `non_buyer_rate` is
+         *     `non_buyer_visitors / (totals.visitors - payers)`, payers being the
+         *     buyers plus the renewal-only customers. The visitor total is the overview's own estimate
+         *     (`uniq`), so the baseline rate is approximate; both rates are `null`
+         *     when their denominator is zero.
+         *
+         *     Reads the raw event table, so it is bounded the way the funnel is: the
+         *     range is at most 92 days (`RANGE_TOO_LARGE` above that), the window at
+         *     most 30 days, custom events only, at most 200 rows. Aggregates only:
+         *     no visitor, customer or order id.
+         */
+        get: operations["getRevenueEventsBeforePurchase"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/revenue/segments": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Which visitor segments convert, and what a visit from each is worth. Requires `revenue:read` (owner-only).
+         * @description Visitor segments over the range, one per (entry referrer domain,
+         *     country, device type), with their visitors, attributed buyers, orders
+         *     and revenue, conversion rate, average order value and value per
+         *     visitor. Segment-level only: no visitor, customer or order id, and no
+         *     score on any person.
+         *
+         *     **Visitors** are the unique visitors whose session started in the
+         *     range, keyed by that session's entry referrer, country and device (the
+         *     session facts, as `/revenue/attribution` counts them). A visitor who
+         *     entered two ways counts in both segments, so the segments do not add
+         *     up to `site.visitors`.
+         *
+         *     **Buyers, orders and revenue** come from the charges' attribution,
+         *     last touch: the segment of a purchase is the last touch's referrer and
+         *     the country and device of that session. Conversions only: a charge
+         *     that started a subscription or was a one-off purchase. Renewals and
+         *     plan changes are neither orders nor revenue here. Revenue is the
+         *     reporting-currency gross of converted charges; an order with no usable
+         *     exchange rate is counted in `unconverted_orders` and is missing from
+         *     the revenue, never folded in as zero. So `average_order_value_minor`
+         *     is revenue over the converted orders that produced it, `orders -
+         *     unconverted_orders`. Failed, canceled and unattributed charges count
+         *     nowhere.
+         *
+         *     **Only buyers who are visitors of the range.** A purchase counts when
+         *     its last-touch session started inside the range and is still in the
+         *     session facts, so every buyer is one of the visitors the rates divide
+         *     by. A buyer whose last visit started before the range is left out and
+         *     counted in `site.buyers_last_visit_before_range`; one whose last-touch
+         *     session was retracted or never recorded, in
+         *     `site.buyers_last_visit_missing`. A buyer with any purchase that counts
+         *     is in `site.buyers` only, so the three add up to every attributed
+         *     buyer of the range.
+         *
+         *     **Smoothing.** Small segments are pulled toward the site's own rate so
+         *     a handful of visits cannot look like a sure thing:
+         *     `smoothed = (count + k × site_rate) / (visitors + k)` with
+         *     `k = prior.k` (200), for the conversion rate (toward
+         *     `site.conversion_rate`) and for value per visitor (toward
+         *     `site.value_per_visitor_minor`). Rows come sorted by
+         *     `smoothed_value_per_visitor_minor`, highest first; both the raw and
+         *     the smoothed figures are returned.
+         *
+         *     **What is left out.** A segment with fewer than
+         *     `thresholds.min_segment_visitors` (20) visitors is not returned;
+         *     `hidden_segments` says how many there were. When exactly one is, the
+         *     smallest shown segment is withheld with it and counted there too, so
+         *     no hidden segment can be worked out by subtracting the shown ones from
+         *     `site`. With fewer than
+         *     `thresholds.min_buyers` (10) attributed buyers in the range, or no
+         *     visitors at all, `status` is `insufficient_data`, `segments` is empty
+         *     and `site` still carries the counts.
+         *
+         *     The range is at most 92 days (`RANGE_TOO_LARGE` above that), the
+         *     session-fact cap every visitors read shares.
+         */
+        get: operations["getRevenueSegments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/revenue/webhooks/{provider}/{webhook_token}": {
         parameters: {
             query?: never;
@@ -4590,7 +6398,9 @@ export interface paths {
          *     (ADR-0046, D3): `list_sites`, `site_overview`, `site_timeseries`,
          *     `top_pages`, `top_sources`, `geography`, `devices`, `sessions`, and —
          *     since ADR-0049 — the two owner-only revenue aggregates,
-         *     `revenue_summary` and `revenue_timeseries`. Each tool call is dispatched
+         *     `revenue_summary` and `revenue_timeseries`, plus the owner-only
+         *     subscription aggregates `subscription_summary` and
+         *     `subscription_timeseries` (Perier fork, gap 7). Each tool call is dispatched
          *     as a real request against this API's own `/v1/read/*` route carrying the
          *     caller's session, so it re-runs the live-membership check, the scope
          *     ceiling (`site:read` + `analytics:read` + `revenue:read` and nothing
@@ -4683,7 +6493,7 @@ export interface components {
          *     `message` (docs snapshot 03 §6.1).
          * @enum {string}
          */
-        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "REAUTH_REQUIRED" | "SITE_SUSPENDED" | "SITE_NOT_FOUND" | "NOT_FOUND" | "VALIDATION_FAILED" | "PAYLOAD_TOO_LARGE" | "IDEMPOTENCY_CONFLICT" | "ALREADY_MEMBER" | "ACCOUNT_DELETION_BLOCKED" | "IMPORT_IN_PROGRESS" | "IMPORT_UPLOAD_MISSING" | "IMPORT_ROLLBACK_UNAVAILABLE" | "EXPORT_IN_PROGRESS" | "EXPORT_EXPIRED" | "REVENUE_ALREADY_CONNECTED" | "REVENUE_CREDENTIAL_REJECTED" | "RATE_LIMITED" | "RANGE_TOO_LARGE" | "RESOLUTION_NOT_AVAILABLE" | "EVENT_DEFINITION_NAME_TAKEN" | "EVENT_DEFINITION_VERSION_CONFLICT" | "IMPORT_FAILED" | "PROVIDER_UNAVAILABLE" | "DATA_NOT_READY" | "SERVICE_UNAVAILABLE" | "INTERNAL_ERROR";
+        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "REAUTH_REQUIRED" | "SITE_SUSPENDED" | "SITE_NOT_FOUND" | "NOT_FOUND" | "VALIDATION_FAILED" | "PAYLOAD_TOO_LARGE" | "IDEMPOTENCY_CONFLICT" | "ALREADY_MEMBER" | "ACCOUNT_DELETION_BLOCKED" | "IMPORT_IN_PROGRESS" | "IMPORT_UPLOAD_MISSING" | "IMPORT_ROLLBACK_UNAVAILABLE" | "EXPORT_IN_PROGRESS" | "EXPORT_EXPIRED" | "REVENUE_ALREADY_CONNECTED" | "REVENUE_CREDENTIAL_REJECTED" | "ADS_CREDENTIAL_REJECTED" | "RATE_LIMITED" | "RANGE_TOO_LARGE" | "RESOLUTION_NOT_AVAILABLE" | "EVENT_DEFINITION_NAME_TAKEN" | "EVENT_DEFINITION_VERSION_CONFLICT" | "IMPORT_FAILED" | "PROVIDER_UNAVAILABLE" | "DATA_NOT_READY" | "SERVICE_UNAVAILABLE" | "INTERNAL_ERROR";
         ErrorEnvelope: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -5474,8 +7284,11 @@ export interface components {
          *       (`GET /v1/read/site`) and the selectable-site list
          *       (`GET /v1/read/sites`). The minimum, always implied, and the default
          *       when a create request names no scopes.
-         *     - `analytics:read` — the seven aggregate reads under
-         *       `/v1/read/analytics/`. Never granted implicitly.
+         *     - `analytics:read` — the aggregate reads under `/v1/read/analytics/`:
+         *       seven for a key, plus the person-only reads (custom events,
+         *       performance, funnels, recent visitors and one visitor's trail) for
+         *       an OAuth token or a session. Never granted
+         *       implicitly.
          *     - `realtime:read` — a realtime token for the selected site
          *       (`POST /v1/read/realtime/token`).
          *     - `revenue:read` — the revenue reads on the selected site.
@@ -6629,7 +8442,14 @@ export interface components {
             data_sources: components["schemas"]["DataSource"][];
             accuracy: components["schemas"]["Accuracy"];
             freshness: components["schemas"]["AnalyticsFreshness"];
-            /** @description The preceding equal-length period, present only when compared. */
+            /**
+             * @description The previous period the comparison was read over, present only when
+             *     compared: from one range-length before `effective_range.from`, as
+             *     long as the part of the range that had happened by
+             *     `freshness.as_of` (see the `compare` parameter). For a finished
+             *     range that is the whole equal-length period ending at
+             *     `effective_range.from`.
+             */
             comparison_range: components["schemas"]["DateRange"] | null;
             /** @description True when the gateway capped the row set. */
             truncated: boolean;
@@ -6733,7 +8553,11 @@ export interface components {
         AnalyticsOverviewResponse: {
             meta: components["schemas"]["AnalyticsMeta"];
             totals: components["schemas"]["OverviewTotals"];
-            /** @description Totals for the preceding equal-length period, or null. */
+            /**
+             * @description Totals for the previous period (`meta.comparison_range`), or null.
+             *     For a range still in progress the previous period is cut at the
+             *     same point, so the two cover equal stretches.
+             */
             comparison: {
                 totals: components["schemas"]["OverviewTotals"];
             } | null;
@@ -6800,6 +8624,11 @@ export interface components {
         AnalyticsTimeseriesResponse: {
             meta: components["schemas"]["AnalyticsMeta"];
             series: components["schemas"]["TimeseriesPoint"][];
+            /**
+             * @description The previous period's buckets (`meta.comparison_range`), or null.
+             *     For a range still in progress they stop at the same offset the
+             *     current buckets have reached.
+             */
             comparison: {
                 series: components["schemas"]["TimeseriesPoint"][];
             } | null;
@@ -6862,6 +8691,38 @@ export interface components {
             meta: components["schemas"]["AnalyticsMeta"];
             items: components["schemas"]["PageRow"][];
         };
+        /**
+         * @description The channel a source tuple belongs to, computed by the server from the
+         *     tuple's referrer host, `utm_source` and `utm_medium`. Rules are tried in
+         *     this order and the first match wins:
+         *
+         *     - `paid`: a paid `utm_medium` (cpc, ppc, paid, paidsearch, paid_search,
+         *       paidsocial, paid_social, paid_media, display, banner, cpm, ads).
+         *     - `email`: `utm_medium` email or newsletter, a `utm_source` naming a
+         *       newsletter or email tool, a `utm_source` of email or newsletter with
+         *       no `utm_medium`, or a webmail referrer.
+         *     - `affiliate`: `utm_medium` affiliate or partner.
+         *     - `ai`: an AI assistant referrer, or with no referrer a utm tag naming
+         *       one.
+         *     - `organic_search`: a search-engine referrer, `utm_medium` organic, or
+         *       with no referrer a `utm_source` naming an engine.
+         *     - `social`: a social-network referrer, a social `utm_medium`, or with no
+         *       referrer a `utm_source` naming a network.
+         *     - `referral`: any other referrer, or a visit with a `utm_source` or
+         *       `utm_medium` no rule matched.
+         *     - `direct`: no referrer, no `utm_source` and no `utm_medium`.
+         *       `utm_campaign` is not read: a link tagged with only a campaign and
+         *       no referrer is `direct`.
+         *
+         *     utm values compare case-insensitively, with `-`, `_` and spaces as one
+         *     separator. **An ad click without utm tags is not `paid` here**: a visit
+         *     that arrived with only a click id (`gclid`, `fbclid`, …) is stored under
+         *     the platform's host, and the sources rollup does not keep the click id,
+         *     so it reads as `organic_search` or `social`. Tag ad links with a paid
+         *     `utm_medium` to count them as `paid`.
+         * @enum {string}
+         */
+        SourceChannel: "paid" | "email" | "affiliate" | "ai" | "organic_search" | "social" | "referral" | "direct";
         SourceRow: {
             /**
              * @description The canonical external referrer host — lowercase, no `www.`, no
@@ -6874,6 +8735,7 @@ export interface components {
             utm_source: string;
             utm_medium: string;
             utm_campaign: string;
+            channel: components["schemas"]["SourceChannel"];
             /** Format: int64 */
             views: number;
             /**
@@ -6887,6 +8749,30 @@ export interface components {
         AnalyticsSourcesResponse: {
             meta: components["schemas"]["AnalyticsMeta"];
             items: components["schemas"]["SourceRow"][];
+        };
+        ReferrerPathRow: {
+            /** @description The referrer host this page is on, as `SourceRow.referrer_domain` spells it. */
+            referrer_domain: string;
+            /**
+             * @description The referring page's path: no query string, no fragment and no
+             *     `;` parameters, at most 200 characters. A segment shaped like a
+             *     token or an email address reads `[redacted]`, and paths that become
+             *     the same after that are one row with their counts summed. Never
+             *     empty and never `/`.
+             */
+            path: string;
+            /** Format: int64 */
+            views: number;
+            /** Format: int64 */
+            visitors: number;
+        };
+        ReferrerPathsResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            /**
+             * @description Grouped by host in the order the hosts were named, each host's paths
+             *     ranked by visitors. Empty when no named host sent a path.
+             */
+            items: components["schemas"]["ReferrerPathRow"][];
         };
         GeographyRow: {
             country: string;
@@ -7114,6 +9000,33 @@ export interface components {
             meta: components["schemas"]["AnalyticsMeta"];
             items: components["schemas"]["CustomEventRow"][];
         };
+        AnalyticsCustomEventPropertiesResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            event_name: string;
+            properties: components["schemas"]["CustomEventPropertyBreakdown"][];
+        };
+        CustomEventPropertyBreakdown: {
+            key: string;
+            values: components["schemas"]["CustomEventPropertyValue"][];
+            /** @description Every value below the cut, together; null when nothing was cut. */
+            other: components["schemas"]["CustomEventPropertyCounts"] | null;
+        };
+        CustomEventPropertyValue: {
+            value: string;
+            /** Format: int64 */
+            events: number;
+            /** Format: int64 */
+            visitors: number;
+        };
+        CustomEventPropertyCounts: {
+            /** Format: int64 */
+            events: number;
+            /**
+             * Format: int64
+             * @description Unique visitors across the folded values, each counted once.
+             */
+            visitors: number;
+        };
         /**
          * @description Web-vital percentiles are the merged t-digest read at
          *     [0.5, 0.75, 0.9, 0.95, 0.99]; `mean` is `value_sum / samples`.
@@ -7228,6 +9141,26 @@ export interface components {
             count: number;
             /** @description count / step-1 count, in [0, 1]; 0 when the funnel entry is empty. */
             conversion_rate: number;
+            /**
+             * Format: int64
+             * @description Resolved visitors (the `identify()` hash where one was paired in the
+             *     range, else the anonymous id) who reached at least this step and have
+             *     at least one attributed, converted charge in the range. Counted per
+             *     visitor in both scopes, because a charge is attributed to a visitor,
+             *     not to a session. The charge need not come after the step.
+             *
+             *     **Owner-only, like `VisitorRevenue`:** present only for a caller
+             *     holding `revenue:read` (on `/v1/read`, also as a granted scope);
+             *     absent, never `0`, for anyone else.
+             */
+            buyers?: number;
+            /**
+             * Format: int64
+             * @description Gross amount of those buyers' attributed, converted charges in the
+             *     range, in the site's reporting currency (`currency` on the response),
+             *     minor units. Present exactly when `buyers` is.
+             */
+            revenue_minor?: number;
         };
         FunnelMeta: {
             requested_range: components["schemas"]["DateRange"];
@@ -7242,12 +9175,25 @@ export interface components {
         AnalyticsFunnelResponse: {
             meta: components["schemas"]["FunnelMeta"];
             steps: components["schemas"]["FunnelStep"][];
+            /**
+             * @description The site's reporting currency for every step's `revenue_minor`, or
+             *     null when no step had a buyer. Present exactly when the steps carry
+             *     `buyers` and `revenue_minor` (owner-only).
+             */
+            currency?: components["schemas"]["Currency"] | null;
         };
         /**
-         * @description Ordered funnel step keys, each matching a pageview's path or another
-         *     event's name. Exactly the shape
+         * @description Ordered funnel steps. Exactly the shape
          *     `GET /v1/sites/{site_id}/analytics/funnel` takes as repeated `steps=`
          *     parameters, so a stored definition can be handed to it unchanged.
+         *
+         *     A step is either a plain key, matching a pageview's path or another
+         *     event's name exactly, or a JSON step object (it starts with `{`):
+         *     `{"page":"/discount/*"}` matches pageviews whose path fits the pattern,
+         *     `*` standing for any run of characters; `{"event":"plan_selected",
+         *     "where":{"plan":"yearly"}}` matches that custom event or conversion
+         *     when every listed property equals the given text (a number or boolean
+         *     compares as its JSON text), at most 3 conditions per step.
          */
         FunnelStepKeys: string[];
         /**
@@ -7505,6 +9451,136 @@ export interface components {
          */
         RevenueConnectionStatus: "active" | "degraded" | "disabled";
         /**
+         * @description Why the last sync failed: Meta refused the token (`unauthorized`),
+         *     this install's credential keyring cannot decrypt the stored token
+         *     (`credential_undecryptable`: a key was removed from
+         *     `OA_CREDENTIAL_KEYRING`; syncing goes on and recovers once the key is
+         *     restored and the worker restarted, or the owner reconnects), Meta
+         *     asked us to slow down (`rate_limited`), did not answer
+         *     (`unavailable`), or sent something that could not be read
+         *     (`invalid_response`). Never Meta's own message.
+         * @enum {string}
+         */
+        MetaAdsError: "unauthorized" | "credential_undecryptable" | "rate_limited" | "unavailable" | "invalid_response";
+        /** @description A site's Meta ad account connection. **No field carries the token.** */
+        MetaAdsConnection: {
+            /**
+             * @description `active` is synced every six hours. `needs_reconnect` means Meta
+             *     refused the token and syncing has stopped until the owner connects
+             *     again.
+             * @enum {string}
+             */
+            status: "active" | "needs_reconnect";
+            ad_account_id: string;
+            /** @description The account's name as Meta reported it on connect. */
+            ad_account_name: string;
+            /**
+             * @description Whether Meta reported the ad account active (`account_status` 1)
+             *     when it was connected. `false` for a disabled, closed or unsettled
+             *     account, which can be connected but has no new spend to read;
+             *     `null` when Meta did not say.
+             */
+            ad_account_active: boolean | null;
+            /** @description The ad account's currency; spend is reported in it. */
+            currency: string;
+            /** @description The last four characters of the stored token, for display. Empty for a short token. */
+            token_last4: string;
+            /** Format: date-time */
+            connected_at: string;
+            /** Format: date-time */
+            last_attempted_at: string | null;
+            /**
+             * Format: date-time
+             * @description The last sync that read its whole window. Not moved by a failure.
+             */
+            last_synced_at: string | null;
+            /** Format: date-time */
+            next_sync_at: string;
+            last_error: components["schemas"]["MetaAdsError"] | null;
+        };
+        MetaAdsNotConnected: {
+            /** @enum {string} */
+            status: "not_connected";
+        };
+        ConnectMetaAdsRequest: {
+            /** @description The ad account id, `act_` plus digits. Bare digits are accepted. */
+            ad_account_id: string;
+            /** @description A token with `ads_read` on the ad account. Stored encrypted, never returned. */
+            access_token: string;
+        };
+        AdSpend: {
+            /** @description Integer minor units of `currency`. */
+            amount_minor: number;
+            currency: string;
+        };
+        /**
+         * @description Why `roas` is null: nothing was spent (`no_spend`), or the spend could
+         *     not be converted to the reporting currency because a day had no ECB
+         *     rate (`no_rate`).
+         * @enum {string}
+         */
+        AdRoasUnavailable: "no_spend" | "no_rate";
+        AdCampaignRow: {
+            /** @description Meta's campaign id. */
+            id: string;
+            /** @description The campaign's newest name in the range; empty when Meta sent none. */
+            name: string;
+            spend: components["schemas"]["AdSpend"];
+            /** @description Spend in the reporting currency; null when a day had no rate. */
+            spend_converted_minor: number | null;
+            /** @description Last-touch revenue whose `utm_campaign` matched, in the reporting currency. */
+            revenue_minor: number;
+            orders: number;
+            /** @description revenue_minor / spend_converted_minor. */
+            roas: number | null;
+            roas_unavailable: components["schemas"]["AdRoasUnavailable"] | null;
+            /**
+             * @description How revenue was matched to this campaign; null when nothing matched.
+             * @enum {string|null}
+             */
+            matched_by: "id" | "name" | "id_and_name" | null;
+        };
+        AdCampaignsResponse: {
+            connection: components["schemas"]["MetaAdsConnectionSummary"] | null;
+            /** @description The site's reporting currency; revenue and converted spend are in it. */
+            currency: string;
+            /**
+             * Format: date
+             * @description The first spend day read, inclusive.
+             */
+            from_day: string;
+            /**
+             * Format: date
+             * @description The last spend day read, inclusive.
+             */
+            to_day: string;
+            campaigns: components["schemas"]["AdCampaignRow"][];
+            totals: {
+                spend: components["schemas"]["AdSpend"];
+                /** @description Null when any campaign's spend could not be converted. */
+                spend_converted_minor: number | null;
+                revenue_minor: number;
+                orders: number;
+                roas: number | null;
+                roas_unavailable: components["schemas"]["AdRoasUnavailable"] | null;
+            };
+            /** @description Campaigns that spent and matched no `utm_campaign` value with revenue. */
+            unmatched: {
+                campaigns: number;
+                spend: components["schemas"]["AdSpend"];
+                spend_converted_minor: number | null;
+            };
+        };
+        MetaAdsConnectionSummary: {
+            /** @enum {string} */
+            status: "active" | "needs_reconnect";
+            ad_account_name: string;
+            currency: string;
+            /** Format: date-time */
+            last_synced_at: string | null;
+            last_error: components["schemas"]["MetaAdsError"] | null;
+        };
+        /**
          * @description A site's revenue connection. **No field of this object ever carries a
          *     secret**: the stored API key and webhook signing secret go in on connect
          *     and are never returned by any operation.
@@ -7760,7 +9836,11 @@ export interface components {
         RevenueSummaryResponse: {
             meta: components["schemas"]["AnalyticsMeta"];
             totals: components["schemas"]["RevenueTotals"];
-            /** @description Totals for the preceding equal-length period, or null. */
+            /**
+             * @description Totals for the previous period (`meta.comparison_range`), or null.
+             *     For a range still in progress the previous period is cut at the
+             *     same point, so the two cover equal stretches.
+             */
             comparison: {
                 totals: components["schemas"]["RevenueTotals"];
             } | null;
@@ -7770,6 +9850,294 @@ export interface components {
              *     answers "up or down", which a per-currency residue cannot.
              */
             unconverted: components["schemas"]["RevenueUnconvertedCurrency"][];
+        };
+        /**
+         * @default first
+         * @enum {string}
+         */
+        RevenueAttributionTouch: "first" | "last";
+        /**
+         * @default referrer_domain
+         * @enum {string}
+         */
+        RevenueAttributionDimension: "referrer_domain" | "utm_source" | "utm_medium" | "utm_campaign" | "entry_page";
+        RevenueAttributionRow: {
+            /**
+             * @description The touch's value for this dimension. `null` is the unattributed
+             *     row (no matched attribution); the empty string is a real value
+             *     (no referrer, no UTM tag).
+             */
+            value: string | null;
+            /**
+             * Format: int64
+             * @description Converted gross of every eligible charge in this row, in the minor
+             *     unit of the response's `currency`: new subscriptions, one-off
+             *     purchases, renewals and plan changes alike, so the rows add up to
+             *     the summary's charge gross. `recurring_revenue_minor` is the part
+             *     renewals and plan changes brought.
+             */
+            revenue_minor: number;
+            /**
+             * Format: int64
+             * @description The part of `revenue_minor` from subscription renewals and plan
+             *     changes (the purchase kind from the invoice join of
+             *     `/revenue/subscriptions/summary`). `revenue_minor -
+             *     recurring_revenue_minor` is first-purchase revenue.
+             */
+            recurring_revenue_minor: number;
+            /**
+             * Format: int64
+             * @description Conversions: charges that started a subscription or were a one-off
+             *     purchase, converted to the reporting currency or not. Renewals and
+             *     plan changes are not counted. A charge whose invoice has not been
+             *     seen yet reads as a one-off.
+             */
+            orders: number;
+            /**
+             * Format: int64
+             * @description Charges of any purchase kind, renewals included, with no usable
+             *     exchange rate: missing from `revenue_minor`, never folded in as zero.
+             */
+            unconverted_orders: number;
+            /**
+             * Format: int64
+             * @description Distinct attributed identities with a conversion (new subscription
+             *     or one-off purchase) in this row. A customer who only renewed is
+             *     not a buyer here.
+             */
+            buyers: number;
+            /**
+             * Format: int64
+             * @description Unique visitors whose session entered with this value. `null` on
+             *     the unattributed row and when `visitors_available` is false.
+             */
+            visitors: number | null;
+            /** @description `buyers / visitors`, or `null` where `visitors` is null or zero. */
+            conversion_rate: number | null;
+            /**
+             * @description `revenue_minor / visitors`, unrounded, or `null` where `visitors`
+             *     is null or zero. Renewals are in `revenue_minor`, so this is
+             *     revenue per visitor, not first-purchase revenue per visitor.
+             */
+            revenue_per_visitor_minor: number | null;
+        };
+        RevenueAttributionResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            touch: components["schemas"]["RevenueAttributionTouch"];
+            dimension: components["schemas"]["RevenueAttributionDimension"];
+            /** @description The site's reporting currency, which every `*_minor` field is in. */
+            currency: string;
+            /**
+             * @description Whether visitors, conversion rate and revenue per visitor were
+             *     computed. False above 92 days, and when the visitors read failed
+             *     (then `meta.partial` is true as well).
+             */
+            visitors_available: boolean;
+            rows: components["schemas"]["RevenueAttributionRow"][];
+        };
+        RevenueEventBeforePurchaseRow: {
+            event_name: string;
+            event_type: string;
+            /**
+             * Format: int64
+             * @description Buyers who fired the event inside the window before their first
+             *     purchase in the range. A purchase is a charge that started a
+             *     subscription or was a one-off; renewals and plan changes are not.
+             */
+            buyers: number;
+            /**
+             * Format: int64
+             * @description How many times those buyers fired it inside that window.
+             */
+            events: number;
+            /** @description `buyers / totals.buyers`, or `null` when there were no buyers. */
+            buyer_rate: number | null;
+            /**
+             * Format: int64
+             * @description Visitors with no charge of any kind in the range (renewing
+             *     customers are excluded too) who fired the event inside the range.
+             */
+            non_buyer_visitors: number;
+            /**
+             * @description `non_buyer_visitors / (totals.visitors - payers)`, where payers are
+             *     `totals.buyers` plus customers who only renewed, or `null` when that
+             *     difference is not positive. Approximate.
+             */
+            non_buyer_rate: number | null;
+        };
+        RevenueEventsBeforePurchaseResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            /** Format: int64 */
+            window_ms: number;
+            totals: {
+                /**
+                 * Format: int64
+                 * @description Distinct attributed buyers in the range: identities with a new
+                 *     subscription or one-off charge. A customer whose only charges in
+                 *     the range were renewals or plan changes is not counted, and is
+                 *     not a non-buyer either.
+                 */
+                buyers: number;
+                /**
+                 * Format: int64
+                 * @description Visitors in the range, the overview's estimate.
+                 */
+                visitors: number;
+            };
+            rows: components["schemas"]["RevenueEventBeforePurchaseRow"][];
+        };
+        /**
+         * @description How far a segment's own numbers can be trusted: `low` under 100
+         *     visitors or under 3 buyers, `high` at 1,000 visitors and 10 buyers or
+         *     more, `medium` in between. The response's `thresholds.confidence` carries
+         *     these edges.
+         * @enum {string}
+         */
+        RevenueSegmentConfidence: "low" | "medium" | "high";
+        RevenueSegment: {
+            /** @description The session's entry referrer domain. The empty string is Direct (no referrer). */
+            source: string;
+            /** @description ISO 3166-1 alpha-2 country of the session, or the empty string when unknown. */
+            country: string;
+            /** @description Device type of the session (`desktop`, `mobile`, `tablet`, …), or the empty string when unknown. */
+            device: string;
+            /**
+             * Format: int64
+             * @description Unique visitors whose session started in the range in this segment.
+             */
+            visitors: number;
+            /**
+             * Format: int64
+             * @description Distinct attributed identities with a conversion whose last touch is in this segment.
+             */
+            buyers: number;
+            /**
+             * Format: int64
+             * @description Conversions (new subscriptions and one-off purchases), converted to the reporting currency or not.
+             */
+            orders: number;
+            /**
+             * Format: int64
+             * @description Reporting-currency gross of the converted orders, in the minor unit of `currency`.
+             */
+            revenue_minor: number;
+            /**
+             * Format: int64
+             * @description Orders with no usable exchange rate, missing from `revenue_minor`.
+             */
+            unconverted_orders: number;
+            /** @description `buyers / visitors`, unsmoothed; `null` with no visitors. */
+            conversion_rate: number | null;
+            /** @description `(buyers + k × site.conversion_rate) / (visitors + k)`. */
+            smoothed_conversion_rate: number;
+            /** @description `revenue_minor / (orders - unconverted_orders)`, unrounded: revenue over the converted orders that produced it, since an unconverted order is missing from `revenue_minor`. `null` when no order converted. */
+            average_order_value_minor: number | null;
+            /** @description `revenue_minor / visitors`, unsmoothed and unrounded; `null` with no visitors. */
+            value_per_visitor_minor: number | null;
+            /** @description `(revenue_minor + k × site.value_per_visitor_minor) / (visitors + k)`, unrounded. The sort key. */
+            smoothed_value_per_visitor_minor: number;
+            confidence: components["schemas"]["RevenueSegmentConfidence"];
+        };
+        RevenueSegmentsResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            /**
+             * @description `insufficient_data` when the range has fewer than
+             *     `thresholds.min_buyers` attributed buyers or no visitors; then
+             *     `segments` is empty and `site` says how far off it is.
+             * @enum {string}
+             */
+            status: "ok" | "insufficient_data";
+            /** @description The site's reporting currency, which every `*_minor` field is in. */
+            currency: string;
+            /** @description The whole site over the range, the rates every segment is smoothed toward. */
+            site: {
+                /**
+                 * Format: int64
+                 * @description Unique visitors with a session in the range.
+                 */
+                visitors: number;
+                /**
+                 * Format: int64
+                 * @description Distinct attributed identities with a conversion in the range
+                 *     whose last visit was a session of the range.
+                 */
+                buyers: number;
+                /**
+                 * Format: int64
+                 * @description Conversions only: new subscriptions and one-off purchases in the
+                 *     range whose last visit was a session of the range. Renewals and
+                 *     plan changes are not orders here, so this is not the site's
+                 *     order count.
+                 */
+                orders: number;
+                /**
+                 * Format: int64
+                 * @description Reporting-currency gross of the converted `orders`, in the minor
+                 *     unit of `currency`: new revenue from conversions, not the
+                 *     site's revenue. Renewals and plan changes are not in it.
+                 */
+                revenue_minor: number;
+                /**
+                 * Format: int64
+                 * @description Of `orders`, those with no usable exchange rate, missing from `revenue_minor`.
+                 */
+                unconverted_orders: number;
+                /**
+                 * Format: int64
+                 * @description Attributed buyers with a conversion in the range whose last
+                 *     visit started before it, and none after: not in `buyers`,
+                 *     `orders` or `revenue_minor`, because they are not visitors of
+                 *     the range.
+                 */
+                buyers_last_visit_before_range: number;
+                /**
+                 * Format: int64
+                 * @description Attributed buyers left out because their last-touch session was
+                 *     retracted or never recorded, and who are in neither `buyers` nor
+                 *     `buyers_last_visit_before_range`.
+                 */
+                buyers_last_visit_missing: number;
+                /** @description `buyers / visitors`; `null` with no visitors. */
+                conversion_rate: number | null;
+                /** @description `revenue_minor / visitors`, unrounded; `null` with no visitors. */
+                value_per_visitor_minor: number | null;
+            };
+            /** @description Shown segments, highest `smoothed_value_per_visitor_minor` first, at most `limit`. */
+            segments: components["schemas"]["RevenueSegment"][];
+            /**
+             * Format: int64
+             * @description Segments left out: those with fewer than
+             *     `thresholds.min_segment_visitors` visitors and, when exactly one
+             *     is, the smallest shown segment with it, so the site totals minus
+             *     the shown segments are never one hidden segment's own counts.
+             */
+            hidden_segments: number;
+            thresholds: {
+                /** @description Attributed buyers the range needs before any segment is ranked (10). */
+                min_buyers: number;
+                /** @description Visitors a segment needs to be shown (20). */
+                min_segment_visitors: number;
+                /**
+                 * @description The edges of `RevenueSegmentConfidence`: a segment is `low`
+                 *     under `low_visitors` visitors or under `low_buyers` buyers,
+                 *     `high` at `high_visitors` visitors and `high_buyers` buyers or
+                 *     more, `medium` in between.
+                 */
+                confidence: {
+                    /** @description Under this many visitors a segment is `low` (100). */
+                    low_visitors: number;
+                    /** @description Under this many buyers a segment is `low` (3). */
+                    low_buyers: number;
+                    /** @description A `high` segment has at least this many visitors (1,000). */
+                    high_visitors: number;
+                    /** @description A `high` segment has at least this many buyers (10). */
+                    high_buyers: number;
+                };
+            };
+            prior: {
+                /** @description How many visitors' worth of weight the site-wide rate carries in the smoothing (200). */
+                k: number;
+            };
         };
         /**
          * @description One bucket, with `RevenueTotals`' measures inlined. Written out rather
@@ -7804,6 +10172,204 @@ export interface components {
         RevenueTimeseriesResponse: {
             meta: components["schemas"]["AnalyticsMeta"];
             series: components["schemas"]["RevenueTimeseriesPoint"][];
+        };
+        /**
+         * @description Subscription levels at both ends of a range and the movements inside
+         *     it (Perier fork, gap 7). Money is MRR in the site's `reporting_currency`
+         *     as integer minor units, list price normalized to a month. Movements are
+         *     additive, so `mrr_end = mrr_start + new + expansion - contraction - churned`
+         *     holds whenever no subscription's currency was unconverted.
+         */
+        SubscriptionTotals: {
+            currency: components["schemas"]["ReportingCurrency"];
+            /**
+             * Format: int64
+             * @description MRR at the start of the range.
+             */
+            mrr_start_minor: number;
+            /**
+             * Format: int64
+             * @description MRR at the end of the range.
+             */
+            mrr_end_minor: number;
+            /**
+             * Format: int64
+             * @description Paying subscriptions at the start of the range (trials excluded).
+             */
+            active_start: number;
+            /**
+             * Format: int64
+             * @description Paying subscriptions at the end of the range (trials excluded).
+             */
+            active_end: number;
+            /** Format: int64 */
+            trialing_start: number;
+            /** Format: int64 */
+            trialing_end: number;
+            /**
+             * Format: int64
+             * @description MRR added by subscriptions that started.
+             */
+            new_mrr_minor: number;
+            /**
+             * Format: int64
+             * @description MRR added by plan changes, as a positive amount.
+             */
+            expansion_mrr_minor: number;
+            /**
+             * Format: int64
+             * @description MRR removed by plan changes, as a positive amount.
+             */
+            contraction_mrr_minor: number;
+            /**
+             * Format: int64
+             * @description MRR removed by subscriptions that ended, as a positive amount.
+             */
+            churned_mrr_minor: number;
+            /**
+             * Format: int64
+             * @description Subscriptions that started (a trial counts when it converts, not when it starts).
+             */
+            new_subscriptions: number;
+            /**
+             * Format: int64
+             * @description Subscriptions that ended.
+             */
+            churned_subscriptions: number;
+            /** Format: int64 */
+            trials_started: number;
+            /** Format: int64 */
+            trials_converted: number;
+            /**
+             * Format: int64
+             * @description Trials that ended without converting.
+             */
+            trials_expired: number;
+            /**
+             * Format: int64
+             * @description Cancellations set to take effect at the period end.
+             */
+            cancels_scheduled: number;
+            /**
+             * Format: int64
+             * @description Scheduled cancellations that were withdrawn.
+             */
+            cancels_undone: number;
+            /**
+             * Format: int64
+             * @description Subscriptions with a lifecycle fact whose currency had no usable rate. Their MRR is not in the totals.
+             */
+            unconverted_subscriptions: number;
+        };
+        /**
+         * @description What a charge paid for, from the invoice's billing reason. `new` is a
+         *     subscription's first invoice, `renewal` a later cycle, `plan_change` a
+         *     proration or update invoice, and `one_off` a charge with no subscription
+         *     invoice (a one-time purchase, or a charge whose invoice has not arrived).
+         * @enum {string}
+         */
+        SubscriptionPurchaseKind: "new" | "renewal" | "plan_change" | "one_off";
+        SubscriptionPurchaseKindRow: {
+            purchase_kind: components["schemas"]["SubscriptionPurchaseKind"];
+            /** Format: int64 */
+            charges: number;
+            /**
+             * Format: int64
+             * @description Gross of those charges in the site's `reporting_currency`. Refunds are not netted here.
+             */
+            charge_gross_minor: number;
+            /**
+             * Format: int64
+             * @description Charges of this kind whose currency had no usable rate, so not in `charge_gross_minor`.
+             */
+            unconverted_count: number;
+        };
+        SubscriptionSummaryResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            totals: components["schemas"]["SubscriptionTotals"];
+            /**
+             * @description One row per purchase kind that had a charge in the range, in enum
+             *     order. Empty with `meta.partial` true when the split could not be read.
+             */
+            purchase_kinds: components["schemas"]["SubscriptionPurchaseKindRow"][];
+        };
+        /** @description One site-local day. Levels are end-of-day; movements are the day's. */
+        SubscriptionTimeseriesPoint: {
+            bucket: components["schemas"]["UtcInstant"];
+            currency: components["schemas"]["ReportingCurrency"];
+            /**
+             * Format: int64
+             * @description MRR at the end of the day.
+             */
+            mrr_minor: number;
+            /**
+             * Format: int64
+             * @description Paying subscriptions at the end of the day.
+             */
+            active: number;
+            /**
+             * Format: int64
+             * @description Trialing subscriptions at the end of the day.
+             */
+            trialing: number;
+            /**
+             * Format: int64
+             * @description The day's net MRR movement.
+             */
+            net_mrr_minor: number;
+            /**
+             * Format: int64
+             * @description MRR added by subscriptions that started.
+             */
+            new_mrr_minor: number;
+            /**
+             * Format: int64
+             * @description MRR added by plan changes, as a positive amount.
+             */
+            expansion_mrr_minor: number;
+            /**
+             * Format: int64
+             * @description MRR removed by plan changes, as a positive amount.
+             */
+            contraction_mrr_minor: number;
+            /**
+             * Format: int64
+             * @description MRR removed by subscriptions that ended, as a positive amount.
+             */
+            churned_mrr_minor: number;
+            /**
+             * Format: int64
+             * @description Subscriptions that started (a trial counts when it converts, not when it starts).
+             */
+            new_subscriptions: number;
+            /**
+             * Format: int64
+             * @description Subscriptions that ended.
+             */
+            churned_subscriptions: number;
+            /** Format: int64 */
+            trials_started: number;
+            /** Format: int64 */
+            trials_converted: number;
+            /**
+             * Format: int64
+             * @description Trials that ended without converting.
+             */
+            trials_expired: number;
+            /**
+             * Format: int64
+             * @description Cancellations set to take effect at the period end.
+             */
+            cancels_scheduled: number;
+            /**
+             * Format: int64
+             * @description Scheduled cancellations that were withdrawn.
+             */
+            cancels_undone: number;
+        };
+        SubscriptionTimeseriesResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            series: components["schemas"]["SubscriptionTimeseriesPoint"][];
         };
         RevenueTransaction: {
             /** @description The provider's own object id. Also the journey path segment. */
@@ -7866,6 +10432,20 @@ export interface components {
             product_name: string | null;
             matched_via: components["schemas"]["RevenueMatchedVia"];
             confidence: components["schemas"]["RevenueMatchConfidence"];
+            /**
+             * @description For a charge, what it paid for (Perier fork, gap 7): `new`,
+             *     `renewal`, `plan_change` or `one_off`, from the provider's invoice.
+             *     Null on a refund or a dispute, which have no purchase of their own.
+             */
+            purchase_kind: components["schemas"]["SubscriptionPurchaseKind"] | null;
+            /**
+             * @description The anonymous id the buyer had in the purchase's last-touch session,
+             *     the same id the visitor surfaces show, for drawing the same
+             *     generated face. It rotates daily; two charges share it only when
+             *     they share a last-touch session. Null when the charge matched no
+             *     visitor. Never the identify() hash.
+             */
+            visitor: string | null;
         };
         /**
          * @description Which exact signal matched this transaction to a visitor (ADR-0033, D6),
@@ -8407,10 +10987,120 @@ export interface components {
             revenue_events?: components["schemas"]["RevenueJourneyEntry"][];
         };
         /**
+         * @description Where a mention was posted. `x` only for now; the column and this enum
+         *     exist so other platforms can be added without a new resource.
+         * @enum {string}
+         */
+        MentionPlatform: "x";
+        SiteMentionSettings: {
+            /** @description The site's domain. Always searched while watching is on; never stored as a term. */
+            domain: string;
+            /** @description Whether the poller searches X for this site. */
+            x_enabled: boolean;
+            /** @description Extra search terms besides the domain, such as the product name. */
+            terms: string[];
+            /** @description When the last poll for this site finished, or null if it never ran. */
+            last_polled_at: components["schemas"]["UtcInstant"] | null;
+            /**
+             * @description Why the last poll failed, or null when it succeeded or never ran.
+             *     `unavailable` means the search service did not answer or returned
+             *     an error status; `invalid_response` means it answered with something
+             *     that could not be read.
+             */
+            last_error: ("unavailable" | "invalid_response") | null;
+        };
+        UpdateSiteMentionSettingsRequest: {
+            x_enabled?: boolean;
+            terms?: string[];
+        };
+        MentionAuthor: {
+            /** @description The account's handle, without the leading `@`. */
+            handle: string;
+            name: string;
+            followers: number | null;
+            /** Format: uri */
+            url: string;
+            /**
+             * @description Path of the author's profile picture on this API
+             *     (`/v1/sites/{site_id}/mentions/avatars/{platform}/{handle}`), or null
+             *     when no picture has been stored yet. The picture is downloaded by the
+             *     worker and served from here, so showing it never contacts the
+             *     platform from the viewer's browser.
+             */
+            avatar_url: string | null;
+        };
+        Mention: {
+            /** Format: uuid */
+            id: string;
+            platform: components["schemas"]["MentionPlatform"];
+            /** @description The platform's own post id. */
+            post_id: string;
+            /** Format: uri */
+            url: string;
+            /** @description The post text with shortened links expanded, cut at 1000 characters. */
+            text: string;
+            author: components["schemas"]["MentionAuthor"];
+            posted_at: components["schemas"]["UtcInstant"];
+            /** @description The search term (the domain or one of the extra terms) that first found this post. */
+            matched_term: string;
+            links_to_site: boolean;
+            likes: number | null;
+            reposts: number | null;
+            replies: number | null;
+            quotes: number | null;
+            views: number | null;
+            first_seen_at: components["schemas"]["UtcInstant"];
+            refreshed_at: components["schemas"]["UtcInstant"];
+        };
+        MentionsResponse: {
+            items: components["schemas"]["Mention"][];
+            /** @description Pass as `cursor` for the next page, or null on the last one. */
+            next_cursor: string | null;
+            has_more: boolean;
+        };
+        /**
+         * @description The note, trimmed, 1 to 280 characters. No control characters other
+         *     than a newline (`\n`).
+         */
+        ChartNoteText: string;
+        /** @description Who wrote the note, by display name only. */
+        ChartNoteAuthor: {
+            /** @description The account's display name. Null when it was never set. */
+            name: string | null;
+        };
+        /**
+         * @description A short note pinned to a moment on the site's chart: a launch, a
+         *     pricing change. Shown to every member of the site.
+         */
+        ChartNote: {
+            /** Format: uuid */
+            id: string;
+            at: components["schemas"]["UtcInstant"];
+            text: components["schemas"]["ChartNoteText"];
+            /** @description The author, or null once their account is deleted. */
+            created_by: components["schemas"]["ChartNoteAuthor"] | null;
+            created_at: components["schemas"]["UtcInstant"];
+            updated_at: components["schemas"]["UtcInstant"];
+        };
+        ChartNotesResponse: {
+            items: components["schemas"]["ChartNote"][];
+        };
+        CreateChartNoteRequest: {
+            at: components["schemas"]["UtcInstant"];
+            text: components["schemas"]["ChartNoteText"];
+        };
+        UpdateChartNoteRequest: {
+            at?: components["schemas"]["UtcInstant"];
+            text?: components["schemas"]["ChartNoteText"];
+        };
+        /**
          * @description A site's tracker/ingest settings — the stored values `GET
          *     /v1/tracker/config` is projected from. A site with no settings row is
          *     served the product defaults, and this shape does not distinguish the two:
          *     what a browser gets is the same either way.
+         *
+         *     `exclusions` and `exclusions_country_active` are the exception: they
+         *     are read by the collector and never projected into the tracker config.
          */
         SiteIngestSettings: {
             /**
@@ -8447,6 +11137,92 @@ export interface components {
              *     that comes with linking a visitor to an order is the site's.
              */
             attributed_revenue: boolean;
+            exclusions: components["schemas"]["IngestExclusions"];
+            /**
+             * @description Whether country exclusions can take effect on this install: `true`
+             *     when the collector's own GeoIP database has resolved a country for
+             *     any request in the last seven days. `false` means it has not, so on
+             *     an install that resolves countries only that way, country
+             *     exclusions are stored but match nothing. `null` when it could not
+             *     be determined (no realtime store configured, or it did not answer).
+             *     Never a reason to refuse a write.
+             *
+             *     A country taken from a platform header (`cf-ipcountry`,
+             *     `x-vercel-ip-country`, `fly-client-country`) does not set this:
+             *     the collector cannot tell whether the deployment's proxy set that
+             *     header or a visitor did. Such a header country is still matched
+             *     against country exclusions, so a deployment that gets countries
+             *     only from a platform header can show `false` while its country
+             *     exclusions apply.
+             */
+            exclusions_country_active: boolean | null;
+        };
+        /**
+         * @description Traffic the site does not count. Enforced in the collector: an event
+         *     that matches any entry is dropped before it is queued or stored, does
+         *     not reach realtime, and is not counted anywhere — not in reports, not
+         *     in usage.
+         *
+         *     `POST /v1/events` answers an excluded event exactly as it answers the
+         *     same event counted. The first delivery counts as `accepted`; a retry
+         *     within the dedup window counts as `duplicate`; a changed body under the
+         *     same `event_id` is a `409`; and when the queue is unavailable or the
+         *     batch is refused, the excluded event gets the same `503` or refusal.
+         *     To make that possible the collector keeps, for the dedup window, a
+         *     payload hash and an acceptance time under a hash of
+         *     `(site_id, event_id)` — never the address or the payload.
+         *
+         *     Two differences remain. A request made only of excluded events skips
+         *     the stream write, the usage increment and the realtime update, so it
+         *     can answer measurably faster than the same request counted. And an
+         *     excluded `POST /v1/realtime/heartbeat` answers `204` without touching
+         *     the realtime store, so while that store is down it is still a `204`
+         *     where a counted heartbeat is a `503`.
+         *
+         *     A change takes effect when the collector's ingest-config cache picks up
+         *     the new `config_version`, the same as every other ingest setting.
+         *
+         *     Independent of the tracker's browser-side opt-out (`#oa-ignore`).
+         */
+        IngestExclusions: {
+            /**
+             * @description IPv4 or IPv6 addresses or CIDR ranges, stored as CIDR with host
+             *     bits cleared (`203.0.113.7` becomes `203.0.113.7/32`). An
+             *     IPv4-mapped IPv6 entry is stored as IPv4. Matched against the
+             *     client address the collector reads from the trusted proxy headers,
+             *     the same address geo uses; the address is never stored.
+             *
+             *     An IPv4 client is matched as IPv4, including one a proxy reports
+             *     as `::ffff:a.b.c.d`, so IPv6 rules never match IPv4 clients. An
+             *     IPv6 range shorter than /96 that covers `::ffff:0:0/96` (such as
+             *     `::/0`) is refused with `covers_ipv4_mapped`.
+             */
+            ip_ranges: string[];
+            /**
+             * @description Page paths, each starting with `/`. `*` matches any run of
+             *     characters including `/`; everything else is literal, and the
+             *     match covers the whole path (`/admin/*` matches `/admin/users` but
+             *     not `/admin`). Query strings and fragments are not part of the path.
+             *     At most 10 `*` per entry; more is refused with `too_many_wildcards`.
+             */
+            paths: string[];
+            /**
+             * @description ISO 3166-1 alpha-2 codes: the officially assigned codes plus `XK`
+             *     (Kosovo, as GeoIP databases report it). Placeholder codes such as
+             *     `XX` and `T1` are refused. Matched against the country the
+             *     collector resolved for the request; with no country source this
+             *     has no effect (see `exclusions_country_active`).
+             */
+            countries: string[];
+            /**
+             * @description Lowercase hosts, matched against the page's host (or the request's
+             *     `Origin` for an event with no page). A leading `*.` matches every
+             *     subdomain and not the domain itself: `*.example.com` matches
+             *     `staging.example.com` but not `example.com`. An internationalised
+             *     host is stored in the ASCII form a URL carries: `bücher.de` is
+             *     stored and returned as `xn--bcher-kva.de`.
+             */
+            hostnames: string[];
         };
         /**
          * @description Every field is optional; absent means "leave it alone", never "reset to
@@ -8465,6 +11241,7 @@ export interface components {
                 heartbeat?: boolean;
             };
             attributed_revenue?: boolean;
+            exclusions?: components["schemas"]["IngestExclusions"];
         };
         /** @description A site's public-dashboard sharing configuration (docs snapshot 02 §20). */
         PublicDashboardSettings: {
@@ -9127,6 +11904,21 @@ export interface components {
             };
         };
         /**
+         * @description Meta refused the token during the connect check
+         *     (`ADS_CREDENTIAL_REJECTED`): it is revoked, expired, missing
+         *     `ads_read`, or cannot see that ad account. **Nothing was stored**, and
+         *     an existing connection is unchanged. The remedy is in Meta Business
+         *     Settings, not in the request.
+         */
+        AdsCredentialRejected: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
          * @description The provider rejected the credential during the live probe
          *     (`REVENUE_CREDENTIAL_REJECTED`) — a revoked or mistyped key, or a
          *     restricted key missing the read permissions the adapter needs. **Nothing
@@ -9227,7 +12019,19 @@ export interface components {
         RangeTo: components["schemas"]["UtcInstant"];
         /** @description IANA timezone the calendar boundaries are expressed in. */
         QueryTimezone: components["schemas"]["Timezone"];
-        /** @description When true, also return the equal-length preceding period. */
+        /**
+         * @description When true, also return the previous period. It starts one range-length
+         *     before `from` and is as long as the part of the range that has
+         *     happened by `meta.freshness.as_of`: a finished range is compared with
+         *     the whole equal-length period before it, and a range still in progress
+         *     with the same stretch of the period before it — at 09:00, "today"
+         *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+         *     all of yesterday. The cut is rounded up to the end of the read's own
+         *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+         *     rollup), and `meta.comparison_range` names the exact window. A range
+         *     that has not started yet has nothing to compare: `comparison` and
+         *     `meta.comparison_range` are `null`.
+         */
         Compare: boolean;
         /**
          * @description Force the bucket grain. Absent = automatic selection. A grain the
@@ -9260,8 +12064,26 @@ export interface components {
          *     honestly serve is refused with `RESOLUTION_NOT_AVAILABLE`.
          */
         OverviewResolution: "hour" | "day";
+        /** @description The custom event or conversion name to break down. */
+        CustomEventName: string;
+        /** @description Values per property key before the `other` row. */
+        PropertyValueLimit: number;
         /** @description Maximum rows to return for a top-N report. */
         TopNLimit: number;
+        /**
+         * @description Which touch of the attribution to group by: the entry of the buyer's
+         *     first session in the attribution window, or of their last.
+         */
+        RevenueAttributionTouch: components["schemas"]["RevenueAttributionTouch"];
+        /** @description Which field of the touch to group by. */
+        RevenueAttributionDimension: components["schemas"]["RevenueAttributionDimension"];
+        /**
+         * @description How far before a buyer's first charge to look, in milliseconds. One
+         *     minute to 30 days; defaults to 7 days.
+         */
+        EventsBeforePurchaseWindow: number;
+        /** @description Maximum event rows, 1–200. Defaults to 50. */
+        EventsBeforePurchaseLimit: number;
         /**
          * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
          *     of `{dimension, operator, values}`.
@@ -9315,6 +12137,28 @@ export interface components {
          */
         AnalyticsFilters: string;
         /**
+         * @description `channel` collapses the source tuples into one row per channel
+         *     (`SourceRow.channel`), with the referrer and utm fields empty and
+         *     `views` and `visitors` summed over the channel's tuples. A visitor who
+         *     arrived through two tuples of one channel counts twice, the same
+         *     over-count the dashboard's own folds make. The collapse reads the
+         *     deepest tuple list the report serves (500 live tuples, and 500 imported
+         *     ones on a range that reaches imported days), so the totals do not
+         *     depend on `limit`, and every tuple read counts towards its channel.
+         *     `meta.truncated` is true when a tuple list came back full, so there may
+         *     be tuples past it and the totals are a floor. Omitted, the response is
+         *     the tuple list, each row carrying its channel.
+         */
+        SourcesGroupBy: "channel";
+        /**
+         * @description The referrer hosts to read paths for, as repeated `referrer_domain=`
+         *     parameters (1–20), spelled as `SourceRow.referrer_domain` spells them.
+         *     A Sources row that folds several hosts (`x.com`, `t.co`) names them all.
+         */
+        ReferrerDomains: string[];
+        /** @description The most paths returned per host, 1 to 20. */
+        ReferrerPathsLimit: number;
+        /**
          * @description Which measure decides the top-N cut on the pages report (ADR-0075,
          *     D-E2).
          *
@@ -9345,8 +12189,15 @@ export interface components {
          */
         VisitorHash: string;
         /**
-         * @description Ordered funnel step keys, as repeated `steps=` parameters (2–8). Each key
-         *     matches a pageview's path or another event's name.
+         * @description Ordered funnel steps, as repeated `steps=` parameters (2–8).
+         *
+         *     A step is either a plain key, matching a pageview's path or another
+         *     event's name exactly, or a JSON step object (it starts with `{`):
+         *     `{"page":"/discount/*"}` matches pageviews whose path fits the pattern,
+         *     `*` standing for any run of characters; `{"event":"plan_selected",
+         *     "where":{"plan":"yearly"}}` matches that custom event or conversion
+         *     when every listed property equals the given text (a number or boolean
+         *     compares as its JSON text), at most 3 conditions per step.
          */
         FunnelSteps: string[];
         /** @description Conversion window in milliseconds; a unit's steps must fall within it. */
@@ -10426,7 +13277,19 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Forces the revenue bucket grain. `hour` or `day` only — those are the two
@@ -10555,6 +13418,324 @@ export interface operations {
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
+    readRevenueAttribution: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which touch of the attribution to group by: the entry of the buyer's
+                 *     first session in the attribution window, or of their last.
+                 */
+                touch?: components["parameters"]["RevenueAttributionTouch"];
+                /** @description Which field of the touch to group by. */
+                dimension?: components["parameters"]["RevenueAttributionDimension"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One row per dimension value, unattributed first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueAttributionResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readRevenueEventsBeforePurchase: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description How far before a buyer's first charge to look, in milliseconds. One
+                 *     minute to 30 days; defaults to 7 days.
+                 */
+                window_ms?: components["parameters"]["EventsBeforePurchaseWindow"];
+                /** @description Maximum event rows, 1–200. Defaults to 50. */
+                limit?: components["parameters"]["EventsBeforePurchaseLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One row per custom event, most buyers first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueEventsBeforePurchaseResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readRevenueSegments: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's rates and its segments, most valuable per visitor first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueSegmentsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readSubscriptionSummary: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscription totals at both ends of the range and the purchase-kind split. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionSummaryResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readSubscriptionTimeseries: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description MRR, active and trialing subscriptions per site-local day. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionTimeseriesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     readRealtimeToken: {
         parameters: {
             query?: never;
@@ -10628,7 +13809,19 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Force the rollup the totals are read from. Absent = automatic selection.
@@ -10751,7 +13944,19 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Force the bucket grain. Absent = automatic selection. A grain the
@@ -11055,6 +14260,20 @@ export interface operations {
                  * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
+                /**
+                 * @description `channel` collapses the source tuples into one row per channel
+                 *     (`SourceRow.channel`), with the referrer and utm fields empty and
+                 *     `views` and `visitors` summed over the channel's tuples. A visitor who
+                 *     arrived through two tuples of one channel counts twice, the same
+                 *     over-count the dashboard's own folds make. The collapse reads the
+                 *     deepest tuple list the report serves (500 live tuples, and 500 imported
+                 *     ones on a range that reaches imported days), so the totals do not
+                 *     depend on `limit`, and every tuple read counts towards its channel.
+                 *     `meta.truncated` is true when a tuple list came back full, so there may
+                 *     be tuples past it and the totals are a floor. Omitted, the response is
+                 *     the tuple list, each row carrying its channel.
+                 */
+                group_by?: components["parameters"]["SourcesGroupBy"];
             };
             header?: {
                 /**
@@ -11096,6 +14315,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsSourcesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsReferrerPaths: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The referrer hosts to read paths for, as repeated `referrer_domain=`
+                 *     parameters (1–20), spelled as `SourceRow.referrer_domain` spells them.
+                 *     A Sources row that folds several hosts (`x.com`, `t.co`) names them all.
+                 */
+                referrer_domain: components["parameters"]["ReferrerDomains"];
+                /** @description The most paths returned per host, 1 to 20. */
+                limit?: components["parameters"]["ReferrerPathsLimit"];
+                /**
+                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
+                 *     of `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read` and through MCP.
+                 *
+                 *     ## Grammar
+                 *
+                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
+                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
+                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
+                 *       ignored clause.
+                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
+                 *       `in`.
+                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
+                 *       the value the SESSION ENTRY carried.
+                 *
+                 *     Clauses are combined with **AND only**. There is no OR across
+                 *     dimensions, no negation, no regex and no free text in v1. Within one
+                 *     dimension the values are an OR, which is what `in` is; two clauses on
+                 *     the same dimension are merged into one rather than intersected to
+                 *     nothing.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     Custom events and performance do not accept a filter yet; sending one is
+                 *     `VALIDATION_FAILED` naming the report.
+                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Top referring pages per host. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferrerPathsResponse"];
                 };
             };
             400: components["responses"]["AnalyticsBadRange"];
@@ -11384,6 +14723,402 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsSessionsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsCustomEvents: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Top custom events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsCustomEventsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsCustomEventProperties: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description The custom event or conversion name to break down. */
+                event_name: components["parameters"]["CustomEventName"];
+                /** @description Values per property key before the `other` row. */
+                limit?: components["parameters"]["PropertyValueLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event's property breakdown. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsCustomEventPropertiesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsPerformance: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Performance metrics. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsPerformanceResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsFunnel: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A stored funnel on the selected site (`GET /v1/sites/{site_id}/funnels`).
+                 *     Its own steps, scope and window are run. Cannot be combined with
+                 *     `steps`, `window_ms` or `scope`.
+                 */
+                funnel_id?: string;
+                /**
+                 * @description Ad-hoc step keys, as repeated `steps=` parameters (2–8), when no
+                 *     `funnel_id` is given. Each key matches a pageview's path or another
+                 *     event's name.
+                 */
+                steps?: string[];
+                /** @description Ad-hoc conversion window in milliseconds. Required with `steps`. */
+                window_ms?: number;
+                /** @description The aggregation unit — resolved visitor identity, or that identity plus the client session hint. */
+                scope?: components["parameters"]["FunnelScope"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per-step unit counts and conversion rates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsFunnelResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsRecentVisitors: {
+        parameters: {
+            query: {
+                /**
+                 * @description How many hours back the recent-visitor window reaches. Capped well below
+                 *     the other read ranges because these operations read the event facts per
+                 *     visitor rather than a rollup.
+                 */
+                hours?: components["parameters"]["RecentWindowHours"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum visitors to return. */
+                limit?: components["parameters"]["RecentVisitorsLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Recent visitors, newest last-seen first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsRecentVisitorsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsVisitor: {
+        parameters: {
+            query: {
+                /**
+                 * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
+                 *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
+                 *     and rotating at UTC midnight, so it is not a durable handle on a person.
+                 */
+                hash: components["parameters"]["VisitorHash"];
+                /**
+                 * @description How many hours back the recent-visitor window reaches. Capped well below
+                 *     the other read ranges because these operations read the event facts per
+                 *     visitor rather than a rollup.
+                 */
+                hours?: components["parameters"]["RecentWindowHours"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The visitor's sessions and the pages in each. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsVisitorResponse"];
                 };
             };
             400: components["responses"]["AnalyticsBadRange"];
@@ -12033,7 +15768,19 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Force the rollup the totals are read from. Absent = automatic selection.
@@ -12130,7 +15877,19 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Force the bucket grain. Absent = automatic selection. A grain the
@@ -12382,6 +16141,20 @@ export interface operations {
                  * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
                  */
                 filters?: components["parameters"]["AnalyticsFilters"];
+                /**
+                 * @description `channel` collapses the source tuples into one row per channel
+                 *     (`SourceRow.channel`), with the referrer and utm fields empty and
+                 *     `views` and `visitors` summed over the channel's tuples. A visitor who
+                 *     arrived through two tuples of one channel counts twice, the same
+                 *     over-count the dashboard's own folds make. The collapse reads the
+                 *     deepest tuple list the report serves (500 live tuples, and 500 imported
+                 *     ones on a range that reaches imported days), so the totals do not
+                 *     depend on `limit`, and every tuple read counts towards its channel.
+                 *     `meta.truncated` is true when a tuple list came back full, so there may
+                 *     be tuples past it and the totals are a floor. Omitted, the response is
+                 *     the tuple list, each row carrying its channel.
+                 */
+                group_by?: components["parameters"]["SourcesGroupBy"];
             };
             header?: never;
             path: {
@@ -12398,6 +16171,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsSourcesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getAnalyticsReferrerPaths: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The referrer hosts to read paths for, as repeated `referrer_domain=`
+                 *     parameters (1–20), spelled as `SourceRow.referrer_domain` spells them.
+                 *     A Sources row that folds several hosts (`x.com`, `t.co`) names them all.
+                 */
+                referrer_domain: components["parameters"]["ReferrerDomains"];
+                /** @description The most paths returned per host, 1 to 20. */
+                limit?: components["parameters"]["ReferrerPathsLimit"];
+                /**
+                 * @description A **session-scoped** filter set (ADR-0075), as a URL-encoded JSON array
+                 *     of `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read` and through MCP.
+                 *
+                 *     ## Grammar
+                 *
+                 *     - `dimension` — one of `referrer_domain`, `country`, `city`,
+                 *       `device_type`. The vocabulary is **closed**: an unknown dimension is a
+                 *       `VALIDATION_FAILED` naming it in `details.dimension`, never a silently
+                 *       ignored clause.
+                 *     - `operator` — `eq` (exactly one value) or `in` (up to 20). Absent means
+                 *       `in`.
+                 *     - `values` — strings, at most 128 characters each. Matched exactly, on
+                 *       the value the SESSION ENTRY carried.
+                 *
+                 *     Clauses are combined with **AND only**. There is no OR across
+                 *     dimensions, no negation, no regex and no free text in v1. Within one
+                 *     dimension the values are an OR, which is what `in` is; two clauses on
+                 *     the same dimension are merged into one rather than intersected to
+                 *     nothing.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     Custom events and performance do not accept a filter yet; sending one is
+                 *     `VALIDATION_FAILED` naming the report.
+                 * @example [{"dimension":"country","operator":"in","values":["US","CA"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Top referring pages per host. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferrerPathsResponse"];
                 };
             };
             400: components["responses"]["AnalyticsBadRange"];
@@ -12619,6 +16486,44 @@ export interface operations {
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
+    getAnalyticsCustomEventProperties: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description The custom event or conversion name to break down. */
+                event_name: components["parameters"]["CustomEventName"];
+                /** @description Values per property key before the `other` row. */
+                limit?: components["parameters"]["PropertyValueLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event's property breakdown. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsCustomEventPropertiesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     getAnalyticsPerformance: {
         parameters: {
             query: {
@@ -12699,8 +16604,15 @@ export interface operations {
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
-                 * @description Ordered funnel step keys, as repeated `steps=` parameters (2–8). Each key
-                 *     matches a pageview's path or another event's name.
+                 * @description Ordered funnel steps, as repeated `steps=` parameters (2–8).
+                 *
+                 *     A step is either a plain key, matching a pageview's path or another
+                 *     event's name exactly, or a JSON step object (it starts with `{`):
+                 *     `{"page":"/discount/*"}` matches pageviews whose path fits the pattern,
+                 *     `*` standing for any run of characters; `{"event":"plan_selected",
+                 *     "where":{"plan":"yearly"}}` matches that custom event or conversion
+                 *     when every listed property equals the given text (a number or boolean
+                 *     compares as its JSON text), at most 3 conditions per step.
                  */
                 steps: components["parameters"]["FunnelSteps"];
                 /** @description Conversion window in milliseconds; a unit's steps must fall within it. */
@@ -13418,6 +17330,277 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             /** @description No widget with this id on this site (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getSiteMentionSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current settings, or the defaults when no row exists. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteMentionSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    updateSiteMentionSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSiteMentionSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The settings as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteMentionSettings"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    getSiteMentionAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                platform: components["schemas"]["MentionPlatform"];
+                handle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /**
+             * @description No such site is visible to the caller (`SITE_NOT_FOUND`), or the site
+             *     has no picture stored for that author (`NOT_FOUND`).
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listSiteMentions: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /**
+                 * @description An opaque cursor from a previous response's `next_cursor`. Omit it for
+                 *     the first page. Its encoding is a server implementation detail; a
+                 *     malformed value is `VALIDATION_FAILED`, never a silent restart.
+                 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Page size, 1–200. Defaults to 50. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Only posts from this platform. Absent means every platform. */
+                platform?: components["schemas"]["MentionPlatform"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of mentions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MentionsResponse"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    listSiteChartNotes: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notes in the range, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartNotesResponse"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    createSiteChartNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChartNoteRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored note. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartNote"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    deleteSiteChartNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                /** @description A note id. One that is not a UUID answers `404`, like an unknown one. */
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The note is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description No note with this id on this site (`NOT_FOUND`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    updateSiteChartNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                /** @description A note id. One that is not a UUID answers `404`, like an unknown one. */
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateChartNoteRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated note. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartNote"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description No note with this id on this site (`NOT_FOUND`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -14420,6 +18603,250 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
         };
     };
+    getSiteMarketingMetaConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection, or an explicit "not connected". */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaAdsConnection"] | components["schemas"]["MetaAdsNotConnected"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    connectSiteMarketingMeta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectMetaAdsRequest"];
+            };
+        };
+        responses: {
+            /** @description Connected. The token is stored encrypted and never returned. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaAdsConnection"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+            422: components["responses"]["AdsCredentialRejected"];
+            /** @description Meta did not answer or is throttling; nothing was stored (`PROVIDER_UNAVAILABLE`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    disconnectSiteMarketingMeta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    getSiteMarketingCampaigns: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Campaigns, totals and unmatched spend. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdCampaignsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getSiteMetaAdsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection, or an explicit "not connected". */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaAdsConnection"] | components["schemas"]["MetaAdsNotConnected"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    connectSiteMetaAds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectMetaAdsRequest"];
+            };
+        };
+        responses: {
+            /** @description Connected. The token is stored encrypted and never returned. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaAdsConnection"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+            422: components["responses"]["AdsCredentialRejected"];
+            /** @description Meta did not answer or is throttling; nothing was stored (`PROVIDER_UNAVAILABLE`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    disconnectSiteMetaAds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    getSiteAdCampaigns: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Campaigns, totals and unmatched spend. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdCampaignsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     getSiteRevenueConnection: {
         parameters: {
             query?: never;
@@ -14582,7 +19009,19 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
-                /** @description When true, also return the equal-length preceding period. */
+                /**
+                 * @description When true, also return the previous period. It starts one range-length
+                 *     before `from` and is as long as the part of the range that has
+                 *     happened by `meta.freshness.as_of`: a finished range is compared with
+                 *     the whole equal-length period before it, and a range still in progress
+                 *     with the same stretch of the period before it — at 09:00, "today"
+                 *     (00:00–09:00 so far) is compared with 00:00–09:00 yesterday, not with
+                 *     all of yesterday. The cut is rounded up to the end of the read's own
+                 *     bucket (minute, quarter-hour, or UTC day for reads served from the day
+                 *     rollup), and `meta.comparison_range` names the exact window. A range
+                 *     that has not started yet has nothing to compare: `comparison` and
+                 *     `meta.comparison_range` are `null`.
+                 */
                 compare?: components["parameters"]["Compare"];
                 /**
                  * @description Forces the revenue bucket grain. `hour` or `day` only — those are the two
@@ -14650,6 +19089,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevenueTimeseriesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getSubscriptionSummary: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subscription totals at both ends of the range and the purchase-kind split. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionSummaryResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getSubscriptionTimeseries: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description MRR, active and trialing subscriptions per site-local day. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionTimeseriesResponse"];
                 };
             };
             400: components["responses"]["AnalyticsBadRange"];
@@ -14742,6 +19249,127 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getRevenueAttribution: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which touch of the attribution to group by: the entry of the buyer's
+                 *     first session in the attribution window, or of their last.
+                 */
+                touch?: components["parameters"]["RevenueAttributionTouch"];
+                /** @description Which field of the touch to group by. */
+                dimension?: components["parameters"]["RevenueAttributionDimension"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One row per dimension value, unattributed first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueAttributionResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getRevenueEventsBeforePurchase: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description How far before a buyer's first charge to look, in milliseconds. One
+                 *     minute to 30 days; defaults to 7 days.
+                 */
+                window_ms?: components["parameters"]["EventsBeforePurchaseWindow"];
+                /** @description Maximum event rows, 1–200. Defaults to 50. */
+                limit?: components["parameters"]["EventsBeforePurchaseLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One row per custom event, most buyers first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueEventsBeforePurchaseResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getRevenueSegments: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's rates and its segments, most valuable per visitor first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueSegmentsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };

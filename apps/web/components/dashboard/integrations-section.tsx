@@ -6,6 +6,8 @@ import { CircleDashedIcon } from "@/components/icons/hugeicons";
 import { Badge } from "@/components/ui/badge";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import { FlowDialog } from "@/components/dashboard/flow-dialog";
+import { MentionsPanel } from "@/components/dashboard/mention-settings";
+import { MetaAdsPanel } from "@/components/dashboard/meta-ads-settings";
 import {
   ProviderMark,
   ProviderRowsSkeleton,
@@ -106,8 +108,8 @@ const STRIPE_PERMISSIONS: Array<[string, string]> = [
   ["Customers", "Metadata used to match a payment to a visitor"],
   ["Checkout Sessions", "`client_reference_id`, the second matching signal"],
   ["PaymentIntents", "Order identity across charge retries"],
-  ["Invoices", "Subscription revenue context"],
-  ["Subscriptions", "Plan and product context"],
+  ["Invoices", "New vs renewal: each payment's billing reason"],
+  ["Subscriptions", "MRR, trials, cancellations and churn"],
   ["Products", "Display names for product breakdowns"],
   ["Prices", "Display names for product breakdowns"],
   ["Balance transactions", "Provider fees"],
@@ -142,6 +144,9 @@ const STRIPE_WEBHOOK_EVENTS = [
   "customer.subscription.created",
   "customer.subscription.updated",
   "customer.subscription.deleted",
+  "invoice.paid",
+  "invoice.payment_succeeded",
+  "invoice_payment.paid",
 ];
 
 const inputClass =
@@ -282,6 +287,11 @@ export function IntegrationsSection({ site }: { site: SiteSummary }) {
         revealed={revealed}
         siteId={site.site_id}
       />
+      {/* Its own read and its own skeleton: the block waits on nothing the
+          revenue panels hold, and the Mentions tab deep-links to it. */}
+      {/* Ad spend beside the revenue above: owner-only, its own read. */}
+      <MetaAdsPanel site={site} />
+      <MentionsPanel site={site} />
       <AlertsPanel revealed={revealed} />
     </>
   );

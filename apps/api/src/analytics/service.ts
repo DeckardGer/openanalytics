@@ -1,14 +1,26 @@
 import { ApiError, buildCursorPage } from '@openanalytics/contracts'
 import type { components } from '@openanalytics/contracts'
 import {
+  classifyChannel,
   classifyImportedRange,
+  CHANNELS,
   coarsenPublicGeography,
   derivePreviousPeriod,
   hasActiveFilters,
   MAX_FUNNEL_RANGE_MS,
   mergeImportedRows,
+  rankRevenueSegments,
+  REVENUE_SEGMENT_CONFIDENCE_EDGES,
+  REVENUE_SEGMENT_MIN_VISITORS,
+  REVENUE_SEGMENT_PRIOR_K,
+  REVENUE_SEGMENTS_MAX_SPAN_DAYS,
+  REVENUE_SEGMENTS_MIN_BUYERS,
+  revenueSegmentsStatus,
+  revenueSiteRates,
+  withholdBesideLoneHidden,
   normalizeFilters,
   mergeSessionLayers,
+  referrerPathForDisplay,
   resolveAnalyticsSources,
   spansOneProviderDay,
   splitSessionRange,
@@ -25,10 +37,17 @@ import {
 } from '@openanalytics/domain'
 import type { AnalyticsGateway } from '../gateway-client.ts'
 import {
+  buildSubscriptionSeries,
+  mapPurchaseKinds,
+  mapSubscriptionTotals,
+  purchaseKindOrNull,
+} from './subscriptions.ts'
+import {
   FILTERABLE_REPORT_SLUGS,
   FILTERED_MAX_SPAN_DAYS,
   IMPORT_RUN_OPERATIONS,
   TIMEZONE_OPERATIONS,
+  customEventPropertiesOperationFor,
   customEventSamplesOperationFor,
   filteredOperationFor,
   importedReportOperationFor,
@@ -40,6 +59,7 @@ import {
   resolveRevenue,
   resolveSession,
   resolveTimeseries,
+  snapStepMsForRollup,
   type ReportSlug,
 } from './resolve.ts'
 import { encodeRevenueCursor, type RevenueCursor } from './revenue-cursor.ts'
@@ -138,6 +158,19 @@ export interface AnalyticsRequest extends CacheEpochScoped, ImportScoped {
 
 export interface AnalyticsReportRequest extends AnalyticsRequest {
   readonly limit: number
+}
+
+export interface AnalyticsSourcesRequest extends AnalyticsReportRequest {
+  /**
+   * `channel` collapses the tuples into one row per channel. Absent is the
+   * tuple list, every row carrying its channel.
+   */
+  readonly groupBy?: 'channel' | undefined
+}
+
+export interface AnalyticsReferrerPathsRequest extends AnalyticsReportRequest {
+  /** The referrer hosts to read paths for, as the sources rows spell them. */
+  readonly referrerDomains: readonly string[]
 }
 
 /** Which measure decides the pages report's top-N cut (ADR-0075, D-E2). */
@@ -256,6 +289,35 @@ export interface RevenueJourneyRequest extends RevenueRequest {
   readonly objectId: string
 }
 
+/** Revenue by first/last-touch dimension (Perier fork). */
+export interface RevenueAttributionRequest extends RevenueRequest {
+  readonly touch: Schemas['RevenueAttributionTouch']
+  readonly dimension: Schemas['RevenueAttributionDimension']
+  readonly limit: number
+}
+
+/** Revenue by segment: source × country × device. */
+export interface RevenueSegmentsRequest extends RevenueRequest {
+  readonly limit: number
+}
+
+/** Custom events before a purchase (Perier fork). */
+export interface RevenueEventsBeforePurchaseRequest extends RevenueRequest {
+  readonly windowMs: number
+  readonly limit: number
+}
+
+export interface AnalyticsCustomEventPropertiesRequest extends AnalyticsRequest {
+  readonly eventName: string
+  /**
+   * The keys the event's definition declares, or null when no definition
+   * restricts it. Read from Postgres by the route (the gateway cannot).
+   */
+  readonly allowedKeys: readonly string[] | null
+  /** Values per key before the `other` row. */
+  readonly limit: number
+}
+
 export interface AnalyticsFunnelRequest extends CacheEpochScoped, ImportScoped {
   readonly siteId: string
   readonly from: string
@@ -264,6 +326,17 @@ export interface AnalyticsFunnelRequest extends CacheEpochScoped, ImportScoped {
   readonly scope: FunnelScope
   readonly steps: readonly string[]
   readonly windowMs: number
+  /**
+   * Whether to read and return buyers and revenue per step. Owner-only
+   * (ADR-0036 CP7), decided by the route; when false the fields are absent,
+   * never zero, and the gateway never reads the revenue facts.
+   */
+  readonly withRevenue: boolean
+}
+
+/** Every event one property breakdown counts: its kept values and its `other` row. */
+function totalEvents(entry: Schemas['CustomEventPropertyBreakdown']): number {
+  return entry.values.reduce((sum, value) => sum + value.events, entry.other?.events ?? 0)
 }
 
 /** Coerces a ClickHouse JSON scalar (UInt64 arrives as a string) to a number. */
@@ -438,6 +511,12 @@ export class AnalyticsService {
     resolution: Schemas['Resolution']
     freshness: FreshnessResult
     comparisonRange: { from: string; to: string } | null
+    /**
+     * The instant the read was answered at, when the caller already took it
+     * (a comparison cut on it, `derivePreviousPeriod`): `as_of` must be that
+     * same instant, or the window it claims to be cut at would not be.
+     */
+    asOf?: Date
     truncated: boolean
     cached: boolean
     /** Absent on the surfaces that have no imported branch at all (sessions,
@@ -464,7 +543,7 @@ export class AnalyticsService {
       freshness: {
         state: input.freshness.state,
         watermark: input.freshness.watermark,
-        as_of: this.#now().toISOString(),
+        as_of: (input.asOf ?? this.#now()).toISOString(),
       },
       comparison_range: input.comparisonRange,
       truncated: input.truncated,
@@ -590,8 +669,12 @@ export class AnalyticsService {
 
     let comparison: Schemas['AnalyticsOverviewResponse']['comparison'] = null
     let comparisonRange: { from: string; to: string } | null = null
+    const asOf = this.#now()
     if (req.compare) {
-      const prev = derivePreviousPeriod({ from: resolved.effectiveFrom, to: resolved.effectiveTo })
+      const prev = derivePreviousPeriod(
+        { from: resolved.effectiveFrom, to: resolved.effectiveTo },
+        { asOf: asOf.toISOString(), stepMs: snapStepMsForRollup(resolved.sourceRollup) },
+      )
       if (prev) {
         comparisonRange = prev
         const prevTotals = await this.#queryOverview(
@@ -616,6 +699,7 @@ export class AnalyticsService {
         resolution: resolved.grain,
         freshness,
         comparisonRange,
+        asOf,
         truncated: primary.truncated,
         cached: primary.cached,
         // A filtered total reads live rows only, so it claims nothing about the
@@ -734,8 +818,14 @@ export class AnalyticsService {
 
     let comparison: Schemas['AnalyticsTimeseriesResponse']['comparison'] = null
     let comparisonRange: { from: string; to: string } | null = null
+    const asOf = this.#now()
     if (req.compare) {
-      const prev = derivePreviousPeriod({ from: resolved.effectiveFrom, to: resolved.effectiveTo })
+      // Cut like the overview's, so the previous series stops at the bucket
+      // the current one has reached instead of running to a finished end.
+      const prev = derivePreviousPeriod(
+        { from: resolved.effectiveFrom, to: resolved.effectiveTo },
+        { asOf: asOf.toISOString(), stepMs: snapStepMsForRollup(resolved.sourceRollup) },
+      )
       if (prev) {
         comparisonRange = prev
         const prevSeries = await this.#queryTimeseries(
@@ -760,6 +850,7 @@ export class AnalyticsService {
         resolution: resolved.grain,
         freshness,
         comparisonRange,
+        asOf,
         truncated: primary.truncated,
         cached: primary.cached,
         partial:
@@ -1165,17 +1256,129 @@ export class AnalyticsService {
     return { byPath, complete: result.rows.length < fetchLimit, truncated: result.meta.truncated }
   }
 
-  async sources(req: AnalyticsReportRequest): Promise<Schemas['AnalyticsSourcesResponse']> {
-    const { meta, rows, imported } = await this.#report('sources', req)
+  /**
+   * Top sources, every tuple carrying its channel (`classifyChannel`, computed
+   * here at read time from the tuple itself — the rollup stores no channel).
+   *
+   * `groupBy: 'channel'` collapses the tuples into one row per channel. It
+   * reads the deepest tuple list the gateway serves rather than the caller's
+   * `limit`, because a channel total over the top ten tuples is not the
+   * channel's total, and it merges the live and imported lists without a cut:
+   * every tuple either list returned counts towards its channel. When either
+   * list came back full (`TOP_N_MAX` tuples) there may be more past it, so the
+   * totals are a floor and `meta.truncated` says so.
+   */
+  async sources(req: AnalyticsSourcesRequest): Promise<Schemas['AnalyticsSourcesResponse']> {
+    const byChannel = req.groupBy === 'channel'
+    const limit = byChannel ? TOP_N_MAX : req.limit
+    const { meta, rows, imported } = await this.#report('sources', { ...req, limit })
+    const items = mergeImportedRows(rows.map(mapSourceRow), imported.map(mapSourceRow), {
+      keyOf: (row) =>
+        [row.referrer_domain, row.utm_source, row.utm_medium, row.utm_campaign].join('\u0000'),
+      add: (a, b) => ({ ...a, views: a.views + b.views, visitors: a.visitors + b.visitors }),
+      rank: (row) => row.views,
+      limit: byChannel ? rows.length + imported.length : limit,
+    }) as Schemas['SourceRow'][]
+    if (!byChannel) return { meta, items }
+    const readFull = rows.length >= TOP_N_MAX || imported.length >= TOP_N_MAX
     return {
-      meta,
-      items: mergeImportedRows(rows.map(mapSourceRow), imported.map(mapSourceRow), {
-        keyOf: (row) =>
-          [row.referrer_domain, row.utm_source, row.utm_medium, row.utm_campaign].join('\u0000'),
-        add: (a, b) => ({ ...a, views: a.views + b.views, visitors: a.visitors + b.visitors }),
-        rank: (row) => row.views,
-        limit: req.limit,
-      }) as Schemas['AnalyticsSourcesResponse']['items'],
+      meta: readFull && !meta.truncated ? { ...meta, truncated: true } : meta,
+      items: collapseByChannel(items),
+    }
+  }
+
+  /**
+   * The referring pages behind one Sources row: the top paths per named host.
+   *
+   * Read from `events_raw` (the only table that keeps `referrer_path`), so it is
+   * held to the filtered family's 92-day cap and refused by name past it, before
+   * any query. A filter set routes to the filtered twin, so the paths under a
+   * filtered Sources card describe the same sessions the card does. Imported
+   * days carry no referrer path, so a range that reaches into them is `partial`.
+   */
+  async referrerPaths(
+    req: AnalyticsReferrerPathsRequest,
+  ): Promise<Schemas['ReferrerPathsResponse']> {
+    const resolved = resolveAggregate(req)
+    if (!resolved.servable) this.#notServable(resolved.reason)
+
+    const effective = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
+    const spanDays = (Date.parse(effective.to) - Date.parse(effective.from)) / 86_400_000
+    if (spanDays > FILTERED_MAX_SPAN_DAYS) {
+      throw new ApiError(
+        'RANGE_TOO_LARGE',
+        `referring pages cover at most ${FILTERED_MAX_SPAN_DAYS} days`,
+        {
+          details: {
+            max_span_days: FILTERED_MAX_SPAN_DAYS,
+            requested_span_days: Number(spanDays.toFixed(2)),
+            reason: 'referring pages are read from the raw events, not from a rollup',
+          },
+        },
+      )
+    }
+
+    const hosts = [...new Set(req.referrerDomains)]
+    const filters = this.#filtersOf(req)
+    const operation =
+      filters.length > 0 ? 'analytics.filtered_referrer_paths' : 'analytics.referrer_paths'
+
+    const [result, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        operation,
+        {
+          site_id: req.siteId,
+          ...effective,
+          referrer_domains: hosts,
+          limit: req.limit,
+          ...(filters.length > 0 ? { filters } : {}),
+        },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+
+    // Redaction can make two stored paths one shown path (`/reset/<token>` →
+    // `/reset/[redacted]`), so the rows are merged after it. Visitors are
+    // summed: a visitor who arrived through two such links counts twice, the
+    // same over-count the dashboard's own folds make.
+    const order = new Map(hosts.map((host, index) => [host, index]))
+    const merged = new Map<string, Schemas['ReferrerPathRow']>()
+    for (const row of result.rows) {
+      const referrer_domain = str(row['referrer_domain'])
+      const path = referrerPathForDisplay(str(row['ref_path']))
+      if (path === '') continue
+      const key = `${referrer_domain}\u0000${path}`
+      const existing = merged.get(key)
+      merged.set(key, {
+        referrer_domain,
+        path,
+        views: num(row['views']) + (existing?.views ?? 0),
+        visitors: num(row['visitors']) + (existing?.visitors ?? 0),
+      })
+    }
+    const items = [...merged.values()].sort(
+      (a, b) =>
+        (order.get(a.referrer_domain) ?? hosts.length) -
+          (order.get(b.referrer_domain) ?? hosts.length) ||
+        b.visitors - a.visitors ||
+        b.views - a.views ||
+        (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+    )
+
+    return {
+      meta: this.#meta({
+        requested: { from: req.from, to: req.to },
+        effective,
+        timezone: req.timezone,
+        resolution: resolved.grain,
+        freshness,
+        comparisonRange: null,
+        truncated: result.meta.truncated,
+        cached: result.meta.cached,
+        partial: this.#filteredPartial(effective, req),
+      }),
+      items,
     }
   }
 
@@ -1320,6 +1523,72 @@ export class AnalyticsService {
         row,
       ]),
     )
+  }
+
+  /**
+   * One custom event's property breakdown (migration 0030):
+   * per key, the top `limit` values by events and an `other` row for the rest.
+   *
+   * Live only. An imported provider day carries event counts, never their
+   * properties, so the range's imported part has nothing to contribute and
+   * the meta says the answer is ours (the default sources).
+   */
+  async customEventProperties(
+    req: AnalyticsCustomEventPropertiesRequest,
+  ): Promise<Schemas['AnalyticsCustomEventPropertiesResponse']> {
+    const resolved = resolveAggregate(req)
+    if (!resolved.servable) this.#notServable(resolved.reason)
+    const effective = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
+
+    const [result, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        customEventPropertiesOperationFor(resolved.sourceRollup),
+        {
+          site_id: req.siteId,
+          from: effective.from,
+          to: effective.to,
+          event_name: req.eventName,
+          all_keys: req.allowedKeys === null,
+          keys: req.allowedKeys ?? [],
+          limit: req.limit,
+        },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+
+    // Rows arrive ordered by key, then the kept values by events, then the
+    // key's `other` row.
+    const byKey = new Map<string, Schemas['CustomEventPropertyBreakdown']>()
+    for (const row of result.rows) {
+      const key = str(row['property_key'])
+      let entry = byKey.get(key)
+      if (entry === undefined) {
+        entry = { key, values: [], other: null }
+        byKey.set(key, entry)
+      }
+      const counts = { events: num(row['events']), visitors: num(row['visitors']) }
+      if (num(row['is_other']) === 1) entry.other = counts
+      else entry.values.push({ value: str(row['property_value']), ...counts })
+    }
+    const properties = [...byKey.values()].sort(
+      (a, b) => totalEvents(b) - totalEvents(a) || a.key.localeCompare(b.key),
+    )
+
+    return {
+      meta: this.#meta({
+        requested: { from: req.from, to: req.to },
+        effective,
+        timezone: req.timezone,
+        resolution: resolved.grain,
+        freshness,
+        comparisonRange: null,
+        truncated: result.meta.truncated,
+        cached: result.meta.cached,
+      }),
+      event_name: req.eventName,
+      properties,
+    }
   }
 
   async performance(req: AnalyticsReportRequest): Promise<Schemas['AnalyticsPerformanceResponse']> {
@@ -1553,6 +1822,7 @@ export class AnalyticsService {
           to: req.to,
           steps: req.steps,
           window_ms: req.windowMs,
+          with_revenue: req.withRevenue,
         },
         { cacheEpoch: req.cacheEpoch },
       ),
@@ -1568,9 +1838,20 @@ export class AnalyticsService {
         key,
         count,
         conversion_rate: entry > 0 ? count / entry : 0,
+        // Buyers are counted per resolved visitor (identify hash, else
+        // anonymous id) whatever the scope, because that is the identity a
+        // charge is attributed to.
+        ...(req.withRevenue
+          ? {
+              buyers: num(row?.[`buyers_${index + 1}`]),
+              revenue_minor: num(row?.[`revenue_${index + 1}`]),
+            }
+          : {}),
       }
     })
 
+    // The site's reporting currency, or null when no step had a buyer.
+    const currency = str(row?.['currency'])
     return {
       meta: {
         requested_range: { from: req.from, to: req.to },
@@ -1585,6 +1866,7 @@ export class AnalyticsService {
         cached: result.meta.cached,
       },
       steps,
+      ...(req.withRevenue ? { currency: currency === '' ? null : currency } : {}),
     }
   }
 
@@ -1851,8 +2133,17 @@ export class AnalyticsService {
 
     let comparison: Schemas['RevenueSummaryResponse']['comparison'] = null
     let comparisonRange: { from: string; to: string } | null = null
+    const asOf = this.#now()
     if (req.compare) {
-      const prev = derivePreviousPeriod({ from: resolved.effectiveFrom, to: resolved.effectiveTo })
+      // Revenue reads the day rollup without a zone and the quarter-hour one
+      // with it; the cut lands on whichever boundary this read is snapped to.
+      const prev = derivePreviousPeriod(
+        { from: resolved.effectiveFrom, to: resolved.effectiveTo },
+        {
+          asOf: asOf.toISOString(),
+          stepMs: snapStepMsForRollup(resolved.withTimezone ? '15m' : '1d'),
+        },
+      )
       if (prev) {
         comparisonRange = prev
         comparison = {
@@ -1870,6 +2161,7 @@ export class AnalyticsService {
           resolution: resolved.grain,
           freshness: this.#revenueFreshness(freshness, req.connection),
           comparisonRange,
+          asOf,
           truncated: primary.truncated,
           cached: primary.cached,
           // The remainder read degraded. The totals are still the answer that
@@ -1989,6 +2281,130 @@ export class AnalyticsService {
         bucket: bucketToIso(row['bucket']),
         ...mapRevenueTotals(row, req.reportingCurrency),
       })),
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Subscription lifecycle (Perier fork). Kept in one block so
+  // neighbouring gaps can rebase around it; the row mapping is in
+  // `subscriptions.ts`.
+  // -------------------------------------------------------------------------
+
+  /**
+   * MRR, active and trialing subscriptions at both ends of the range, the
+   * movements inside it, and the range's charges split by purchase kind.
+   *
+   * The range is the revenue summary's own (`resolveRevenue`), so the two
+   * cards on one dashboard always describe the same instants. The purchase-kind
+   * split is a fact read capped at the hour-rollup span: it degrades rather than
+   * fails, exactly like the unconverted remainder, and `partial` says so.
+   */
+  async subscriptionSummary(req: RevenueRequest): Promise<Schemas['SubscriptionSummaryResponse']> {
+    const resolved = resolveRevenue(req)
+    if (!resolved.servable) this.#notServable(resolved.reason)
+    const range = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
+
+    const [totals, kinds, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        'analytics.subscription_lifecycle_totals',
+        { site_id: req.siteId, ...range },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#querySubscriptionPurchaseKinds(req, range),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+
+    return {
+      meta: {
+        ...this.#meta({
+          requested: { from: req.from, to: req.to },
+          effective: range,
+          timezone: req.timezone,
+          resolution: resolved.grain,
+          freshness: this.#revenueFreshness(freshness, req.connection),
+          comparisonRange: null,
+          truncated: totals.meta.truncated,
+          cached: totals.meta.cached,
+          partial: kinds.degraded,
+        }),
+        revenue: this.#revenueMeta(req.connection),
+      },
+      totals: mapSubscriptionTotals(totals.rows[0], req.reportingCurrency),
+      purchase_kinds: kinds.rows,
+    }
+  }
+
+  async #querySubscriptionPurchaseKinds(
+    req: RevenueRequest,
+    range: { from: string; to: string },
+  ): Promise<{ rows: Schemas['SubscriptionPurchaseKindRow'][]; degraded: boolean }> {
+    try {
+      const result = await this.#gateway.query<Record<string, unknown>>(
+        'analytics.revenue_purchase_kinds',
+        { site_id: req.siteId, ...range },
+        { cacheEpoch: req.cacheEpoch },
+      )
+      return { rows: mapPurchaseKinds(result.rows), degraded: false }
+    } catch {
+      return { rows: [], degraded: true }
+    }
+  }
+
+  /**
+   * MRR, active and trialing subscriptions per site-local day.
+   *
+   * Two reads for one chart: the range's starting levels from the totals
+   * operation, and the per-day movements. The api runs the levels forward and
+   * fills the days with no movement, so the line is continuous and its last
+   * point equals the summary's `mrr_end_minor` for the same range.
+   */
+  async subscriptionTimeseries(
+    req: RevenueRequest,
+  ): Promise<Schemas['SubscriptionTimeseriesResponse']> {
+    const resolved = resolveRevenue(req)
+    if (!resolved.servable) this.#notServable(resolved.reason)
+    const range = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
+
+    const [totals, days, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        'analytics.subscription_lifecycle_totals',
+        { site_id: req.siteId, ...range },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#gateway.query<Record<string, unknown>>(
+        'analytics.subscription_timeseries_day',
+        { site_id: req.siteId, ...range, timezone: req.timezone },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+    const start = mapSubscriptionTotals(totals.rows[0], req.reportingCurrency)
+
+    return {
+      meta: {
+        ...this.#meta({
+          requested: { from: req.from, to: req.to },
+          effective: range,
+          timezone: req.timezone,
+          resolution: 'day',
+          freshness: this.#revenueFreshness(freshness, req.connection),
+          comparisonRange: null,
+          truncated: totals.meta.truncated || days.meta.truncated,
+          cached: totals.meta.cached && days.meta.cached,
+        }),
+        revenue: this.#revenueMeta(req.connection),
+      },
+      series: buildSubscriptionSeries({
+        rows: days.rows,
+        start: {
+          mrr: start.mrr_start_minor,
+          active: start.active_start,
+          trialing: start.trialing_start,
+        },
+        ...range,
+        timezone: req.timezone,
+        currency: req.reportingCurrency,
+      }),
     }
   }
 
@@ -2170,6 +2586,398 @@ export class AnalyticsService {
       entries,
     }
   }
+
+  // ---- Revenue by source / entry page, events before purchase -----------
+  //
+  // Perier fork: revenue by source and events before purchase. Kept together and apart from the four
+  // CP5 reads above so the fork's rebases touch one block.
+
+  /**
+   * Converted revenue, orders and buyers per first- or last-touch dimension
+   * value, plus visitors, conversion rate and revenue per visitor where the
+   * range is short enough to read the session facts.
+   *
+   * Two reads, and the second depends on the first: the visitors read is bound
+   * to the values the revenue read returned, so its work is proportional to the
+   * rows shown rather than to every referrer the site ever had. It is optional
+   * twice over. Above 92 days it is not attempted (the session facts are a
+   * fact-grain scan, capped like every other one), and a failed visitors read
+   * degrades to `visitors_available: false` with `meta.partial` rather than
+   * losing the revenue answer that was asked for.
+   */
+  async revenueAttribution(
+    req: RevenueAttributionRequest,
+  ): Promise<Schemas['RevenueAttributionResponse']> {
+    const range = revenueAttributionRange(req, REVENUE_ATTRIBUTION_MAX_SPAN_DAYS)
+    const [result, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        `analytics.revenue_attribution_${req.touch}_${req.dimension}`,
+        { site_id: req.siteId, from: range.from, to: range.to, limit: req.limit },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+
+    const rows = result.rows.map((row) => ({
+      value: row['value'] === null || row['value'] === undefined ? null : str(row['value']),
+      revenueMinor: num(row['revenue_minor']),
+      recurringRevenueMinor: num(row['recurring_revenue_minor']),
+      orders: num(row['orders']),
+      unconvertedOrders: num(row['unconverted_orders']),
+      buyers: num(row['buyers']),
+    }))
+
+    const spanMs = Date.parse(range.to) - Date.parse(range.from)
+    let visitorsAvailable = spanMs <= MAX_FUNNEL_RANGE_MS
+    let visitorsDegraded = false
+    let visitorsCached = true
+    const visitorsByValue = new Map<string, number>()
+    const values = rows
+      .map((row) => row.value)
+      .filter((value): value is string => value !== null && value.length <= 2048)
+    if (visitorsAvailable && values.length > 0) {
+      try {
+        const visitors = await this.#gateway.query<Record<string, unknown>>(
+          `analytics.revenue_attribution_visitors_${req.dimension}`,
+          { site_id: req.siteId, from: range.from, to: range.to, values },
+          { cacheEpoch: req.cacheEpoch },
+        )
+        visitorsCached = visitors.meta.cached
+        for (const row of visitors.rows) {
+          visitorsByValue.set(str(row['value']), num(row['visitors']))
+        }
+      } catch {
+        visitorsAvailable = false
+        visitorsDegraded = true
+      }
+    }
+
+    return {
+      meta: {
+        ...this.#meta({
+          requested: { from: req.from, to: req.to },
+          effective: range,
+          timezone: req.timezone,
+          // A breakdown is not bucketed; `hour` is the grain the range is
+          // aligned to, for the reason the transactions list reports it.
+          resolution: 'hour',
+          freshness: this.#revenueFreshness(freshness, req.connection),
+          comparisonRange: null,
+          truncated: result.meta.truncated,
+          cached: result.meta.cached && visitorsCached,
+          partial: visitorsDegraded,
+        }),
+        revenue: this.#revenueMeta(req.connection),
+      },
+      touch: req.touch,
+      dimension: req.dimension,
+      currency: req.reportingCurrency,
+      visitors_available: visitorsAvailable,
+      rows: rows.map((row) => {
+        // The unattributed row has no session entry to count, and a value the
+        // visitors read never saw had no session in the range: zero visitors
+        // with buyers is a fact about identities (see the contract), not an
+        // error, and the rates are null rather than infinite.
+        const visitors =
+          !visitorsAvailable || row.value === null ? null : (visitorsByValue.get(row.value) ?? 0)
+        const ratable = visitors !== null && visitors > 0
+        return {
+          value: row.value,
+          revenue_minor: row.revenueMinor,
+          recurring_revenue_minor: row.recurringRevenueMinor,
+          orders: row.orders,
+          unconverted_orders: row.unconvertedOrders,
+          buyers: row.buyers,
+          visitors,
+          conversion_rate: ratable ? row.buyers / visitors : null,
+          revenue_per_visitor_minor: ratable ? row.revenueMinor / visitors : null,
+        }
+      }),
+    }
+  }
+
+  /**
+   * Last-touch revenue per `utm_campaign` value, for the Meta Ads campaigns
+   * read (migration 0052): the gateway operation behind
+   * `/revenue/attribution?touch=last&dimension=utm_campaign`, without that
+   * route's visitors read, which the campaigns join does not use. The rows are
+   * the converted revenue and the orders; the unattributed row is included and
+   * the join ignores it.
+   */
+  async lastTouchUtmCampaignRevenue(req: {
+    readonly siteId: string
+    readonly cacheEpoch: number
+    readonly from: string
+    readonly to: string
+    readonly limit: number
+  }): Promise<{ value: string | null; revenueMinor: number; orders: number }[]> {
+    const range = revenueAttributionRange(req, REVENUE_ATTRIBUTION_MAX_SPAN_DAYS)
+    const result = await this.#gateway.query<Record<string, unknown>>(
+      'analytics.revenue_attribution_last_utm_campaign',
+      { site_id: req.siteId, from: range.from, to: range.to, limit: req.limit },
+      { cacheEpoch: req.cacheEpoch },
+    )
+    return result.rows.map((row) => ({
+      value: row['value'] === null || row['value'] === undefined ? null : str(row['value']),
+      revenueMinor: num(row['revenue_minor']),
+      orders: num(row['orders']),
+    }))
+  }
+
+  /**
+   * Visitor segments (entry referrer × country × device) by conversion and
+   * value per visitor, smoothed toward the site's own rates.
+   *
+   * Two reads, and the second depends on the first: the totals read gives the
+   * site's rates and the hidden-segment count, and the segments read is
+   * ranked in ClickHouse against the site's value per visitor so its limit
+   * keeps the rows this method would have put first. Under the minimum
+   * (`revenueSegmentsStatus`) the segments read is not sent at all. The
+   * smoothing and the final order are `rankRevenueSegments`, one definition
+   * for every surface. With exactly one segment hidden, one more row is read
+   * and the smallest is withheld beside it (`withholdBesideLoneHidden`).
+   *
+   * Capped at `REVENUE_SEGMENTS_MAX_SPAN_DAYS` (92, the session-fact cap),
+   * refused by name here before the gateway sees it.
+   */
+  async revenueSegments(req: RevenueSegmentsRequest): Promise<Schemas['RevenueSegmentsResponse']> {
+    const range = revenueAttributionRange(req, REVENUE_SEGMENTS_MAX_SPAN_DAYS)
+    const [totals, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        'analytics.revenue_segment_totals',
+        { site_id: req.siteId, from: range.from, to: range.to },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+
+    const row = totals.rows[0] ?? {}
+    const site = {
+      visitors: num(row['visitors']),
+      buyers: num(row['buyers']),
+      orders: num(row['orders']),
+      revenueMinor: num(row['revenue_minor']),
+      unconvertedOrders: num(row['unconverted_orders']),
+    }
+    // Buyers who are not visitors of the range: their purchases are in no
+    // count above, and the screen says how many there were.
+    const leftOut = {
+      beforeRange: num(row['buyers_last_visit_before_range']),
+      missing: num(row['buyers_last_visit_missing']),
+    }
+    const shownTotal = num(row['segments']) - num(row['hidden_segments'])
+    let hidden = num(row['hidden_segments'])
+    let shownLeft = shownTotal
+    // One hidden segment would be the site totals minus the shown ones, so
+    // one more row is read to withhold beside it (`withholdBesideLoneHidden`).
+    const spare = hidden === 1 ? 1 : 0
+    const status = revenueSegmentsStatus(site)
+    const rates = revenueSiteRates(site)
+
+    let segments: Schemas['RevenueSegment'][] = []
+    let segmentsCached = true
+    if (status === 'ok') {
+      const result = await this.#gateway.query<Record<string, unknown>>(
+        'analytics.revenue_segments',
+        {
+          site_id: req.siteId,
+          from: range.from,
+          to: range.to,
+          prior_value_minor: rates.valuePerVisitorMinor ?? 0,
+          limit: Math.min(req.limit + spare, TOP_N_MAX),
+        },
+        { cacheEpoch: req.cacheEpoch },
+      )
+      segmentsCached = result.meta.cached
+      const ranked = rankRevenueSegments(
+        result.rows.map((segment) => ({
+          source: str(segment['source']),
+          country: str(segment['country']),
+          device: str(segment['device']),
+          visitors: num(segment['visitors']),
+          buyers: num(segment['buyers']),
+          orders: num(segment['orders']),
+          revenueMinor: num(segment['revenue_minor']),
+          unconvertedOrders: num(segment['unconverted_orders']),
+        })),
+        site,
+      )
+      const kept = withholdBesideLoneHidden(ranked.slice(0, req.limit + spare), hidden)
+      shownLeft -= kept.hidden - hidden
+      hidden = kept.hidden
+      segments = kept.segments.slice(0, req.limit).map((score) => ({
+        source: score.source,
+        country: score.country,
+        device: score.device,
+        visitors: score.visitors,
+        buyers: score.buyers,
+        orders: score.orders,
+        revenue_minor: score.revenueMinor,
+        unconverted_orders: score.unconvertedOrders,
+        conversion_rate: score.conversionRate,
+        smoothed_conversion_rate: score.smoothedConversionRate,
+        average_order_value_minor: score.averageOrderValueMinor,
+        value_per_visitor_minor: score.valuePerVisitorMinor,
+        smoothed_value_per_visitor_minor: score.smoothedValuePerVisitorMinor,
+        confidence: score.confidence,
+      }))
+    }
+
+    return {
+      meta: {
+        ...this.#meta({
+          requested: { from: req.from, to: req.to },
+          effective: range,
+          timezone: req.timezone,
+          resolution: 'hour',
+          freshness: this.#revenueFreshness(freshness, req.connection),
+          comparisonRange: null,
+          truncated: status === 'ok' && shownLeft > segments.length,
+          cached: totals.meta.cached && segmentsCached,
+        }),
+        revenue: this.#revenueMeta(req.connection),
+      },
+      status,
+      currency: req.reportingCurrency,
+      site: {
+        visitors: site.visitors,
+        buyers: site.buyers,
+        orders: site.orders,
+        revenue_minor: site.revenueMinor,
+        unconverted_orders: site.unconvertedOrders,
+        buyers_last_visit_before_range: leftOut.beforeRange,
+        buyers_last_visit_missing: leftOut.missing,
+        conversion_rate: rates.conversionRate,
+        value_per_visitor_minor: rates.valuePerVisitorMinor,
+      },
+      segments,
+      hidden_segments: hidden,
+      thresholds: {
+        min_buyers: REVENUE_SEGMENTS_MIN_BUYERS,
+        min_segment_visitors: REVENUE_SEGMENT_MIN_VISITORS,
+        confidence: {
+          low_visitors: REVENUE_SEGMENT_CONFIDENCE_EDGES.lowVisitors,
+          low_buyers: REVENUE_SEGMENT_CONFIDENCE_EDGES.lowBuyers,
+          high_visitors: REVENUE_SEGMENT_CONFIDENCE_EDGES.highVisitors,
+          high_buyers: REVENUE_SEGMENT_CONFIDENCE_EDGES.highBuyers,
+        },
+      },
+      prior: { k: REVENUE_SEGMENT_PRIOR_K },
+    }
+  }
+
+  /**
+   * The custom events buyers fired before their first purchase, beside the
+   * share of non-buyers who fired the same event.
+   *
+   * Reads `events_raw`, so the range is capped at 92 days here as well as in
+   * the gateway, and over the cap is a named `RANGE_TOO_LARGE` in milliseconds
+   * rather than a gateway validation error.
+   */
+  async revenueEventsBeforePurchase(
+    req: RevenueEventsBeforePurchaseRequest,
+  ): Promise<Schemas['RevenueEventsBeforePurchaseResponse']> {
+    const range = revenueAttributionRange(req, MAX_FUNNEL_RANGE_MS / 86_400_000)
+    const [events, population, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        'analytics.revenue_events_before_purchase',
+        {
+          site_id: req.siteId,
+          from: range.from,
+          to: range.to,
+          window_ms: req.windowMs,
+          limit: req.limit,
+        },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#gateway.query<Record<string, unknown>>(
+        'analytics.revenue_purchase_population',
+        { site_id: req.siteId, from: range.from, to: range.to },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+
+    const buyersTotal = num(population.rows[0]?.['buyers_total'])
+    // Every payer, renewal-only ones included: they are not buyers here (a
+    // renewal is not a purchase decision) but they did pay, so they are not
+    // part of the non-buyer baseline either.
+    const payersTotal = num(population.rows[0]?.['payers_total'] ?? buyersTotal)
+    const visitorsTotal = num(population.rows[0]?.['visitors_total'])
+    // `uniq` is an estimate and the two totals count different identities, so
+    // the difference can come out at or below zero on a tiny site. No baseline
+    // then, rather than a negative or infinite rate.
+    const nonBuyersTotal = visitorsTotal - payersTotal
+
+    return {
+      meta: {
+        ...this.#meta({
+          requested: { from: req.from, to: req.to },
+          effective: range,
+          timezone: req.timezone,
+          resolution: 'hour',
+          freshness: this.#revenueFreshness(freshness, req.connection),
+          comparisonRange: null,
+          truncated: events.meta.truncated,
+          cached: events.meta.cached && population.meta.cached,
+        }),
+        revenue: this.#revenueMeta(req.connection),
+      },
+      window_ms: req.windowMs,
+      totals: { buyers: buyersTotal, visitors: visitorsTotal },
+      rows: events.rows.map((row) => {
+        const buyers = num(row['buyers'])
+        const nonBuyers = num(row['non_buyer_visitors'])
+        return {
+          event_name: str(row['event_name']),
+          event_type: str(row['event_type']),
+          buyers,
+          events: num(row['events']),
+          buyer_rate: buyersTotal > 0 ? buyers / buyersTotal : null,
+          non_buyer_visitors: nonBuyers,
+          non_buyer_rate: nonBuyersTotal > 0 ? nonBuyers / nonBuyersTotal : null,
+        }
+      }),
+    }
+  }
+}
+
+/**
+ * Longest range the revenue breakdown serves. The gateway's own cap is the
+ * hour-rollup span (`MAX_SPAN_HOUR_DAYS`, 400 days by default); this is the
+ * same number, refused here by name before the gateway sees it.
+ */
+const REVENUE_ATTRIBUTION_MAX_SPAN_DAYS = 400
+const QUARTER_HOUR_MS = 15 * 60_000
+
+/**
+ * The range a fact-grain revenue breakdown reads: snapped outward to whole
+ * quarter hours (the gateway's alignment, which every timezone in force meets
+ * at its own midnight), then checked against the span cap.
+ *
+ * Snapped rather than refused because these reads have no bucket to misalign:
+ * a caller asking from 10:07 gets 10:00, and `meta.effective_range` says so.
+ */
+function revenueAttributionRange(
+  req: { from: string; to: string },
+  maxSpanDays: number,
+): { from: string; to: string } {
+  const fromMs = Date.parse(req.from)
+  const toMs = Date.parse(req.to)
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs) || toMs <= fromMs) {
+    throw new ApiError('VALIDATION_FAILED', 'range must be half-open with from < to', {
+      details: { issues: [{ path: 'from', message: 'must be before to' }] },
+    })
+  }
+  const from = Math.floor(fromMs / QUARTER_HOUR_MS) * QUARTER_HOUR_MS
+  const to = Math.ceil(toMs / QUARTER_HOUR_MS) * QUARTER_HOUR_MS
+  const spanDays = (to - from) / 86_400_000
+  if (spanDays > maxSpanDays) {
+    throw new ApiError('RANGE_TOO_LARGE', `this revenue read covers at most ${maxSpanDays} days`, {
+      details: { max_span_days: maxSpanDays, requested_span_days: Number(spanDays.toFixed(2)) },
+    })
+  }
+  return { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
 }
 
 /**
@@ -2352,14 +3160,55 @@ function pageRankOf(sort: PagesSort): (row: Schemas['PageRow']) => number {
 }
 
 function mapSourceRow(r: Record<string, unknown>): Schemas['SourceRow'] {
+  const referrer_domain = str(r['referrer_domain'])
+  const utm_source = str(r['utm_source'])
+  const utm_medium = str(r['utm_medium'])
   return {
-    referrer_domain: str(r['referrer_domain']),
-    utm_source: str(r['utm_source']),
-    utm_medium: str(r['utm_medium']),
+    referrer_domain,
+    utm_source,
+    utm_medium,
     utm_campaign: str(r['utm_campaign']),
+    // The rollup carries no click id, so none is passed: see `channel.ts`.
+    channel: classifyChannel({
+      referrerDomain: referrer_domain,
+      utmSource: utm_source,
+      utmMedium: utm_medium,
+    }),
     views: num(r['views']),
     visitors: num(r['visitors']),
   }
+}
+
+/**
+ * One row per channel: the tuple fields empty, views and visitors summed. A
+ * visitor who arrived through two tuples of one channel counts twice, the same
+ * over-count the dashboard's own folds make. Ranked by visitors, then views,
+ * then channel precedence, so equal channels come out in a stable order.
+ */
+function collapseByChannel(rows: readonly Schemas['SourceRow'][]): Schemas['SourceRow'][] {
+  const totals = new Map<Schemas['SourceChannel'], { views: number; visitors: number }>()
+  for (const row of rows) {
+    const total = totals.get(row.channel) ?? { views: 0, visitors: 0 }
+    total.views += row.views
+    total.visitors += row.visitors
+    totals.set(row.channel, total)
+  }
+  return [...totals.entries()]
+    .map(([channel, total]) => ({
+      referrer_domain: '',
+      utm_source: '',
+      utm_medium: '',
+      utm_campaign: '',
+      channel,
+      views: total.views,
+      visitors: total.visitors,
+    }))
+    .sort(
+      (a, b) =>
+        b.visitors - a.visitors ||
+        b.views - a.views ||
+        CHANNELS.indexOf(a.channel) - CHANNELS.indexOf(b.channel),
+    )
 }
 
 function mapDeviceRow(r: Record<string, unknown>): Schemas['DeviceRow'] {
@@ -2673,6 +3522,14 @@ function mapRevenueTransaction(r: Record<string, unknown>): Schemas['RevenueTran
     // vocabulary: `none` is a first-class outcome (D6), not a gap.
     matched_via: matchedVia(str(r['matched_via'])),
     confidence: matchConfidence(str(r['confidence'])),
+    // Perier gap 7: what a charge paid for, from the invoice join; null on a
+    // refund or dispute (the gateway answers '' for those).
+    purchase_kind: purchaseKindOrNull(r['purchase_kind']),
+    // The buyer's rotating anonymous id from the last-touch session, so a sale
+    // can wear the same generated face as its visitor elsewhere. The gateway
+    // answers '' for a charge that matched nobody; that is null here, never an
+    // id. It is never the identify() hash (see the gateway operation).
+    visitor: emptyToNull(str(r['visitor'])),
   }
 }
 
