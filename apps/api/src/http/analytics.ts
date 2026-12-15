@@ -29,6 +29,12 @@ import type {
   AnalyticsService,
   PagesSort,
 } from '../analytics/service.ts'
+import {
+  parseCrawlerKey,
+  parseCrawlerPurpose,
+  parseCrawlerVerdicts,
+  type CrawlerRequest,
+} from '../analytics/crawlers.ts'
 import { requireAnalyticsAccess, siteMembership, type ApiVariables } from './middleware.ts'
 
 /**
@@ -458,6 +464,23 @@ export async function customEventPropertiesWithAllowlist(
   return await service.customEventProperties({ ...req, allowedKeys })
 }
 
+/**
+ * The parameters every Crawlers read shares: the range, the timezone and the
+ * verdict set. Exported for `/v1/read`, so the two doors parse one way.
+ */
+export function crawlerRequest(
+  siteId: string,
+  cacheEpoch: number | undefined,
+  query: Record<string, string | undefined>,
+): CrawlerRequest {
+  return {
+    siteId,
+    cacheEpoch,
+    ...parseRange(query),
+    verdicts: parseCrawlerVerdicts(query['verdicts']),
+  }
+}
+
 export function createAnalyticsRoutes(deps: {
   db: Database
   service: AnalyticsService
@@ -590,6 +613,38 @@ export function createAnalyticsRoutes(deps: {
         ...parseRange(query),
         filters: parseFilters(query),
         ...parseReferrerPathsQuery(query, c.req.queries('referrer_domain')),
+      }),
+    )
+  })
+  // The Crawlers report: AI crawler hits, never visitor data. No `filters`
+  // parameter is read: the visitor dimensions (country, device, source) do not
+  // exist on a crawler hit, and a filter that silently did nothing would be
+  // worse than one that is refused by not being there.
+  app.get(`${base}/crawlers`, async (c) => {
+    const { siteId } = c.get('membership')
+    return c.json(
+      await service.crawlers(crawlerRequest(siteId, c.get('siteCacheEpoch'), c.req.query())),
+    )
+  })
+  app.get(`${base}/crawlers/pages`, async (c) => {
+    const { siteId } = c.get('membership')
+    const query = c.req.query()
+    return c.json(
+      await service.crawlerPages({
+        ...crawlerRequest(siteId, c.get('siteCacheEpoch'), query),
+        purpose: parseCrawlerPurpose(query['purpose']),
+        crawler: parseCrawlerKey(query['crawler']),
+        limit: parseLimit(query),
+      }),
+    )
+  })
+  app.get(`${base}/crawlers/referrals`, async (c) => {
+    const { siteId } = c.get('membership')
+    const query = c.req.query()
+    return c.json(
+      await service.crawlerReferrals({
+        ...crawlerRequest(siteId, c.get('siteCacheEpoch'), query),
+        limit: parseLimit(query),
       }),
     )
   })

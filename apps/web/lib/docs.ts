@@ -182,6 +182,20 @@ export const DOC_SECTIONS: DocSection[] = [
           "Query your analytics from your own code: authentication, endpoints, and the range parameters.",
       },
       {
+        slug: "server-events",
+        title: "Server-side events",
+        nav: "Server-side events",
+        summary:
+          "Send page views and custom events from your own backend: the key, the fields, idempotency and limits.",
+      },
+      {
+        slug: "crawlers",
+        title: "AI crawlers",
+        nav: "AI crawlers",
+        summary:
+          "See which AI crawlers fetch your site and why: the Next.js and Cloudflare senders, the purposes, and how hits are verified.",
+      },
+      {
         slug: "api-keys",
         title: "API keys",
         nav: "API keys",

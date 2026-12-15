@@ -116,10 +116,39 @@ export async function resolveIngestConfig(
   db: Database,
   trackingKey: string,
 ): Promise<ResolvedIngestConfig | null> {
-  const keyHash = sha256Hex(trackingKey)
+  const resolved = await resolveIngestConfigFor(db, trackingKey, 'tracking_write')
+  return resolved === null ? null : resolved.resolved
+}
+
+/**
+ * Resolve a secret `server_ingest` key (migration 0054) to the same config the
+ * tracker path resolves, plus the key's id.
+ *
+ * The same single query with a different `type` predicate, so the server path
+ * and the browser path cannot disagree about a site's exclusions, redaction
+ * or lifecycle. A tracking key presented here finds nothing, and so does a
+ * read key: the type is the whole of the authorization.
+ *
+ * The id is returned because the server path's rate-limit bucket is the
+ * credential, not an address (the caller is one backend behind one NAT).
+ */
+export async function resolveServerIngestConfig(
+  db: Database,
+  ingestKey: string,
+): Promise<{ readonly keyId: string; readonly resolved: ResolvedIngestConfig } | null> {
+  return await resolveIngestConfigFor(db, ingestKey, 'server_ingest')
+}
+
+async function resolveIngestConfigFor(
+  db: Database,
+  rawKey: string,
+  type: 'tracking_write' | 'server_ingest',
+): Promise<{ readonly keyId: string; readonly resolved: ResolvedIngestConfig } | null> {
+  const keyHash = sha256Hex(rawKey)
 
   const [row] = await db
     .select({
+      keyId: apiKeys.id,
       siteId: sites.id,
       slug: sites.slug,
       status: sites.status,
@@ -165,7 +194,7 @@ export async function resolveIngestConfig(
     .where(
       and(
         eq(apiKeys.keyHash, keyHash),
-        eq(apiKeys.type, 'tracking_write'),
+        eq(apiKeys.type, type),
         isNull(apiKeys.revokedAt),
         or(isNull(apiKeys.expiresAt), sql`${apiKeys.expiresAt} > now()`),
       ),
@@ -173,6 +202,31 @@ export async function resolveIngestConfig(
 
   if (!row) return null
 
+  return { keyId: row.keyId, resolved: resolvedFromRow(row) }
+}
+
+type IngestConfigRow = ExclusionColumns & {
+  readonly siteId: string
+  readonly slug: string
+  readonly status: SiteIngestConfig['status']
+  readonly ingestGeneration: number
+  readonly configVersion: number
+  readonly billingUserId: string
+  readonly keyExpiresAt: Date | null
+  readonly timezone: string | null
+  readonly redactQueryKeys: string[] | null
+  readonly interactionSampling: number | null
+  readonly heartbeatIntervalSeconds: number | null
+  readonly featureWebVitals: boolean | null
+  readonly featureEngagement: boolean | null
+  readonly featureInteractions: boolean | null
+  readonly featureHeartbeat: boolean | null
+  readonly attributedRevenue: boolean | null
+  readonly allowedDomains: string[] | null
+  readonly noCodeRules: ResolvedNoCodeRule[] | null
+}
+
+function resolvedFromRow(row: IngestConfigRow): ResolvedIngestConfig {
   return {
     slug: row.slug,
     config: {

@@ -193,7 +193,7 @@ describe('G-005 abuse ceilings and collector limits', () => {
     expect(policy.LIMITER_FAIL_OPEN_MAX_SECONDS).toBe(300)
     expect(policy.LIMITER_FALLBACK_IP_PER_MINUTE).toBe(120)
 
-    expect(policy.BOT_RULESET_VERSION).toBe(1)
+    expect(policy.BOT_RULESET_VERSION).toBe(2)
   })
 
   it('carries the D-103 buffer', () => {

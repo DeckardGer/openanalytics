@@ -1,5 +1,5 @@
 /**
- * Bot filter, ruleset v1 (docs snapshot 05, G-005).
+ * Bot filter, ruleset v2 (docs snapshot 05, G-005).
  *
  * G-005 fixes the rule and leaves the signatures to engineering: known
  * bot/crawler/headless user-agent signatures, plus an empty or absent user
@@ -25,8 +25,20 @@
  *   is aggregate and lives outside the event pipeline's redaction.
  */
 
-/** Bumped by PR whenever `BOT_SIGNATURES` changes (G-005). */
-export const BOT_RULESET_VERSION = 1
+import { classifyCrawler } from './crawler-directory.ts'
+
+/**
+ * Bumped by PR whenever what counts as a bot changes (G-005).
+ *
+ * v2: every crawler the crawler directory names is a bot (see
+ * `classifyUserAgent`). v1's own signatures already caught most of them through
+ * the generic `…bot` token, but not the user-triggered fetchers whose tokens
+ * end in `-User` or `-Agent` — `Claude-User`, `Amzn-User`, `MistralAI-User`,
+ * `Google-Agent`, `Google-GeminiNotebook`. None of those runs the tracker, so
+ * v1 never saw them; a site forwarding user agents through server-side ingest
+ * would have counted each as a visitor.
+ */
+export const BOT_RULESET_VERSION = 2
 
 export type BotReason = 'missing_user_agent' | 'known_bot' | 'headless_browser'
 
@@ -179,6 +191,20 @@ export function classifyUserAgent(userAgent: string | null | undefined): BotVerd
         signature: candidate.name,
         rulesetVersion: BOT_RULESET_VERSION,
       }
+    }
+  }
+
+  // The crawler directory is the other list of automated fetchers this
+  // product knows, and one direction between the two is an invariant: whatever
+  // the Crawlers report can name must never also be a visitor. Asked last, so
+  // every signature above keeps the counter label it has always had.
+  const crawler = classifyCrawler(value)
+  if (crawler !== null) {
+    return {
+      bot: true,
+      reason: 'known_bot',
+      signature: crawler.key,
+      rulesetVersion: BOT_RULESET_VERSION,
     }
   }
 

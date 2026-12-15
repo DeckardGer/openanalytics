@@ -5883,6 +5883,309 @@ const searchConsoleOperations: readonly QueryOperation[] = [
   searchConsolePageQueriesOperation,
 ]
 
+// ---------------------------------------------------------------------------
+// AI crawler hits (ClickHouse migration 0033).
+//
+// Every operation but the last reads `crawler_hits_15m` and nothing else: the
+// rollup is exactly additive (one `sum`, no uniq state), so a range total is a
+// plain sum over quarter-hour buckets and no raw read is ever needed. None of
+// them touches a visitor table, and the visitor operations above never touch
+// these -- a crawler hit is not an event, on the read side as on the write.
+//
+// `verdicts` is required and never defaulted here. Which verdicts a number
+// includes is the difference between "GPTBot fetched this" and "something
+// calling itself GPTBot fetched this", and the api states its choice
+// (verified + unknown by default) rather than inheriting one from SQL.
+//
+// `purpose` and `crawler` are optional filters spelled as "empty means all",
+// because the statement is a constant: one SQL per operation, two bound
+// strings, instead of four operations per shape.
+// ---------------------------------------------------------------------------
+
+/** A year and a day: the longest window the Crawlers report offers. */
+const CRAWLER_MAX_SPAN_MS = 367 * MS_PER_DAY
+/** Past this the hourly series would be more points than a chart can use. */
+const CRAWLER_HOURLY_MAX_SPAN_MS = 8 * MS_PER_DAY
+const CRAWLER_SUMMARY_MAX_ROWS = 2_000
+const CRAWLER_TIMESERIES_MAX_ROWS = 20_000
+const CRAWLER_PAGES_MAX_ROWS = TOP_N_MAX
+const CRAWLER_PAGE_COMPANIES_MAX_ROWS = 5_000
+const AI_REFERRAL_LANDINGS_MAX_ROWS = 5_000
+const AI_REFERRAL_MAX_NEEDLES = 100
+
+const CRAWLER_VERDICT_VALUES = ['verified', 'unverified', 'unknown'] as const
+const CRAWLER_PURPOSE_VALUES = ['answer', 'index', 'train', 'other'] as const
+
+const crawlerVerdictsSchema = z
+  .array(z.enum(CRAWLER_VERDICT_VALUES))
+  .min(1)
+  .max(CRAWLER_VERDICT_VALUES.length)
+  .refine((values) => new Set(values).size === values.length, {
+    message: 'verdicts must not repeat a value',
+  })
+
+function crawlerParamsSchema<TExtra extends z.ZodRawShape>(extra: TExtra, maxSpanMs: number) {
+  return z
+    .strictObject({
+      site_id: z.uuid(),
+      from: utcInstantSchema,
+      to: utcInstantSchema,
+      verdicts: crawlerVerdictsSchema,
+      ...extra,
+    })
+    .superRefine((value, ctx) => {
+      halfOpenSpan(value as { from: string; to: string }, ctx, maxSpanMs, 'crawler')
+    })
+}
+
+const CRAWLER_RANGE_FILTER = [
+  'FROM crawler_hits_15m AS t',
+  'WHERE t.site_id = {site_id:UUID}',
+  "  AND t.bucket_start >= toDateTime64({from:String}, 3, 'UTC')",
+  "  AND t.bucket_start < toDateTime64({to:String}, 3, 'UTC')",
+  '  AND t.verdict IN {verdicts:Array(String)}',
+].join('\n')
+
+const CRAWLER_PURPOSE_FILTER = "  AND ({purpose:String} = '' OR t.purpose = {purpose:String})"
+const CRAWLER_CRAWLER_FILTER = "  AND ({crawler:String} = '' OR t.crawler = {crawler:String})"
+
+const crawlerPurposeParam = z.enum(CRAWLER_PURPOSE_VALUES).optional()
+const crawlerKeyParam = z
+  .string()
+  .regex(/^[a-z0-9-]{1,64}$/)
+  .optional()
+
+/**
+ * Everything the card's header, tabs and crawler list need, in one read: hits
+ * by crawler, purpose, verdict and status class. Bounded by the directory, not
+ * by traffic -- about forty crawlers, three verdicts and five status classes.
+ *
+ * `verdicts` is deliberately all three for this one in practice: the api asks
+ * once and derives both the shown figure and the "spoofed" figure beside it.
+ */
+const crawlerSummaryOperation = defineOperation({
+  id: 'analytics.crawler_summary',
+  summary:
+    'AI crawler hits by crawler, company, purpose, verdict and status class (crawler_hits_15m).',
+  requiresSiteScope: true,
+  params: crawlerParamsSchema({}, CRAWLER_MAX_SPAN_MS),
+  sql: [
+    'SELECT',
+    '  t.crawler AS crawler,',
+    '  t.company AS company,',
+    '  t.purpose AS purpose,',
+    '  t.verdict AS verdict,',
+    '  t.status_class AS status_class,',
+    '  sum(t.hits) AS hits',
+    CRAWLER_RANGE_FILTER,
+    'GROUP BY crawler, company, purpose, verdict, status_class',
+    'ORDER BY hits DESC, crawler ASC, verdict ASC, status_class ASC',
+  ].join('\n'),
+  maxRows: CRAWLER_SUMMARY_MAX_ROWS,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    verdicts: toClickHouseStringArray(params.verdicts),
+  }),
+})
+
+function defineCrawlerTimeseries(grain: 'hour' | 'day'): QueryOperation {
+  const bucket =
+    grain === 'hour'
+      ? 'toStartOfHour(t.bucket_start, {tz:String})'
+      : 'toStartOfDay(t.bucket_start, {tz:String})'
+  return defineOperation({
+    id: `analytics.crawler_timeseries_${grain}`,
+    summary: `AI crawler hits per ${grain} and crawler, in the requested timezone (crawler_hits_15m).`,
+    requiresSiteScope: true,
+    params: crawlerParamsSchema(
+      { timezone: timezoneSchema, purpose: crawlerPurposeParam },
+      grain === 'hour' ? CRAWLER_HOURLY_MAX_SPAN_MS : CRAWLER_MAX_SPAN_MS,
+    ),
+    sql: [
+      'SELECT',
+      `  ${bucketUtc(bucket)} AS bucket,`,
+      '  t.crawler AS crawler,',
+      '  sum(t.hits) AS hits',
+      CRAWLER_RANGE_FILTER,
+      CRAWLER_PURPOSE_FILTER,
+      'GROUP BY bucket, crawler',
+      'ORDER BY bucket ASC, crawler ASC',
+    ].join('\n'),
+    maxRows: CRAWLER_TIMESERIES_MAX_ROWS,
+    bind: (params) => ({
+      site_id: params.site_id,
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
+      verdicts: toClickHouseStringArray(params.verdicts),
+      tz: params.timezone,
+      purpose: params.purpose ?? '',
+    }),
+  })
+}
+
+/**
+ * The most-fetched paths: hits, how many distinct crawlers asked, and how many
+ * of the answers were errors. `error_hits` is 4xx and 5xx together -- the one
+ * thing an owner acts on from this list is "a crawler keeps asking for a page
+ * I am refusing or breaking".
+ */
+const crawlerPagesOperation = defineOperation({
+  id: 'analytics.crawler_pages',
+  summary: 'Top paths by AI crawler hits, with distinct crawlers and error hits.',
+  requiresSiteScope: true,
+  params: crawlerParamsSchema(
+    {
+      purpose: crawlerPurposeParam,
+      crawler: crawlerKeyParam,
+      limit: z.number().int().min(1).max(CRAWLER_PAGES_MAX_ROWS).default(TOP_N_DEFAULT),
+    },
+    CRAWLER_MAX_SPAN_MS,
+  ),
+  sql: [
+    'SELECT',
+    '  t.path AS path,',
+    '  sum(t.hits) AS hits,',
+    '  uniqExact(t.crawler) AS crawlers,',
+    '  sumIf(t.hits, t.status_class >= 4) AS error_hits',
+    CRAWLER_RANGE_FILTER,
+    CRAWLER_PURPOSE_FILTER,
+    CRAWLER_CRAWLER_FILTER,
+    'GROUP BY path',
+    'ORDER BY hits DESC, path ASC',
+    'LIMIT {limit:UInt32}',
+  ].join('\n'),
+  maxRows: CRAWLER_PAGES_MAX_ROWS,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    verdicts: toClickHouseStringArray(params.verdicts),
+    purpose: params.purpose ?? '',
+    crawler: params.crawler ?? '',
+    limit: params.limit,
+  }),
+})
+
+/**
+ * Hits per path and company: the "crawled" half of crawled-vs-sent. The api
+ * joins it, by path and company, with the landings read below.
+ */
+const crawlerPageCompaniesOperation = defineOperation({
+  id: 'analytics.crawler_page_companies',
+  summary: 'AI crawler hits per path and company.',
+  requiresSiteScope: true,
+  params: crawlerParamsSchema(
+    {
+      limit: z.number().int().min(1).max(CRAWLER_PAGE_COMPANIES_MAX_ROWS).default(1_000),
+    },
+    CRAWLER_MAX_SPAN_MS,
+  ),
+  sql: [
+    'SELECT',
+    '  t.path AS path,',
+    '  t.company AS company,',
+    '  sum(t.hits) AS hits',
+    CRAWLER_RANGE_FILTER,
+    'GROUP BY path, company',
+    'ORDER BY hits DESC, path ASC, company ASC',
+    'LIMIT {limit:UInt32}',
+  ].join('\n'),
+  maxRows: CRAWLER_PAGE_COMPANIES_MAX_ROWS,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    verdicts: toClickHouseStringArray(params.verdicts),
+    limit: params.limit,
+  }),
+})
+
+/**
+ * Landings that could be AI referrals: the "sent visitors" half.
+ *
+ * A page view carries a `referrer_domain` only when it arrived from outside
+ * (an internal navigation is a self-referral and stores none, ADR-0028), so a
+ * page view whose referrer is an assistant is a landing on that page. A click
+ * from an assistant's app arrives with no referrer and the assistant's utm tag
+ * instead, which is the second branch.
+ *
+ * **This is a pre-filter, not the classification.** `needles` is the channel
+ * classifier's own host and tag lists, matched as substrings, so the row set
+ * is a superset; the api runs every tuple through `classifyChannel` and keeps
+ * exactly the ones the AI referrals card counts. Doing the membership test in
+ * SQL would be a second copy of a rule that has precedence in it (a paid or
+ * email tag outranks an assistant's).
+ *
+ * Reads `events_raw`, because no rollup keys a source by page; bounded to the
+ * 92 days every raw read here is.
+ */
+const aiReferralLandingsOperation = defineOperation({
+  id: 'analytics.ai_referral_landings',
+  summary:
+    'Landing page views per path and source tuple, pre-filtered to candidate AI referrals (events_raw).',
+  requiresSiteScope: true,
+  allowRawEvents: true,
+  params: z
+    .strictObject({
+      site_id: z.uuid(),
+      from: utcInstantSchema,
+      to: utcInstantSchema,
+      needles: z
+        .array(
+          z
+            .string()
+            .min(2)
+            .max(64)
+            .regex(/^[a-z0-9.]+$/),
+        )
+        .min(1)
+        .max(AI_REFERRAL_MAX_NEEDLES),
+    })
+    .superRefine((value, ctx) => {
+      halfOpenSpan(value, ctx, FILTERED_MAX_SPAN_MS, 'ai referral landings')
+    }),
+  sql: [
+    'SELECT',
+    '  er.page_path AS page_path,',
+    '  er.referrer_domain AS referrer_domain,',
+    '  er.utm_source AS utm_source,',
+    '  er.utm_medium AS utm_medium,',
+    '  count() AS views,',
+    `  uniqExact(${FILTERED_VISITOR_EXPR}) AS visitors`,
+    'FROM events_raw AS er',
+    'WHERE er.site_id = {site_id:UUID}',
+    "  AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "  AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "  AND er.type = 'page_view'",
+    '  AND (',
+    "    (er.referrer_domain != '' AND multiSearchAny(lowerUTF8(er.referrer_domain), {needles:Array(String)}))",
+    "    OR (er.referrer_domain = '' AND (er.utm_source != '' OR er.utm_medium != '')",
+    "      AND multiSearchAny(replaceRegexpAll(lowerUTF8(concat(er.utm_source, '|', er.utm_medium)), '[^a-z0-9.|]', ''), {needles:Array(String)}))",
+    '  )',
+    'GROUP BY page_path, referrer_domain, utm_source, utm_medium',
+    'ORDER BY visitors DESC, views DESC, page_path ASC, referrer_domain ASC, utm_source ASC, utm_medium ASC',
+    `LIMIT ${AI_REFERRAL_LANDINGS_MAX_ROWS}`,
+  ].join('\n'),
+  maxRows: AI_REFERRAL_LANDINGS_MAX_ROWS,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    needles: toClickHouseStringArray(params.needles),
+  }),
+})
+
+const crawlerOperations: readonly QueryOperation[] = [
+  crawlerSummaryOperation,
+  defineCrawlerTimeseries('hour'),
+  defineCrawlerTimeseries('day'),
+  crawlerPagesOperation,
+  crawlerPageCompaniesOperation,
+  aiReferralLandingsOperation,
+]
+
 const filteredOperations: readonly QueryOperation[] = [
   ...filteredOverviewOperations,
   ...filteredTimeseriesOperations,
@@ -5910,6 +6213,7 @@ const OPERATIONS: readonly QueryOperation[] = [
   ...lifetimeValueOperations,
   ...searchConsoleOperations,
   ...siteCardOperations,
+  ...crawlerOperations,
   freshnessOperation,
 ]
 

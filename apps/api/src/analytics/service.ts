@@ -75,6 +75,14 @@ import {
   type ReportSlug,
 } from './resolve.ts'
 import {
+  readCrawlerPages,
+  readCrawlerReferrals,
+  readCrawlers,
+  type CrawlerPagesRequest,
+  type CrawlerReferralsRequest,
+  type CrawlerRequest,
+} from './crawlers.ts'
+import {
   lifetimeValueAsOf,
   lifetimeValueAsOfMonth,
   lifetimeValueCohortRange,
@@ -1761,6 +1769,27 @@ export class AnalyticsService {
   async publicPages(req: AnalyticsReportRequest): Promise<Schemas['PublicPagesResponse']> {
     const { meta, items } = await this.pages(req)
     return { meta: toPublicMeta(meta), items }
+  }
+
+  /**
+   * The Crawlers report (ClickHouse migration 0033): AI crawler hits by
+   * purpose and crawler, the pages they fetched, and crawled vs. sent
+   * visitors. The reads live in `./crawlers.ts`; they are methods here so every
+   * surface that holds this service — the dashboard routes, `/v1/read` and MCP
+   * — reaches them through the one gateway client it already has.
+   */
+  async crawlers(req: CrawlerRequest): Promise<Schemas['CrawlersResponse']> {
+    return await readCrawlers(this.#gateway, req)
+  }
+
+  async crawlerPages(req: CrawlerPagesRequest): Promise<Schemas['CrawlerPagesResponse']> {
+    return await readCrawlerPages(this.#gateway, req)
+  }
+
+  async crawlerReferrals(
+    req: CrawlerReferralsRequest,
+  ): Promise<Schemas['CrawlerReferralsResponse']> {
+    return await readCrawlerReferrals(this.#gateway, req)
   }
 
   /** Public traffic sources (ADR-0039, D10). */

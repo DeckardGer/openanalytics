@@ -29,6 +29,9 @@ export const WORKER_METRICS = {
   insertTotal: 'worker_clickhouse_insert_total',
   insertMs: 'worker_clickhouse_insert_ms',
   insertRows: 'worker_clickhouse_insert_rows',
+  /** AI crawler hits written to `crawler_hits`. Separate from `insertRows`,
+   * which counts visitor events and feeds the ingest-rate panels. */
+  crawlerHitRows: 'worker_crawler_hit_rows',
   /** G-006 alert. Labelled `ambiguous` so a timeout is distinguishable. */
   insertError: 'worker_clickhouse_insert_error',
 
@@ -254,6 +257,11 @@ export const WORKER_METRICS = {
   /** Rate rows written on the last successful fetch. Zero for days is the ECB
    * document having changed shape under a parser that still "succeeds". */
   revenueCurrencyRates: 'worker_revenue_currency_rates',
+
+  /** One vendor range file fetched, labelled `source` and `status`
+   * (`ok`/`unavailable`/`too_large`/`unparseable`). A source stuck on anything
+   * but `ok` for a week turns that vendor's crawler hits `unknown`. */
+  crawlerRangeFetch: 'worker_crawler_range_fetch',
 
   // ---------------------------------------------------------------------------
   // M12 revenue projection (ADR-0033, D5). CP3.

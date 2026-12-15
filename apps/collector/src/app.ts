@@ -8,6 +8,7 @@ import type { CollectorDeps } from './deps.ts'
 import { createEventRoutes } from './events.ts'
 import { createHeartbeatRoutes } from './heartbeat.ts'
 import { createIngestLimiter } from './limiter.ts'
+import { createServerIngestRoutes } from './server-ingest.ts'
 import { createTrackerConfigRoutes, type TrackerConfigStore } from './tracker-config.ts'
 import { createTrackerScriptRoutes, type TrackerScript } from './tracker-script.ts'
 
@@ -112,6 +113,16 @@ export function createApp(deps: AppDeps) {
     v1.route('/events', createEventRoutes(deps.ingest, limiter))
     // POST /v1/realtime/heartbeat — realtime only; never queued or billed (M5)
     v1.route('/realtime', createHeartbeatRoutes(deps.ingest, limiter))
+
+    // POST /v1/server/events       — events from a site's own backend
+    // POST /v1/server/crawler-hits — AI crawler requests the site observed
+    //
+    // Authenticated with a secret `server_ingest` key, and mounted only when
+    // the key store exists: like the routes above, an unwired deployment
+    // answers 404 rather than accepting what it cannot authenticate.
+    if (deps.ingest.server) {
+      v1.route('/server', createServerIngestRoutes(deps.ingest, limiter))
+    }
   }
 
   app.route(`/${API_VERSION}`, v1)

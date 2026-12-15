@@ -716,11 +716,11 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
         deletionRequestId: started.deletionRequestId,
       })
 
-      expect(SITE_DELETION_TARGETS).toHaveLength(77)
-      // 77, not 78 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050 the two Meta Ads tables of Postgres 0052 and the Search Console tables of Postgres 0053 and ClickHouse 0032): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
-      expect(targets).toHaveLength(77)
+      expect(SITE_DELETION_TARGETS).toHaveLength(79)
+      // 79, not 80 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050, the two Meta Ads tables of Postgres 0052, the Search Console tables of Postgres 0053 and ClickHouse 0032, and the two AI crawler tables of ClickHouse 0033): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
+      expect(targets).toHaveLength(79)
       const clickhouse = targets.filter((t) => t.store === 'clickhouse').map((t) => t.target)
-      expect(clickhouse).toHaveLength(39)
+      expect(clickhouse).toHaveLength(41)
       // A vocabulary name with no purge statement verifies silently at
       // `deleted: 0`, so the names are asserted rather than only the count.
       // `revenue_1h` left with ClickHouse migration 0029 (v0.8.0).

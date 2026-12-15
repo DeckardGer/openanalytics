@@ -77,6 +77,16 @@ export type AnalyticsGeographyResponse = Schemas["AnalyticsGeographyResponse"];
 export type GeographyRow = Schemas["GeographyRow"];
 export type AnalyticsDevicesResponse = Schemas["AnalyticsDevicesResponse"];
 export type DeviceRow = Schemas["DeviceRow"];
+export type CrawlersResponse = Schemas["CrawlersResponse"];
+export type CrawlerRow = Schemas["CrawlerRow"];
+export type CrawlerSeriesPoint = Schemas["CrawlerSeriesPoint"];
+export type CrawlerPurpose = Schemas["CrawlerPurpose"];
+export type CrawlerVerdict = Schemas["CrawlerVerdict"];
+export type CrawlerMeta = Schemas["CrawlerMeta"];
+export type CrawlerPagesResponse = Schemas["CrawlerPagesResponse"];
+export type CrawlerPageRow = Schemas["CrawlerPageRow"];
+export type CrawlerReferralsResponse = Schemas["CrawlerReferralsResponse"];
+export type CrawlerReferralRow = Schemas["CrawlerReferralRow"];
 /** `AnalyticsSessionsResponse` minus `layering` — the public share shape. */
 export type PublicSessionsResponse = Schemas["PublicSessionsResponse"];
 /** `AnalyticsOverviewResponse` with narrow totals and no `comparison` —
@@ -2032,6 +2042,64 @@ export function getAnalyticsDevices(
     range,
     rest,
     filters ? { filters } : undefined
+  );
+}
+
+/**
+ * The Crawlers reads: AI crawler hits the site reported from its own server,
+ * never visitors. They take no `filters` (a hit has no visitor dimension to
+ * filter by) and one parameter of their own, `verdicts`: which hits a figure
+ * counts. Omitted, the api's default — verified and unknown, everything not
+ * known to be spoofed.
+ */
+export function getAnalyticsCrawlers(
+  siteId: string,
+  range: AnalyticsRange,
+  options?: RequestOptions & { verdicts?: string }
+): Promise<CrawlersResponse> {
+  const { verdicts, ...rest } = options ?? {};
+  return analyticsGet<CrawlersResponse>(
+    siteId,
+    "crawlers",
+    range,
+    rest,
+    verdicts ? { verdicts } : undefined
+  );
+}
+
+export function getAnalyticsCrawlerPages(
+  siteId: string,
+  range: AnalyticsRange,
+  options?: RequestOptions & {
+    verdicts?: string;
+    purpose?: CrawlerPurpose;
+    limit?: number;
+  }
+): Promise<CrawlerPagesResponse> {
+  const { verdicts, purpose, limit, ...rest } = options ?? {};
+  return analyticsGet<CrawlerPagesResponse>(siteId, "crawlers/pages", range, rest, {
+    ...(verdicts ? { verdicts } : {}),
+    ...(purpose ? { purpose } : {}),
+    ...(limit !== undefined ? { limit: String(limit) } : {}),
+  });
+}
+
+/** Crawled vs. sent visitors. At most 92 days: the visits are a raw read. */
+export function getAnalyticsCrawlerReferrals(
+  siteId: string,
+  range: AnalyticsRange,
+  options?: RequestOptions & { verdicts?: string; limit?: number }
+): Promise<CrawlerReferralsResponse> {
+  const { verdicts, limit, ...rest } = options ?? {};
+  return analyticsGet<CrawlerReferralsResponse>(
+    siteId,
+    "crawlers/referrals",
+    range,
+    rest,
+    {
+      ...(verdicts ? { verdicts } : {}),
+      ...(limit !== undefined ? { limit: String(limit) } : {}),
+    }
   );
 }
 

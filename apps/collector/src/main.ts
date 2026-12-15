@@ -12,7 +12,12 @@ import { createApp } from './app.ts'
 import type { CollectorDeps } from './deps.ts'
 import { createFallbackLimiter } from './fallback-limiter.ts'
 import { createGeoLookupFromFile } from './geoip.ts'
-import { createIngestConfigStore, createTrackerConfigStore } from './ingest-config-store.ts'
+import { createCrawlerRangeStore } from './crawler-range-store.ts'
+import {
+  createIngestConfigStore,
+  createServerIngestConfigStore,
+  createTrackerConfigStore,
+} from './ingest-config-store.ts'
 import { readTrackerScript } from './tracker-script.ts'
 import { collectorCloudExtension } from './cloud-extension.ts'
 
@@ -145,7 +150,7 @@ logger.info(geo === undefined ? 'geoip_not_configured' : 'geoip_loaded', {
 })
 
 const ingest: CollectorDeps | undefined =
-  configStore && queueClient && realtimeCache && env.ANONYMOUS_IDENTITY_SECRET
+  db && configStore && queueClient && realtimeCache && env.ANONYMOUS_IDENTITY_SECRET
     ? {
         configStore,
         queue: createEventStreamQueue({ client: queueClient, policy: env }),
@@ -162,6 +167,21 @@ const ingest: CollectorDeps | undefined =
         }),
         ...(geo === undefined ? {} : { geo }),
         ...(cloud ? { cloud } : {}),
+        server: {
+          // Its own cache and its own resolver: a tracking key presented to
+          // `/v1/server/*` is looked up as a `server_ingest` key and finds
+          // nothing, and the reverse.
+          keyStore: createServerIngestConfigStore({
+            db,
+            policy: env,
+            ...(cloud ? { decorate: (resolved) => cloud.decorateConfig(resolved) } : {}),
+          }),
+          crawlerRanges: createCrawlerRangeStore({
+            db,
+            onError: (error) =>
+              logger.warn('crawler_ranges_load_failed', { err: error, retryable: true }),
+          }),
+        },
       }
     : undefined
 

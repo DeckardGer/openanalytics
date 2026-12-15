@@ -35,7 +35,10 @@ import { cn } from "@/lib/utils";
  * The contract's hard rule: `raw_token` is in the create response exactly once
  * and is never retrievable again, so creation renders a copy-once panel. A
  * `tracking_write` key is public and keeps showing its `public_token`; a
- * `private_read` key only ever shows its `key_prefix` afterwards.
+ * `private_read` key only ever shows its `key_prefix` afterwards, and so does
+ * a `server_ingest` key: the secret a site's own backend sends events and AI
+ * crawler hits with, accepted on the collector's `/v1/server/*` and nowhere
+ * else.
  */
 
 const TYPE_COPY: Record<ApiKeyType, { label: string; hint: string }> = {
@@ -46,6 +49,10 @@ const TYPE_COPY: Record<ApiKeyType, { label: string; hint: string }> = {
   private_read: {
     label: "Read",
     hint: "Secret bearer key for the read API.",
+  },
+  server_ingest: {
+    label: "Server ingest",
+    hint: "Secret. Sends events and AI crawler hits from your own server. Reads nothing.",
   },
 };
 
@@ -69,12 +76,15 @@ const TYPE_DETAIL: Record<ApiKeyType, string> = {
     "Goes into the snippet on your site and writes traffic in: pageviews, sessions, custom events. Write-only by construction: no endpoint ever answers it with data, which is why it is public and safe to ship in the browser. You can copy it again any time from the list.",
   private_read:
     "A secret bearer key for reading the API from your own code: site metadata, and (with the analytics scope) the historical numbers. Realtime and revenue never open to keys. Shown in full exactly once, at creation.",
+  server_ingest:
+    "A secret bearer key for sending from your own server: events from a backend or a webhook, and the AI crawler requests your middleware or edge worker sees. It can forward a visitor's address and user agent, so it must never reach a browser. It reads nothing. Shown in full exactly once, at creation.",
 };
 
 /** The card's glyph: tracking writes a pulse in, a read key is eyes only. */
 const TYPE_ICON: Record<ApiKeyType, React.ComponentType<{ className?: string }>> = {
   tracking_write: PulseIcon,
   private_read: ViewIcon,
+  server_ingest: LockIcon,
 };
 
 const dateFmt = new Intl.DateTimeFormat("en-US", {
@@ -122,9 +132,10 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
       return { type: created.type, raw_token: created.raw_token };
     }
     const isPublic = type === "tracking_write";
+    const isIngest = type === "server_ingest";
     const raw = isPublic
       ? `oa_pk_${crypto.randomUUID().replaceAll("-", "").slice(0, 32)}`
-      : `oa_sk_${crypto.randomUUID().replaceAll("-", "").slice(0, 40)}`;
+      : `${isIngest ? "oa_ik_" : "oa_sk_"}${crypto.randomUUID().replaceAll("-", "").slice(0, 40)}`;
     const row: ApiKeySummary = {
       id: crypto.randomUUID(),
       type,
@@ -135,12 +146,14 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
       // choice (or the minimum) for a private one (ADR-0042, D3).
       scopes: isPublic
         ? null
-        : withAnalytics
-          ? ["site:read", "analytics:read"]
-          : ["site:read"],
+        : isIngest
+          ? ["ingest:write"]
+          : withAnalytics
+            ? ["site:read", "analytics:read"]
+            : ["site:read"],
       // A create that says nothing minted a key its creator kept (ADR-0043
       // D8's default), and a fresh key has no unresolved departure behind it.
-      held_by: "user",
+      held_by: isIngest ? "site" : "user",
       rotation_required_at: null,
       created_at: new Date().toISOString(),
       last_used_at: null,
@@ -213,9 +226,9 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
               aria-hidden="true"
               className={cn(
                 "flex size-8 shrink-0 items-center justify-center rounded-lg",
-                key.type === "private_read"
-                  ? "bg-secondary text-muted-foreground"
-                  : "bg-primary/10 text-primary"
+                key.type === "tracking_write"
+                  ? "bg-primary/10 text-primary"
+                  : "bg-secondary text-muted-foreground"
               )}
             >
               <LockIcon className="size-4" />
@@ -226,11 +239,9 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
                   {key.name ?? "Untitled key"}
                 </span>
                 <Badge
-                  icon={
-                    key.type === "private_read" ? <ViewIcon /> : <PulseIcon />
-                  }
+                  icon={React.createElement(TYPE_ICON[key.type])}
                   size="sm"
-                  variant={key.type === "private_read" ? "secondary" : "info"}
+                  variant={key.type === "tracking_write" ? "info" : "secondary"}
                 >
                   {TYPE_COPY[key.type].label}
                 </Badge>
@@ -357,7 +368,7 @@ function CreateKeyFlow({
     setStep(2);
   });
 
-  const isSecret = minted?.type === "private_read";
+  const isSecret = minted !== null && minted.type !== "tracking_write";
   const stepTitles = {
     1: "Create an API key",
     2: isSecret ? "Copy this key now" : "Your tracking key",
@@ -420,7 +431,9 @@ function CreateKeyFlow({
                 analytics reads and M16 (ADR-0043) settled the model, so the
                 Read option finally makes the promise it was always making
                 (§20, reversed 2026-08-05). */}
-            {(["tracking_write", "private_read"] as ApiKeyType[]).map(
+            {(
+              ["tracking_write", "private_read", "server_ingest"] as ApiKeyType[]
+            ).map(
               (entry) => {
                 const selected = type === entry;
                 const TypeIcon = TYPE_ICON[entry];

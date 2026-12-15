@@ -59,6 +59,16 @@ export interface IngestLimiter {
     readonly identityHash: string
     readonly cost: number
     readonly at: Date
+    /**
+     * Which ceilings judge the request. `all` (the default) is the browser
+     * path. `site` is the authenticated server path (`server-ingest.ts`): one
+     * backend sends on behalf of every visitor of a site, so the per-address
+     * and per-identity ceilings — sized for a single browser — would throttle
+     * it at 120 events a minute. Its buckets are still charged, under the key
+     * id, so the counters exist to look at; only the site-per-minute ceiling
+     * and the daily ceiling can refuse it.
+     */
+    readonly judge?: 'all' | 'site'
   }): Promise<LimiterDecision>
 }
 
@@ -98,6 +108,10 @@ export function createIngestLimiter(options: IngestLimiterOptions): IngestLimite
         }
 
         metrics.increment(COLLECTOR_METRICS.limiterFallback, { site_id: input.siteId })
+        // The fallback is a per-address LRU sized for anonymous browsers. An
+        // authenticated backend is not an anonymous flood and has no address
+        // of its own worth bucketing, so it stays fail-open through an outage.
+        if (input.judge === 'site') return { limited: false, charged: null, degraded: true }
         if (fallback.isLimited(input.ipHash, input.cost, input.at)) {
           metrics.increment(COLLECTOR_METRICS.limiterFallbackLimited, { site_id: input.siteId })
           return {
@@ -114,10 +128,13 @@ export function createIngestLimiter(options: IngestLimiterOptions): IngestLimite
 
       const rate = decideRateLimit({
         counts: {
-          ipSite: charged.ipSite - input.cost,
-          identity: charged.identity - input.cost,
+          ipSite: input.judge === 'site' ? 0 : charged.ipSite - input.cost,
+          identity: input.judge === 'site' ? 0 : charged.identity - input.cost,
           site: charged.site - input.cost,
         },
+        // A server batch may legitimately exceed the per-browser ceilings on
+        // its own, so with `judge: 'site'` they are compared against nothing.
+        ...(input.judge === 'site' ? { siteOnly: true } : {}),
         cost: input.cost,
         policy,
       })

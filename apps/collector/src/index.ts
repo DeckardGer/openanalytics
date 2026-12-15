@@ -17,6 +17,7 @@ export {
 } from './tracker-script.ts'
 export {
   createIngestConfigStore,
+  createServerIngestConfigStore,
   createTrackerConfigStore,
   toTrackerConfig,
   type CachedIngestConfig,
@@ -30,6 +31,13 @@ export { readClientIdentity, readRawClientAddress, type ClientIdentity } from '.
 export { createGeoLookupFromFile, geoHintFromRecord, type GeoLookup } from './geoip.ts'
 export { readIngestBody, type ReadBodyResult } from './body.ts'
 export type { CollectorDeps } from './deps.ts'
+export {
+  CRAWLER_RANGE_STORE_TTL_MS,
+  createCrawlerRangeStore,
+  type CrawlerRangeStore,
+} from './crawler-range-store.ts'
+export { createServerIngestRoutes } from './server-ingest.ts'
+export { mintId, storedIdFor } from './server-ids.ts'
 export {
   collectorCloudExtension,
   registerCollectorCloudExtension,

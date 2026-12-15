@@ -1087,3 +1087,64 @@ export {
   type LifetimeValueScore,
   type LifetimeValueTouchTuple,
 } from './lifetime-value.ts'
+
+/**
+ * AI crawler tracking: the directory of documented crawlers, the published
+ * range verifier, and the credential and limits of the server ingest surface
+ * the hits (and server-side events) arrive on.
+ */
+export {
+  AI_REFERRAL_HOSTS,
+  AI_REFERRAL_HOSTS_WITHOUT_CRAWLER,
+  AI_REFERRAL_TAGS,
+  AI_REFERRAL_TAGS_WITHOUT_CRAWLER,
+  CRAWLER_COMPANIES,
+  CRAWLER_CONTROL_TOKENS,
+  CRAWLER_DIRECTORY,
+  CRAWLER_DIRECTORY_VERSION,
+  CRAWLER_PURPOSES,
+  CRAWLER_RANGE_SOURCES,
+  CRAWLER_RANGE_SOURCE_KEYS,
+  CRAWLER_STATUS_CLASSES,
+  CRAWLER_VERDICTS,
+  aiReferralCompanyOf,
+  classifyCrawler,
+  crawlerByKey,
+  crawlerStatusClass,
+  isCrawlerCompanyKey,
+  isCrawlerPurpose,
+  isCrawlerRangeSourceKey,
+  isCrawlerVerdict,
+  type CrawlerCompany,
+  type CrawlerCompanyKey,
+  type CrawlerEntry,
+  type CrawlerPurpose,
+  type CrawlerRangeSource,
+  type CrawlerRangeSourceKey,
+  type CrawlerStatusClass,
+  type CrawlerVerdict,
+} from './crawler-directory.ts'
+
+export {
+  CRAWLER_RANGE_FILE_MAX_BYTES,
+  CRAWLER_RANGE_FILE_MAX_PREFIXES,
+  CRAWLER_RANGE_MAX_AGE_MS,
+  CRAWLER_RANGE_REFRESH_INTERVAL_MS,
+  createCrawlerVerifier,
+  parseCrawlerRangeFile,
+  type CrawlerVerifier,
+  type ParsedCrawlerRangeFile,
+  type StoredCrawlerRanges,
+} from './crawler-verification.ts'
+
+export { createIpRangeMatcher, type IpRangeMatcher } from './ingest-exclusions.ts'
+
+export {
+  INGEST_SCOPE,
+  INGEST_SCOPES,
+  SERVER_INGEST_KEY_TYPE,
+  hasIngestScope,
+  type IngestScope,
+} from './server-ingest.ts'
+
+export { resolveIngestVisitor } from './ingest-visitor.ts'

@@ -107,6 +107,26 @@ export {
 } from './events.ts'
 
 export {
+  CRAWLER_HIT_KIND,
+  SERVER_INGEST_LIMITS,
+  crawlerHitBatchAcceptedSchema,
+  crawlerHitBatchSchema,
+  crawlerHitSchema,
+  persistedCrawlerHitSchema,
+  serverEventBatchAcceptedSchema,
+  serverEventBatchSchema,
+  serverEventSchema,
+  serverIngestIdSchema,
+  type CrawlerHit,
+  type CrawlerHitBatch,
+  type CrawlerHitBatchAccepted,
+  type PersistedCrawlerHit,
+  type ServerEvent,
+  type ServerEventBatch,
+  type ServerEventBatchAccepted,
+} from './server-ingest.ts'
+
+export {
   HEALTH_STATUSES,
   aggregateHealthStatus,
   dependencyHealthSchema,

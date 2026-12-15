@@ -24,6 +24,7 @@ import {
   stripLinkingHints,
   type ClassificationCandidate,
   type SiteIngestConfig,
+  type VisitorContext,
 } from '@openanalytics/domain'
 import type { EnqueueInput, ExcludedEnqueueInput } from '@openanalytics/redis'
 import { Hono } from 'hono'
@@ -81,7 +82,7 @@ function parseBatch(json: unknown): EventBatch {
  * would make each retry a different payload for the same id and turn every
  * honest retry into an idempotency conflict.
  */
-function payloadHashOf(event: ClientEvent): string {
+export function payloadHashOf(event: unknown): string {
   return createHash('sha256').update(stableStringify(event)).digest('hex')
 }
 
@@ -458,9 +459,10 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
   return routes
 }
 
-interface BuildPersistedInput {
+export interface BuildPersistedInput {
   readonly event: ClientEvent
-  readonly batch: EventBatch
+  /** Only the SDK label is read; the server path supplies its own. */
+  readonly batch: { readonly context: SdkLabel }
   readonly gateConfig: SiteIngestConfig
   readonly redactQueryKeys: readonly string[]
   /** The site's own linking switch (ADR-0064 D4a). Off removes `order_id`. */
@@ -479,6 +481,18 @@ interface BuildPersistedInput {
   readonly country: string | null
   readonly city: string | null
   readonly rawAddress: string | null
+  /**
+   * The visitor, when the caller already derived one. The server ingest path
+   * does: its identity goes through `resolveIngestVisitor`, the one seam a
+   * forwarded visitor id passes. Absent, the visitor is derived here from the
+   * request's own address and user agent, which is the browser path.
+   */
+  readonly visitor?: VisitorContext
+}
+
+interface SdkLabel {
+  readonly sdk: string
+  readonly sdk_version: string
 }
 
 /**
@@ -488,19 +502,21 @@ interface BuildPersistedInput {
  * returned structure has no field that could hold one, so nothing assembled from
  * it can carry an IP into the queue payload.
  */
-function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent {
+export function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent {
   const { event, batch, gateConfig: config, occurredAt, acceptedAt, deps, redactQueryKeys } = input
 
-  const visitor = deriveVisitorContext({
-    ip: input.rawAddress ?? 'unknown',
-    userAgent: input.userAgent,
-    siteId: config.siteId,
-    // The *validated* timestamp, so a clamped future event lands in the day the
-    // server accepted it rather than one the visitor invented (D-102).
-    occurredAt,
-    key: deps.identityKey,
-    geo: { country: input.country, city: input.city },
-  })
+  const visitor =
+    input.visitor ??
+    deriveVisitorContext({
+      ip: input.rawAddress ?? 'unknown',
+      userAgent: input.userAgent,
+      siteId: config.siteId,
+      // The *validated* timestamp, so a clamped future event lands in the day
+      // the server accepted it rather than one the visitor invented (D-102).
+      occurredAt,
+      key: deps.identityKey,
+      geo: { country: input.country, city: input.city },
+    })
 
   const page = event.page ? sanitizeUrl(event.page.url, { redactQueryKeys }) : null
   // The site's own hosts are not an acquisition source, and one source has one

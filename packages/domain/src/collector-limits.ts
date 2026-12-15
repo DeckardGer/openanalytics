@@ -62,8 +62,20 @@ export function decideRateLimit(input: {
   readonly counts: RateLimitCounts
   readonly cost: number
   readonly policy: Policy
+  /**
+   * Judge the site-per-minute ceiling alone. The authenticated server ingest
+   * path sends one site's whole traffic from one backend, so the two
+   * per-browser ceilings do not describe it.
+   */
+  readonly siteOnly?: boolean
 }): RateLimitDecision {
   const { counts, cost, policy } = input
+
+  if (input.siteOnly === true) {
+    return counts.site + cost > policy.RATE_LIMIT_SITE_PER_MINUTE
+      ? { limited: true, scope: 'site', retryAfterSeconds: RATE_LIMIT_WINDOW_SECONDS }
+      : NOT_LIMITED
+  }
 
   // The fixed-window ceiling is the whole rule: ADR-0013 settled G-005's
   // "sustained 60 + burst 120" wording as this single 120/min cap.

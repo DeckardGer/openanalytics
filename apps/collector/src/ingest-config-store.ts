@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { TrackerConfig } from '@openanalytics/contracts'
 import type { CloudIngestFacts } from './cloud-extension.ts'
 import {
@@ -9,8 +10,10 @@ import {
 } from '@openanalytics/domain'
 import {
   type Database,
+  type ResolvedIngestConfig,
   type ResolvedNoCodeRule,
   resolveIngestConfig,
+  resolveServerIngestConfig,
 } from '@openanalytics/postgres'
 import type { TrackerConfigRecord, TrackerConfigStore } from './tracker-config.ts'
 
@@ -66,6 +69,11 @@ export interface CachedIngestConfig {
    */
   readonly exclusions: CompiledIngestExclusions
   /**
+   * The id of the `server_ingest` key that resolved this entry. Present only
+   * on the server ingest store's entries, where it is the rate-limit bucket.
+   */
+  readonly keyId?: string
+  /**
    * What a registered surface resolved beside this config (`decorateConfig`).
    *
    * Cached in the same entry and under the same TTL as everything else, which is
@@ -102,6 +110,22 @@ export interface IngestConfigStoreOptions {
    * the conservative direction for a gate that decides whether to bill.
    */
   readonly decorate?: (resolved: CachedIngestConfig) => Promise<CachedIngestConfig>
+  /**
+   * The Postgres read behind the cache. Defaults to the public tracking-key
+   * lookup; the server ingest store passes the `server_ingest` one, so both
+   * key kinds get the same TTL, LRU and compiled-exclusion reuse from one
+   * implementation.
+   */
+  readonly resolver?: (
+    db: Database,
+    key: string,
+  ) => Promise<(ResolvedIngestConfig & { readonly keyId?: string }) | null>
+  /**
+   * How a presented key is named in the cache. The tracking key is public and
+   * is its own name. A secret key is cached under its hash instead, so a
+   * process that lives for days holds no raw secrets in a Map.
+   */
+  readonly cacheKeyOf?: (key: string) => string
 }
 
 export interface IngestConfigStore {
@@ -119,6 +143,9 @@ export function createIngestConfigStore(options: IngestConfigStoreOptions): Inge
   const negativeTtlMs = Math.max(1_000, Math.floor(ttlMs / NEGATIVE_TTL_DIVISOR))
   const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
   const now = options.now ?? Date.now
+  const resolver: NonNullable<IngestConfigStoreOptions['resolver']> =
+    options.resolver ?? resolveIngestConfig
+  const cacheKeyOf = options.cacheKeyOf ?? ((key: string) => key)
 
   // Insertion-ordered Map as the LRU: a hit re-inserts, so the oldest key is
   // always the first one the iterator yields.
@@ -161,7 +188,8 @@ export function createIngestConfigStore(options: IngestConfigStoreOptions): Inge
   }
 
   return {
-    async resolve(trackingKey: string): Promise<CachedIngestConfig | null> {
+    async resolve(presentedKey: string): Promise<CachedIngestConfig | null> {
+      const trackingKey = cacheKeyOf(presentedKey)
       const cached = cache.get(trackingKey)
       if (cached !== undefined) {
         if (cached.expiresAtMs > now()) {
@@ -174,7 +202,7 @@ export function createIngestConfigStore(options: IngestConfigStoreOptions): Inge
         cache.delete(trackingKey)
       }
 
-      const resolved = await resolveIngestConfig(options.db, trackingKey)
+      const resolved = await resolver(options.db, presentedKey)
       let value: CachedIngestConfig | null = null
       if (resolved !== null) {
         value = {
@@ -187,6 +215,7 @@ export function createIngestConfigStore(options: IngestConfigStoreOptions): Inge
             resolved.config.configVersion,
             resolved.exclusions,
           ),
+          ...(resolved.keyId === undefined ? {} : { keyId: resolved.keyId }),
         }
         if (options.decorate) value = await options.decorate(value)
       }
@@ -196,9 +225,30 @@ export function createIngestConfigStore(options: IngestConfigStoreOptions): Inge
     },
 
     invalidate(trackingKey: string): void {
-      cache.delete(trackingKey)
+      cache.delete(cacheKeyOf(trackingKey))
     },
   }
+}
+
+/**
+ * The same store for secret `server_ingest` keys (migration 0054).
+ *
+ * A separate instance rather than a second mode of the tracker's: the two key
+ * kinds must never answer for each other, and two caches keyed by two
+ * resolvers make that structural — a tracking key presented to the server
+ * routes is looked up by the `server_ingest` resolver and finds nothing.
+ */
+export function createServerIngestConfigStore(
+  options: Omit<IngestConfigStoreOptions, 'resolver' | 'cacheKeyOf'>,
+): IngestConfigStore {
+  return createIngestConfigStore({
+    ...options,
+    resolver: async (db, key) => {
+      const found = await resolveServerIngestConfig(db, key)
+      return found === null ? null : { ...found.resolved, keyId: found.keyId }
+    },
+    cacheKeyOf: (key) => createHash('sha256').update(key, 'utf8').digest('hex'),
+  })
 }
 
 /**

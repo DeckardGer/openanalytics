@@ -64,6 +64,15 @@ describe('operation registry', () => {
     // The allowlist is the security boundary; an operation appearing here
     // without review is the thing D-208 forbids.
     expect([...QUERY_OPERATIONS.keys()].sort()).toEqual([
+      // AI crawler tracking (ClickHouse migration 0033). The five crawler
+      // operations read `crawler_hits_15m` and nothing else; this one is the
+      // raw-event landings read beside them.
+      'analytics.ai_referral_landings',
+      'analytics.crawler_page_companies',
+      'analytics.crawler_pages',
+      'analytics.crawler_summary',
+      'analytics.crawler_timeseries_day',
+      'analytics.crawler_timeseries_hour',
       // The custom-events decoration (ADR-0038, D5): a separate operation, so
       // the counts a public surface may read and the sample a member's
       // dashboard may read are not the same allowlist entry.
@@ -266,6 +275,10 @@ describe('operation registry', () => {
       // fact carries it. Host-listed, 92 days, `LIMIT n BY` host.
       'analytics.referrer_paths',
       'analytics.filtered_referrer_paths',
+      // The "sent visitors" half of crawled-vs-sent: landings per page and
+      // source tuple. No rollup keys a source by page, so it is a raw read
+      // under the same 92-day bound, pre-filtered to assistant hosts and tags.
+      'analytics.ai_referral_landings',
     ])
     for (const operation of QUERY_OPERATIONS.values()) {
       if (rawReaders.has(operation.id)) {
@@ -1210,6 +1223,10 @@ describe('timezone binding', () => {
       [...TIMEZONE_OPERATIONS].sort(),
     )
     expect(timezoneOperations.map((operation) => operation.id).sort()).toEqual([
+      // The crawler series bucket hits in local time (ClickHouse migration
+      // 0033); the crawler totals and page lists have no bucket and no zone.
+      'analytics.crawler_timeseries_day',
+      'analytics.crawler_timeseries_hour',
       'analytics.custom_events_day',
       'analytics.custom_events_hour',
       'analytics.devices_day',

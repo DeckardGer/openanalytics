@@ -5,6 +5,7 @@ import type { IngestConfigStore } from './ingest-config-store.ts'
 import type { FallbackLimiter } from './fallback-limiter.ts'
 import type { GeoLookup } from './geoip.ts'
 import type { CollectorCloudExtension } from './cloud-extension.ts'
+import type { CrawlerRangeStore } from './crawler-range-store.ts'
 
 /**
  * Everything the ingest routes need, injected rather than imported.
@@ -45,4 +46,15 @@ export interface CollectorDeps {
    * its config.
    */
   readonly cloud?: CollectorCloudExtension
+  /**
+   * The authenticated server ingest surface (`server-ingest.ts`): a second
+   * config store, resolving secret `server_ingest` keys, and the published
+   * crawler ranges. Both are Postgres *reads* behind a cache, like
+   * `configStore`, so the invariant above holds: nothing here writes Postgres
+   * or reaches ClickHouse. Absent, `/v1/server/*` is not mounted.
+   */
+  readonly server?: {
+    readonly keyStore: IngestConfigStore
+    readonly crawlerRanges: CrawlerRangeStore
+  }
 }

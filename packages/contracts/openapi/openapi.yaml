@@ -2009,6 +2009,115 @@ paths:
         '503':
           $ref: '#/components/responses/AnalyticsUnavailable'
 
+  /v1/read/analytics/crawlers:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/CrawlerVerdicts'
+    get:
+      operationId: readAnalyticsCrawlers
+      tags: [read-key]
+      summary: AI crawler hits by purpose and crawler, with a time series.
+      description: Requires the `analytics:read` scope.
+      security:
+        - privateApiKey: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: Crawler totals, crawlers and series.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrawlersResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/crawlers/pages:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/CrawlerVerdicts'
+      - $ref: '#/components/parameters/CrawlerPurposeFilter'
+      - $ref: '#/components/parameters/CrawlerKeyFilter'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: readAnalyticsCrawlerPages
+      tags: [read-key]
+      summary: The paths AI crawlers fetched most.
+      description: Requires the `analytics:read` scope.
+      security:
+        - privateApiKey: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: Top crawled paths.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrawlerPagesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/crawlers/referrals:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/CrawlerVerdicts'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: readAnalyticsCrawlerReferrals
+      tags: [read-key]
+      summary: Crawled vs. sent visitors, per page and company.
+      description: Requires the `analytics:read` scope.
+      security:
+        - privateApiKey: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: Crawler hits and referred visitors per page and company.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrawlerReferralsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/read/analytics/sources:
     parameters:
       - $ref: '#/components/parameters/SiteSelector'
@@ -3019,6 +3128,146 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
 
+  /v1/server/events:
+    post:
+      operationId: ingestServerEvents
+      tags: [ingest]
+      summary: Events sent from a site's own backend.
+      description: |
+        Page views and custom events from server-side code: a backend, an edge
+        worker, a webhook handler. Served by the collector, like `/v1/events`.
+
+        **Authenticated with a secret `server_ingest` key** in
+        `Authorization: Bearer`. The public tracking key is not accepted here,
+        because this endpoint lets the caller *forward* a visitor's user agent
+        and address rather than having them read off the connection, and only
+        the site may say who its visitor was. Never put this key in a browser.
+
+        Everything after authentication is the browser path's: the same body
+        limits, the same validation, the site rate ceiling and daily ceiling,
+        the bot ruleset (applied to the forwarded `user_agent`), the site's
+        server-side exclusions, sanitization and redaction, and the same
+        durable queue. Acceptance is all-or-nothing, and a `202` is only
+        answered after the queue write succeeded.
+
+        **Idempotent.** `event_id` is any id the caller chooses — an order
+        number, a request id, a UUID. Sending the same id with the same content
+        again answers `duplicate`; the same id with different content is a
+        `409`. Ids are scoped to the site and remembered for the dedup window
+        (7 days by default).
+
+        **The forwarded `ip` is never stored and never logged.** It is used in
+        memory for the country and city, the site's IP exclusions and the
+        anonymous visitor hash, exactly as the visitor's own address is on the
+        browser path, and then dropped.
+
+        Limits: at most 100 events and 256 KiB decoded per request (64 KiB
+        compressed). `occurred_at` older than 24 hours is refused.
+      security:
+        - serverIngestKey: []
+      parameters:
+        - name: Content-Encoding
+          in: header
+          required: false
+          description: '`identity`, `gzip` or `deflate`.'
+          schema:
+            type: string
+            enum: [identity, gzip, deflate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServerEventBatch'
+      responses:
+        '202':
+          description: Durably queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerEventBatchAccepted'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/ServerIngestUnauthenticated'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '409':
+          $ref: '#/components/responses/ServerIngestConflict'
+        '413':
+          $ref: '#/components/responses/ServerIngestTooLarge'
+        '429':
+          $ref: '#/components/responses/ServerIngestRateLimited'
+        '503':
+          $ref: '#/components/responses/ServerIngestUnavailable'
+
+  /v1/server/crawler-hits:
+    post:
+      operationId: ingestCrawlerHits
+      tags: [ingest]
+      summary: AI crawler requests a site observed.
+      description: |
+        Crawlers run no JavaScript, so the tracker never sees them. A site
+        reports their requests from its own server, middleware or edge worker:
+        the path, the user agent, the status it answered with and the address
+        the request came from.
+
+        The collector classifies each hit against its crawler directory
+        (GPTBot, ClaudeBot, ChatGPT-User, PerplexityBot and so on). **A hit
+        whose user agent names no crawler in the directory is not stored** and
+        is counted in `ignored`, so a sender may forward everything that looks
+        automated and let the collector decide.
+
+        **Verification.** Where a vendor publishes the address ranges its
+        crawlers use, the forwarded `ip` is compared with them and the hit is
+        recorded `verified` or `unverified`; otherwise, or with no `ip`, it is
+        `unknown`. Only that word is stored — never the address, and never the
+        user-agent string, which is reduced to a directory key.
+
+        Crawler hits are a table of their own. They are never visitor events,
+        never billed and never part of any visitor figure.
+
+        Same key, same limits and same error shapes as `/v1/server/events`,
+        except that a request carries at most 500 hits. `hit_id` makes a retry
+        safe; without one a hit is stored each time it is sent.
+      security:
+        - serverIngestKey: []
+      parameters:
+        - name: Content-Encoding
+          in: header
+          required: false
+          description: '`identity`, `gzip` or `deflate`.'
+          schema:
+            type: string
+            enum: [identity, gzip, deflate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrawlerHitBatch'
+      responses:
+        '202':
+          description: Durably queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrawlerHitBatchAccepted'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/ServerIngestUnauthenticated'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '409':
+          $ref: '#/components/responses/ServerIngestConflict'
+        '413':
+          $ref: '#/components/responses/ServerIngestTooLarge'
+        '429':
+          $ref: '#/components/responses/ServerIngestRateLimited'
+        '503':
+          $ref: '#/components/responses/ServerIngestUnavailable'
+
   /v1/realtime/heartbeat:
     post:
       operationId: ingestHeartbeat
@@ -3337,6 +3586,121 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AnalyticsPagesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SiteSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/analytics/crawlers:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/CrawlerVerdicts'
+    get:
+      operationId: getAnalyticsCrawlers
+      tags: [analytics]
+      summary: AI crawler hits by purpose and crawler, with a time series.
+      description: |
+        Which AI crawlers fetched the site: totals by purpose (answer, index,
+        train, other), one row per crawler and a series per crawler over time.
+
+        Figures are sums over the verdicts named in `verdicts` — by default
+        `verified` and `unknown`, which leaves out hits whose address was
+        outside the vendor's published ranges. Those are always reported
+        beside the totals as `spoofed_hits`.
+
+        The range is snapped outward to quarter-hour boundaries and covers at
+        most 367 days. The series is hourly up to seven days and daily beyond.
+      responses:
+        '200':
+          description: Crawler totals, crawlers and series.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrawlersResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SiteSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/analytics/crawlers/pages:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/CrawlerVerdicts'
+      - $ref: '#/components/parameters/CrawlerPurposeFilter'
+      - $ref: '#/components/parameters/CrawlerKeyFilter'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: getAnalyticsCrawlerPages
+      tags: [analytics]
+      summary: The paths AI crawlers fetched most.
+      description: |
+        Top crawled paths, with how many distinct crawlers asked for each and
+        how many of the answers were errors (4xx or 5xx). Paths carry no query
+        string. Optionally narrowed to one purpose or one crawler.
+      responses:
+        '200':
+          description: Top crawled paths.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrawlerPagesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SiteSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/analytics/crawlers/referrals:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/CrawlerVerdicts'
+      - $ref: '#/components/parameters/TopNLimit'
+    get:
+      operationId: getAnalyticsCrawlerReferrals
+      tags: [analytics]
+      summary: Crawled vs. sent visitors, per page and company.
+      description: |
+        For each page and AI company: how often the company's crawlers fetched
+        the page, and how many people its assistant sent there. The second
+        figure is the AI-referral classification the sources report uses, read
+        per landing page, so it counts exactly the visits that report calls
+        `ai`.
+
+        The visits are read from the raw events, so the range is at most 92
+        days; a longer one is `RANGE_TOO_LARGE`.
+      responses:
+        '200':
+          description: Crawler hits and referred visitors per page and company.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrawlerReferralsResponse'
         '400':
           $ref: '#/components/responses/AnalyticsBadRange'
         '401':
@@ -7829,6 +8193,15 @@ components:
       description: |
         Private read key. Distinct prefix from the public tracking key; only the
         hash is stored server-side (docs snapshot 02 §20).
+    serverIngestKey:
+      type: http
+      scheme: bearer
+      description: |
+        A secret `server_ingest` key (`oa_ik_…`), for a site's own backend to
+        send events and crawler hits to the collector's `/v1/server/*` routes.
+        Stored hashed, shown once. It authorizes writing and nothing else: it
+        is refused on every read endpoint, and neither the public tracking key
+        nor a private read key is accepted in its place.
     oauthAccessToken:
       type: oauth2
       description: |
@@ -8745,11 +9118,16 @@ components:
 
     ApiKeyType:
       type: string
-      enum: [tracking_write, private_read]
+      enum: [tracking_write, private_read, server_ingest]
       description: |
         `tracking_write` is the public browser ingest key; `private_read` is a
         secret server key. A tracking_write key is never accepted as read
         authorization (docs snapshot 02 §20).
+
+        `server_ingest` is a secret key a site's own backend sends events and
+        crawler hits with (`POST /v1/server/events`,
+        `POST /v1/server/crawler-hits`). It is accepted on no read endpoint,
+        and the other two types are accepted on neither of those routes.
 
     SelectableSite:
       type: object
@@ -9005,10 +9383,14 @@ components:
             `null` for a `tracking_write` key, which carries no scopes — it is
             an ingest identifier and is rejected on every read endpoint by type,
             before scopes are ever consulted.
+
+            `["ingest:write"]` for a `server_ingest` key, always.
           oneOf:
             - type: array
               items:
-                $ref: '#/components/schemas/ApiKeyScope'
+                anyOf:
+                  - $ref: '#/components/schemas/ApiKeyScope'
+                  - $ref: '#/components/schemas/IngestScope'
             - type: 'null'
         key_prefix:
           type: string
@@ -9152,7 +9534,8 @@ components:
             Scopes for a `private_read` key. Omitted, the key is minted with
             `["site:read"]` — the minimum scope, which is what §20 asks for.
             Rejected with `VALIDATION_FAILED` on a `tracking_write` key, which
-            has no scopes to grant.
+            has no scopes to grant, and on a `server_ingest` key, whose one
+            grant (`ingest:write`) is its type and is not a choice.
 
             `realtime:read` and `revenue:read` are `ReadScope`s that no key may
             hold and are `VALIDATION_FAILED` here (`code: not_available_to_keys`),
@@ -9173,7 +9556,8 @@ components:
             working when its installer leaves, and it is a claim the key's
             creator is the only one who can make. Rejected with
             `VALIDATION_FAILED` on a `tracking_write` key, which is the site's
-            by construction.
+            by construction, and on a `server_ingest` key, which is always
+            installed in a machine and is therefore always `site`.
 
     CreatedApiKey:
       type: object
@@ -9189,9 +9573,9 @@ components:
         raw_token:
           type: string
           description: |
-            The full secret, returned exactly once. A `private_read` token is
-            never retrievable again — store it now; a `tracking_write` token is
-            also available later via `public_token`.
+            The full secret, returned exactly once. A `private_read` or
+            `server_ingest` token is never retrievable again — store it now; a
+            `tracking_write` token is also available later via `public_token`.
 
     SiteReadContext:
       type: object
@@ -11349,6 +11733,553 @@ components:
         visitors:
           type: integer
           format: int64
+
+    IngestScope:
+      type: string
+      enum: ['ingest:write']
+      description: |
+        The one grant a `server_ingest` key carries: it may send to
+        `/v1/server/events` and `/v1/server/crawler-hits` on the collector. It
+        reads nothing, on any endpoint.
+
+    ServerIngestId:
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]*$'
+      description: |
+        An idempotency id of the caller's choosing: a UUID, an order number, a
+        request id. Scoped to the site.
+
+    ForwardedIp:
+      type: string
+      minLength: 2
+      maxLength: 64
+      pattern: '^[0-9A-Fa-f:.\[\]]+$'
+      description: |
+        An IPv4 or IPv6 address as the site's server saw it. Used in memory and
+        dropped: never stored, never logged, never returned. A value that does
+        not parse as an address is treated as absent.
+
+    ServerEventBase:
+      type: object
+      required: [event_id, type]
+      properties:
+        event_id:
+          $ref: '#/components/schemas/ServerIngestId'
+        type:
+          type: string
+          enum: [page_view, custom_event]
+        occurred_at:
+          allOf:
+            - $ref: '#/components/schemas/UtcInstant'
+          description: |
+            When it happened. Omitted, the time the collector accepted it. Older
+            than 24 hours is refused; more than 5 minutes ahead is clamped.
+        url:
+          type: string
+          format: uri
+          maxLength: 1024
+          description: The page URL. Required for a `page_view`.
+        title:
+          type: string
+          maxLength: 256
+        referrer:
+          type: string
+          maxLength: 1024
+          description: |
+            The visitor's `Referer`, as the site received it. Reduced to a
+            canonical domain and dropped when it is one of the site's own hosts.
+        properties:
+          $ref: '#/components/schemas/EventProperties'
+        user_agent:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: |
+            The visitor's user agent. Decides the device, browser and OS, and is
+            run through the bot ruleset: an event whose forwarded user agent is
+            an automated client is dropped and counted in `bot`. Omitted, the
+            event is kept with an unknown device.
+        ip:
+          $ref: '#/components/schemas/ForwardedIp'
+        visitor_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: |
+            An opaque id from the site's own first-party cookie. With an `ip`
+            present it is not read: the address and user agent decide the
+            anonymous visitor, exactly as on the browser path. With no `ip` it
+            stands in for the address inside the same daily-rotating,
+            site-scoped hash. It is never stored.
+        session_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The tracker's `client_session_id`, when the site can forward it.
+
+    ServerPageViewEvent:
+      allOf:
+        - $ref: '#/components/schemas/ServerEventBase'
+        - type: object
+          required: [url]
+          properties:
+            type:
+              type: string
+              const: page_view
+
+    ServerCustomEvent:
+      allOf:
+        - $ref: '#/components/schemas/ServerEventBase'
+        - type: object
+          required: [name]
+          properties:
+            type:
+              type: string
+              const: custom_event
+            name:
+              $ref: '#/components/schemas/EventName'
+
+    ServerEvent:
+      description: |
+        One event as a backend may send it. Strict: an unknown field fails
+        validation instead of being ignored.
+      oneOf:
+        - $ref: '#/components/schemas/ServerPageViewEvent'
+        - $ref: '#/components/schemas/ServerCustomEvent'
+      discriminator:
+        propertyName: type
+        mapping:
+          page_view: '#/components/schemas/ServerPageViewEvent'
+          custom_event: '#/components/schemas/ServerCustomEvent'
+
+    ServerEventBatch:
+      type: object
+      additionalProperties: false
+      required: [events]
+      description: At most 100 events. `event_id` values are unique within the batch.
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ServerEvent'
+
+    ServerEventBatchAccepted:
+      type: object
+      additionalProperties: false
+      required: [accepted, duplicate, bot]
+      properties:
+        accepted:
+          type: integer
+          minimum: 0
+          description: |
+            Events taken for the first time. Includes events the site's own
+            exclusions drop, which are remembered for deduplication and not
+            stored.
+        duplicate:
+          type: integer
+          minimum: 0
+          description: Events whose id was already accepted with the same content.
+        bot:
+          type: integer
+          minimum: 0
+          description: Events dropped because the forwarded user agent is an automated client.
+
+    CrawlerHit:
+      type: object
+      additionalProperties: false
+      required: [user_agent]
+      description: |
+        One request, as the site's server or edge saw it. One of `path` or `url`
+        is required; only the path is kept, without its query string.
+      properties:
+        hit_id:
+          allOf:
+            - $ref: '#/components/schemas/ServerIngestId'
+          description: Makes a retry safe. Omitted, the hit is stored each time it is sent.
+        occurred_at:
+          $ref: '#/components/schemas/UtcInstant'
+        path:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          pattern: '^/'
+        url:
+          type: string
+          format: uri
+          maxLength: 1024
+        user_agent:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: The request's user agent. Reduced to a directory key; the string is not stored.
+        ip:
+          $ref: '#/components/schemas/ForwardedIp'
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: The HTTP status the site answered with.
+
+    CrawlerHitBatch:
+      type: object
+      additionalProperties: false
+      required: [hits]
+      description: At most 500 hits and 256 KiB decoded.
+      properties:
+        hits:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/CrawlerHit'
+
+    CrawlerHitBatchAccepted:
+      type: object
+      additionalProperties: false
+      required: [accepted, duplicate, ignored]
+      properties:
+        accepted:
+          type: integer
+          minimum: 0
+          description: Hits from a crawler in the directory, taken for the first time.
+        duplicate:
+          type: integer
+          minimum: 0
+        ignored:
+          type: integer
+          minimum: 0
+          description: |
+            Hits that were not stored: the user agent names no crawler in the
+            directory, or the site's own exclusions cover the path or address.
+
+    CrawlerPurpose:
+      type: string
+      enum: [answer, index, train, other]
+      description: |
+        What a crawler fetches a page for.
+
+        - `answer` — a live fetch a person triggered by asking an assistant
+          (ChatGPT-User, Claude-User, Perplexity-User).
+        - `index` — crawling for an AI search or retrieval index
+          (OAI-SearchBot, PerplexityBot, Claude-SearchBot).
+        - `train` — crawling that may feed model training (GPTBot, ClaudeBot,
+          CCBot).
+        - `other` — documented fetchers that are none of these: classic search
+          crawlers, link previews, ad validation.
+
+    CrawlerVerdict:
+      type: string
+      enum: [verified, unverified, unknown]
+      description: |
+        Whether a hit's address was inside the ranges its vendor publishes.
+
+        - `verified` — it was.
+        - `unverified` — the vendor publishes ranges and the address was in none
+          of them: the user agent was almost certainly borrowed. Reported as
+          "spoofed".
+        - `unknown` — nothing could be checked: the vendor publishes no ranges,
+          the sender forwarded no address, or the ranges were not available.
+
+    CrawlerMeta:
+      type: object
+      additionalProperties: false
+      required:
+        - requested_range
+        - effective_range
+        - timezone
+        - resolution
+        - verdicts
+        - directory_version
+        - truncated
+        - cached
+      properties:
+        requested_range:
+          $ref: '#/components/schemas/DateRange'
+        effective_range:
+          allOf:
+            - $ref: '#/components/schemas/DateRange'
+          description: The requested range snapped outward to quarter-hour boundaries.
+        timezone:
+          $ref: '#/components/schemas/Timezone'
+        resolution:
+          type: string
+          enum: [hour, day]
+          description: 'The series grain: hourly up to seven days, daily beyond.'
+        verdicts:
+          type: array
+          description: The verdicts every figure in this response was summed over.
+          items:
+            $ref: '#/components/schemas/CrawlerVerdict'
+        directory_version:
+          type: integer
+          description: The crawler directory this build names crawlers with.
+        truncated:
+          type: boolean
+        cached:
+          type: boolean
+
+    CrawlerCompanyFields:
+      type: object
+      required: [company, company_name, company_domain]
+      properties:
+        company:
+          type: string
+          description: Stable company key, e.g. `openai`.
+        company_name:
+          type: string
+        company_domain:
+          type: string
+          description: A domain to fetch the company's icon for. Empty when unknown.
+
+    CrawlerRow:
+      allOf:
+        - $ref: '#/components/schemas/CrawlerCompanyFields'
+        - type: object
+          required:
+            - crawler
+            - token
+            - product
+            - purpose
+            - hits
+            - verified_hits
+            - unknown_hits
+            - spoofed_hits
+            - error_hits
+            - verifiable
+            - docs_url
+            - note
+          properties:
+            crawler:
+              type: string
+              description: Stable directory key, e.g. `gptbot`.
+            token:
+              type: string
+              description: The user-agent token as the vendor spells it, e.g. `GPTBot`.
+            product:
+              type: string
+            purpose:
+              $ref: '#/components/schemas/CrawlerPurpose'
+            hits:
+              type: integer
+              format: int64
+              description: Hits under the verdicts in `meta.verdicts`.
+            verified_hits:
+              type: integer
+              format: int64
+            unknown_hits:
+              type: integer
+              format: int64
+            spoofed_hits:
+              type: integer
+              format: int64
+              description: Unverified hits, whatever `meta.verdicts` says.
+            error_hits:
+              type: integer
+              format: int64
+              description: Of `hits`, those the site answered with a 4xx or 5xx.
+            verifiable:
+              type: boolean
+              description: |
+                Whether the vendor publishes address ranges for this crawler.
+                False means every hit is `unknown`, by construction.
+            docs_url:
+              type: [string, 'null']
+              description: The vendor page the directory entry was read from.
+            note:
+              type: [string, 'null']
+              description: What the vendor's documentation leaves unclear, when something is.
+
+    CrawlerSeriesPoint:
+      type: object
+      additionalProperties: false
+      required: [bucket_start, crawler, hits]
+      properties:
+        bucket_start:
+          $ref: '#/components/schemas/UtcInstant'
+        crawler:
+          type: string
+        hits:
+          type: integer
+          format: int64
+
+    CrawlerControlToken:
+      allOf:
+        - $ref: '#/components/schemas/CrawlerCompanyFields'
+        - type: object
+          required: [token, governs, crawled_by, docs_url]
+          description: |
+            A robots.txt token with no HTTP user agent of its own, such as
+            `Google-Extended`. It can be allowed or disallowed; it never makes
+            a request, so it never appears among the crawlers.
+          properties:
+            token:
+              type: string
+            governs:
+              type: string
+            crawled_by:
+              type: string
+              description: The directory key of the crawler that does the fetching.
+            docs_url:
+              type: string
+
+    CrawlerTotals:
+      type: object
+      additionalProperties: false
+      required: [hits, by_purpose, by_verdict, spoofed_hits]
+      properties:
+        hits:
+          type: integer
+          format: int64
+          description: Hits under the verdicts in `meta.verdicts`.
+        by_purpose:
+          type: object
+          additionalProperties: false
+          required: [answer, index, train, other]
+          description: '`hits`, split by purpose.'
+          properties:
+            answer:
+              type: integer
+              format: int64
+            index:
+              type: integer
+              format: int64
+            train:
+              type: integer
+              format: int64
+            other:
+              type: integer
+              format: int64
+        by_verdict:
+          type: object
+          additionalProperties: false
+          required: [verified, unverified, unknown]
+          description: Every hit in the range by verdict, regardless of `meta.verdicts`.
+          properties:
+            verified:
+              type: integer
+              format: int64
+            unverified:
+              type: integer
+              format: int64
+            unknown:
+              type: integer
+              format: int64
+        spoofed_hits:
+          type: integer
+          format: int64
+          description: '`by_verdict.unverified`, under the name the dashboard uses.'
+
+    CrawlersResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, totals, crawlers, series, control_tokens]
+      properties:
+        meta:
+          $ref: '#/components/schemas/CrawlerMeta'
+        totals:
+          $ref: '#/components/schemas/CrawlerTotals'
+        crawlers:
+          type: array
+          description: One row per crawler seen in the range, most hits first.
+          items:
+            $ref: '#/components/schemas/CrawlerRow'
+        series:
+          type: array
+          description: Hits per bucket and crawler, under `meta.verdicts`. Sparse.
+          items:
+            $ref: '#/components/schemas/CrawlerSeriesPoint'
+        control_tokens:
+          type: array
+          items:
+            $ref: '#/components/schemas/CrawlerControlToken'
+
+    CrawlerPageRow:
+      type: object
+      additionalProperties: false
+      required: [path, hits, crawlers, error_hits]
+      properties:
+        path:
+          type: string
+        hits:
+          type: integer
+          format: int64
+        crawlers:
+          type: integer
+          description: Distinct crawlers that fetched the path.
+        error_hits:
+          type: integer
+          format: int64
+          description: Of `hits`, those answered with a 4xx or 5xx.
+
+    CrawlerPagesResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, items]
+      properties:
+        meta:
+          $ref: '#/components/schemas/CrawlerMeta'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CrawlerPageRow'
+
+    CrawlerReferralCompany:
+      allOf:
+        - $ref: '#/components/schemas/CrawlerCompanyFields'
+        - type: object
+          required: [crawler_hits, referred_visitors]
+          properties:
+            crawler_hits:
+              type: integer
+              format: int64
+            referred_visitors:
+              type: integer
+              format: int64
+
+    CrawlerReferralRow:
+      allOf:
+        - $ref: '#/components/schemas/CrawlerCompanyFields'
+        - type: object
+          required: [path, crawler_hits, referred_visitors, referred_views]
+          properties:
+            path:
+              type: string
+            crawler_hits:
+              type: integer
+              format: int64
+              description: Times the company's crawlers fetched this path.
+            referred_visitors:
+              type: integer
+              format: int64
+              description: |
+                Visitors who landed on this path from the company's assistant.
+                A sum over source tuples, so a visitor who arrived under two
+                different utm tags counts twice.
+            referred_views:
+              type: integer
+              format: int64
+
+    CrawlerReferralsResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, companies, items]
+      properties:
+        meta:
+          $ref: '#/components/schemas/CrawlerMeta'
+        companies:
+          type: array
+          description: Totals per company over the whole range.
+          items:
+            $ref: '#/components/schemas/CrawlerReferralCompany'
+        items:
+          type: array
+          description: Per page and company, most crawled first.
+          items:
+            $ref: '#/components/schemas/CrawlerReferralRow'
 
     ReferrerPathsResponse:
       type: object
@@ -16940,6 +17871,32 @@ components:
       schema:
         type: boolean
         default: false
+    CrawlerVerdicts:
+      name: verdicts
+      in: query
+      required: false
+      description: |
+        Which verdicts the figures are summed over: `all`, or a comma-separated
+        list of `verified`, `unverified` and `unknown`. Omitted,
+        `verified,unknown` — everything not known to be spoofed.
+      schema:
+        type: string
+        default: verified,unknown
+    CrawlerPurposeFilter:
+      name: purpose
+      in: query
+      required: false
+      description: Narrow to one crawler purpose.
+      schema:
+        $ref: '#/components/schemas/CrawlerPurpose'
+    CrawlerKeyFilter:
+      name: crawler
+      in: query
+      required: false
+      description: Narrow to one crawler, by its directory key (e.g. `gptbot`).
+      schema:
+        type: string
+        pattern: '^[a-z0-9-]{1,64}$'
     TopNLimit:
       name: limit
       in: query
@@ -17265,6 +18222,53 @@ components:
         needs (`FORBIDDEN`, ADR-0042 D3), or the site it is bound to is
         `suspended` and its analytics are closed (`SITE_SUSPENDED`). The gate
         is the site's, not the door's.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServerIngestUnauthenticated:
+      description: |
+        No valid `server_ingest` key (`UNAUTHENTICATED`). A missing, malformed,
+        unknown, revoked or expired key all answer alike.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServerIngestConflict:
+      description: |
+        An id was reused with different content (`IDEMPOTENCY_CONFLICT`).
+        Nothing from the request is enqueued. `details.index` is the position
+        in the batch.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServerIngestTooLarge:
+      description: Over the body limit (`PAYLOAD_TOO_LARGE`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServerIngestRateLimited:
+      description: |
+        The site's per-minute ceiling or daily safety ceiling was hit
+        (`RATE_LIMITED`). `Retry-After` says when to send again.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServerIngestUnavailable:
+      description: |
+        The durable queue write failed (`SERVICE_UNAVAILABLE`). Retryable, and
+        safe to retry with the same ids.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
       content:
         application/json:
           schema:

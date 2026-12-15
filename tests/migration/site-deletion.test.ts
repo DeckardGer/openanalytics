@@ -253,10 +253,10 @@ describeIfPostgres('site deletion', () => {
       // again (migration 0022 drops it), the first shrink: **62**.
       // Still no `stripe` row: a site deletion cancels no subscription, because
       // the site is one of several a payer may fund.
-      // 77, not 78 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050 the two Meta Ads tables of Postgres 0052 and the Search Console tables of Postgres 0053 and ClickHouse 0032): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
-      expect(targets).toHaveLength(77)
+      // 79, not 80 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050, the two Meta Ads tables of Postgres 0052, the Search Console tables of Postgres 0053 and ClickHouse 0032, and the two AI crawler tables of ClickHouse 0033): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
+      expect(targets).toHaveLength(79)
       const byStore = (store: string) => targets.filter((t) => t.store === store).length
-      expect(byStore('clickhouse')).toBe(39)
+      expect(byStore('clickhouse')).toBe(41)
       expect(byStore('redis')).toBe(5)
       expect(byStore('postgres')).toBe(32)
       expect(byStore('stripe')).toBe(0)

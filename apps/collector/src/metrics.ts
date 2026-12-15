@@ -108,6 +108,18 @@ export const COLLECTOR_METRICS = {
    * loaded, on exactly the screen someone is watching because nothing else has
    * told them. Labelled by `site_id`. */
   tagSightingFailed: 'collector_tag_sighting_failed',
+
+  /**
+   * Server ingest (`POST /v1/server/*`). A request refused for its key, by
+   * endpoint: a rising rate is a revoked key still installed somewhere.
+   */
+  serverKeyRejected: 'collector_server_key_rejected',
+  /** Crawler hits queued, by crawler and verdict. Never by path or address. */
+  crawlerHitsEnqueued: 'collector_crawler_hits_enqueued',
+  /** Hits not stored, by reason: `unknown_agent` or `excluded`. */
+  crawlerHitsIgnored: 'collector_crawler_hits_ignored',
+  /** The range lists could not be loaded; every verdict is `unknown` meanwhile. */
+  crawlerRangesDegraded: 'collector_crawler_ranges_degraded',
 } as const
 
 export type CollectorMetric = (typeof COLLECTOR_METRICS)[keyof typeof COLLECTOR_METRICS]

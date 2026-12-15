@@ -386,6 +386,7 @@ export {
   listSiteDomains,
   readSiteIngestSettings,
   resolveIngestConfig,
+  resolveServerIngestConfig,
   upsertSiteIngestSettings,
   type ResolvedIngestConfig,
   type ResolvedNoCodeRule,
@@ -396,6 +397,7 @@ export {
   applyDepartureToApiKeys,
   createApiKey,
   getLiveTrackingToken,
+  hasLiveServerIngestKey,
   listApiKeys,
   resolveReadApiKey,
   resolveTrackingKey,
@@ -409,6 +411,13 @@ export {
 } from './repositories/api-keys.ts'
 
 export { chargeReadCost, readCostSpent, sweepReadCostLedger } from './repositories/read-cost.ts'
+
+export {
+  listCrawlerRanges,
+  recordCrawlerRangeFailure,
+  storeCrawlerRanges,
+  type CrawlerRangeRow,
+} from './repositories/crawler-ranges.ts'
 
 export {
   noteCredentialSource,

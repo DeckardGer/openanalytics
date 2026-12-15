@@ -2045,6 +2045,194 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/read/analytics/crawlers": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * AI crawler hits by purpose and crawler, with a time series.
+         * @description Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsCrawlers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/crawlers/pages": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+                /** @description Narrow to one crawler purpose. */
+                purpose?: components["parameters"]["CrawlerPurposeFilter"];
+                /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+                crawler?: components["parameters"]["CrawlerKeyFilter"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The paths AI crawlers fetched most.
+         * @description Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsCrawlerPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/crawlers/referrals": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Crawled vs. sent visitors, per page and company.
+         * @description Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsCrawlerReferrals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/read/analytics/sources": {
         parameters: {
             query: {
@@ -3233,6 +3421,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/server/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Events sent from a site's own backend.
+         * @description Page views and custom events from server-side code: a backend, an edge
+         *     worker, a webhook handler. Served by the collector, like `/v1/events`.
+         *
+         *     **Authenticated with a secret `server_ingest` key** in
+         *     `Authorization: Bearer`. The public tracking key is not accepted here,
+         *     because this endpoint lets the caller *forward* a visitor's user agent
+         *     and address rather than having them read off the connection, and only
+         *     the site may say who its visitor was. Never put this key in a browser.
+         *
+         *     Everything after authentication is the browser path's: the same body
+         *     limits, the same validation, the site rate ceiling and daily ceiling,
+         *     the bot ruleset (applied to the forwarded `user_agent`), the site's
+         *     server-side exclusions, sanitization and redaction, and the same
+         *     durable queue. Acceptance is all-or-nothing, and a `202` is only
+         *     answered after the queue write succeeded.
+         *
+         *     **Idempotent.** `event_id` is any id the caller chooses — an order
+         *     number, a request id, a UUID. Sending the same id with the same content
+         *     again answers `duplicate`; the same id with different content is a
+         *     `409`. Ids are scoped to the site and remembered for the dedup window
+         *     (7 days by default).
+         *
+         *     **The forwarded `ip` is never stored and never logged.** It is used in
+         *     memory for the country and city, the site's IP exclusions and the
+         *     anonymous visitor hash, exactly as the visitor's own address is on the
+         *     browser path, and then dropped.
+         *
+         *     Limits: at most 100 events and 256 KiB decoded per request (64 KiB
+         *     compressed). `occurred_at` older than 24 hours is refused.
+         */
+        post: operations["ingestServerEvents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/server/crawler-hits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * AI crawler requests a site observed.
+         * @description Crawlers run no JavaScript, so the tracker never sees them. A site
+         *     reports their requests from its own server, middleware or edge worker:
+         *     the path, the user agent, the status it answered with and the address
+         *     the request came from.
+         *
+         *     The collector classifies each hit against its crawler directory
+         *     (GPTBot, ClaudeBot, ChatGPT-User, PerplexityBot and so on). **A hit
+         *     whose user agent names no crawler in the directory is not stored** and
+         *     is counted in `ignored`, so a sender may forward everything that looks
+         *     automated and let the collector decide.
+         *
+         *     **Verification.** Where a vendor publishes the address ranges its
+         *     crawlers use, the forwarded `ip` is compared with them and the hit is
+         *     recorded `verified` or `unverified`; otherwise, or with no `ip`, it is
+         *     `unknown`. Only that word is stored — never the address, and never the
+         *     user-agent string, which is reduced to a directory key.
+         *
+         *     Crawler hits are a table of their own. They are never visitor events,
+         *     never billed and never part of any visitor figure.
+         *
+         *     Same key, same limits and same error shapes as `/v1/server/events`,
+         *     except that a request carries at most 500 hits. `hit_id` makes a retry
+         *     safe; without one a hit is stored each time it is sent.
+         */
+        post: operations["ingestCrawlerHits"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/realtime/heartbeat": {
         parameters: {
             query?: never;
@@ -3692,6 +3970,137 @@ export interface paths {
         };
         /** Top pages by views with unique visitors. */
         get: operations["getAnalyticsPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/analytics/crawlers": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * AI crawler hits by purpose and crawler, with a time series.
+         * @description Which AI crawlers fetched the site: totals by purpose (answer, index,
+         *     train, other), one row per crawler and a series per crawler over time.
+         *
+         *     Figures are sums over the verdicts named in `verdicts` — by default
+         *     `verified` and `unknown`, which leaves out hits whose address was
+         *     outside the vendor's published ranges. Those are always reported
+         *     beside the totals as `spoofed_hits`.
+         *
+         *     The range is snapped outward to quarter-hour boundaries and covers at
+         *     most 367 days. The series is hourly up to seven days and daily beyond.
+         */
+        get: operations["getAnalyticsCrawlers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/analytics/crawlers/pages": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+                /** @description Narrow to one crawler purpose. */
+                purpose?: components["parameters"]["CrawlerPurposeFilter"];
+                /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+                crawler?: components["parameters"]["CrawlerKeyFilter"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The paths AI crawlers fetched most.
+         * @description Top crawled paths, with how many distinct crawlers asked for each and
+         *     how many of the answers were errors (4xx or 5xx). Paths carry no query
+         *     string. Optionally narrowed to one purpose or one crawler.
+         */
+        get: operations["getAnalyticsCrawlerPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/analytics/crawlers/referrals": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Crawled vs. sent visitors, per page and company.
+         * @description For each page and AI company: how often the company's crawlers fetched
+         *     the page, and how many people its assistant sent there. The second
+         *     figure is the AI-referral classification the sources report uses, read
+         *     per landing page, so it counts exactly the visits that report calls
+         *     `ai`.
+         *
+         *     The visits are read from the raw events, so the range is at most 92
+         *     days; a longer one is `RANGE_TOO_LARGE`.
+         */
+        get: operations["getAnalyticsCrawlerReferrals"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7817,9 +8226,14 @@ export interface components {
          * @description `tracking_write` is the public browser ingest key; `private_read` is a
          *     secret server key. A tracking_write key is never accepted as read
          *     authorization (docs snapshot 02 §20).
+         *
+         *     `server_ingest` is a secret key a site's own backend sends events and
+         *     crawler hits with (`POST /v1/server/events`,
+         *     `POST /v1/server/crawler-hits`). It is accepted on no read endpoint,
+         *     and the other two types are accepted on neither of those routes.
          * @enum {string}
          */
-        ApiKeyType: "tracking_write" | "private_read";
+        ApiKeyType: "tracking_write" | "private_read" | "server_ingest";
         SelectableSite: {
             site_id: string;
             slug: string;
@@ -7961,8 +8375,10 @@ export interface components {
              *     `null` for a `tracking_write` key, which carries no scopes — it is
              *     an ingest identifier and is rejected on every read endpoint by type,
              *     before scopes are ever consulted.
+             *
+             *     `["ingest:write"]` for a `server_ingest` key, always.
              */
-            scopes: components["schemas"]["ApiKeyScope"][] | null;
+            scopes: (components["schemas"]["ApiKeyScope"] | components["schemas"]["IngestScope"])[] | null;
             /** @description Non-secret display prefix; never the full private secret. */
             key_prefix: string;
             /**
@@ -8072,7 +8488,8 @@ export interface components {
              * @description Scopes for a `private_read` key. Omitted, the key is minted with
              *     `["site:read"]` — the minimum scope, which is what §20 asks for.
              *     Rejected with `VALIDATION_FAILED` on a `tracking_write` key, which
-             *     has no scopes to grant.
+             *     has no scopes to grant, and on a `server_ingest` key, whose one
+             *     grant (`ingest:write`) is its type and is not a choice.
              *
              *     `realtime:read` and `revenue:read` are `ReadScope`s that no key may
              *     hold and are `VALIDATION_FAILED` here (`code: not_available_to_keys`),
@@ -8090,7 +8507,8 @@ export interface components {
              *     working when its installer leaves, and it is a claim the key's
              *     creator is the only one who can make. Rejected with
              *     `VALIDATION_FAILED` on a `tracking_write` key, which is the site's
-             *     by construction.
+             *     by construction, and on a `server_ingest` key, which is always
+             *     installed in a machine and is therefore always `site`.
              */
             held_by?: components["schemas"]["ApiKeyHolder"];
         };
@@ -8099,9 +8517,9 @@ export interface components {
             type: components["schemas"]["ApiKeyType"];
             key_prefix: string;
             /**
-             * @description The full secret, returned exactly once. A `private_read` token is
-             *     never retrievable again — store it now; a `tracking_write` token is
-             *     also available later via `public_token`.
+             * @description The full secret, returned exactly once. A `private_read` or
+             *     `server_ingest` token is never retrievable again — store it now; a
+             *     `tracking_write` token is also available later via `public_token`.
              */
             raw_token: string;
         };
@@ -9502,6 +9920,323 @@ export interface components {
             views: number;
             /** Format: int64 */
             visitors: number;
+        };
+        /**
+         * @description The one grant a `server_ingest` key carries: it may send to
+         *     `/v1/server/events` and `/v1/server/crawler-hits` on the collector. It
+         *     reads nothing, on any endpoint.
+         * @enum {string}
+         */
+        IngestScope: "ingest:write";
+        /**
+         * @description An idempotency id of the caller's choosing: a UUID, an order number, a
+         *     request id. Scoped to the site.
+         */
+        ServerIngestId: string;
+        /**
+         * @description An IPv4 or IPv6 address as the site's server saw it. Used in memory and
+         *     dropped: never stored, never logged, never returned. A value that does
+         *     not parse as an address is treated as absent.
+         */
+        ForwardedIp: string;
+        ServerEventBase: {
+            event_id: components["schemas"]["ServerIngestId"];
+            /** @enum {string} */
+            type: "page_view" | "custom_event";
+            /**
+             * @description When it happened. Omitted, the time the collector accepted it. Older
+             *     than 24 hours is refused; more than 5 minutes ahead is clamped.
+             */
+            occurred_at?: components["schemas"]["UtcInstant"];
+            /**
+             * Format: uri
+             * @description The page URL. Required for a `page_view`.
+             */
+            url?: string;
+            title?: string;
+            /**
+             * @description The visitor's `Referer`, as the site received it. Reduced to a
+             *     canonical domain and dropped when it is one of the site's own hosts.
+             */
+            referrer?: string;
+            properties?: components["schemas"]["EventProperties"];
+            /**
+             * @description The visitor's user agent. Decides the device, browser and OS, and is
+             *     run through the bot ruleset: an event whose forwarded user agent is
+             *     an automated client is dropped and counted in `bot`. Omitted, the
+             *     event is kept with an unknown device.
+             */
+            user_agent?: string;
+            ip?: components["schemas"]["ForwardedIp"];
+            /**
+             * @description An opaque id from the site's own first-party cookie. With an `ip`
+             *     present it is not read: the address and user agent decide the
+             *     anonymous visitor, exactly as on the browser path. With no `ip` it
+             *     stands in for the address inside the same daily-rotating,
+             *     site-scoped hash. It is never stored.
+             */
+            visitor_id?: string;
+            /** @description The tracker's `client_session_id`, when the site can forward it. */
+            session_id?: string;
+        };
+        ServerPageViewEvent: components["schemas"]["ServerEventBase"] & {
+            /** @constant */
+            type?: "page_view";
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "page_view";
+        };
+        ServerCustomEvent: components["schemas"]["ServerEventBase"] & {
+            /** @constant */
+            type?: "custom_event";
+            name: components["schemas"]["EventName"];
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "custom_event";
+        };
+        /**
+         * @description One event as a backend may send it. Strict: an unknown field fails
+         *     validation instead of being ignored.
+         */
+        ServerEvent: components["schemas"]["ServerPageViewEvent"] | components["schemas"]["ServerCustomEvent"];
+        /** @description At most 100 events. `event_id` values are unique within the batch. */
+        ServerEventBatch: {
+            events: components["schemas"]["ServerEvent"][];
+        };
+        ServerEventBatchAccepted: {
+            /**
+             * @description Events taken for the first time. Includes events the site's own
+             *     exclusions drop, which are remembered for deduplication and not
+             *     stored.
+             */
+            accepted: number;
+            /** @description Events whose id was already accepted with the same content. */
+            duplicate: number;
+            /** @description Events dropped because the forwarded user agent is an automated client. */
+            bot: number;
+        };
+        /**
+         * @description One request, as the site's server or edge saw it. One of `path` or `url`
+         *     is required; only the path is kept, without its query string.
+         */
+        CrawlerHit: {
+            /** @description Makes a retry safe. Omitted, the hit is stored each time it is sent. */
+            hit_id?: components["schemas"]["ServerIngestId"];
+            occurred_at?: components["schemas"]["UtcInstant"];
+            path?: string;
+            /** Format: uri */
+            url?: string;
+            /** @description The request's user agent. Reduced to a directory key; the string is not stored. */
+            user_agent: string;
+            ip?: components["schemas"]["ForwardedIp"];
+            /** @description The HTTP status the site answered with. */
+            status?: number;
+        };
+        /** @description At most 500 hits and 256 KiB decoded. */
+        CrawlerHitBatch: {
+            hits: components["schemas"]["CrawlerHit"][];
+        };
+        CrawlerHitBatchAccepted: {
+            /** @description Hits from a crawler in the directory, taken for the first time. */
+            accepted: number;
+            duplicate: number;
+            /**
+             * @description Hits that were not stored: the user agent names no crawler in the
+             *     directory, or the site's own exclusions cover the path or address.
+             */
+            ignored: number;
+        };
+        /**
+         * @description What a crawler fetches a page for.
+         *
+         *     - `answer` — a live fetch a person triggered by asking an assistant
+         *       (ChatGPT-User, Claude-User, Perplexity-User).
+         *     - `index` — crawling for an AI search or retrieval index
+         *       (OAI-SearchBot, PerplexityBot, Claude-SearchBot).
+         *     - `train` — crawling that may feed model training (GPTBot, ClaudeBot,
+         *       CCBot).
+         *     - `other` — documented fetchers that are none of these: classic search
+         *       crawlers, link previews, ad validation.
+         * @enum {string}
+         */
+        CrawlerPurpose: "answer" | "index" | "train" | "other";
+        /**
+         * @description Whether a hit's address was inside the ranges its vendor publishes.
+         *
+         *     - `verified` — it was.
+         *     - `unverified` — the vendor publishes ranges and the address was in none
+         *       of them: the user agent was almost certainly borrowed. Reported as
+         *       "spoofed".
+         *     - `unknown` — nothing could be checked: the vendor publishes no ranges,
+         *       the sender forwarded no address, or the ranges were not available.
+         * @enum {string}
+         */
+        CrawlerVerdict: "verified" | "unverified" | "unknown";
+        CrawlerMeta: {
+            requested_range: components["schemas"]["DateRange"];
+            /** @description The requested range snapped outward to quarter-hour boundaries. */
+            effective_range: components["schemas"]["DateRange"];
+            timezone: components["schemas"]["Timezone"];
+            /**
+             * @description The series grain: hourly up to seven days, daily beyond.
+             * @enum {string}
+             */
+            resolution: "hour" | "day";
+            /** @description The verdicts every figure in this response was summed over. */
+            verdicts: components["schemas"]["CrawlerVerdict"][];
+            /** @description The crawler directory this build names crawlers with. */
+            directory_version: number;
+            truncated: boolean;
+            cached: boolean;
+        };
+        CrawlerCompanyFields: {
+            /** @description Stable company key, e.g. `openai`. */
+            company: string;
+            company_name: string;
+            /** @description A domain to fetch the company's icon for. Empty when unknown. */
+            company_domain: string;
+        };
+        CrawlerRow: components["schemas"]["CrawlerCompanyFields"] & {
+            /** @description Stable directory key, e.g. `gptbot`. */
+            crawler: string;
+            /** @description The user-agent token as the vendor spells it, e.g. `GPTBot`. */
+            token: string;
+            product: string;
+            purpose: components["schemas"]["CrawlerPurpose"];
+            /**
+             * Format: int64
+             * @description Hits under the verdicts in `meta.verdicts`.
+             */
+            hits: number;
+            /** Format: int64 */
+            verified_hits: number;
+            /** Format: int64 */
+            unknown_hits: number;
+            /**
+             * Format: int64
+             * @description Unverified hits, whatever `meta.verdicts` says.
+             */
+            spoofed_hits: number;
+            /**
+             * Format: int64
+             * @description Of `hits`, those the site answered with a 4xx or 5xx.
+             */
+            error_hits: number;
+            /**
+             * @description Whether the vendor publishes address ranges for this crawler.
+             *     False means every hit is `unknown`, by construction.
+             */
+            verifiable: boolean;
+            /** @description The vendor page the directory entry was read from. */
+            docs_url: string | null;
+            /** @description What the vendor's documentation leaves unclear, when something is. */
+            note: string | null;
+        };
+        CrawlerSeriesPoint: {
+            bucket_start: components["schemas"]["UtcInstant"];
+            crawler: string;
+            /** Format: int64 */
+            hits: number;
+        };
+        CrawlerControlToken: components["schemas"]["CrawlerCompanyFields"] & {
+            token: string;
+            governs: string;
+            /** @description The directory key of the crawler that does the fetching. */
+            crawled_by: string;
+            docs_url: string;
+        };
+        CrawlerTotals: {
+            /**
+             * Format: int64
+             * @description Hits under the verdicts in `meta.verdicts`.
+             */
+            hits: number;
+            /** @description `hits`, split by purpose. */
+            by_purpose: {
+                /** Format: int64 */
+                answer: number;
+                /** Format: int64 */
+                index: number;
+                /** Format: int64 */
+                train: number;
+                /** Format: int64 */
+                other: number;
+            };
+            /** @description Every hit in the range by verdict, regardless of `meta.verdicts`. */
+            by_verdict: {
+                /** Format: int64 */
+                verified: number;
+                /** Format: int64 */
+                unverified: number;
+                /** Format: int64 */
+                unknown: number;
+            };
+            /**
+             * Format: int64
+             * @description `by_verdict.unverified`, under the name the dashboard uses.
+             */
+            spoofed_hits: number;
+        };
+        CrawlersResponse: {
+            meta: components["schemas"]["CrawlerMeta"];
+            totals: components["schemas"]["CrawlerTotals"];
+            /** @description One row per crawler seen in the range, most hits first. */
+            crawlers: components["schemas"]["CrawlerRow"][];
+            /** @description Hits per bucket and crawler, under `meta.verdicts`. Sparse. */
+            series: components["schemas"]["CrawlerSeriesPoint"][];
+            control_tokens: components["schemas"]["CrawlerControlToken"][];
+        };
+        CrawlerPageRow: {
+            path: string;
+            /** Format: int64 */
+            hits: number;
+            /** @description Distinct crawlers that fetched the path. */
+            crawlers: number;
+            /**
+             * Format: int64
+             * @description Of `hits`, those answered with a 4xx or 5xx.
+             */
+            error_hits: number;
+        };
+        CrawlerPagesResponse: {
+            meta: components["schemas"]["CrawlerMeta"];
+            items: components["schemas"]["CrawlerPageRow"][];
+        };
+        CrawlerReferralCompany: components["schemas"]["CrawlerCompanyFields"] & {
+            /** Format: int64 */
+            crawler_hits: number;
+            /** Format: int64 */
+            referred_visitors: number;
+        };
+        CrawlerReferralRow: components["schemas"]["CrawlerCompanyFields"] & {
+            path: string;
+            /**
+             * Format: int64
+             * @description Times the company's crawlers fetched this path.
+             */
+            crawler_hits: number;
+            /**
+             * Format: int64
+             * @description Visitors who landed on this path from the company's assistant.
+             *     A sum over source tuples, so a visitor who arrived under two
+             *     different utm tags counts twice.
+             */
+            referred_visitors: number;
+            /** Format: int64 */
+            referred_views: number;
+        };
+        CrawlerReferralsResponse: {
+            meta: components["schemas"]["CrawlerMeta"];
+            /** @description Totals per company over the whole range. */
+            companies: components["schemas"]["CrawlerReferralCompany"][];
+            /** @description Per page and company, most crawled first. */
+            items: components["schemas"]["CrawlerReferralRow"][];
         };
         ReferrerPathsResponse: {
             meta: components["schemas"]["AnalyticsMeta"];
@@ -12968,6 +13703,66 @@ export interface components {
             };
         };
         /**
+         * @description No valid `server_ingest` key (`UNAUTHENTICATED`). A missing, malformed,
+         *     unknown, revoked or expired key all answer alike.
+         */
+        ServerIngestUnauthenticated: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
+         * @description An id was reused with different content (`IDEMPOTENCY_CONFLICT`).
+         *     Nothing from the request is enqueued. `details.index` is the position
+         *     in the batch.
+         */
+        ServerIngestConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /** @description Over the body limit (`PAYLOAD_TOO_LARGE`). */
+        ServerIngestTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
+         * @description The site's per-minute ceiling or daily safety ceiling was hit
+         *     (`RATE_LIMITED`). `Retry-After` says when to send again.
+         */
+        ServerIngestRateLimited: {
+            headers: {
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
+         * @description The durable queue write failed (`SERVICE_UNAVAILABLE`). Retryable, and
+         *     safe to retry with the same ids.
+         */
+        ServerIngestUnavailable: {
+            headers: {
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
          * @description The range failed validation, the range/timezone/grain combination has no
          *     rollup that can answer it, or — on `/v1/read` only — the declared range is
          *     wider than that surface's ceiling (`VALIDATION_FAILED` /
@@ -13301,6 +14096,16 @@ export interface components {
          *     range, for `comparison.totals` and each row's `previous`.
          */
         SearchConsoleCompare: boolean;
+        /**
+         * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+         *     list of `verified`, `unverified` and `unknown`. Omitted,
+         *     `verified,unknown` — everything not known to be spoofed.
+         */
+        CrawlerVerdicts: string;
+        /** @description Narrow to one crawler purpose. */
+        CrawlerPurposeFilter: components["schemas"]["CrawlerPurpose"];
+        /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+        CrawlerKeyFilter: string;
         /** @description Maximum rows to return for a top-N report. */
         TopNLimit: number;
         /**
@@ -15749,6 +16554,212 @@ export interface operations {
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
+    readAnalyticsCrawlers: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Crawler totals, crawlers and series. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrawlersResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsCrawlerPages: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+                /** @description Narrow to one crawler purpose. */
+                purpose?: components["parameters"]["CrawlerPurposeFilter"];
+                /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+                crawler?: components["parameters"]["CrawlerKeyFilter"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Top crawled paths. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrawlerPagesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsCrawlerReferrals: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Crawler hits and referred visitors per page and company. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrawlerReferralsResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     readAnalyticsSources: {
         parameters: {
             query: {
@@ -17134,6 +18145,74 @@ export interface operations {
             };
         };
     };
+    ingestServerEvents: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `identity`, `gzip` or `deflate`. */
+                "Content-Encoding"?: "identity" | "gzip" | "deflate";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerEventBatch"];
+            };
+        };
+        responses: {
+            /** @description Durably queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerEventBatchAccepted"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["ServerIngestUnauthenticated"];
+            404: components["responses"]["SiteNotFound"];
+            409: components["responses"]["ServerIngestConflict"];
+            413: components["responses"]["ServerIngestTooLarge"];
+            429: components["responses"]["ServerIngestRateLimited"];
+            503: components["responses"]["ServerIngestUnavailable"];
+        };
+    };
+    ingestCrawlerHits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `identity`, `gzip` or `deflate`. */
+                "Content-Encoding"?: "identity" | "gzip" | "deflate";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CrawlerHitBatch"];
+            };
+        };
+        responses: {
+            /** @description Durably queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrawlerHitBatchAccepted"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["ServerIngestUnauthenticated"];
+            404: components["responses"]["SiteNotFound"];
+            409: components["responses"]["ServerIngestConflict"];
+            413: components["responses"]["ServerIngestTooLarge"];
+            429: components["responses"]["ServerIngestRateLimited"];
+            503: components["responses"]["ServerIngestUnavailable"];
+        };
+    };
     ingestHeartbeat: {
         parameters: {
             query?: never;
@@ -17621,6 +18700,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsPagesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getAnalyticsCrawlers: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Crawler totals, crawlers and series. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrawlersResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getAnalyticsCrawlerPages: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+                /** @description Narrow to one crawler purpose. */
+                purpose?: components["parameters"]["CrawlerPurposeFilter"];
+                /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+                crawler?: components["parameters"]["CrawlerKeyFilter"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Top crawled paths. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrawlerPagesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getAnalyticsCrawlerReferrals: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description Which verdicts the figures are summed over: `all`, or a comma-separated
+                 *     list of `verified`, `unverified` and `unknown`. Omitted,
+                 *     `verified,unknown` — everything not known to be spoofed.
+                 */
+                verdicts?: components["parameters"]["CrawlerVerdicts"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Crawler hits and referred visitors per page and company. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrawlerReferralsResponse"];
                 };
             };
             400: components["responses"]["AnalyticsBadRange"];

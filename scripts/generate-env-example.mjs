@@ -170,6 +170,8 @@ const HINTS = {
     'An fxtwitter-compatible search service. Point it at your own fxtwitter to keep the searches off the public instance.',
   MENTIONS_ENABLED:
     "`false` stops the mentions poller for every site and, on the api, hides the Mentions screens. Set it on both. Only the literals 'true' and 'false' are accepted.",
+  CRAWLER_RANGE_REFRESH_ENABLED:
+    "`false` stops the daily fetch of AI vendors' published address ranges; crawler hits are then recorded `unknown`. Only the literals 'true' and 'false' are accepted.",
   SMTP_PASS: 'Worker only — the api refuses to start if it is given this.',
   SMTP_FROM:
     'Overrides EMAIL_FROM for SMTP, for relays that refuse a From other than the authenticated mailbox.',
@@ -422,6 +424,17 @@ const SECTIONS = [
       'site; MENTIONS_POLL_MINUTES (policy, below) sets how often a site is polled.',
     ],
     keys: ['MENTIONS_X_API_URL', 'MENTIONS_ENABLED'],
+  },
+  {
+    title: 'AI crawler verification (optional)',
+    blurb: [
+      'Once a site has a server ingest key, the worker fetches the address ranges',
+      'OpenAI, Anthropic, Perplexity, Google and other vendors publish for their',
+      'crawlers: one anonymous GET per file per day, to the vendor’s own host,',
+      'carrying nothing about any site or visitor. The collector uses them to mark',
+      'a crawler hit verified or unverified.',
+    ],
+    keys: ['CRAWLER_RANGE_REFRESH_ENABLED'],
   },
   {
     title: 'AI assistant (optional)',

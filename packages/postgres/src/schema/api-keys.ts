@@ -14,7 +14,12 @@ import { users } from './auth.ts'
  * whose behavioural test lives in the audit/keys sub-part.
  */
 
-export type ApiKeyType = 'tracking_write' | 'private_read'
+/**
+ * `server_ingest` (migration 0054) is the secret a site's backend sends events
+ * and crawler hits with. Hash-only like `private_read`, and resolved by neither
+ * the read surface nor the tracker path.
+ */
+export type ApiKeyType = 'tracking_write' | 'private_read' | 'server_ingest'
 
 export const apiKeys = pgTable(
   'api_keys',

@@ -400,6 +400,13 @@ function publicSurfaceFlagsFrom(body: Record<string, unknown>): PublicSurfaceFla
  */
 function parseRequestedScopes(raw: unknown, type: ApiKeyType): ReadScope[] | undefined {
   if (raw === undefined) return undefined
+  if (type === 'server_ingest') {
+    // Its one grant is its type (migration 0054). Accepting a `scopes` array
+    // here, even the right one, would suggest there is a choice to make.
+    validationFailed('A server ingest key always carries ingest:write and nothing else', [
+      { field: 'scopes', code: 'not_applicable' },
+    ])
+  }
   if (type !== 'private_read') {
     validationFailed('A tracking key carries no scopes', [
       { field: 'scopes', code: 'not_applicable' },
@@ -447,6 +454,11 @@ function parseRequestedScopes(raw: unknown, type: ApiKeyType): ReadScope[] | und
  */
 function parseRequestedHolder(raw: unknown, type: ApiKeyType): ApiKeyHolder | undefined {
   if (raw === undefined) return undefined
+  if (type === 'server_ingest') {
+    validationFailed('A server ingest key is always held by the site', [
+      { field: 'held_by', code: 'not_applicable' },
+    ])
+  }
   if (type !== 'private_read') {
     validationFailed('A tracking key is always held by the site', [
       { field: 'held_by', code: 'not_applicable' },
@@ -1333,8 +1345,11 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
       const { siteId } = c.get('membership')
       const body = await readJson(c)
       const type = body['type']
-      if (type !== 'tracking_write' && type !== 'private_read') {
-        throw new ApiError('VALIDATION_FAILED', 'type must be tracking_write or private_read')
+      if (type !== 'tracking_write' && type !== 'private_read' && type !== 'server_ingest') {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          'type must be tracking_write, private_read or server_ingest',
+        )
       }
       const name = typeof body['name'] === 'string' ? (body['name'] as string) : undefined
       const scopes = parseRequestedScopes(body['scopes'], type)

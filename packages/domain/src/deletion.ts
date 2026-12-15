@@ -195,6 +195,18 @@ export const DELETION_CLICKHOUSE_TARGETS = [
   // deletion is what erases them, and they hold the queries people searched
   // for to find the site.
   'search_console_rows',
+  // AI crawler hits and their fifteen-minute rollup (ClickHouse migration
+  // 0033).
+  //
+  // Site-scoped, so the existing delete-by-site statement covers them
+  // unchanged. They hold no visitor data -- a path, a crawler key, a verdict
+  // and a status -- but they are a site's bytes all the same: which of its
+  // pages were fetched, by whom and how often. The rollup is a target in its
+  // own right for the reason every rollup is: it outlives the raw rows it came
+  // from and nothing recomputes a bucket whose hits are gone. Listed as
+  // literals, per this list's standing rule.
+  'crawler_hits',
+  'crawler_hits_15m',
 ] as const
 export type DeletionClickhouseTarget = (typeof DELETION_CLICKHOUSE_TARGETS)[number]
 
@@ -430,8 +442,8 @@ export interface DeletionTargetName {
 }
 
 /**
- * The full snapshot a site deletion writes: 39 ClickHouse + 5 Redis + 32
- * Postgres + 1 object target, in that order. **77**, and the number changes on
+ * The full snapshot a site deletion writes: 41 ClickHouse + 5 Redis + 32
+ * Postgres + 1 object target, in that order. **79**, and the number changes on
  * purpose as stores are added — the assertions that name it are the contract.
  *
  * How it got here, kept because each step is a decision somebody can check:
@@ -542,7 +554,13 @@ export interface DeletionTargetName {
  *   migration 0053) and `search_console_rows` (ClickHouse migration 0032), so
  *   Postgres 31 became **32**, ClickHouse 38 became **39** and the site total
  *   75 became **77** (76 became **78** on hosted). The connection references
- *   only `sites`, so account deletion did not move.
+ *   only `sites`, so account deletion did not move;
+ * - AI crawler tracking added `crawler_hits` and `crawler_hits_15m`
+ *   (ClickHouse migration 0033), so ClickHouse 39 became **41** and the site
+ *   total 77 became **79** (78 became **80** on hosted). Postgres did not
+ *   move: `crawler_ip_ranges` (migration 0054) is global reference data with
+ *   no `site_id`, on the argument given for `currency_rates` below, and a
+ *   `server_ingest` key is an `api_keys` row, already a target.
  *
  * `currency_rates` (migration 0034) is deliberately **not** here and never will
  * be. It is global reference data — one row per `(rate_date, currency)`, with no

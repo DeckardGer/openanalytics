@@ -433,3 +433,20 @@ disconnect hides the old rows without a delete; the site's deletion erases them
 (38 → 39 ClickHouse targets). `oa_ingest` needs INSERT and SELECT on it
 (`infra/selfhost/clickhouse/oa-entrypoint.sh`), which takes effect on a
 container recreate.
+
+### 0033 — AI crawler hits
+
+| Version | Subject                                                                                  |
+| ------- | ---------------------------------------------------------------------------------------- |
+| 0033    | `crawler_hits` + `crawler_hits_15m` (AggregatingMergeTree, fed by `crawler_hits_15m_mv`) |
+
+One row per request a documented AI crawler made to a site, as the site's own
+server or edge reported it on `POST /v1/server/crawler-hits`: a path, a
+crawler key, a verdict and a status, never an address, a user-agent string or
+a visitor id. Never a row in `events_raw`, so crawler traffic cannot reach a
+visitor figure. Every read goes to the fifteen-minute rollup. Both tables are
+site deletion targets (39 → 41 ClickHouse targets). `oa_ingest` needs INSERT
+and SELECT on `crawler_hits` (SELECT because ClickHouse checks the inserting
+user's SELECT on a view's source), which takes effect on a container recreate.
+The published crawler address ranges it is verified against live in Postgres
+(`crawler_ip_ranges`, Postgres migration 0054).
