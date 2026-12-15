@@ -16,6 +16,7 @@ import { listSiteImportObjectKeys } from './import-runs.ts'
 import { SITE_DELETION_JOB_TYPE, enqueueJob } from './jobs.ts'
 import { enqueueOutbox } from './outbox.ts'
 import { eraseSiteMetaAdsConnection } from './meta-ads.ts'
+import { eraseSiteSearchConsoleConnection } from './search-console.ts'
 import { eraseSiteRevenueCredentials } from './revenue-credentials.ts'
 import { apiKeys } from '../schema/api-keys.ts'
 import { funnels } from '../schema/funnels.ts'
@@ -27,6 +28,7 @@ import { siteIngestSettings } from '../schema/ingest.ts'
 import { chartNotes } from '../schema/chart-notes.ts'
 import { mentionAvatars, mentions, siteMentionSettings } from '../schema/mentions.ts'
 import { metaAdsConnections, metaAdsDailySpend } from '../schema/meta-ads.ts'
+import { searchConsoleConnections } from '../schema/search-console.ts'
 import {
   deletionRequests,
   deletionTargets,
@@ -419,6 +421,12 @@ export async function startSiteDeletion(
     // row is dropped here, ciphertext and all, rather than in the purge. The
     // spend it read stays for `postgres_purge`, which counts it.
     const metaAdsRevoked = await eraseSiteMetaAdsConnection(tx, { siteId: input.siteId })
+    // The Search Console refresh token (migration 0053), for the same reason.
+    // Google is not asked to revoke it from inside this transaction; dropping
+    // the only copy is what makes it unusable from here.
+    const searchConsoleRevoked = await eraseSiteSearchConsoleConnection(tx, {
+      siteId: input.siteId,
+    })
 
     await writeAudit(tx, {
       // A deletion nobody requested is the sweeper's, and recording it against a
@@ -437,6 +445,7 @@ export async function startSiteDeletion(
         revoked_api_keys: revoked.length,
         revoked_revenue_credentials: revenueRevoked,
         revoked_meta_ads_connections: metaAdsRevoked,
+        revoked_search_console_connections: searchConsoleRevoked,
       },
     })
 
@@ -870,6 +879,15 @@ export async function purgeSitePostgres(
         .delete(metaAdsDailySpend)
         .where(eq(metaAdsDailySpend.siteId, input.siteId))
         .returning({ id: metaAdsDailySpend.campaignId }),
+    )
+    // Google Search Console (migration 0053). The connection normally went
+    // when the deletion started; named so one that outlived the start is still
+    // erased and counted. Its rows are the ClickHouse target.
+    await removeFrom('search_console_connections', () =>
+      tx
+        .delete(searchConsoleConnections)
+        .where(eq(searchConsoleConnections.siteId, input.siteId))
+        .returning({ id: searchConsoleConnections.siteId }),
     )
     // The attribution job's control row (ADR-0033, D6/D8; migration 0036).
     //

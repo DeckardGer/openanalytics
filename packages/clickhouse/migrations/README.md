@@ -416,3 +416,20 @@ lifecycle can have fewer facts than the one it replaces. Both tables need an
 `oa_ingest` INSERT and SELECT grant (`infra/selfhost/clickhouse/oa-entrypoint.sh`),
 which takes effect on a container recreate. Both are site deletion targets
 (36 → 38 ClickHouse targets).
+
+### 0032 — Google Search Console rows
+
+| Version | Subject                                                                         |
+| ------- | ------------------------------------------------------------------------------- |
+| 0032    | `search_console_rows` — worker-written, `ReplacingMergeTree(generation)`, no MV |
+
+What the worker reads from the Search Analytics API, one dataset per read shape
+(per-day totals, queries, pages, query-and-page pairs, countries, devices),
+keyed by site, property and Pacific day. Each (dataset, day) is written in one
+insert at one generation, and every read takes only a day's highest
+generation, so a re-read with fewer rows leaves nothing stale counted. Every
+read names the connection's current property, so a property switch or a
+disconnect hides the old rows without a delete; the site's deletion erases them
+(38 → 39 ClickHouse targets). `oa_ingest` needs INSERT and SELECT on it
+(`infra/selfhost/clickhouse/oa-entrypoint.sh`), which takes effect on a
+container recreate.

@@ -134,6 +134,14 @@ cat >"$TARGET" <<XML
         <query>GRANT INSERT ON analytics.subscription_invoices</query>
         <query>GRANT SELECT ON analytics.subscription_invoices</query>
 
+        <!-- Google Search Console rows (migration 0032). The worker writes
+             what it reads from Search Analytics, so it needs INSERT. SELECT
+             because its tests and an operator's spot check read a day back
+             through the same credential. A recreate, not a restart, picks
+             these up. -->
+        <query>GRANT INSERT ON analytics.search_console_rows</query>
+        <query>GRANT SELECT ON analytics.search_console_rows</query>
+
       </grants>
     </oa_ingest>
 

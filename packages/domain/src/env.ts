@@ -288,6 +288,19 @@ const serviceSchemas = {
      */
     OA_CREDENTIAL_KEYRING: secret.optional(),
     /**
+     * Google Search Console (Postgres 0053, ClickHouse 0032): the OAuth client
+     * an owner connects their Google account through. Both or neither: with
+     * either missing the Search Console routes are not mounted (404) and the
+     * dashboard draws nothing for it. The api uses them for the code exchange,
+     * the property list and revocation; the worker for the token refresh before
+     * every sync. Separate from `GOOGLE_CLIENT_ID`/`_SECRET` (sign-in) on
+     * purpose: enabling Google sign-in must not open a data integration, and
+     * an operator may still paste the same client into both. The redirect URI
+     * to register is `${AUTH_BASE_URL}/v1/marketing/search-console/oauth/callback`.
+     */
+    GOOGLE_SEARCH_CONSOLE_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: z.string().min(1).optional(),
+    /**
      * The assistant's provider (ADR-0046, D6). The api is the only service that
      * talks to a model, and this is the first third-party credential we hold
      * whose leak is a **bill** rather than a data exposure — every previous one
@@ -453,6 +466,13 @@ const serviceSchemas = {
      * everything else.
      */
     OA_CREDENTIAL_KEYRING: secret.optional(),
+    /**
+     * Google Search Console's OAuth client, the worker's half: it refreshes
+     * each connected site's access token before a sync. The same two values
+     * as the api's; with either missing the sync does not start.
+     */
+    GOOGLE_SEARCH_CONSOLE_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: z.string().min(1).optional(),
     /**
      * The D-102 identity HMAC — **read-only, for revenue hashing** (ADR-0033,
      * D6 amendment, M12 CP3).
@@ -628,6 +648,9 @@ const FORBIDDEN_KEYS: Readonly<Record<ServiceEnvName, readonly string[]>> = {
     'SMTP_PASS',
     'GOOGLE_CLIENT_SECRET',
     'GITHUB_CLIENT_SECRET',
+    // The Search Console OAuth client signs token requests for every
+    // connected site; the intake service talks to no Google API.
+    'GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET',
     // NOTE: ANONYMOUS_IDENTITY_SECRET is deliberately NOT in this list — the
     // collector is the one service that must hold it (its own schema above).
     // It sat here from M4 until the first real deployment (2026-07-24), when
@@ -713,6 +736,9 @@ const FORBIDDEN_KEYS: Readonly<Record<ServiceEnvName, readonly string[]>> = {
     'SMTP_PASS',
     'GOOGLE_CLIENT_SECRET',
     'GITHUB_CLIENT_SECRET',
+    // The Search Console OAuth client: only the api (code exchange) and the
+    // worker (refresh) call Google with it.
+    'GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET',
     // The D-102 anonymous-identity HMAC lives only on the collector: it is the
     // one service that sees a raw IP, and a key that can re-derive an anonymous
     // id from an address does not belong anywhere that also holds addresses.
@@ -750,6 +776,9 @@ const FORBIDDEN_KEYS: Readonly<Record<ServiceEnvName, readonly string[]>> = {
     'SMTP_PASS',
     'GOOGLE_CLIENT_SECRET',
     'GITHUB_CLIENT_SECRET',
+    // The Search Console OAuth client: only the api (code exchange) and the
+    // worker (refresh) call Google with it.
+    'GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET',
     // The D-102 anonymous-identity HMAC lives only on the collector: it is the
     // one service that sees a raw IP, and a key that can re-derive an anonymous
     // id from an address does not belong anywhere that also holds addresses.

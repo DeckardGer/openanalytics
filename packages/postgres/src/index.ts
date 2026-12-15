@@ -511,6 +511,21 @@ export {
 } from './repositories/meta-ads.ts'
 
 export {
+  advanceSearchConsoleRange,
+  deleteSearchConsoleConnection,
+  eraseSiteSearchConsoleConnection,
+  listDueSearchConsoleConnections,
+  readSearchConsoleConnection,
+  recordSearchConsoleSync,
+  saveSearchConsoleAuthorization,
+  selectSearchConsoleProperty,
+  type SaveSearchConsoleAuthorizationInput,
+  type SaveSearchConsoleAuthorizationResult,
+  type SearchConsoleConnectionRecord,
+  type SearchConsoleSyncIdentity,
+} from './repositories/search-console.ts'
+
+export {
   countWidgets,
   createWidget,
   deleteWidget,

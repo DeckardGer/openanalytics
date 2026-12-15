@@ -982,6 +982,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/read/search-console/report": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description What the rows are keyed by. */
+                dimension?: components["parameters"]["SearchConsoleDimension"];
+                /** @description With `dimension=query`, only the queries that led to this page URL. */
+                page?: components["parameters"]["SearchConsolePage"];
+                /**
+                 * @description When true, also read the same number of days immediately before the
+                 *     range, for `comparison.totals` and each row's `previous`.
+                 */
+                compare?: components["parameters"]["SearchConsoleCompare"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Google Search Console report for the selected site.
+         * @description The same numbers, in the same shape, as
+         *     `GET /v1/sites/{site_id}/marketing/search-console/report`. Requires the
+         *     `analytics:read` scope.
+         */
+        get: operations["readSearchConsoleReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/search-console/landing-pages": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Console landing pages beside entry visitors and revenue, for the selected site.
+         * @description The same shape as
+         *     `GET /v1/sites/{site_id}/marketing/search-console/landing-pages`.
+         *     Requires `analytics:read`. Revenue is included only for a person's
+         *     credential (a session or an OAuth token) that carries `revenue:read`
+         *     and belongs to an owner; for a private key, or anyone else,
+         *     `revenue_available` is `false`.
+         */
+        get: operations["readSearchConsoleLandingPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/read/revenue/attribution": {
         parameters: {
             query: {
@@ -5673,6 +5801,272 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/marketing/search-console/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Google's redirect after an owner consents to Search Console access. Browser only.
+         * @description The redirect URI the operator registers with Google:
+         *     `{AUTH_BASE_URL}/v1/marketing/search-console/oauth/callback`. It is
+         *     reached by the browser coming back from Google's consent screen, with
+         *     the session cookie, and always answers `302` to the dashboard's site
+         *     settings with `search_console=` set to `connected`,
+         *     `choose_property`, `denied`, `scope_missing`, `expired` or `failed`.
+         *
+         *     `state` is the opaque value `POST .../search-console/authorize`
+         *     returned inside the authorization URL. It is encrypted, names the site
+         *     and the user who asked, and stops being good fifteen minutes after it
+         *     was made. A state for another user than the session's, or for a site
+         *     the session no longer owns, is refused, which is what makes a code
+         *     obtained by somebody else useless here.
+         *
+         *     The code is exchanged for a refresh token at Google's token endpoint;
+         *     the refresh token is stored encrypted and is never returned or
+         *     logged. If the site already read a property and the new grant can still
+         *     read it, the connection keeps it; otherwise the owner picks one next.
+         *
+         *     Mounted only when the deployment has `GOOGLE_SEARCH_CONSOLE_CLIENT_ID`,
+         *     `GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET` and a credential keyring.
+         */
+        get: operations["searchConsoleOAuthCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/marketing/search-console/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The site's Google Search Console connection. Owner-only.
+         * @description Never returns a token. `{ "status": "not_connected" }` when the site
+         *     has no connection.
+         *
+         *     `needs_property` is a connection waiting for the owner to pick a
+         *     property (`PUT`). `needs_reconnect` means Google refused the refresh
+         *     token or the property and syncing has stopped until the owner connects
+         *     again. The usual causes: the person revoked access in their Google
+         *     account, the deployment's Google app is in **Testing** (Google expires
+         *     those refresh tokens seven days after consent), or the account lost
+         *     access to the property. `last_error` names the category.
+         *
+         *     Mounted only when the deployment has a Google Search Console OAuth
+         *     client and a credential keyring; `404` otherwise, which the dashboard
+         *     reads as "not offered here".
+         */
+        get: operations["getSiteSearchConsoleConnection"];
+        /**
+         * Pick the Search Console property the site reads. Owner-only.
+         * @description The property must be one the connected Google account can read
+         *     right now: it is checked against Google's property list before
+         *     anything changes. Picking another property than the stored one starts
+         *     the sixteen-month history over; the rows read for the old one stay
+         *     hidden, not deleted, and come back if it is picked again.
+         *
+         *     - `400 VALIDATION_FAILED`: the property is malformed, or not one this
+         *       account can read.
+         *     - `404 NOT_FOUND`: the site has no connection; connect first.
+         *     - `422 SEARCH_CONSOLE_RECONNECT_REQUIRED`: Google refused the stored
+         *       token. The connection is marked `needs_reconnect`.
+         *     - `503 PROVIDER_UNAVAILABLE`: Google did not answer. Nothing changed.
+         */
+        put: operations["selectSiteSearchConsoleProperty"];
+        post?: never;
+        /**
+         * Disconnect Google Search Console. Owner-only.
+         * @description Deletes the stored refresh token, then asks Google to revoke the grant
+         *     (best effort: a failure there is logged, not returned). The rows
+         *     already read stay hidden until the site is deleted or the same
+         *     property is connected again. Answers `404` when there is no connection.
+         */
+        delete: operations["disconnectSiteSearchConsole"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/marketing/search-console/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start connecting Google Search Console. Owner-only.
+         * @description Returns Google's consent URL for the read-only Search Console scope
+         *     (`webmasters.readonly`) with offline access. The browser goes there;
+         *     Google sends it back to the OAuth callback, which stores the grant and
+         *     returns to the dashboard. The `state` inside the URL is encrypted,
+         *     bound to this user and this site, and good for fifteen minutes.
+         */
+        post: operations["authorizeSiteSearchConsole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/marketing/search-console/properties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The Search Console properties the connected Google account can read. Owner-only.
+         * @description Read live from Google (`sites.list`) with the stored grant. Only
+         *     verified access is listed (owner, full or restricted user) and only
+         *     websites (Domain and URL-prefix properties). `suggested` is the property
+         *     that best matches the site's domains: a Domain property first, then an
+         *     https URL prefix on a site host; `null` when none does.
+         *
+         *     Errors as for `PUT .../connection`.
+         */
+        get: operations["listSiteSearchConsoleProperties"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/marketing/search-console/report": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description What the rows are keyed by. */
+                dimension?: components["parameters"]["SearchConsoleDimension"];
+                /** @description With `dimension=query`, only the queries that led to this page URL. */
+                page?: components["parameters"]["SearchConsolePage"];
+                /**
+                 * @description When true, also read the same number of days immediately before the
+                 *     range, for `comparison.totals` and each row's `previous`.
+                 */
+                compare?: components["parameters"]["SearchConsoleCompare"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Google Search Console clicks, impressions, CTR and position by query, page, country or device.
+         * @description Any member of the site may read it: these are Google's numbers about
+         *     the site's search presence, not money.
+         *
+         *     **Days.** Search Console counts Pacific days. The range's days are
+         *     read in `timezone` (`from_day` to `to_day`), the closest honest match a
+         *     Pacific-day source allows. Google publishes final data two to three
+         *     days late, so the last days of a range ending today are usually empty;
+         *     `connection.synced_through` is the newest day stored.
+         *
+         *     **Totals are not the sum of the rows.** `totals` and `timeseries` come
+         *     from Google's per-day totals, which count anonymized queries (searches
+         *     too rare to be shown); the rows are Google's top rows (at most 50,000 a
+         *     day per dataset) and never include them. Clicks and impressions of
+         *     the rows therefore add up to less than the totals, by design.
+         *
+         *     **Position** is the impression-weighted average of Google's average
+         *     position; `ctr` is clicks over impressions. Both are `null` without
+         *     impressions.
+         *
+         *     `page` (only with `dimension=query`) narrows the queries to the ones
+         *     that led to that page URL, from Google's query-and-page rows.
+         *
+         *     `compare=true` adds the same number of days immediately before the
+         *     range: `comparison.totals`, and `previous` on each row (`null` when the
+         *     key had no row then).
+         *
+         *     `connection: null` when the site has no Search Console connection or
+         *     has not picked a property; every list is then empty.
+         */
+        get: operations["getSiteSearchConsoleReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/marketing/search-console/landing-pages": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Search Console landing pages beside the site's own entry visitors and revenue.
+         * @description Google's top pages for the range, grouped by path (the http and https,
+         *     `www` and bare, and query-string variants of one path are one row,
+         *     with position re-weighted by impressions), each beside:
+         *
+         *     - `visitors`: the site's own unique visitors whose session **entered**
+         *       on that path in the range, from the session facts. Read only for
+         *       ranges of 92 days or less; `visitors_available: false` and `null`
+         *       otherwise.
+         *     - `revenue_minor` and `orders`: last-touch revenue (in `currency`,
+         *       the reporting currency) whose last session entered on that path,
+         *       the numbers `/revenue/attribution?touch=last&dimension=entry_page`
+         *       returns. **Owner-only**: for any other role `revenue_available` is
+         *       `false` and both are `null`. Read for the 500 entry pages with the
+         *       most revenue in the range.
+         *
+         *     Visitors and revenue count every entry on the path, whatever brought
+         *     the visitor; Google's clicks are search clicks only. The comparison is
+         *     a lead to look at, not an attribution.
+         */
+        get: operations["getSiteSearchConsoleLandingPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sites/{site_id}/marketing/meta/connection": {
         parameters: {
             query?: never;
@@ -6836,7 +7230,7 @@ export interface components {
          *     `message` (docs snapshot 03 §6.1).
          * @enum {string}
          */
-        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "REAUTH_REQUIRED" | "SITE_SUSPENDED" | "SITE_NOT_FOUND" | "NOT_FOUND" | "VALIDATION_FAILED" | "PAYLOAD_TOO_LARGE" | "IDEMPOTENCY_CONFLICT" | "ALREADY_MEMBER" | "ACCOUNT_DELETION_BLOCKED" | "IMPORT_IN_PROGRESS" | "IMPORT_UPLOAD_MISSING" | "IMPORT_ROLLBACK_UNAVAILABLE" | "EXPORT_IN_PROGRESS" | "EXPORT_EXPIRED" | "REVENUE_ALREADY_CONNECTED" | "REVENUE_CREDENTIAL_REJECTED" | "ADS_CREDENTIAL_REJECTED" | "RATE_LIMITED" | "RANGE_TOO_LARGE" | "RESOLUTION_NOT_AVAILABLE" | "EVENT_DEFINITION_NAME_TAKEN" | "EVENT_DEFINITION_VERSION_CONFLICT" | "IMPORT_FAILED" | "PROVIDER_UNAVAILABLE" | "DATA_NOT_READY" | "SERVICE_UNAVAILABLE" | "INTERNAL_ERROR";
+        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "REAUTH_REQUIRED" | "SITE_SUSPENDED" | "SITE_NOT_FOUND" | "NOT_FOUND" | "VALIDATION_FAILED" | "PAYLOAD_TOO_LARGE" | "IDEMPOTENCY_CONFLICT" | "ALREADY_MEMBER" | "ACCOUNT_DELETION_BLOCKED" | "IMPORT_IN_PROGRESS" | "IMPORT_UPLOAD_MISSING" | "IMPORT_ROLLBACK_UNAVAILABLE" | "EXPORT_IN_PROGRESS" | "EXPORT_EXPIRED" | "REVENUE_ALREADY_CONNECTED" | "REVENUE_CREDENTIAL_REJECTED" | "ADS_CREDENTIAL_REJECTED" | "SEARCH_CONSOLE_RECONNECT_REQUIRED" | "RATE_LIMITED" | "RANGE_TOO_LARGE" | "RESOLUTION_NOT_AVAILABLE" | "EVENT_DEFINITION_NAME_TAKEN" | "EVENT_DEFINITION_VERSION_CONFLICT" | "IMPORT_FAILED" | "PROVIDER_UNAVAILABLE" | "DATA_NOT_READY" | "SERVICE_UNAVAILABLE" | "INTERNAL_ERROR";
         ErrorEnvelope: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -9810,6 +10204,179 @@ export interface components {
          * @enum {string}
          */
         MetaAdsError: "unauthorized" | "credential_undecryptable" | "rate_limited" | "unavailable" | "invalid_response";
+        /**
+         * @description Why the last sync failed. `unauthorized`: Google refused the refresh
+         *     token (revoked, unused for six months, or expired because the
+         *     deployment's Google app is in Testing, where tokens last seven days).
+         *     `forbidden`: the account cannot read the property any more.
+         *     `scope_missing`: the Search Console permission was not granted.
+         *     `misconfigured`: Google refused this deployment's OAuth client (the
+         *     operator's to fix). `credential_undecryptable`: this deployment's
+         *     keyring cannot read the stored token. The first three stop syncing
+         *     until the owner reconnects; the rest are retried.
+         * @enum {string}
+         */
+        SearchConsoleError: "unauthorized" | "forbidden" | "scope_missing" | "misconfigured" | "credential_undecryptable" | "rate_limited" | "unavailable" | "invalid_response";
+        /** @description A site's Google Search Console connection. **No field carries a token.** */
+        SearchConsoleConnection: {
+            /**
+             * @description `needs_property` waits for the owner to pick a property. `active`
+             *     is synced: every ten minutes while history is being read, every six
+             *     hours after. `needs_reconnect` means Google refused the token or
+             *     the property and syncing has stopped until the owner connects again.
+             * @enum {string}
+             */
+            status: "needs_property" | "active" | "needs_reconnect";
+            /** @description The property, as Google names it (`sc-domain:example.com` or `https://www.example.com/`). */
+            property: string | null;
+            /** @enum {string|null} */
+            permission_level: "siteOwner" | "siteFullUser" | "siteRestrictedUser" | null;
+            /** Format: date-time */
+            connected_at: string;
+            /** Format: date-time */
+            last_attempted_at: string | null;
+            /**
+             * Format: date-time
+             * @description The last sync that ended without an error.
+             */
+            last_synced_at: string | null;
+            /** Format: date-time */
+            next_sync_at: string;
+            /**
+             * Format: date
+             * @description The newest Pacific day stored. Google's final data is two to three days behind.
+             */
+            synced_through: string | null;
+            /**
+             * Format: date
+             * @description The oldest Pacific day stored; every day from here to `synced_through` is.
+             */
+            history_from: string | null;
+            /** @description True once history reaches Google's sixteen-month limit. */
+            history_complete: boolean;
+            last_error: components["schemas"]["SearchConsoleError"] | null;
+        };
+        SearchConsoleNotConnected: {
+            /** @enum {string} */
+            status: "not_connected";
+        };
+        SearchConsoleAuthorizeResponse: {
+            /**
+             * Format: uri
+             * @description Google's consent page. Send the browser there.
+             */
+            authorization_url: string;
+        };
+        SearchConsoleProperty: {
+            site_url: string;
+            /** @enum {string} */
+            kind: "domain" | "url_prefix";
+            /** @enum {string} */
+            permission_level: "siteOwner" | "siteFullUser" | "siteRestrictedUser";
+            /** @description Whether the property covers one of the site's domains. */
+            matches_site: boolean;
+        };
+        SearchConsoleProperties: {
+            properties: components["schemas"]["SearchConsoleProperty"][];
+            /** @description The property that best matches the site's domains, or null. */
+            suggested: string | null;
+            /** @description The property the connection reads now, or null. */
+            selected: string | null;
+        };
+        SelectSearchConsolePropertyRequest: {
+            property: string;
+        };
+        SearchConsoleMetrics: {
+            clicks: number;
+            impressions: number;
+            /** @description Clicks over impressions, 0 to 1; null without impressions. */
+            ctr: number | null;
+            /** @description Impression-weighted average position (1 is the top); null without impressions. */
+            position: number | null;
+        };
+        SearchConsoleReportConnection: {
+            /** @enum {string} */
+            status: "active" | "needs_reconnect";
+            property: string;
+            /** Format: date */
+            synced_through: string | null;
+            /** Format: date */
+            history_from: string | null;
+            history_complete: boolean;
+            last_error: components["schemas"]["SearchConsoleError"] | null;
+        };
+        SearchConsoleReportRow: {
+            /**
+             * @description The query, the page URL, the country (ISO 3166-1 alpha-3, upper
+             *     case) or the device (`desktop`, `mobile`, `tablet`).
+             */
+            key: string;
+            clicks: number;
+            impressions: number;
+            ctr: number | null;
+            position: number | null;
+            /** @description The same key in the comparison range; null without `compare` or without a row then. */
+            previous: components["schemas"]["SearchConsoleMetrics"] | null;
+        };
+        SearchConsoleDay: {
+            /** Format: date */
+            date: string;
+            clicks: number;
+            impressions: number;
+            ctr: number | null;
+            position: number | null;
+        };
+        SearchConsoleReportResponse: {
+            connection: components["schemas"]["SearchConsoleReportConnection"] | null;
+            /** @enum {string} */
+            dimension: "query" | "page" | "country" | "device";
+            /** @description The page URL the queries were narrowed to, or null. */
+            page: string | null;
+            /** Format: date */
+            from_day: string;
+            /** Format: date */
+            to_day: string;
+            totals: components["schemas"]["SearchConsoleMetrics"];
+            /** @description Google's per-day totals, oldest first; days with no data are absent. */
+            timeseries: components["schemas"]["SearchConsoleDay"][];
+            rows: components["schemas"]["SearchConsoleReportRow"][];
+            comparison: {
+                /** Format: date */
+                from_day: string;
+                /** Format: date */
+                to_day: string;
+                totals: components["schemas"]["SearchConsoleMetrics"];
+            } | null;
+        };
+        SearchConsoleLandingPage: {
+            path: string;
+            /** @description The URL with the most clicks among those with this path. */
+            top_url: string;
+            /** @description How many Search Console URLs share the path. */
+            urls: number;
+            clicks: number;
+            impressions: number;
+            ctr: number | null;
+            position: number | null;
+            /** @description Unique visitors whose session entered on the path; null when not read. */
+            visitors: number | null;
+            /** @description Last-touch revenue by entry page, in `currency`; null when not readable. */
+            revenue_minor: number | null;
+            orders: number | null;
+        };
+        SearchConsoleLandingPagesResponse: {
+            connection: components["schemas"]["SearchConsoleReportConnection"] | null;
+            /** Format: date */
+            from_day: string;
+            /** Format: date */
+            to_day: string;
+            currency: string;
+            /** @description False for a range longer than 92 days, or when the visitors read failed. */
+            visitors_available: boolean;
+            /** @description False unless the caller may read revenue (owner-only) and the read succeeded. */
+            revenue_available: boolean;
+            rows: components["schemas"]["SearchConsoleLandingPage"][];
+        };
         /** @description A site's Meta ad account connection. **No field carries the token.** */
         MetaAdsConnection: {
             /**
@@ -12546,6 +13113,21 @@ export interface components {
             };
         };
         /**
+         * @description Google refused the stored refresh token
+         *     (`SEARCH_CONSOLE_RECONNECT_REQUIRED`): it was revoked, it expired (a
+         *     Google app in Testing issues tokens that last seven days), or it was
+         *     displaced by newer ones. The connection is now `needs_reconnect`;
+         *     connecting again is the remedy.
+         */
+        SearchConsoleReconnectRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
          * @description Meta refused the token during the connect check
          *     (`ADS_CREDENTIAL_REJECTED`): it is revoked, expired, missing
          *     `ads_read`, or cannot see that ad account. **Nothing was stored**, and
@@ -12710,6 +13292,15 @@ export interface components {
         CustomEventName: string;
         /** @description Values per property key before the `other` row. */
         PropertyValueLimit: number;
+        /** @description What the rows are keyed by. */
+        SearchConsoleDimension: "query" | "page" | "country" | "device";
+        /** @description With `dimension=query`, only the queries that led to this page URL. */
+        SearchConsolePage: string;
+        /**
+         * @description When true, also read the same number of days immediately before the
+         *     range, for `comparison.totals` and each row's `previous`.
+         */
+        SearchConsoleCompare: boolean;
         /** @description Maximum rows to return for a top-N report. */
         TopNLimit: number;
         /**
@@ -14057,6 +14648,139 @@ export interface operations {
             400: components["responses"]["AnalyticsBadRange"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["ForbiddenOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readSearchConsoleReport: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description What the rows are keyed by. */
+                dimension?: components["parameters"]["SearchConsoleDimension"];
+                /** @description With `dimension=query`, only the queries that led to this page URL. */
+                page?: components["parameters"]["SearchConsolePage"];
+                /**
+                 * @description When true, also read the same number of days immediately before the
+                 *     range, for `comparison.totals` and each row's `previous`.
+                 */
+                compare?: components["parameters"]["SearchConsoleCompare"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchConsoleReportResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readSearchConsoleLandingPages: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The landing pages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchConsoleLandingPagesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
             404: components["responses"]["SiteNotFound"];
             429: components["responses"]["RateLimited"];
             503: components["responses"]["AnalyticsUnavailable"];
@@ -19429,6 +20153,267 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+        };
+    };
+    searchConsoleOAuthCallback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                /** @description Google's error, `access_denied` when the person declined. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Back to the dashboard with the outcome in `search_console`. */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Search Console is not configured on this deployment. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getSiteSearchConsoleConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection, or an explicit "not connected". */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchConsoleConnection"] | components["schemas"]["SearchConsoleNotConnected"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    selectSiteSearchConsoleProperty: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelectSearchConsolePropertyRequest"];
+            };
+        };
+        responses: {
+            /** @description The connection, active and due now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchConsoleConnection"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+            422: components["responses"]["SearchConsoleReconnectRequired"];
+            /** @description Google did not answer; nothing changed (`PROVIDER_UNAVAILABLE`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    disconnectSiteSearchConsole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    authorizeSiteSearchConsole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where to send the browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchConsoleAuthorizeResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    listSiteSearchConsoleProperties: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The properties. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchConsoleProperties"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+            422: components["responses"]["SearchConsoleReconnectRequired"];
+            /** @description Google did not answer (`PROVIDER_UNAVAILABLE`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getSiteSearchConsoleReport: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description What the rows are keyed by. */
+                dimension?: components["parameters"]["SearchConsoleDimension"];
+                /** @description With `dimension=query`, only the queries that led to this page URL. */
+                page?: components["parameters"]["SearchConsolePage"];
+                /**
+                 * @description When true, also read the same number of days immediately before the
+                 *     range, for `comparison.totals` and each row's `previous`.
+                 */
+                compare?: components["parameters"]["SearchConsoleCompare"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchConsoleReportResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getSiteSearchConsoleLandingPages: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /** @description Maximum rows to return for a top-N report. */
+                limit?: components["parameters"]["TopNLimit"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The landing pages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchConsoleLandingPagesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
         };
     };
     getSiteMarketingMetaConnection: {

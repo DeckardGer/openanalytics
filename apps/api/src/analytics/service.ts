@@ -85,6 +85,12 @@ import {
   lifetimeValueTotals,
 } from './lifetime-value.ts'
 import { encodeRevenueCursor, type RevenueCursor } from './revenue-cursor.ts'
+import {
+  searchConsoleLandingPages,
+  searchConsoleReport,
+  type SearchConsoleLandingPagesRequest,
+  type SearchConsoleReportRequest,
+} from './search-console.ts'
 
 /**
  * The analytics read service (plan Milestone 7 items 6 and 9).
@@ -2750,6 +2756,25 @@ export class AnalyticsService {
       revenueMinor: num(row['revenue_minor']),
       orders: num(row['orders']),
     }))
+  }
+
+  // ---- Google Search Console (ClickHouse 0032) -------------------------------
+  //
+  // Delegated to `./search-console.ts`, which holds the reads, the day cut,
+  // the comparison and the landing-page join, so rebases touch one block here.
+
+  /** Google's clicks, impressions, CTR and position by query, page, country or device. */
+  async searchConsoleReport(
+    req: SearchConsoleReportRequest,
+  ): Promise<Schemas['SearchConsoleReportResponse']> {
+    return await searchConsoleReport(this.#gateway, req)
+  }
+
+  /** Google's top pages beside the site's entry visitors and last-touch revenue. */
+  async searchConsoleLandingPages(
+    req: SearchConsoleLandingPagesRequest,
+  ): Promise<Schemas['SearchConsoleLandingPagesResponse']> {
+    return await searchConsoleLandingPages(this.#gateway, req)
   }
 
   /**

@@ -237,6 +237,20 @@ export type MetaAdsConnectionState =
 export type MetaAdsError = Schemas["MetaAdsError"];
 export type AdCampaignsResponse = Schemas["AdCampaignsResponse"];
 export type AdCampaignRow = Schemas["AdCampaignRow"];
+export type SearchConsoleConnection = Schemas["SearchConsoleConnection"];
+export type SearchConsoleConnectionState =
+  | SearchConsoleConnection
+  | Schemas["SearchConsoleNotConnected"];
+export type SearchConsoleError = Schemas["SearchConsoleError"];
+export type SearchConsoleProperties = Schemas["SearchConsoleProperties"];
+export type SearchConsoleProperty = Schemas["SearchConsoleProperty"];
+export type SearchConsoleMetrics = Schemas["SearchConsoleMetrics"];
+export type SearchConsoleReportResponse = Schemas["SearchConsoleReportResponse"];
+export type SearchConsoleReportRow = Schemas["SearchConsoleReportRow"];
+export type SearchConsoleLandingPagesResponse =
+  Schemas["SearchConsoleLandingPagesResponse"];
+export type SearchConsoleLandingPage = Schemas["SearchConsoleLandingPage"];
+export type SearchConsoleDimension = SearchConsoleReportResponse["dimension"];
 /** A note pinned to a moment on the overview chart (migration 0050). */
 export type ChartNote = Schemas["ChartNote"];
 export type ChartNotesResponse = Schemas["ChartNotesResponse"];
@@ -1485,6 +1499,90 @@ export const metaAds = {
 };
 
 /**
+ * Google Search Console (Postgres 0053, ClickHouse 0032).
+ *
+ * **Not offered unless the deployment configured it**: every route answers
+ * `404` then, and the screens read that as "draw nothing". The connection,
+ * `authorize` and `properties` are owner-only; `report` and `landingPages`
+ * are for every member, and the landing pages' revenue is the owner's.
+ *
+ * `authorize` returns Google's consent URL: the browser goes there and comes
+ * back to the settings screen with `?search_console=` set to the outcome.
+ * No call here ever carries or returns a Google token.
+ */
+export const searchConsole = {
+  state: (siteId: string, options?: RequestOptions) =>
+    api.get<SearchConsoleConnectionState>(
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/search-console/connection`,
+      options
+    ),
+  authorize: (siteId: string) =>
+    send<{ authorization_url: string }>(
+      "POST",
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/search-console/authorize`
+    ),
+  properties: (siteId: string, options?: RequestOptions) =>
+    api.get<SearchConsoleProperties>(
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/search-console/properties`,
+      options
+    ),
+  selectProperty: (siteId: string, property: string) =>
+    send<SearchConsoleConnection>(
+      "PUT",
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/search-console/connection`,
+      { body: { property } }
+    ),
+  /** Deletes the stored grant and asks Google to revoke it. */
+  disconnect: (siteId: string) =>
+    send<null>(
+      "DELETE",
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/search-console/connection`
+    ),
+  report: (
+    siteId: string,
+    range: AnalyticsRange,
+    params: {
+      dimension: SearchConsoleDimension;
+      compare?: boolean;
+      limit?: number;
+      page?: string;
+    },
+    options?: RequestOptions
+  ) => {
+    const query = new URLSearchParams({
+      from: range.from,
+      to: range.to,
+      timezone: range.timezone,
+      dimension: params.dimension,
+    });
+    if (params.compare) query.set("compare", "true");
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.page !== undefined) query.set("page", params.page);
+    return api.get<SearchConsoleReportResponse>(
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/search-console/report?${query}`,
+      options
+    );
+  },
+  landingPages: (
+    siteId: string,
+    range: AnalyticsRange,
+    params: { limit?: number } = {},
+    options?: RequestOptions
+  ) => {
+    const query = new URLSearchParams({
+      from: range.from,
+      to: range.to,
+      timezone: range.timezone,
+    });
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    return api.get<SearchConsoleLandingPagesResponse>(
+      `/v1/sites/${encodeURIComponent(siteId)}/marketing/search-console/landing-pages?${query}`,
+      options
+    );
+  },
+};
+
+/**
  * Notes pinned to moments on the overview chart, newest first, by `at` inside
  * the half-open range; at most 500 and no cursor. Every member reads them;
  * the writes are `site:settings` (owner or admin), so a viewer's dashboard
@@ -2157,6 +2255,11 @@ const PRESENTATIONS: Record<string, Omit<ErrorPresentation, "retryable">> = {
     kind: "conflict",
     title: "This site already has a provider",
     body: "Replace its key, or disconnect the current one first.",
+  },
+  SEARCH_CONSOLE_RECONNECT_REQUIRED: {
+    kind: "conflict",
+    title: "Google no longer accepts this connection",
+    body: "The access was revoked or expired. If this deployment's Google app is in Testing, Google expires access after seven days. Connect Google Search Console again.",
   },
   ADS_CREDENTIAL_REJECTED: {
     kind: "conflict",

@@ -933,6 +933,47 @@ const mcpTools: McpToolDefinition[] = [
     scope: 'revenue:read',
     annotations: READ_ONLY,
   },
+  // Google Search Console (Postgres 0053, ClickHouse 0032): Google's own
+  // aggregates about the site's search presence, on the read door. Queries
+  // are what people typed into Google; Google withholds rare ones itself.
+  {
+    name: 'search_console',
+    title: 'Google Search Console',
+    description:
+      'Google Search Console clicks, impressions, CTR (0 to 1) and average position (1 is the top) for one site over a date range, by `dimension`: query (default), page, country (ISO 3166-1 alpha-3) or device. Pass `page` (a page URL, with dimension=query) for the queries that led to that page. `totals` and `timeseries` are Google’s per-day totals, which include anonymized queries; the `rows` are Google’s top rows and never include them, so rows add up to less than totals by design. Days are Pacific days cut in the given timezone, and Google’s final data is 2-3 days behind: `connection.synced_through` is the newest day stored. Pass compare=true for the same number of days before (`comparison.totals`, `previous` per row). `connection: null` means Search Console is not connected for the site; `connection.status: needs_reconnect` means Google refused the stored grant and syncing stopped. Answers NOT_FOUND when the deployment has not configured Search Console.',
+    path: '/read/search-console/report',
+    params: [
+      ...RANGE_PARAMS,
+      LIMIT_PARAM,
+      {
+        name: 'dimension',
+        description: 'query, page, country or device. Defaults to query.',
+        required: false,
+      },
+      {
+        name: 'page',
+        description: 'A page URL: with dimension=query, only the queries that led to it.',
+        required: false,
+      },
+      {
+        name: 'compare',
+        description: '"true" to add the same number of days before the range.',
+        required: false,
+      },
+    ],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'search_console_landing_pages',
+    title: 'Search Console Landing Pages',
+    description:
+      'Google Search Console’s top pages for one site over a date range, grouped by path, each beside the site’s own unique visitors whose session entered on that path (`visitors`, ranges of 92 days or less) and the last-touch revenue whose last session entered there (`revenue_minor` in `currency`, and `orders`). Revenue is returned only to an owner with revenue:read; otherwise `revenue_available` is false and the column is null — report it as unknown, never as zero. Visitors and revenue count entries from every source while clicks are Google search clicks only, so the comparison is a lead, not an attribution.',
+    path: '/read/search-console/landing-pages',
+    params: [...RANGE_PARAMS, LIMIT_PARAM],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
 
   // --- Writes (ADR-0048 D3): narrow, and none deletes collected data. All are
   // additive or reversible except `delete_note`, which removes a chart note

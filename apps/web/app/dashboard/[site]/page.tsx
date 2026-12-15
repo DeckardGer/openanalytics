@@ -1,5 +1,6 @@
 import { Activity01Icon } from "hugeicons-react";
 import { AdCampaignsCard } from "@/components/dashboard/ad-campaigns-card";
+import { SearchConsoleCard } from "@/components/dashboard/search-console-card";
 import { AiReferralsCard } from "@/components/dashboard/ai-referrals-card";
 import { AwaitingEventsBadge } from "@/components/dashboard/awaiting-events";
 import { CustomEventsCard } from "@/components/dashboard/custom-events-card";
@@ -162,6 +163,9 @@ export default async function OverviewPage({
             drawn only for an owner whose site is connected: most sites never
             are, and a card that appeared and folded away would move the grid */}
         <AdCampaignsCard />
+        {/* Google Search Console (Postgres 0053): drawn only once a read says
+            the site reads a property, for the same reason as the card above */}
+        <SearchConsoleCard />
       </div>
       </SourcesProvider>
     </div>

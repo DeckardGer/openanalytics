@@ -161,6 +161,15 @@ export {
 } from './subscription-lifecycle.ts'
 
 export {
+  SEARCH_CONSOLE_ROWS_TABLE,
+  createSearchConsoleStore,
+  searchConsoleInsertToken,
+  type SearchConsoleRowInsert,
+  type SearchConsoleStore,
+  type SearchConsoleStoreOptions,
+} from './search-console.ts'
+
+export {
   DEFAULT_REVENUE_ATTRIBUTIONS_TIMEOUT_MS,
   REVENUE_ATTRIBUTIONS_TABLE,
   createRevenueAttributionsStore,

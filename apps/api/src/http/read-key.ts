@@ -63,6 +63,11 @@ import {
   readConnection,
 } from './revenue-analytics.ts'
 import type { RateLimiter } from './rate-limit.ts'
+import {
+  parseSearchConsoleDimension,
+  parseSearchConsolePage,
+  readSearchConsoleForRead,
+} from './search-console.ts'
 
 /**
  * The key-authenticated read surface (ADR-0042; plan 04 §Milestone 14 items 1
@@ -271,6 +276,12 @@ export interface ReadKeyDeps {
     readonly maxRangeDays: number
     readonly dailyBudgetMs: number
   }
+  /**
+   * Whether Google Search Console is configured (Postgres 0053): its OAuth
+   * client and a keyring. Without it `/read/search-console/*` is not mounted
+   * and answers the catch-all's `404`, as the session routes do.
+   */
+  readonly searchConsole?: boolean
   /**
    * G-010's credential-event recorder (ADR-0051 D5).
    *
@@ -1410,6 +1421,72 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
   })
 
   app.route('/read/revenue', revenue)
+
+  /**
+   * Google Search Console (Postgres 0053, ClickHouse 0032), under
+   * `analytics:read` like every analytics read, with the same site gates and
+   * the same cost gate. Google's numbers about search, not money, so a key
+   * reads them too; the revenue beside a landing page is returned only to a
+   * person's credential that carries `revenue:read` and belongs to an owner,
+   * the revenue surface's own two checks, and is `null` for everyone else.
+   */
+  if (deps.searchConsole === true) {
+    const searchConsole = new Hono<Env>()
+    searchConsole.use(
+      '*',
+      requireScope('analytics:read'),
+      selectSite,
+      requireSiteReadable,
+      costGate,
+    )
+    const rejectBadRange = (range: { from: string; to: string }) => {
+      if (Date.parse(range.to) <= Date.parse(range.from)) {
+        throw new ApiError('VALIDATION_FAILED', 'range must be half-open with from < to', {
+          details: { issues: [{ path: 'from', message: 'must be before to' }] },
+        })
+      }
+    }
+    searchConsole.get('/report', async (c) => {
+      const { siteId } = c.get('readPrincipal')
+      const query = c.req.query()
+      const range = parseRange(query)
+      rejectBadRange(range)
+      return c.json(
+        await analytics().searchConsoleReport({
+          siteId,
+          cacheEpoch: c.get('siteCacheEpoch'),
+          connection: await readSearchConsoleForRead(db, siteId),
+          ...range,
+          dimension: parseSearchConsoleDimension(query),
+          page: parseSearchConsolePage(query),
+          compare: parseCompare(query),
+          limit: parseLimit(query),
+        }),
+      )
+    })
+    searchConsole.get('/landing-pages', async (c) => {
+      const principal = c.get('readPrincipal')
+      const query = c.req.query()
+      const range = parseRange(query)
+      rejectBadRange(range)
+      const withRevenue =
+        principal.kind !== 'api_key' &&
+        hasReadScope(c.get('readCredential').scopes, 'revenue:read') &&
+        roleHasCapability(principal.role, 'revenue:read')
+      return c.json(
+        await analytics().searchConsoleLandingPages({
+          siteId: principal.siteId,
+          cacheEpoch: c.get('siteCacheEpoch'),
+          connection: await readSearchConsoleForRead(db, principal.siteId),
+          reportingCurrency: c.get('siteReportingCurrency'),
+          ...range,
+          limit: parseLimit(query),
+          withRevenue,
+        }),
+      )
+    })
+    app.route('/read/search-console', searchConsole)
+  }
 
   /**
    * A realtime token for the selected site, under `realtime:read`

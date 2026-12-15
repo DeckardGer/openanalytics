@@ -274,6 +274,23 @@ export {
 } from './meta-ads.ts'
 
 /**
+ * Google Search Console (Postgres 0053, ClickHouse 0032): the OAuth code
+ * exchange and refresh, the property list, Search Analytics and revocation.
+ */
+export {
+  createGoogleSearchConsoleClient,
+  type GoogleCodeExchangeResult,
+  type GoogleFailure,
+  type GooglePropertiesResult,
+  type GoogleRefreshResult,
+  type GoogleRequestOptions,
+  type GoogleSearchConsoleClient,
+  type GoogleSearchConsoleClientConfig,
+  type SearchAnalyticsInput,
+  type SearchAnalyticsResult,
+} from './google-search-console.ts'
+
+/**
  * X mention author pictures (migration 0049): one capped GET to
  * `pbs.twimg.com` and nowhere else, typed from the bytes.
  */

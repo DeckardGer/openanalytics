@@ -5700,6 +5700,189 @@ const referrerPathOperations: readonly QueryOperation[] = [
   defineReferrerPaths(true),
 ]
 
+// ---------------------------------------------------------------------------
+// Google Search Console (ClickHouse 0032).
+//
+// Reads of `search_console_rows`, the rows the worker read from Google's
+// Search Analytics API. Not a rollup of `events_raw` and not a fact of ours:
+// Google's own numbers, by Pacific day, for the property the site's
+// connection names.
+//
+// Two rules every read here keeps, both 0032's:
+//
+//   * the property is bound, not optional. The api passes the connection's
+//     current property, so rows of a property the site no longer reads (a
+//     switch, a disconnect) are never returned;
+//   * per (dataset, day), only the rows of the highest generation count. A
+//     day re-read with fewer rows than before must not leave the missing ones
+//     counted, merged or not, so the generation filter is a subquery and
+//     never `FINAL`.
+//
+// Position is Google's average per row. Summed across rows (days, or the URLs
+// of one page) it is weighted by impressions: `position_weight` is the sum of
+// position x impressions, and the api divides.
+// ---------------------------------------------------------------------------
+
+/** The longest day range one read takes: Google keeps sixteen months. */
+const SEARCH_CONSOLE_MAX_SPAN_DAYS = 550
+const SEARCH_CONSOLE_DAY = /^\d{4}-\d{2}-\d{2}$/
+/** The datasets a top-N read can name, and the column that is its key. */
+const SEARCH_CONSOLE_REPORTS = [
+  { slug: 'query', dataset: 'query', key: 'r.query' },
+  { slug: 'page', dataset: 'page', key: 'r.page' },
+  { slug: 'country', dataset: 'country', key: 'r.country' },
+  { slug: 'device', dataset: 'device', key: 'r.device' },
+] as const
+
+function searchConsoleRangeShape<T extends z.ZodRawShape>(extra: T) {
+  return z
+    .strictObject({
+      site_id: z.uuid(),
+      property: z.string().min(1).max(2048),
+      from_day: z.string().regex(SEARCH_CONSOLE_DAY),
+      to_day: z.string().regex(SEARCH_CONSOLE_DAY),
+      ...extra,
+    })
+    .superRefine((parsed, ctx) => {
+      const value = parsed as unknown as { from_day: string; to_day: string }
+      const from = Date.parse(`${value.from_day}T00:00:00Z`)
+      const to = Date.parse(`${value.to_day}T00:00:00Z`)
+      if (Number.isNaN(from) || Number.isNaN(to)) {
+        ctx.addIssue({ code: 'custom', message: 'from_day and to_day must be calendar days' })
+        return
+      }
+      if (from > to) ctx.addIssue({ code: 'custom', message: 'from_day must not be after to_day' })
+      if ((to - from) / MS_PER_DAY + 1 > SEARCH_CONSOLE_MAX_SPAN_DAYS) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `search console range exceeds ${String(SEARCH_CONSOLE_MAX_SPAN_DAYS)} days`,
+        })
+      }
+    })
+}
+
+/** The current rows of one dataset in the range, as `r`. */
+function searchConsoleCurrentRows(dataset: string): string {
+  const scope = (alias: string) =>
+    [
+      `${alias}.site_id = {site_id:UUID}`,
+      `${alias}.property = {property:String}`,
+      `${alias}.dataset = '${dataset}'`,
+      `${alias}.date >= toDate({from_day:String})`,
+      `${alias}.date <= toDate({to_day:String})`,
+    ].join(' AND ')
+  return [
+    'FROM search_console_rows AS r',
+    `WHERE ${scope('r')}`,
+    '  AND (r.date, r.generation) IN (',
+    '    SELECT g.date, max(g.generation)',
+    '    FROM search_console_rows AS g',
+    `    WHERE ${scope('g')}`,
+    '    GROUP BY g.date',
+    '  )',
+  ].join('\n')
+}
+
+const SEARCH_CONSOLE_MEASURES = [
+  '  sum(r.clicks) AS clicks,',
+  '  sum(r.impressions) AS impressions,',
+  '  sum(r.position * r.impressions) AS position_weight',
+].join('\n')
+
+const searchConsoleTotalsOperation = defineOperation({
+  id: 'analytics.search_console_totals',
+  summary:
+    'Search Console clicks, impressions and position weight per Pacific day, from the totals read that counts anonymized queries.',
+  requiresSiteScope: true,
+  params: searchConsoleRangeShape({}),
+  sql: [
+    'SELECT',
+    '  toString(r.date) AS date,',
+    SEARCH_CONSOLE_MEASURES,
+    searchConsoleCurrentRows('totals'),
+    'GROUP BY r.date',
+    'ORDER BY r.date ASC',
+  ].join('\n'),
+  maxRows: SEARCH_CONSOLE_MAX_SPAN_DAYS,
+  bind: (params) => ({
+    site_id: params.site_id,
+    property: params.property,
+    from_day: params.from_day,
+    to_day: params.to_day,
+  }),
+})
+
+function defineSearchConsoleReport(
+  report: (typeof SEARCH_CONSOLE_REPORTS)[number],
+): QueryOperation {
+  return defineOperation({
+    id: `analytics.search_console_${report.slug}`,
+    summary: `Search Console top ${report.slug} rows over a day range; optionally only the named keys.`,
+    requiresSiteScope: true,
+    params: searchConsoleRangeShape({
+      limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
+      // The comparison read names the keys the current range returned, so the
+      // previous range is read for exactly those rows.
+      keys: z.array(z.string().max(2048)).max(TOP_N_MAX).optional(),
+    }),
+    sql: [
+      'SELECT',
+      `  ${report.key} AS key,`,
+      SEARCH_CONSOLE_MEASURES,
+      searchConsoleCurrentRows(report.dataset),
+      `  AND ({use_keys:UInt8} = 0 OR ${report.key} IN {keys:Array(String)})`,
+      'GROUP BY key',
+      'ORDER BY clicks DESC, impressions DESC, key ASC',
+      'LIMIT {limit:UInt32}',
+    ].join('\n'),
+    maxRows: TOP_N_MAX,
+    bind: (params) => ({
+      site_id: params.site_id,
+      property: params.property,
+      from_day: params.from_day,
+      to_day: params.to_day,
+      limit: params.limit,
+      use_keys: params.keys === undefined ? 0 : 1,
+      keys: toClickHouseStringArray(params.keys ?? []),
+    }),
+  })
+}
+
+const searchConsolePageQueriesOperation = defineOperation({
+  id: 'analytics.search_console_page_queries',
+  summary: 'Search Console top queries for one page URL, from the query-and-page read.',
+  requiresSiteScope: true,
+  params: searchConsoleRangeShape({
+    page: z.string().min(1).max(2048),
+    limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
+  }),
+  sql: [
+    'SELECT',
+    '  r.query AS key,',
+    SEARCH_CONSOLE_MEASURES,
+    searchConsoleCurrentRows('query_page'),
+    '  AND r.page = {page:String}',
+    'GROUP BY key',
+    'ORDER BY clicks DESC, impressions DESC, key ASC',
+    'LIMIT {limit:UInt32}',
+  ].join('\n'),
+  maxRows: TOP_N_MAX,
+  bind: (params) => ({
+    site_id: params.site_id,
+    property: params.property,
+    from_day: params.from_day,
+    to_day: params.to_day,
+    page: params.page,
+    limit: params.limit,
+  }),
+})
+
+const searchConsoleOperations: readonly QueryOperation[] = [
+  searchConsoleTotalsOperation,
+  ...SEARCH_CONSOLE_REPORTS.map(defineSearchConsoleReport),
+  searchConsolePageQueriesOperation,
+]
+
 const filteredOperations: readonly QueryOperation[] = [
   ...filteredOverviewOperations,
   ...filteredTimeseriesOperations,
@@ -5725,6 +5908,7 @@ const OPERATIONS: readonly QueryOperation[] = [
   ...revenueAttributionOperations,
   ...subscriptionOperations,
   ...lifetimeValueOperations,
+  ...searchConsoleOperations,
   ...siteCardOperations,
   freshnessOperation,
 ]

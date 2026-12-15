@@ -244,9 +244,18 @@ describe('the Meta Ads routes (the case that found this)', () => {
       .sort()
     expect(live).toEqual([
       'DELETE /v1/sites/{site_id}/marketing/meta/connection',
+      // Google Search Console (Postgres 0053) was born under /marketing/.
+      'DELETE /v1/sites/{site_id}/marketing/search-console/connection',
+      'GET /v1/marketing/search-console/oauth/callback',
       'GET /v1/sites/{site_id}/marketing/campaigns',
       'GET /v1/sites/{site_id}/marketing/meta/connection',
+      'GET /v1/sites/{site_id}/marketing/search-console/connection',
+      'GET /v1/sites/{site_id}/marketing/search-console/landing-pages',
+      'GET /v1/sites/{site_id}/marketing/search-console/properties',
+      'GET /v1/sites/{site_id}/marketing/search-console/report',
+      'POST /v1/sites/{site_id}/marketing/search-console/authorize',
       'PUT /v1/sites/{site_id}/marketing/meta/connection',
+      'PUT /v1/sites/{site_id}/marketing/search-console/connection',
     ])
   })
 

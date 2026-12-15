@@ -180,6 +180,14 @@ describe('operation registry', () => {
       'analytics.revenue_transaction_journey',
       'analytics.revenue_transactions',
       'analytics.revenue_unconverted',
+      // Google Search Console (ClickHouse 0032): per-day totals, the four
+      // top-N reads and one page's queries.
+      'analytics.search_console_country',
+      'analytics.search_console_device',
+      'analytics.search_console_page',
+      'analytics.search_console_page_queries',
+      'analytics.search_console_query',
+      'analytics.search_console_totals',
       'analytics.sessions_finalized_day',
       'analytics.sessions_finalized_day_local',
       'analytics.sessions_finalized_hour',

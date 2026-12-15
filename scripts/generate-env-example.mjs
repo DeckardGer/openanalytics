@@ -187,6 +187,8 @@ const HINTS = {
     'A City-schema .mmdb (GeoLite2 or DB-IP). Unset means every event carries null geo — a degradation, never a failure.',
   OA_CREDENTIAL_KEYRING:
     'JSON: {"active":"k1","keys":{"k1":"<base64 32 bytes>"}}. Encrypts customers\' own provider credentials.',
+  GOOGLE_SEARCH_CONSOLE_CLIENT_ID:
+    'A Google Cloud OAuth client (Web application) with the Search Console API enabled. Redirect URI: {AUTH_BASE_URL}/v1/marketing/search-console/oauth/callback. Same value on the api and the worker.',
   OPENAI_API_KEY:
     'The assistant. Unset, the assistant routes still answer and report that no provider is configured.',
   CREDENTIAL_SOURCE_SECRET:
@@ -317,6 +319,17 @@ const SECTIONS = [
     title: 'OAuth sign-in (optional)',
     blurb: ['A provider is offered only when both halves are present.'],
     keys: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'],
+  },
+  {
+    title: 'Google Search Console (optional)',
+    blurb: [
+      'An owner connects a Google account and picks a Search Console property;',
+      'the worker reads Search Analytics into ClickHouse. Both halves, on the',
+      'api and the worker, and OA_CREDENTIAL_KEYRING; unset, the integration is',
+      'not offered. Read SELF-HOSTING.md first: a Google app left in Testing',
+      'issues refresh tokens that expire after seven days.',
+    ],
+    keys: ['GOOGLE_SEARCH_CONSOLE_CLIENT_ID', 'GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET'],
   },
   {
     title: 'Ed25519 signing pairs — api to gateway, api to realtime, api to collector',
