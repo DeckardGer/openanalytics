@@ -46,6 +46,7 @@ import {
   recentWindow,
   type FunnelQuery,
   parseFilters,
+  refuseFilters,
   parseLimit,
   parsePagesSort,
   parseRange,
@@ -950,8 +951,6 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
           importPointer: c.get('siteImportPointer'),
           ...parseRange(query),
           limit: parseLimit(query),
-          // Every report reachable through `report` is filterable (ADR-0075,
-          // D-F2) — custom events and performance are not mounted here.
           filters: parseFilters(query),
         }),
       )
@@ -1020,21 +1019,24 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
    */
   reads.get('/sessions', async (c) => {
     const { siteId } = c.get('readPrincipal')
+    const query = c.req.query()
+    const filters = parseFilters(query)
     const state = await getFinalizerState(db, siteId)
     return c.json(
       await analytics().sessions({
         siteId,
         cacheEpoch: c.get('siteCacheEpoch'),
         importPointer: c.get('siteImportPointer'),
-        ...parseRange(c.req.query()),
+        ...parseRange(query),
+        filters,
         finalizedThrough: state ? state.finalizedThrough : null,
       }),
     )
   })
 
   // Custom events with their dashboard labels, and web vitals. Person-only
-  // (see `PERSON_ONLY_ANALYTICS_READS`); neither takes `filters`, because
-  // neither has a filtered operation (ADR-0075, D-F2).
+  // (see `PERSON_ONLY_ANALYTICS_READS`). Custom events take `filters`. Web
+  // vitals read it and refuse it by name: a sample has no session to select.
   reads.get('/custom-events', async (c) => {
     const query = c.req.query()
     return c.json(
@@ -1044,6 +1046,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         importPointer: c.get('siteImportPointer'),
         ...parseRange(query),
         limit: parseLimit(query),
+        filters: parseFilters(query),
       }),
     )
   })
@@ -1059,6 +1062,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         importPointer: c.get('siteImportPointer'),
         ...parseRange(query),
         ...parseCustomEventPropertiesQuery(query),
+        filters: parseFilters(query),
       }),
     )
   })
@@ -1072,6 +1076,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         importPointer: c.get('siteImportPointer'),
         ...parseRange(query),
         limit: parseLimit(query),
+        filters: parseFilters(query),
       }),
     )
   })
@@ -1126,6 +1131,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         importPointer: c.get('siteImportPointer'),
         ...range,
         ...funnel,
+        filters: parseFilters(query),
         // Buyers and revenue per step follow the visitor reads' revenue rule.
         withRevenue: servesVisitorRevenue(principal),
       }),
@@ -1157,6 +1163,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
   reads.get('/recent-visitors', async (c) => {
     const principal = c.get('readPrincipal')
     const query = c.req.query()
+    refuseFilters(query, 'The recent-visitor feed')
     const timezone = parseTimezone(query)
     const window = recentWindow(parseRecentHours(query), new Date())
     return c.json(
@@ -1175,6 +1182,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
   reads.get('/visitor', async (c) => {
     const principal = c.get('readPrincipal')
     const query = c.req.query()
+    refuseFilters(query, 'A visitor trail')
     const timezone = parseTimezone(query)
     const window = recentWindow(parseRecentHours(query), new Date())
     const { revenue_events: _journeyEntries, ...trail } = await analytics().visitorTrail({
@@ -1252,6 +1260,8 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
       if (principal.kind === 'api_key' || !roleHasCapability(principal.role, 'revenue:read')) {
         throw new ApiError('FORBIDDEN', 'Revenue is available to a site owner only')
       }
+      // No revenue read can apply a session filter, and none ignores one.
+      refuseFilters(c.req.query(), 'Revenue')
       await next()
     },
   )

@@ -302,6 +302,24 @@ describe('authorization (revenue:read is owner-only)', () => {
     expect(analytics.status).toBe(200)
   })
 
+  it('refuses a session filter by name on every revenue read, never ignores it', async () => {
+    // Revenue is read per charge, not per session a filter selects. Answering
+    // as if the filter had been applied would put an unfiltered number under a
+    // filtered heading, so the read says it cannot.
+    const filters = encodeURIComponent(JSON.stringify([{ dimension: 'country', values: ['US'] }]))
+    for (const path of paths) {
+      const response = await get(`${path}&filters=${filters}`)
+      expect(response.status, path).toBe(400)
+      const body = (await response.json()) as { error: { code: string; message: string } }
+      expect(body.error.code).toBe('VALIDATION_FAILED')
+      expect(body.error.message).toBe('Revenue does not take a filter')
+    }
+    // The owner check still comes first: a non-owner learns nothing but the 403.
+    world.membership = { role: 'admin', isBillingOwner: false }
+    const admin = await get(`${paths[0] as string}&filters=${filters}`)
+    expect(admin.status).toBe(403)
+  })
+
   it('refuses a viewer with 403', async () => {
     world.membership = { role: 'viewer', isBillingOwner: false }
     const response = await get(paths[0] as string)

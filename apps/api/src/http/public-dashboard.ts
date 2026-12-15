@@ -1,5 +1,5 @@
 import { ApiError, timezoneSchema, utcInstantSchema } from '@openanalytics/contracts'
-import type { ImportPointer } from '@openanalytics/domain'
+import type { AnalyticsFilter, FilterDimension, ImportPointer } from '@openanalytics/domain'
 import {
   getFinalizerState,
   isSharePublishing,
@@ -13,8 +13,64 @@ import {
 import type { RequestContextVariables } from '@openanalytics/observability/hono'
 import { Hono } from 'hono'
 import type { AnalyticsReportRequest, AnalyticsService } from '../analytics/service.ts'
-import { PUBLIC_TIMESERIES_RESOLUTIONS, parseResolution } from './analytics.ts'
+import { PUBLIC_TIMESERIES_RESOLUTIONS, parseFilters, parseResolution } from './analytics.ts'
 import type { RateLimiter } from './rate-limit.ts'
+
+/**
+ * Which published surface a filter dimension belongs to, or `null` for a
+ * dimension the public board never filters by.
+ *
+ * A filter is a question, and on an anonymous surface a question is a probe:
+ * `referrer_domain is competitor.com` on the overview answers "how many
+ * visitors did that site send", which is the sources report with one row. So a
+ * share accepts a filter on a dimension only when the owner has opted in to
+ * the surface that would have shown that dimension anyway.
+ *
+ * Two are never accepted. `city`, because the public geography report hides a
+ * city below a visitor threshold (ADR-0017) and a city filter would read the
+ * count the threshold exists to withhold. And `event`, because no public
+ * surface shows custom events at all.
+ */
+const PUBLIC_FILTER_SURFACE: Readonly<Record<FilterDimension, PublicSurface | null>> = {
+  referrer_domain: 'sources',
+  channel: 'sources',
+  utm_source: 'sources',
+  utm_medium: 'sources',
+  utm_campaign: 'sources',
+  utm_term: 'sources',
+  utm_content: 'sources',
+  country: 'geography',
+  city: null,
+  device_type: 'devices',
+  browser: 'devices',
+  os: 'devices',
+  entry_page: 'pages',
+  exit_page: 'pages',
+  page: 'pages',
+  hostname: 'pages',
+  event: null,
+}
+
+/**
+ * The filter set of a public read, refused where it would ask for more than
+ * the share publishes.
+ */
+function parsePublicFilters(
+  share: ResolvedPublicShare,
+  query: Record<string, string | undefined>,
+): AnalyticsFilter[] {
+  const filters = parseFilters(query)
+  for (const filter of filters) {
+    const surface = PUBLIC_FILTER_SURFACE[filter.dimension]
+    if (surface === null || !isSurfaceShared(share, surface)) {
+      const message = `this dashboard cannot be filtered by ${filter.dimension}`
+      throw new ApiError('VALIDATION_FAILED', message, {
+        details: { dimension: filter.dimension, issues: [{ path: 'filters', message }] },
+      })
+    }
+  }
+  return filters
+}
 
 /**
  * The unauthenticated public-dashboard read surface (plan Milestone 7 item 8;
@@ -149,6 +205,7 @@ export function createPublicDashboardRoutes(deps: PublicDashboardDeps): Hono<Env
   app.get('/public/:share_slug/overview', async (c) => {
     const share = await resolveShared(c.req.param('share_slug'), 'overview')
     const range = parsePublicRange(c.req.query())
+    const filters = parsePublicFilters(share, c.req.query())
     return c.json(
       // The narrow public shape (ADR-0039, decision 4 as amended 2026-08-04):
       // the billable-event count is a billing quantity and does not cross this
@@ -164,6 +221,7 @@ export function createPublicDashboardRoutes(deps: PublicDashboardDeps): Hono<Env
         from: range.from,
         to: range.to,
         timezone: range.timezone,
+        filters,
         compare: false,
       }),
     )
@@ -172,6 +230,7 @@ export function createPublicDashboardRoutes(deps: PublicDashboardDeps): Hono<Env
   app.get('/public/:share_slug/geography', async (c) => {
     const share = await resolveShared(c.req.param('share_slug'), 'geography')
     const range = parsePublicRange(c.req.query())
+    const filters = parsePublicFilters(share, c.req.query())
     return c.json(
       await service.publicGeography(
         {
@@ -182,6 +241,7 @@ export function createPublicDashboardRoutes(deps: PublicDashboardDeps): Hono<Env
           to: range.to,
           timezone: range.timezone,
           limit: range.limit,
+          filters,
         },
         cityMinVisitors,
       ),
@@ -228,6 +288,7 @@ export function createPublicDashboardRoutes(deps: PublicDashboardDeps): Hono<Env
         from: range.from,
         to: range.to,
         timezone: range.timezone,
+        filters: parsePublicFilters(share, query),
         compare: false,
         resolution: parseResolution(query, PUBLIC_TIMESERIES_RESOLUTIONS),
       }),
@@ -246,6 +307,7 @@ export function createPublicDashboardRoutes(deps: PublicDashboardDeps): Hono<Env
   app.get('/public/:share_slug/sessions', async (c) => {
     const share = await resolveShared(c.req.param('share_slug'), 'sessions')
     const range = parsePublicRange(c.req.query())
+    const filters = parsePublicFilters(share, c.req.query())
     const state = await getFinalizerState(db, share.siteId)
     return c.json(
       await service.publicSessions({
@@ -255,6 +317,7 @@ export function createPublicDashboardRoutes(deps: PublicDashboardDeps): Hono<Env
         from: range.from,
         to: range.to,
         timezone: range.timezone,
+        filters,
         finalizedThrough: state ? state.finalizedThrough : null,
       }),
     )
@@ -296,6 +359,7 @@ export function createPublicDashboardRoutes(deps: PublicDashboardDeps): Hono<Env
           to: range.to,
           timezone: range.timezone,
           limit: range.limit,
+          filters: parsePublicFilters(share, c.req.query()),
         }),
       )
     })

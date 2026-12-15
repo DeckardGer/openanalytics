@@ -1,12 +1,24 @@
-import { ApiError, timezoneSchema, utcInstantSchema } from '@openanalytics/contracts'
+import {
+  ApiError,
+  propertyKeySchema,
+  timezoneSchema,
+  utcInstantSchema,
+} from '@openanalytics/contracts'
 import {
   DEFAULT_ANALYTICS_QUERY_CONFIG,
-  FILTER_DIMENSIONS,
   FILTER_OPERATORS,
+  MAX_EVENT_FILTER_CLAUSES,
   MAX_FILTER_CLAUSES,
+  MAX_FILTER_PROPERTY_VALUE_LENGTH,
   MAX_FILTER_VALUES,
   MAX_FILTER_VALUE_LENGTH,
-  filterValuesFor,
+  MAX_SOURCE_TUPLES,
+  RESOLVED_FILTER_DIMENSIONS,
+  SESSION_FILTER_COLUMNS,
+  SOURCE_TUPLE_DIMENSION,
+  isEventFilterDimension,
+  isNegativeOperator,
+  isSubstringOperator,
   isUtcDayAligned,
   isUtcMinuteAligned,
   isUtcQuarterAligned,
@@ -19,7 +31,6 @@ import {
   parseFunnelStep,
   REVENUE_SEGMENT_MIN_VISITORS,
   REVENUE_SEGMENT_PRIOR_K,
-  type AnalyticsFilter,
   type RollupResolution,
 } from '@openanalytics/domain'
 import { z } from 'zod'
@@ -1643,11 +1654,9 @@ function definePageSessions(definition: {
    * Whether this variant restricts itself to the sessions a filter set selects
    * (ADR-0075, D-F1).
    *
-   * The filter lands INSIDE the fact subquery rather than beside the join,
-   * because here the fact rows are the population being counted — there is no
-   * events_raw side at all — so a filtered entry/exit read needs no raw access
-   * and no session-hint join. It is the one filtered read that is genuinely
-   * cheaper than its unfiltered self.
+   * The selected sessions are the population being counted, so the filtered
+   * variant reads the shared `FILTERED_SESSIONS` fragment directly. It touches
+   * `events_raw` only when the filter set has an event-scoped clause.
    */
   filtered?: boolean
 }): QueryOperation {
@@ -1669,26 +1678,30 @@ function definePageSessions(definition: {
     '      (cur.entry_page_path, toUInt8(1), toUInt8(0)),',
     '      (cur.exit_page_path, toUInt8(0), toUInt8(1))',
     '    ]) AS slot',
-    '  FROM (',
-    '    SELECT',
-    '      sfv.session_id AS session_id,',
-    '      argMax(sfv.entry_page_path, sfv.version) AS entry_page_path,',
-    '      argMax(sfv.exit_page_path, sfv.version) AS exit_page_path,',
-    '      argMax(sfv.engaged, sfv.version) AS engaged,',
     ...(filtered
-      ? FILTER_DIMENSIONS.map(
-          (dimension) => `      argMax(sfv.${dimension}, sfv.version) AS ${dimension},`,
-        )
-      : []),
-    '      argMax(sfv.retracted, sfv.version) AS retracted',
-    '    FROM session_facts_versions AS sfv',
-    '    WHERE sfv.site_id = {site_id:UUID}',
-    "      AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
-    "      AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
-    '    GROUP BY sfv.site_id, sfv.session_id',
-    '  ) AS cur',
-    '  WHERE cur.retracted = 0',
-    ...(filtered ? [filterConjuncts('cur').replace(/^ {4}/gm, '  ')] : []),
+      ? [
+          // The filter lands INSIDE the population: the fact rows are what is
+          // being counted, so the selected sessions ARE the read.
+          '  FROM (',
+          indentSql(FILTERED_SESSIONS, '    '),
+          '  ) AS cur',
+        ]
+      : [
+          '  FROM (',
+          '    SELECT',
+          '      sfv.session_id AS session_id,',
+          '      argMax(sfv.entry_page_path, sfv.version) AS entry_page_path,',
+          '      argMax(sfv.exit_page_path, sfv.version) AS exit_page_path,',
+          '      argMax(sfv.engaged, sfv.version) AS engaged,',
+          '      argMax(sfv.retracted, sfv.version) AS retracted',
+          '    FROM session_facts_versions AS sfv',
+          '    WHERE sfv.site_id = {site_id:UUID}',
+          "      AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
+          "      AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+          '    GROUP BY sfv.site_id, sfv.session_id',
+          '  ) AS cur',
+          '  WHERE cur.retracted = 0',
+        ]),
     ') AS live',
     "WHERE tupleElement(live.slot, 1) != ''",
     'GROUP BY page_path',
@@ -1707,6 +1720,9 @@ function definePageSessions(definition: {
     // the short TTL — the same choice, for the same reason, as the provisional
     // session operations above.
     cacheProfile: 'default',
+    // Only the filtered variant, and only for an event-scoped clause: the
+    // shared fragment reads the events those clauses are matched against.
+    allowRawEvents: filtered,
     params: filtered
       ? filteredParamsSchema({
           maxRangeMs: Math.min(maxRangeFor[definition.source], FILTERED_MAX_SPAN_MS),
@@ -1734,10 +1750,13 @@ function definePageSessions(definition: {
     maxRows: TOP_N_MAX,
     bind: (params: Record<string, unknown>) => ({
       site_id: params['site_id'] as string,
-      from: toClickHouseInstant(params['from'] as string),
+      // The filtered statement names its window through the shared fragment's
+      // own placeholders and has no `{from}` of its own.
+      ...(filtered
+        ? bindFilters(params['filters'] as readonly BoundFilter[], rangeOf(params), 'sessions')
+        : { from: toClickHouseInstant(params['from'] as string) }),
       to: toClickHouseInstant(params['to'] as string),
       limit: params['limit'] as number,
-      ...(filtered ? bindFilters(params['filters'] as readonly AnalyticsFilter[]) : {}),
     }),
   })
 }
@@ -1847,32 +1866,41 @@ function funnelStepOutputs(): string {
 const FUNNEL_MAX_SPAN_MS = 92 * MS_PER_DAY
 const FUNNEL_MAX_WINDOW_MS = 30 * MS_PER_DAY
 
-const funnelParamsSchema = z
-  .strictObject({
-    site_id: z.uuid(),
-    from: utcInstantSchema,
-    to: utcInstantSchema,
-    // The domain schema, so a step the api accepted is a step this binds: the
-    // two cannot disagree on what a JSON step object may say.
-    steps: funnelStepsSchema,
-    window_ms: z.number().int().min(1).max(FUNNEL_MAX_WINDOW_MS),
-    // Absent is "no revenue", which is every caller that predates it.
-    with_revenue: z.boolean().default(false),
-  })
-  .superRefine((value, ctx) => {
-    const fromMs = Date.parse(value.from)
-    const toMs = Date.parse(value.to)
-    if (fromMs >= toMs) {
-      ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
-      return
-    }
-    if (toMs - fromMs > FUNNEL_MAX_SPAN_MS) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `funnel range span exceeds the ${FUNNEL_MAX_SPAN_MS}ms synchronous maximum`,
-      })
-    }
-  })
+const funnelParamsShape = {
+  site_id: z.uuid(),
+  from: utcInstantSchema,
+  to: utcInstantSchema,
+  // The domain schema, so a step the api accepted is a step this binds: the
+  // two cannot disagree on what a JSON step object may say.
+  steps: funnelStepsSchema,
+  window_ms: z.number().int().min(1).max(FUNNEL_MAX_WINDOW_MS),
+  // Absent is "no revenue", which is every caller that predates it.
+  with_revenue: z.boolean().default(false),
+}
+
+function funnelSpan(value: { from: string; to: string }, ctx: z.core.$RefinementCtx): void {
+  const fromMs = Date.parse(value.from)
+  const toMs = Date.parse(value.to)
+  if (fromMs >= toMs) {
+    ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+    return
+  }
+  if (toMs - fromMs > FUNNEL_MAX_SPAN_MS) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `funnel range span exceeds the ${FUNNEL_MAX_SPAN_MS}ms synchronous maximum`,
+    })
+  }
+}
+
+const funnelParamsSchema = z.strictObject(funnelParamsShape).superRefine(funnelSpan)
+
+/** Built on first use: the filter schema is declared with the filtered family. */
+function filteredFunnelParamsSchema() {
+  return z
+    .strictObject({ ...funnelParamsShape, filters: filtersParamSchema })
+    .superRefine(funnelSpan)
+}
 
 /**
  * The anonymous id -> identify hash map, from the identify rows of the range.
@@ -1903,7 +1931,18 @@ function defineFunnel(definition: {
   id: string
   unitExpr: string
   summary: string
+  /**
+   * Whether the funnel is computed over the events of the sessions a filter
+   * set selects. A separate operation rather than a switch in the unfiltered
+   * one, for the reason the whole filtered family is separate: a funnel with
+   * no filter must issue the statement it always issued.
+   *
+   * An event with no session hint belongs to no session, so it is outside a
+   * filtered funnel by construction — the same rule every filtered read has.
+   */
+  filtered?: boolean
 }): QueryOperation {
+  const filtered = definition.filtered === true
   const sql = [
     'SELECT',
     funnelStepOutputs(),
@@ -1935,6 +1974,14 @@ function defineFunnel(definition: {
     "      AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
     "      AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "      AND er.type IN ('page_view', 'custom_event', 'conversion')",
+    ...(filtered
+      ? [
+          "      AND er.session_id != ''",
+          '      AND (er.site_id, er.session_id) IN (',
+          indentSql(FILTER_SESSION_SUBQUERY, '    '),
+          '      )',
+        ]
+      : []),
     '    GROUP BY unit',
     '  ) AS units',
     // Attributed, converted charges of the range per resolved identity — the
@@ -1968,7 +2015,7 @@ function defineFunnel(definition: {
     summary: definition.summary,
     requiresSiteScope: true,
     allowRawEvents: true,
-    params: funnelParamsSchema,
+    params: filtered ? filteredFunnelParamsSchema() : funnelParamsSchema,
     sql,
     maxRows: 1,
     bind: (params) => {
@@ -1980,6 +2027,13 @@ function defineFunnel(definition: {
         window_ms: params.window_ms,
         step_count: steps.length,
         with_revenue: params.with_revenue ? 1 : 0,
+        ...(filtered
+          ? bindFilters(
+              (params as unknown as { filters: readonly BoundFilter[] }).filters,
+              params,
+              'events',
+            )
+          : {}),
       }
       for (let k = 1; k <= FUNNEL_MAX_STEPS; k += 1) {
         const raw = steps[k - 1]
@@ -2026,6 +2080,20 @@ function funnelOperations(): readonly QueryOperation[] {
       summary:
         'Ordered step funnel over events_raw, one unit per (anonymous id, client session hint), with buyers and revenue per step.',
       unitExpr: '(er.anonymous_id, er.session_id)',
+    }),
+    defineFunnel({
+      id: 'analytics.filtered_funnel_visitor',
+      summary:
+        'Ordered step funnel per resolved visitor over the events of sessions matching a filter set.',
+      unitExpr: FUNNEL_VISITOR_KEY,
+      filtered: true,
+    }),
+    defineFunnel({
+      id: 'analytics.filtered_funnel_session',
+      summary:
+        'Ordered step funnel per (anonymous id, client session hint) over the events of sessions matching a filter set.',
+      unitExpr: '(er.anonymous_id, er.session_id)',
+      filtered: true,
     }),
   ]
 }
@@ -4429,21 +4497,14 @@ export const clickhouseRoundtripOperation = defineOperation({
 // ADDITIONAL, the unfiltered ones are untouched, and a dashboard with no chips
 // issues byte-identically the same queries it issued before this family existed.
 //
-// ## The predicate, and why it is still a constant statement (D-F3)
+// ## The predicate
 //
 // No SQL reaches the gateway from the api and no dimension name is ever spliced.
-// The statement carries a fixed block — one conjunct per dimension in
-// `FILTER_DIMENSIONS`, generated at module load — of the shape
+// The statement carries a fixed set of SLOTS and a clause is bound into one —
+// see "The predicate: bound slots" below, which is also where the event-scoped
+// dimensions (`page`, `hostname`, `event`) are explained.
 //
-//     AND ({f_country_on:UInt8} = 0 OR has(<values>, cur.country))
-//
-// so an inactive dimension is switched off by a BOUND VALUE rather than by a
-// different statement. Every placeholder is bound on every call, which is what
-// `defineOperation`'s two-directional check demands, and adding a fifth
-// dimension is a data change to `FILTER_DIMENSIONS` plus a column on the fact
-// table — never an edit to a statement.
-//
-// The values arrive as one JSON string per dimension and are read back with
+// The values arrive as one JSON string per slot and are read back with
 // `JSONExtract(…, 'Array(String)')`. A JSON string rather than a ClickHouse
 // `Array(String)` parameter because the HTTP reader stringifies every bound
 // value, and hand-rolling ClickHouse's array literal escaping for a city called
@@ -4523,49 +4584,183 @@ const SESSION_CAP_MS = 24 * MS_PER_HOUR
 /** Bounded like the funnel: one row per key, and a hard ceiling on the keys. */
 const FILTERED_TOP_N_MAX = 500
 
-/**
- * The fixed predicate block: one conjunct per dimension, generated at module
- * load from the domain's own list so the statement stays a constant.
- */
-function filterConjuncts(alias: string): string {
-  return FILTER_DIMENSIONS.map(
-    (dimension) =>
-      `    AND ({f_${dimension}_on:UInt8} = 0 OR ` +
-      `has(JSONExtract({f_${dimension}:String}, 'Array(String)'), toString(${alias}.${dimension})))`,
-  ).join('\n')
+// ---------------------------------------------------------------------------
+// The predicate: bound slots, not spliced clauses.
+//
+// A filter set is up to `MAX_FILTER_CLAUSES` clauses over seventeen dimensions
+// and four operators, and the statement has to stay a module-load constant. So
+// it carries a fixed number of SLOTS, and a clause is bound INTO a slot — its
+// dimension, its operator and its values are all values:
+//
+//     AND ({s1_on:UInt8} = 0 OR <match of slot 1> != {s1_neg:UInt8})
+//
+// where the matched column is chosen by `multiIf({s1_dim:String} = 'country',
+// cur.country, …)`. ClickHouse substitutes a query parameter as a literal
+// before it plans, so the `multiIf` folds to the one column the slot names and
+// an unused slot folds to `true`: the per-row cost is the clauses a request
+// actually sent, not the slots the statement has.
+//
+// The dimension NAME is therefore data too, compared against literals this
+// file wrote. Nothing a caller sends is ever part of the statement text.
+//
+// ## Matching
+//
+// `is` is `has(values, x)`: exact, case-sensitive. `contains` is
+// `multiSearchAnyCaseInsensitiveUTF8(x, values)`: a substring search, not a
+// LIKE, so there is no pattern syntax for a `%` or an `_` in a value to mean
+// anything and nothing to escape. A negative operator is the same match
+// compared against `{neg} = 1`.
+//
+// ## Event-scoped clauses
+//
+// `page`, `hostname` and `event` are not one value per session, so they cannot
+// be a comparison on the fact row. They get their own slots, evaluated in ONE
+// pass over the range's events: each event computes a bitmask of the event
+// slots it satisfies, the masks are OR-ed per session hint, joined to the
+// sessions through `session_hints`, and OR-ed again per canonical session
+// (a session with two tabs has two hints, and a page viewed in either was
+// viewed by the session). The session then passes when its mask has every
+// positive slot's bit and none of the negative slots':
+//
+//     bitAnd(mask, {ev_pos}) = {ev_pos} AND bitAnd(mask, {ev_neg}) = 0
+//
+// which is exactly "viewed at least once" and "never viewed". The pass reads
+// `[from - session cap, to + session cap)`: a session counted in the range can
+// have begun a day before it and can run a day past it, and the page that
+// qualifies it may be on either side.
+//
+// With no event-scoped clause `{ev_on}` is 0, the events subquery's WHERE is
+// constant-false, and the scan is not made.
+//
+// A session with no hint cannot be joined to its events at all. It carries an
+// empty mask, so it passes a negative event clause and fails a positive one.
+// ---------------------------------------------------------------------------
+
+const SESSION_SLOT_COUNT = MAX_FILTER_CLAUSES
+const EVENT_SLOT_COUNT = MAX_EVENT_FILTER_CLAUSES
+
+/** The fact columns a session slot may compare, as `argMax` reads them. */
+const FILTER_FACT_COLUMNS: readonly string[] = [...new Set(Object.values(SESSION_FILTER_COLUMNS))]
+
+/** `ref \x1f utm_source \x1f utm_medium`, the domain's `sourceTupleKey`. */
+function sourceTupleExpr(alias: string): string {
+  return (
+    `concat(toString(${alias}.referrer_domain), char(31), ` +
+    `toString(${alias}.utm_source), char(31), toString(${alias}.utm_medium))`
+  )
+}
+
+function slotMatch(slot: string, value: string): string {
+  const values = `JSONExtract({${slot}_vals:String}, 'Array(String)')`
+  return (
+    `if({${slot}_sub:UInt8} = 1, ` +
+    `multiSearchAnyCaseInsensitiveUTF8(${value}, ${values}), ` +
+    `has(${values}, ${value}))`
+  )
+}
+
+/** One conjunct per session slot, against the fact row aliased `alias`. */
+function sessionSlotConjuncts(alias: string, indent: string): string {
+  const lines: string[] = []
+  for (let k = 1; k <= SESSION_SLOT_COUNT; k += 1) {
+    const slot = `s${k}`
+    const branches = [
+      ...Object.entries(SESSION_FILTER_COLUMNS).map(
+        ([dimension, column]) =>
+          `{${slot}_dim:String} = '${dimension}', toString(${alias}.${column})`,
+      ),
+      `{${slot}_dim:String} = '${SOURCE_TUPLE_DIMENSION}', ${sourceTupleExpr(alias)}`,
+      "''",
+    ]
+    lines.push(
+      `${indent}AND ({${slot}_on:UInt8} = 0 OR ` +
+        `${slotMatch(slot, `multiIf(${branches.join(', ')})`)} != {${slot}_neg:UInt8})`,
+    )
+  }
+  return lines.join('\n')
+}
+
+/** The bitmask of event slots one event satisfies. */
+function eventSlotMask(alias: string): string {
+  const terms: string[] = []
+  for (let k = 1; k <= EVENT_SLOT_COUNT; k += 1) {
+    const slot = `e${k}`
+    const key = `{${slot}_pk:String}`
+    const property =
+      `(${key} = '' OR (JSONHas(${alias}.properties, ${key}) AND ` +
+      `if(JSONType(${alias}.properties, ${key}) = 'String', ` +
+      `JSONExtractString(${alias}.properties, ${key}), ` +
+      `JSONExtractRaw(${alias}.properties, ${key})) = {${slot}_pv:String}))`
+    terms.push(
+      `if({${slot}_on:UInt8} = 1 AND multiIf(` +
+        `{${slot}_dim:String} = 'page', ${alias}.type = 'page_view' AND ${slotMatch(slot, `${alias}.page_path`)} = 1, ` +
+        `{${slot}_dim:String} = 'hostname', ${alias}.type = 'page_view' AND ${slotMatch(slot, `lower(domain(${alias}.page_url))`)} = 1, ` +
+        `${alias}.type != 'page_view' AND ${slotMatch(slot, `${alias}.name`)} = 1 AND ${property}), ` +
+        `toUInt8(${2 ** (k - 1)}), toUInt8(0))`,
+    )
+  }
+  return terms.reduce((acc, term) => `bitOr(${acc}, ${term})`)
 }
 
 /**
- * The session-selection subquery, indented to sit inside an `IN (...)`.
+ * The sessions a filter set selects, one row per canonical session.
  *
  * `argMax` over `version` per `(site_id, session_id)` FIRST and `retracted = 0`
  * only afterwards, which is migration 0013's read contract and not a style
  * choice: filtering `retracted = 0` before the version selection discards the
  * tombstone and resurrects the stale version underneath it, so a retracted
  * session would be counted — the exact bug the tombstone exists to prevent.
+ *
+ * Every filtered read is built on this one fragment, so there is one place the
+ * rule lives: the reads that count EVENTS take its hints, and the reads that
+ * count SESSIONS take its rows.
  */
-const FILTER_SESSION_SUBQUERY = [
+const FILTERED_SESSIONS = [
+  'SELECT',
+  '  fs.site_id AS site_id,',
+  '  fs.session_id AS session_id,',
+  '  any(fs.session_hints) AS session_hints,',
+  '  any(fs.session_start) AS session_start,',
+  '  any(fs.engaged) AS engaged,',
+  '  any(fs.pageviews) AS pageviews,',
+  '  any(fs.session_duration_ms) AS session_duration_ms,',
+  '  any(fs.active_duration_ms) AS active_duration_ms,',
+  '  any(fs.entry_page_path) AS entry_page_path,',
+  '  any(fs.exit_page_path) AS exit_page_path,',
+  '  groupBitOr(ev.mask) AS ev_mask',
+  'FROM (',
   '  SELECT',
   '    cur.site_id AS site_id,',
+  '    cur.session_id AS session_id,',
+  '    cur.session_hints AS session_hints,',
+  '    cur.session_start AS session_start,',
+  '    cur.engaged AS engaged,',
+  '    cur.pageviews AS pageviews,',
+  '    cur.session_duration_ms AS session_duration_ms,',
+  '    cur.active_duration_ms AS active_duration_ms,',
+  '    cur.entry_page_path AS entry_page_path,',
+  '    cur.exit_page_path AS exit_page_path,',
   // **Every** hint the session carried, not just its entry's (migration 0023).
   // The sessionizer partitions by resolved identity rather than by hint, so two
   // tabs of one anonymous visitor are one session with two hints — and on a
   // production fortnight the entry hint alone found 82% of the page views while
-  // 99% of them had a session under the same anonymous id. `arrayJoin` over the
-  // stored list closes that gap without the range join the alternative needs.
+  // 99% of them had a session under the same anonymous id.
   //
-  // A session that carried no hint expands to no rows here, which is the honest
-  // answer rather than an omission: it cannot be joined to its events at all,
-  // and a row with an empty hint would match every hintless event on the site.
-  "    arrayJoin(arrayFilter(hint -> hint != '', cur.session_hints)) AS session_hint",
+  // A session that carried no hint keeps ONE row with the empty hint, so it is
+  // still a session to the reads that count sessions. No event carries the
+  // empty hint into the mask (the events side drops it), so it joins nothing.
+  "    arrayJoin(if(empty(cur.session_hints), [''], cur.session_hints)) AS hint",
   '  FROM (',
   '    SELECT',
   '      sfv.site_id AS site_id,',
+  '      sfv.session_id AS session_id,',
   '      argMax(sfv.session_hints, sfv.version) AS session_hints,',
-  '      argMax(sfv.referrer_domain, sfv.version) AS referrer_domain,',
-  '      argMax(sfv.country, sfv.version) AS country,',
-  '      argMax(sfv.city, sfv.version) AS city,',
-  '      argMax(sfv.device_type, sfv.version) AS device_type,',
+  '      argMax(sfv.session_start, sfv.version) AS session_start,',
+  '      argMax(sfv.engaged, sfv.version) AS engaged,',
+  '      argMax(sfv.pageviews, sfv.version) AS pageviews,',
+  '      argMax(sfv.session_duration_ms, sfv.version) AS session_duration_ms,',
+  '      argMax(sfv.active_duration_ms, sfv.version) AS active_duration_ms,',
+  ...FILTER_FACT_COLUMNS.map((column) => `      argMax(sfv.${column}, sfv.version) AS ${column},`),
   '      argMax(sfv.retracted, sfv.version) AS retracted',
   '    FROM session_facts_versions AS sfv',
   '    WHERE sfv.site_id = {site_id:UUID}',
@@ -4574,20 +4769,70 @@ const FILTER_SESSION_SUBQUERY = [
   '    GROUP BY sfv.site_id, sfv.session_id',
   '  ) AS cur',
   '  WHERE cur.retracted = 0',
-  filterConjuncts('cur'),
+  sessionSlotConjuncts('cur', '    '),
+  ') AS fs',
+  'LEFT JOIN (',
+  '  SELECT',
+  '    m.session_id AS hint,',
+  '    groupBitOr(m.bits) AS mask',
+  '  FROM (',
+  '    SELECT',
+  '      fe.session_id AS session_id,',
+  `      ${eventSlotMask('fe')} AS bits`,
+  '    FROM events_raw AS fe',
+  '    WHERE fe.site_id = {site_id:UUID}',
+  '      AND {ev_on:UInt8} = 1',
+  "      AND fe.occurred_at >= toDateTime64({ev_from:String}, 3, 'UTC')",
+  "      AND fe.occurred_at <  toDateTime64({ev_to:String}, 3, 'UTC')",
+  "      AND fe.type IN ('page_view', 'custom_event', 'conversion')",
+  "      AND fe.session_id != ''",
+  '  ) AS m',
+  '  WHERE m.bits != 0',
+  '  GROUP BY m.session_id',
+  ') AS ev ON ev.hint = fs.hint',
+  'GROUP BY fs.site_id, fs.session_id',
+  'HAVING bitAnd(ev_mask, {ev_pos:UInt8}) = {ev_pos:UInt8}',
+  '   AND bitAnd(ev_mask, {ev_neg:UInt8}) = 0',
+].join('\n')
+
+function indentSql(sql: string, indent: string): string {
+  return sql
+    .split('\n')
+    .map((line) => `${indent}${line}`)
+    .join('\n')
+}
+
+/**
+ * The `(site_id, session hint)` pairs of the selected sessions, to sit inside
+ * an `IN (...)` on `events_raw`.
+ *
+ * `session_facts_versions.session_id` is the sessionizer's own hash of
+ * (site, earliest event id) and is NOT what `events_raw` carries: the raw
+ * table's `session_id` is the site-scoped HMAC of the client hint. Joining on
+ * the same-named column returns nothing at all, silently.
+ */
+const FILTER_SESSION_SUBQUERY = [
+  '  SELECT',
+  '    sel.site_id AS site_id,',
+  "    arrayJoin(arrayFilter(hint -> hint != '', sel.session_hints)) AS session_hint",
+  '  FROM (',
+  indentSql(FILTERED_SESSIONS, '    '),
+  '  ) AS sel',
 ].join('\n')
 
 /** The events-side WHERE every filtered read shares. */
-function filteredEventFilter(pageviewsOnly: boolean): string {
+function filteredEventFilter(population: 'all' | 'page_views' | 'named'): string {
   return [
     'FROM events_raw AS er',
     'WHERE er.site_id = {site_id:UUID}',
     "  AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
     "  AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     // Every breakdown here mirrors its rollup's own population exactly
-    // (migrations 0007-0010 all read `WHERE type = 'page_view'`), so a filtered
-    // row and an unfiltered row of the same report are the same measure.
-    ...(pageviewsOnly ? ["  AND er.type = 'page_view'"] : []),
+    // (migrations 0007-0010 read `WHERE type = 'page_view'`, 0011 reads
+    // `WHERE name != ''`), so a filtered row and an unfiltered row of the same
+    // report are the same measure.
+    ...(population === 'page_views' ? ["  AND er.type = 'page_view'"] : []),
+    ...(population === 'named' ? ["  AND er.name != ''"] : []),
     "  AND er.session_id != ''",
     '  AND (er.site_id, er.session_id) IN (',
     FILTER_SESSION_SUBQUERY,
@@ -4605,6 +4850,86 @@ function filteredEventFilter(pageviewsOnly: boolean): string {
  */
 const FILTERED_VISITOR_EXPR = "if(er.user_id != '', er.user_id, er.anonymous_id)"
 
+/**
+ * A filter set as the gateway takes it: already parsed, normalized and — for a
+ * channel clause — resolved to source tuples by the api.
+ *
+ * The schema repeats the domain's caps rather than trusting the api to have
+ * applied them, because this is the last place a clause is looked at before it
+ * is bound.
+ */
+const filtersParamSchema = z
+  .array(
+    z.strictObject({
+      dimension: z.enum(RESOLVED_FILTER_DIMENSIONS as [string, ...string[]]),
+      operator: z.enum(FILTER_OPERATORS),
+      values: z.array(z.string()).max(MAX_SOURCE_TUPLES),
+      where: z
+        .strictObject({
+          key: propertyKeySchema,
+          value: z.string().max(MAX_FILTER_PROPERTY_VALUE_LENGTH),
+        })
+        .optional(),
+    }),
+  )
+  // D-F4, asserted structurally: an EMPTY filter set may not reach this
+  // family at all. The unfiltered read is a different, cheaper operation on
+  // a rollup, and a caller that sent no chips must never be routed here —
+  // so the operation refuses rather than trusting the router.
+  .min(1, 'a filtered operation requires at least one filter; use the rollup read')
+  .max(MAX_FILTER_CLAUSES)
+  .superRefine((filters, ctx) => {
+    let eventClauses = 0
+    filters.forEach((filter, index) => {
+      const event = isEventFilterDimension(filter.dimension)
+      if (event) eventClauses += 1
+      if (filter.where !== undefined && filter.dimension !== 'event') {
+        ctx.addIssue({ code: 'custom', path: [index, 'where'], message: 'only event takes where' })
+      }
+      if (filter.dimension === SOURCE_TUPLE_DIMENSION) {
+        // The one clause that may be empty: a channel no session of the range
+        // belongs to. `is` over nothing selects nothing, `is_not` everything.
+        if (isSubstringOperator(filter.operator)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [index, 'operator'],
+            message: 'source_tuple takes is and is_not only',
+          })
+        }
+        return
+      }
+      if (filter.values.length === 0 || filter.values.length > MAX_FILTER_VALUES) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index, 'values'],
+          message: `a filter takes between 1 and ${MAX_FILTER_VALUES} values`,
+        })
+      }
+      if (filter.values.some((value) => value.length > MAX_FILTER_VALUE_LENGTH)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index, 'values'],
+          message: `a filter value is at most ${MAX_FILTER_VALUE_LENGTH} characters`,
+        })
+      }
+      if (filter.values.includes('') && (event || isSubstringOperator(filter.operator))) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index, 'values'],
+          message: 'an empty value is only an exact match on a session attribute',
+        })
+      }
+    })
+    if (eventClauses > MAX_EVENT_FILTER_CLAUSES) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `at most ${MAX_EVENT_FILTER_CLAUSES} event-scoped filters`,
+      })
+    }
+  })
+
+type BoundFilter = z.infer<typeof filtersParamSchema>[number]
+
 /** The parameters every filtered operation takes, beyond its own extras. */
 function filteredParamsSchema(options: {
   maxRangeMs: number
@@ -4616,16 +4941,7 @@ function filteredParamsSchema(options: {
     site_id: z.uuid(),
     from: utcInstantSchema,
     to: utcInstantSchema,
-    filters: z
-      .array(
-        z.strictObject({
-          dimension: z.enum(FILTER_DIMENSIONS),
-          operator: z.enum(FILTER_OPERATORS),
-          values: z.array(z.string().max(MAX_FILTER_VALUE_LENGTH)).min(1).max(MAX_FILTER_VALUES),
-        }),
-      )
-      .min(1)
-      .max(MAX_FILTER_CLAUSES),
+    filters: filtersParamSchema,
   }
   if (options.withTimezone) shape['timezone'] = timezoneSchema
   if (options.withLimit) {
@@ -4656,54 +4972,96 @@ function filteredParamsSchema(options: {
           message: `range endpoints must align to a UTC ${ALIGNMENT_LABEL[options.alignment]} boundary`,
         })
       }
-      // D-F4, asserted structurally: an EMPTY filter set may not reach this
-      // family at all. The unfiltered read is a different, cheaper operation on
-      // a rollup, and a caller that sent no chips must never be routed here —
-      // so the operation refuses rather than trusting the router.
-      const filters = value['filters'] as { values: readonly string[] }[]
-      if (!filters.some((filter) => filter.values.length > 0)) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'a filtered operation requires at least one filter value; use the rollup read',
-        })
-      }
     })
 }
 
-/** Binds the fixed per-dimension flag/value pair for every dimension. */
-function bindFilters(filters: readonly AnalyticsFilter[]): Record<string, QueryParameterValue> {
-  const bound: Record<string, QueryParameterValue> = {}
-  for (const dimension of FILTER_DIMENSIONS) {
-    const values = filterValuesFor(filters, dimension)
-    bound[`f_${dimension}_on`] = values.length > 0 ? 1 : 0
-    bound[`f_${dimension}`] = JSON.stringify(values)
-  }
-  return bound
+function rangeOf(params: Record<string, unknown>): { from: string; to: string } {
+  return { from: params['from'] as string, to: params['to'] as string }
 }
 
-/** The instant the session subquery opens at: `from` minus the session cap. */
-function sessionWindowStart(from: string): string {
-  return toClickHouseInstant(new Date(Date.parse(from) - SESSION_CAP_MS).toISOString())
+function shiftInstant(instant: string, deltaMs: number): string {
+  return toClickHouseInstant(new Date(Date.parse(instant) + deltaMs).toISOString())
+}
+
+/**
+ * Binds a filter set into the statement's slots, with the session window.
+ *
+ * `population` is what the read counts. A read that counts EVENTS in
+ * `[from, to)` needs every session that could own one of them, so its session
+ * window opens a session cap before `from` — ADR-0018's 24 hours, which makes
+ * the widening exact rather than generous. A read that counts SESSIONS counts
+ * the ones that began in `[from, to)`, as the unfiltered session reads do.
+ *
+ * Every slot is bound on every call, used or not: the definition checker
+ * rejects an unbound placeholder and a bound-but-unused parameter with equal
+ * loudness, and a statement whose shape depended on the request would not be a
+ * module-load constant.
+ */
+function bindFilters(
+  filters: readonly BoundFilter[],
+  range: { from: string; to: string },
+  population: 'events' | 'sessions',
+): Record<string, QueryParameterValue> {
+  const sessionFrom =
+    population === 'events'
+      ? shiftInstant(range.from, -SESSION_CAP_MS)
+      : toClickHouseInstant(range.from)
+  const session = filters.filter((filter) => !isEventFilterDimension(filter.dimension))
+  const event = filters.filter((filter) => isEventFilterDimension(filter.dimension))
+
+  const bound: Record<string, QueryParameterValue> = {
+    session_from: sessionFrom,
+    ev_from: sessionFrom,
+    ev_to: shiftInstant(range.to, SESSION_CAP_MS),
+    ev_on: event.length > 0 ? 1 : 0,
+  }
+  for (let k = 1; k <= SESSION_SLOT_COUNT; k += 1) {
+    const filter = session[k - 1]
+    bound[`s${k}_on`] = filter === undefined ? 0 : 1
+    bound[`s${k}_dim`] = filter?.dimension ?? ''
+    bound[`s${k}_sub`] = filter !== undefined && isSubstringOperator(filter.operator) ? 1 : 0
+    bound[`s${k}_neg`] = filter !== undefined && isNegativeOperator(filter.operator) ? 1 : 0
+    bound[`s${k}_vals`] = JSON.stringify(filter?.values ?? [])
+  }
+  let positive = 0
+  let negative = 0
+  for (let k = 1; k <= EVENT_SLOT_COUNT; k += 1) {
+    const filter = event[k - 1]
+    bound[`e${k}_on`] = filter === undefined ? 0 : 1
+    bound[`e${k}_dim`] = filter?.dimension ?? ''
+    bound[`e${k}_sub`] = filter !== undefined && isSubstringOperator(filter.operator) ? 1 : 0
+    bound[`e${k}_vals`] = JSON.stringify(filter?.values ?? [])
+    bound[`e${k}_pk`] = filter?.where?.key ?? ''
+    bound[`e${k}_pv`] = filter?.where?.value ?? ''
+    if (filter === undefined) continue
+    if (isNegativeOperator(filter.operator)) negative |= 2 ** (k - 1)
+    else positive |= 2 ** (k - 1)
+  }
+  bound['ev_pos'] = positive
+  bound['ev_neg'] = negative
+  return bound
 }
 
 function defineFilteredReport(definition: {
   id: string
   source: RollupResolution
   alignment: RangeAlignment
-  dimensions: readonly string[]
+  /** `expression AS name`, in the unfiltered report's own column names. */
+  dimensions: readonly { expr: string; name: string }[]
+  measures: readonly string[]
+  population: 'page_views' | 'named'
   orderBy: string
   summary: string
 }): QueryOperation {
   const selectList = [
-    ...definition.dimensions.map((column) => `  er.${column} AS ${column},`),
-    '  count() AS views,',
-    `  uniqExact(${FILTERED_VISITOR_EXPR}) AS visitors`,
+    ...definition.dimensions.map((column) => `${column.expr} AS ${column.name}`),
+    ...definition.measures,
   ]
   const sql = [
     'SELECT',
-    ...selectList,
-    filteredEventFilter(true),
-    `GROUP BY ${definition.dimensions.join(', ')}`,
+    selectList.map((column) => `  ${column}`).join(',\n'),
+    filteredEventFilter(definition.population),
+    `GROUP BY ${definition.dimensions.map((column) => column.name).join(', ')}`,
     `ORDER BY ${definition.orderBy} DESC`,
     'LIMIT {limit:UInt32}',
   ].join('\n')
@@ -4725,29 +5083,79 @@ function defineFilteredReport(definition: {
       site_id: params['site_id'] as string,
       from: toClickHouseInstant(params['from'] as string),
       to: toClickHouseInstant(params['to'] as string),
-      session_from: sessionWindowStart(params['from'] as string),
       limit: params['limit'] as number,
-      ...bindFilters(params['filters'] as readonly AnalyticsFilter[]),
+      ...bindFilters(params['filters'] as readonly BoundFilter[], rangeOf(params), 'events'),
     }),
   })
 }
 
+const VIEWS_AND_VISITORS: readonly string[] = [
+  'count() AS views',
+  `uniqExact(${FILTERED_VISITOR_EXPR}) AS visitors`,
+]
+
+function rawColumns(columns: readonly string[]): readonly { expr: string; name: string }[] {
+  return columns.map((column) => ({ expr: `er.${column}`, name: column }))
+}
+
 const FILTERED_REPORT_SHAPES: readonly {
   slug: string
-  dimensions: readonly string[]
+  dimensions: readonly { expr: string; name: string }[]
+  measures: readonly string[]
+  population: 'page_views' | 'named'
+  orderBy: string
   summary: string
 }[] = [
-  { slug: 'pages', dimensions: ['page_path'], summary: 'Top pages' },
+  {
+    slug: 'pages',
+    dimensions: rawColumns(['page_path']),
+    measures: VIEWS_AND_VISITORS,
+    population: 'page_views',
+    orderBy: 'views',
+    summary: 'Top pages',
+  },
   {
     slug: 'sources',
-    dimensions: ['referrer_domain', 'utm_source', 'utm_medium', 'utm_campaign'],
+    dimensions: rawColumns(['referrer_domain', 'utm_source', 'utm_medium', 'utm_campaign']),
+    measures: VIEWS_AND_VISITORS,
+    population: 'page_views',
+    orderBy: 'views',
     summary: 'Top acquisition sources',
   },
-  { slug: 'geography', dimensions: ['country', 'city'], summary: 'Top countries and cities' },
+  {
+    slug: 'geography',
+    dimensions: rawColumns(['country', 'city']),
+    measures: VIEWS_AND_VISITORS,
+    population: 'page_views',
+    orderBy: 'views',
+    summary: 'Top countries and cities',
+  },
   {
     slug: 'devices',
-    dimensions: ['device_type', 'browser', 'os'],
+    dimensions: rawColumns(['device_type', 'browser', 'os']),
+    measures: VIEWS_AND_VISITORS,
+    population: 'page_views',
+    orderBy: 'views',
     summary: 'Top device/browser/OS combinations',
+  },
+  // Migration 0011's own population and measures (`WHERE name != ''`), so a
+  // filtered custom-events row is the unfiltered row's measure over fewer
+  // sessions. It names events generically: whatever produced the event — the
+  // tracker, a no-code rule, a server-side call — it is a row here by its name.
+  {
+    slug: 'custom_events',
+    dimensions: [
+      { expr: 'er.name', name: 'event_name' },
+      { expr: 'er.type', name: 'event_type' },
+    ],
+    measures: [
+      'count() AS events',
+      'countIf(er.billable = 1) AS billable_events',
+      `uniqExact(${FILTERED_VISITOR_EXPR}) AS visitors`,
+    ],
+    population: 'named',
+    orderBy: 'events',
+    summary: 'Top custom events and conversions',
   },
 ]
 
@@ -4758,7 +5166,9 @@ const filteredReportOperations: readonly QueryOperation[] = FILTERED_REPORT_SHAP
       source: '15m',
       alignment: 'quarter',
       dimensions: shape.dimensions,
-      orderBy: 'views',
+      measures: shape.measures,
+      population: shape.population,
+      orderBy: shape.orderBy,
       summary: `${shape.summary} for sessions matching a filter set. Quarter-hour-aligned.`,
     }),
     defineFilteredReport({
@@ -4766,7 +5176,9 @@ const filteredReportOperations: readonly QueryOperation[] = FILTERED_REPORT_SHAP
       source: '1d',
       alignment: 'day',
       dimensions: shape.dimensions,
-      orderBy: 'views',
+      measures: shape.measures,
+      population: shape.population,
+      orderBy: shape.orderBy,
       summary: `${shape.summary} for sessions matching a filter set. UTC-day-aligned.`,
     }),
   ],
@@ -4788,7 +5200,7 @@ function defineFilteredOverview(definition: {
     // the population `pageviews` counts. Same rule as the rollup's
     // `uniqMergeIf(t.visitors, t.event_type = 'page_view')`.
     `  uniqExactIf(${FILTERED_VISITOR_EXPR}, er.type = 'page_view') AS visitors`,
-    filteredEventFilter(false),
+    filteredEventFilter('all'),
   ].join('\n')
 
   return defineOperation({
@@ -4808,8 +5220,7 @@ function defineFilteredOverview(definition: {
       site_id: params['site_id'] as string,
       from: toClickHouseInstant(params['from'] as string),
       to: toClickHouseInstant(params['to'] as string),
-      session_from: sessionWindowStart(params['from'] as string),
-      ...bindFilters(params['filters'] as readonly AnalyticsFilter[]),
+      ...bindFilters(params['filters'] as readonly BoundFilter[], rangeOf(params), 'events'),
     }),
   })
 }
@@ -4829,7 +5240,7 @@ function defineFilteredTimeseries(definition: {
     '  count() AS events,',
     "  countIf(er.type = 'page_view') AS pageviews,",
     `  uniqExactIf(${FILTERED_VISITOR_EXPR}, er.type = 'page_view') AS visitors`,
-    filteredEventFilter(false),
+    filteredEventFilter('all'),
     'GROUP BY bucket',
     'ORDER BY bucket',
   ].join('\n')
@@ -4851,9 +5262,8 @@ function defineFilteredTimeseries(definition: {
       site_id: params['site_id'] as string,
       from: toClickHouseInstant(params['from'] as string),
       to: toClickHouseInstant(params['to'] as string),
-      session_from: sessionWindowStart(params['from'] as string),
       ...(definition.withTimezone ? { tz: params['timezone'] as string } : {}),
-      ...bindFilters(params['filters'] as readonly AnalyticsFilter[]),
+      ...bindFilters(params['filters'] as readonly BoundFilter[], rangeOf(params), 'events'),
     }),
   })
 }
@@ -4969,6 +5379,282 @@ const filteredPageSessionOperations: readonly QueryOperation[] = [
   }),
 ]
 
+/**
+ * Session totals for the sessions a filter set selects.
+ *
+ * The unfiltered read is two layers — finalized rollups and provisional facts —
+ * because a rollup is cheap and the facts are revisable. A filter cannot use
+ * the rollup (`session_rollups_*` are keyed `(site, bucket)` and carry no
+ * dimension at all), so the filtered read is ONE layer over the facts for the
+ * whole range, finalized sessions and provisional ones alike. The measures are
+ * the provisional layer's own, so the two reads of one range agree on what a
+ * bounce is.
+ */
+function defineFilteredSessions(definition: {
+  id: string
+  bucketExpr: string
+  source: RollupResolution
+  alignment: RangeAlignment
+  withTimezone: boolean
+  maxRows: number
+  summary: string
+}): QueryOperation {
+  const sql = [
+    'SELECT',
+    `  ${definition.bucketExpr} AS bucket,`,
+    SESSION_MEASURE_SELECT_PROVISIONAL,
+    'FROM (',
+    indentSql(FILTERED_SESSIONS, '  '),
+    ') AS cur',
+    'GROUP BY bucket',
+    'ORDER BY bucket',
+  ].join('\n')
+
+  return defineOperation({
+    id: definition.id,
+    summary: definition.summary,
+    requiresSiteScope: true,
+    allowRawEvents: true,
+    params: filteredParamsSchema({
+      maxRangeMs: Math.min(maxRangeFor[definition.source], FILTERED_MAX_SPAN_MS),
+      alignment: definition.alignment,
+      withTimezone: definition.withTimezone,
+      withLimit: false,
+    }),
+    sql,
+    maxRows: definition.maxRows,
+    bind: (params: Record<string, unknown>) => ({
+      site_id: params['site_id'] as string,
+      to: toClickHouseInstant(params['to'] as string),
+      ...(definition.withTimezone ? { tz: params['timezone'] as string } : {}),
+      ...bindFilters(params['filters'] as readonly BoundFilter[], rangeOf(params), 'sessions'),
+    }),
+  })
+}
+
+/** Named to mirror `analytics.sessions_provisional_*`, one per grain. */
+const filteredSessionOperations: readonly QueryOperation[] = [
+  defineFilteredSessions({
+    id: 'analytics.filtered_sessions_hour',
+    summary: 'Session totals per timezone-local hour for sessions matching a filter set.',
+    bucketExpr: bucketUtc('toStartOfHour(cur.session_start, {tz:String})'),
+    source: '15m',
+    alignment: 'quarter',
+    withTimezone: true,
+    maxRows: 2_300,
+  }),
+  defineFilteredSessions({
+    id: 'analytics.filtered_sessions_day',
+    summary: 'Session totals per UTC day for sessions matching a filter set.',
+    bucketExpr: 'toStartOfDay(cur.session_start)',
+    source: '1d',
+    alignment: 'day',
+    withTimezone: false,
+    maxRows: 500,
+  }),
+  defineFilteredSessions({
+    id: 'analytics.filtered_sessions_day_local',
+    summary: 'Session totals per timezone-local day for sessions matching a filter set.',
+    bucketExpr: bucketUtc('toStartOfDay(cur.session_start, {tz:String})'),
+    source: '15m',
+    alignment: 'quarter',
+    withTimezone: true,
+    maxRows: 500,
+  }),
+]
+
+/**
+ * One custom event's property breakdown for the sessions a filter set selects.
+ *
+ * The rollup read's shape, rebuilt over `events_raw` because the property
+ * rollup has no session in it. The extraction is migration 0030's view, clause
+ * for clause — the same keys dropped (`oa_*`, `order_id`), the same scalar
+ * types kept, the same 100-character cut — so a filtered value and an
+ * unfiltered one are spelled alike and the api's reader cannot tell which
+ * statement answered.
+ */
+function defineFilteredCustomEventProperties(definition: {
+  id: string
+  source: RollupResolution
+  alignment: RangeAlignment
+  summary: string
+}): QueryOperation {
+  const sql = [
+    'SELECT',
+    '  r.property_key AS property_key,',
+    "  if(r.value_rank <= {limit:UInt32}, r.value, '') AS property_value,",
+    '  toUInt8(r.value_rank > {limit:UInt32}) AS is_other,',
+    '  sum(r.value_events) AS events,',
+    '  uniqExactMerge(r.value_visitors) AS visitors',
+    'FROM (',
+    '  SELECT',
+    '    g.property_key AS property_key,',
+    '    g.value AS value,',
+    '    g.value_events AS value_events,',
+    '    g.value_visitors AS value_visitors,',
+    '    row_number() OVER (PARTITION BY g.property_key ORDER BY g.value_events DESC, g.value ASC) AS value_rank,',
+    '    sum(g.value_events) OVER (PARTITION BY g.property_key) AS key_events',
+    '  FROM (',
+    '    SELECT',
+    '      tupleElement(kv, 1) AS property_key,',
+    "      substringUTF8(if(JSONType(er.properties, tupleElement(kv, 1)) = 'String',",
+    '        JSONExtractString(er.properties, tupleElement(kv, 1)), tupleElement(kv, 2)), 1, 100) AS value,',
+    '      count() AS value_events,',
+    `      uniqExactState(${FILTERED_VISITOR_EXPR}) AS value_visitors`,
+    '    ' +
+      filteredEventFilter('named')
+        .split('\n')
+        .join('\n    ')
+        .replace(
+          'FROM events_raw AS er',
+          'FROM events_raw AS er\n    ARRAY JOIN JSONExtractKeysAndValuesRaw(er.properties) AS kv',
+        ),
+    '      AND er.name = {event_name:String}',
+    "      AND NOT startsWith(lower(tupleElement(kv, 1)), 'oa_')",
+    "      AND lower(tupleElement(kv, 1)) != 'order_id'",
+    "      AND JSONType(er.properties, tupleElement(kv, 1)) IN ('String', 'Int64', 'UInt64', 'Double', 'Bool')",
+    "      AND ({all_keys:UInt8} = 1 OR has(JSONExtract({keys_json:String}, 'Array(String)'), tupleElement(kv, 1)))",
+    '    GROUP BY property_key, value',
+    '  ) AS g',
+    ') AS r',
+    'GROUP BY property_key, property_value, is_other',
+    'ORDER BY max(r.key_events) DESC, property_key ASC, is_other ASC, events DESC, property_value ASC',
+    // The rollup read keeps the top keys with an inner LIMIT. Here the keys
+    // are already ordered by their own totals, so the outer row cap IS the
+    // key cap: it cuts whole trailing keys' rows, busiest key first.
+    `LIMIT ${PROPERTY_BREAKDOWN_MAX_KEYS * (PROPERTY_BREAKDOWN_MAX_VALUES + 1)}`,
+  ].join('\n')
+
+  return defineOperation({
+    id: definition.id,
+    summary: definition.summary,
+    requiresSiteScope: true,
+    allowRawEvents: true,
+    params: z
+      .strictObject({
+        site_id: z.uuid(),
+        from: utcInstantSchema,
+        to: utcInstantSchema,
+        event_name: z.string().min(1).max(64),
+        all_keys: z.boolean(),
+        keys: z.array(z.string().min(1).max(64)).max(PROPERTY_BREAKDOWN_MAX_KEYS),
+        limit: z.number().int().min(1).max(PROPERTY_BREAKDOWN_MAX_VALUES).default(10),
+        filters: filtersParamSchema,
+      })
+      .superRefine((value, ctx) => {
+        halfOpenSpan(
+          value,
+          ctx,
+          Math.min(maxRangeFor[definition.source], FILTERED_MAX_SPAN_MS),
+          'filtered custom event properties',
+        )
+        if (
+          !isAligned(definition.alignment, value.from) ||
+          !isAligned(definition.alignment, value.to)
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'range bounds are not aligned to the rollup grain',
+          })
+        }
+      }),
+    sql,
+    maxRows: PROPERTY_BREAKDOWN_MAX_KEYS * (PROPERTY_BREAKDOWN_MAX_VALUES + 1),
+    bind: (params) => ({
+      site_id: params.site_id,
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
+      event_name: params.event_name,
+      all_keys: params.all_keys ? 1 : 0,
+      keys_json: JSON.stringify(params.keys),
+      limit: params.limit,
+      ...bindFilters(params.filters, params, 'events'),
+    }),
+  })
+}
+
+const filteredCustomEventPropertyOperations: readonly QueryOperation[] = [
+  defineFilteredCustomEventProperties({
+    id: 'analytics.filtered_custom_event_properties_hour',
+    source: '15m',
+    alignment: 'quarter',
+    summary:
+      'Top property values per key for one custom event, for sessions matching a filter set. Quarter-hour-aligned.',
+  }),
+  defineFilteredCustomEventProperties({
+    id: 'analytics.filtered_custom_event_properties_day',
+    source: '1d',
+    alignment: 'day',
+    summary:
+      'Top property values per key for one custom event, for sessions matching a filter set. UTC-day-aligned.',
+  }),
+]
+
+/**
+ * The distinct entry `(referrer, utm_source, utm_medium)` tuples of a range's
+ * sessions — what a channel filter is resolved over.
+ *
+ * A channel is computed by `classifyChannel` and stored nowhere, so the api
+ * reads the tuples, classifies them with the one function the Sources card
+ * uses, and binds the ones that matched as a `source_tuple` clause. This reads
+ * the session facts only. It asks for one row more than the cap on purpose:
+ * the api refuses a channel filter over a range with more tuples than that,
+ * and it can only know by seeing the extra row.
+ */
+const sourceTuplesOperation: QueryOperation = defineOperation({
+  id: 'analytics.session_source_tuples',
+  summary:
+    'Distinct entry referrer / utm_source / utm_medium tuples of the sessions in a range, by sessions.',
+  requiresSiteScope: true,
+  params: z
+    .strictObject({
+      site_id: z.uuid(),
+      from: utcInstantSchema,
+      to: utcInstantSchema,
+    })
+    .superRefine((value, ctx) => {
+      // The filtered family's span plus the session cap, because this is asked
+      // for the window those reads select sessions in. No alignment rule: it
+      // reads session starts, not buckets, and a minute-grain chart asks too.
+      const fromMs = Date.parse(value.from)
+      const toMs = Date.parse(value.to)
+      if (fromMs >= toMs) {
+        ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+      } else if (toMs - fromMs > FILTERED_MAX_SPAN_MS + SESSION_CAP_MS) {
+        ctx.addIssue({ code: 'custom', message: 'source tuples range span exceeds the maximum' })
+      }
+    }),
+  sql: [
+    'SELECT',
+    '  cur.referrer_domain AS referrer_domain,',
+    '  cur.utm_source AS utm_source,',
+    '  cur.utm_medium AS utm_medium,',
+    '  count() AS sessions',
+    'FROM (',
+    '  SELECT',
+    '    argMax(sfv.referrer_domain, sfv.version) AS referrer_domain,',
+    '    argMax(sfv.utm_source, sfv.version) AS utm_source,',
+    '    argMax(sfv.utm_medium, sfv.version) AS utm_medium,',
+    '    argMax(sfv.retracted, sfv.version) AS retracted',
+    '  FROM session_facts_versions AS sfv',
+    '  WHERE sfv.site_id = {site_id:UUID}',
+    "    AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
+    "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+    '  GROUP BY sfv.site_id, sfv.session_id',
+    ') AS cur',
+    'WHERE cur.retracted = 0',
+    'GROUP BY referrer_domain, utm_source, utm_medium',
+    'ORDER BY sessions DESC, referrer_domain ASC, utm_source ASC, utm_medium ASC',
+    `LIMIT ${MAX_SOURCE_TUPLES + 1}`,
+  ].join('\n'),
+  maxRows: MAX_SOURCE_TUPLES + 1,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+  }),
+})
+
 // ---------------------------------------------------------------------------
 // Referring pages (the Sources card's referrer-path drill-down).
 //
@@ -5009,23 +5695,7 @@ function referrerPathsParamsSchema(filtered: boolean) {
       .min(1)
       .max(REFERRER_PATHS_MAX_HOSTS),
     limit: z.number().int().min(1).max(REFERRER_PATHS_MAX_PER_HOST).default(10),
-    ...(filtered
-      ? {
-          filters: z
-            .array(
-              z.strictObject({
-                dimension: z.enum(FILTER_DIMENSIONS),
-                operator: z.enum(FILTER_OPERATORS),
-                values: z
-                  .array(z.string().max(MAX_FILTER_VALUE_LENGTH))
-                  .min(1)
-                  .max(MAX_FILTER_VALUES),
-              }),
-            )
-            .min(1)
-            .max(MAX_FILTER_CLAUSES),
-        }
-      : {}),
+    ...(filtered ? { filters: filtersParamSchema } : {}),
   }
   return z.strictObject(shape).superRefine((value, ctx) => {
     halfOpenSpan(value, ctx, FILTERED_MAX_SPAN_MS, 'referrer paths')
@@ -5040,7 +5710,7 @@ function referrerPathsParamsSchema(filtered: boolean) {
  */
 function defineReferrerPaths(filtered: boolean): QueryOperation {
   const source = filtered
-    ? filteredEventFilter(true)
+    ? filteredEventFilter('page_views')
     : [
         'FROM events_raw AS er',
         'WHERE er.site_id = {site_id:UUID}',
@@ -5079,10 +5749,7 @@ function defineReferrerPaths(filtered: boolean): QueryOperation {
       referrer_domains: toClickHouseStringArray(params.referrer_domains),
       limit: params.limit,
       ...(filtered
-        ? {
-            session_from: sessionWindowStart(params.from),
-            ...bindFilters((params as { filters: readonly AnalyticsFilter[] }).filters),
-          }
+        ? bindFilters((params as { filters: readonly BoundFilter[] }).filters, params, 'events')
         : {}),
     }),
   })
@@ -5098,6 +5765,9 @@ const filteredOperations: readonly QueryOperation[] = [
   ...filteredTimeseriesOperations,
   ...filteredReportOperations,
   ...filteredPageSessionOperations,
+  ...filteredSessionOperations,
+  ...filteredCustomEventPropertyOperations,
+  sourceTuplesOperation,
 ]
 
 const OPERATIONS: readonly QueryOperation[] = [

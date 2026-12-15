@@ -156,6 +156,23 @@ export function parseFilters(query: Record<string, string | undefined>): Analyti
 }
 
 /**
+ * Refuses a `filters` parameter on a read that cannot apply one.
+ *
+ * A filter is never ignored: a read that answered as if it had been applied
+ * would put an unfiltered number under a filtered heading. So the reads with
+ * no session to select on — revenue, the recent-visitor feed — say so by name,
+ * and the dashboard greys the same reads out rather than send the request.
+ */
+export function refuseFilters(query: Record<string, string | undefined>, report: string): void {
+  const raw = query['filters']
+  if (raw === undefined || raw.trim() === '') return
+  const message = `${report} does not take a filter`
+  throw new ApiError('VALIDATION_FAILED', message, {
+    details: { issues: [{ path: 'filters', message }] },
+  })
+}
+
+/**
  * The pages report's sort key (ADR-0075, D-E2).
  *
  * Validated at the edge and refused **by name**, the shape `readReturnTo` uses
@@ -505,17 +522,13 @@ export function createAnalyticsRoutes(deps: {
   })
 
   /**
-   * `filterable` is per-route rather than global (ADR-0075, D-F2): custom events
-   * and performance have no filtered operation in v1, so they do not read the
-   * parameter at all and a filter sent to them is ignored rather than half-
-   * applied. The two that DO take it refuse an unknown dimension by name — the
-   * service raises the same refusal for an unfilterable report reached any other
-   * way, so there is one message for one mistake.
+   * Every report reads `filters`, including the one that cannot apply it: web
+   * vitals have no session to select on, and the service refuses a filtered
+   * performance read by name rather than answering it unfiltered.
    */
   const reportRoute = <T>(
     path: string,
     handler: (s: AnalyticsService, req: AnalyticsReportRequest) => Promise<T>,
-    options: { filterable?: boolean } = {},
   ) => {
     app.get(`${base}/${path}`, async (c) => {
       const { siteId } = c.get('membership')
@@ -528,7 +541,7 @@ export function createAnalyticsRoutes(deps: {
           importPointer: c.get('siteImportPointer'),
           ...range,
           limit: parseLimit(query),
-          ...(options.filterable === true ? { filters: parseFilters(query) } : {}),
+          filters: parseFilters(query),
         }),
       )
     })
@@ -593,8 +606,8 @@ export function createAnalyticsRoutes(deps: {
       }),
     )
   })
-  reportRoute('geography', (s, req) => s.geography(req), { filterable: true })
-  reportRoute('devices', (s, req) => s.devices(req), { filterable: true })
+  reportRoute('geography', (s, req) => s.geography(req))
+  reportRoute('devices', (s, req) => s.devices(req))
   // Custom events, with their dashboard labels; see `customEventsWithLabels`.
   app.get(`${base}/custom-events`, async (c) => {
     const { siteId } = c.get('membership')
@@ -606,6 +619,7 @@ export function createAnalyticsRoutes(deps: {
         importPointer: c.get('siteImportPointer'),
         ...parseRange(query),
         limit: parseLimit(query),
+        filters: parseFilters(query),
       }),
     )
   })
@@ -620,6 +634,7 @@ export function createAnalyticsRoutes(deps: {
         importPointer: c.get('siteImportPointer'),
         ...parseRange(query),
         ...parseCustomEventPropertiesQuery(query),
+        filters: parseFilters(query),
       }),
     )
   })
@@ -630,7 +645,9 @@ export function createAnalyticsRoutes(deps: {
   // merges the finalized rollup layer with the provisional facts layer (§15).
   app.get(`${base}/sessions`, async (c) => {
     const { siteId } = c.get('membership')
-    const range = parseRange(c.req.query())
+    const query = c.req.query()
+    const range = parseRange(query)
+    const filters = parseFilters(query)
     const state = await getFinalizerState(db, siteId)
     return c.json(
       await service.sessions({
@@ -638,6 +655,7 @@ export function createAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         importPointer: c.get('siteImportPointer'),
         ...range,
+        filters,
         finalizedThrough: state ? state.finalizedThrough : null,
       }),
     )
@@ -649,6 +667,7 @@ export function createAnalyticsRoutes(deps: {
   app.get(`${base}/recent-visitors`, async (c) => {
     const { siteId, role } = c.get('membership')
     const query = c.req.query()
+    refuseFilters(query, 'The recent-visitor feed')
     const timezone = parseTimezone(query)
     const window = recentWindow(parseRecentHours(query), new Date())
     return c.json(
@@ -670,6 +689,7 @@ export function createAnalyticsRoutes(deps: {
   app.get(`${base}/visitor`, async (c) => {
     const { siteId, role } = c.get('membership')
     const query = c.req.query()
+    refuseFilters(query, 'A visitor trail')
     const timezone = parseTimezone(query)
     const window = recentWindow(parseRecentHours(query), new Date())
     return c.json(
@@ -698,6 +718,7 @@ export function createAnalyticsRoutes(deps: {
         importPointer: c.get('siteImportPointer'),
         ...range,
         ...funnel,
+        filters: parseFilters(c.req.query()),
         // Buyers and revenue per step are owner-only (ADR-0036 CP7): absent,
         // never zero, for anyone else.
         withRevenue: roleHasCapability(role, 'revenue:read'),

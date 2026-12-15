@@ -1,92 +1,217 @@
+import { propertyKeySchema } from '@openanalytics/contracts'
+import { CHANNELS, classifyChannel, isChannel, type Channel } from './channel.ts'
+
 /**
- * The dashboard filter grammar (ADR-0075, D-F1 … D-F5).
+ * The dashboard filter grammar.
  *
  * One grammar, defined once, in the package both the API and the query gateway
- * already depend on — so the dashboard, `/v1/read` and MCP cannot drift into
- * three dialects of the same idea.
+ * already depend on — so the dashboard, `/v1/read`, MCP and the share board
+ * cannot drift into four dialects of the same idea.
  *
- * ## The grain rule, which is the decision everything else follows from (D-F1)
+ * ## The grain rule, which is the decision everything else follows from
  *
  * **A filter selects sessions, and the report then describes everything those
  * sessions did.**
  *
- * Every dimension here is an *acquisition or visitor* attribute — where the
- * visit came from, and who was making it — and those are properties of the
- * visit, not of each page inside it. A visitor who arrives from YouTube and
- * reads five pages must show five pages under `Source: youtube.com`. Filtering
- * pageviews instead would show one, because only the landing pageview carries
- * the referrer, and the customer would conclude that YouTube sends people who
- * bounce. That is not a rounding difference: it is the opposite of the truth.
+ * A visitor who arrives from YouTube and reads five pages must show five pages
+ * under `Source: youtube.com`. Filtering pageviews instead would show one,
+ * because only the landing pageview carries the referrer, and the customer
+ * would conclude that YouTube sends people who bounce. That is not a rounding
+ * difference: it is the opposite of the truth.
  *
- * This is the Plausible model, and it is why the predicate lives on
- * `session_facts_versions` — the fact table whose own schema comment says it
- * carries "entry attribution/geo/device dimensions, cheap and low-cardinality,
- * so a session-scoped source/geo/device breakdown does not need a raw join".
+ * ## Two kinds of dimension, one rule
  *
- * Content attributes — a page path, a custom event name — are event-scoped and
- * are NOT in this vocabulary. When they arrive they will be a second clause
- * kind, and the ADR says so, because "filter by page" means something different
- * ("sessions that touched this page" vs "pageviews of this page") and the
- * difference has to be decided rather than inherited.
+ * - A **session attribute** is a fact about the visit as a whole — where it
+ *   came from, who was making it, where it began and ended. Each is one value
+ *   per session, stored on `session_facts_versions`, and the clause compares
+ *   that one value.
+ * - An **event-scoped** dimension (`page`, `hostname`, `event`) is a fact about
+ *   something that happened inside the visit, and a visit has many of those.
+ *   So the clause is existential: `page is /pricing` selects the sessions that
+ *   viewed `/pricing` **at least once**, and the report then shows everything
+ *   those sessions did — every page, not just `/pricing`.
  *
- * ## What v1 accepts (D-F2)
+ * Negation follows from that and is the part worth stating twice: `page is not
+ * /pricing` selects the sessions that **never** viewed `/pricing`. It does not
+ * mean "sessions that viewed some page other than /pricing", which is nearly
+ * every session and a question nobody asks. The same holds for `event is not
+ * signup` (sessions that never fired it) and for `not_contains`.
  *
- * Four dimensions, `eq` and `in`, combined with **AND only**. No OR across
- * dimensions, no regex, no free text, no negation. Within one dimension the
- * values are an OR, which is what `in` is — so a chip row that names two
- * countries means "either", and two clauses on the same dimension are merged
- * into one rather than intersected to nothing.
+ * ## Operators
  *
- * The vocabulary is closed and an unknown dimension is refused **by name**
- * (D-F5), never ignored: a filter that is silently dropped answers a question
- * nobody asked with numbers that look right.
+ * `is` and `is_not` compare exactly and case-sensitively against the stored
+ * value. `contains` and `not_contains` are a case-insensitive substring match.
+ * Within one clause the values are an OR: `country is [US, CA]` is either, and
+ * `page contains [/blog, /docs]` is a session that viewed a page containing
+ * either. A negative clause negates that OR — `is_not [US, CA]` is neither.
  *
- * ## What a fifth dimension costs
+ * `eq` and `in` are the operator names the first version of this grammar used.
+ * They are still read, as `is`, so a link shared before the rename keeps
+ * meaning what it meant.
  *
- * A data change here plus a column on the fact table, and nothing else: the
- * gateway builds its predicate block by walking `FILTER_DIMENSIONS`, so the SQL
- * is still a module-load constant and no statement has to be edited. That
- * property is the point of the shape (D-F3) rather than a happy accident.
+ * ## Combination
+ *
+ * Clauses combine with **AND**, and there is no OR across clauses. Two
+ * clauses on one dimension are therefore both required — `page is /pricing`
+ * AND `page is /signup` is a session that viewed both — with one exception
+ * that exists because the alternative is always empty: a session attribute has
+ * one value, so `country is US` AND `country is CA` can match nothing, and two
+ * positive `is` clauses on one session attribute are merged into one OR. That
+ * is what a row of chips naming two countries has always meant here.
+ *
+ * ## What is refused
+ *
+ * The vocabulary is closed, and anything outside it is refused **by name**,
+ * never ignored: a filter that is silently dropped answers a question nobody
+ * asked with numbers that look right.
  */
 
 /**
  * The dimensions a filter may name, in the order a normalized filter set lists
  * them.
- *
- * Every one of them is a column of `session_facts_versions`. `city` was added
- * to that table by ClickHouse migration 0023 for exactly this reason — a filter
- * dimension the fact table does not carry cannot be answered from the fact
- * table at all.
  */
-export const FILTER_DIMENSIONS = ['referrer_domain', 'country', 'city', 'device_type'] as const
+export const FILTER_DIMENSIONS = [
+  'referrer_domain',
+  'channel',
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'country',
+  'city',
+  'device_type',
+  'browser',
+  'os',
+  'entry_page',
+  'exit_page',
+  'page',
+  'hostname',
+  'event',
+] as const
 
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number]
 
-export const FILTER_OPERATORS = ['eq', 'in'] as const
+/**
+ * The event-scoped dimensions: matched against the events inside a session
+ * rather than against one stored value of it.
+ *
+ * - `page` — the path of a page view.
+ * - `hostname` — the host of a page view's URL, lower-cased, without a port.
+ * - `event` — the name of a custom event or a conversion, whatever produced it
+ *   (the tracker, a no-code rule, a server-side call). It never matches a page
+ *   view.
+ */
+export const EVENT_FILTER_DIMENSIONS = ['page', 'hostname', 'event'] as const
+
+export type EventFilterDimension = (typeof EVENT_FILTER_DIMENSIONS)[number]
+
+export function isEventFilterDimension(value: unknown): value is EventFilterDimension {
+  return typeof value === 'string' && (EVENT_FILTER_DIMENSIONS as readonly string[]).includes(value)
+}
+
+/**
+ * The `session_facts_versions` column behind each session attribute.
+ *
+ * `channel` is absent on purpose: a channel is not stored anywhere. It is the
+ * classifier's answer for the session's entry `(referrer, utm_source,
+ * utm_medium)` tuple, and a channel clause is resolved to the tuples that
+ * classify to it before the gateway is asked (`resolveChannelFilters`).
+ */
+export const SESSION_FILTER_COLUMNS = {
+  referrer_domain: 'referrer_domain',
+  utm_source: 'utm_source',
+  utm_medium: 'utm_medium',
+  utm_campaign: 'utm_campaign',
+  utm_term: 'utm_term',
+  utm_content: 'utm_content',
+  country: 'country',
+  city: 'city',
+  device_type: 'device_type',
+  browser: 'browser',
+  os: 'os',
+  entry_page: 'entry_page_path',
+  exit_page: 'exit_page_path',
+} as const satisfies Partial<Record<FilterDimension, string>>
+
+export type SessionColumnDimension = keyof typeof SESSION_FILTER_COLUMNS
+
+export const FILTER_OPERATORS = ['is', 'is_not', 'contains', 'not_contains'] as const
 
 export type FilterOperator = (typeof FILTER_OPERATORS)[number]
 
-/** One clause. `eq` is `in` with a single value and collapses to it on bind. */
+/** The first grammar's operator names, still read as `is`. */
+const LEGACY_OPERATORS: Readonly<Record<string, FilterOperator>> = { eq: 'is', in: 'is' }
+
+export function isNegativeOperator(operator: FilterOperator): boolean {
+  return operator === 'is_not' || operator === 'not_contains'
+}
+
+export function isSubstringOperator(operator: FilterOperator): boolean {
+  return operator === 'contains' || operator === 'not_contains'
+}
+
+/**
+ * The operators a dimension takes. Every dimension takes all four but
+ * `channel`: a channel is one of eight fixed names, and a substring of a fixed
+ * name is not a question.
+ */
+export function operatorsFor(dimension: FilterDimension): readonly FilterOperator[] {
+  return dimension === 'channel' ? ['is', 'is_not'] : FILTER_OPERATORS
+}
+
+/** One property condition on an `event` clause: the property's value as text. */
+export interface FilterPropertyCondition {
+  readonly key: string
+  readonly value: string
+}
+
+/** One clause. */
 export interface AnalyticsFilter {
   readonly dimension: FilterDimension
   readonly operator: FilterOperator
   readonly values: readonly string[]
+  /**
+   * Only on an `event` clause: the event must also carry this property with
+   * exactly this value, compared the way a funnel step compares it (a string
+   * as itself, a number or boolean as its JSON text).
+   */
+  readonly where?: FilterPropertyCondition | undefined
 }
 
-/** Clauses per request. One per dimension is the ceiling, because they merge. */
-export const MAX_FILTER_CLAUSES = FILTER_DIMENSIONS.length
+/** Clauses per request. */
+export const MAX_FILTER_CLAUSES = 10
 
 /**
- * Values per dimension.
+ * Event-scoped clauses per request.
+ *
+ * Lower than the clause cap because each one is evaluated against every event
+ * of the range rather than against one row per session.
+ */
+export const MAX_EVENT_FILTER_CLAUSES = 4
+
+/**
+ * Values per clause.
  *
  * Bounded because the values reach ClickHouse as a constant array the planner
- * evaluates per row, and because a chip row with two hundred countries in it is
- * a client bug rather than a question.
+ * evaluates per row, and because a chip with two hundred countries in it is a
+ * client bug rather than a question.
  */
 export const MAX_FILTER_VALUES = 20
 
-/** Longest single value. A referrer host, a country code, a city, a device class. */
-export const MAX_FILTER_VALUE_LENGTH = 128
+/** Longest single value: long enough for a real page path. */
+export const MAX_FILTER_VALUE_LENGTH = 256
+
+/**
+ * Total characters across every value of a request.
+ *
+ * The bound values travel to ClickHouse in a query string, so the product of
+ * the three caps above is not a size anyone should be able to ask for.
+ */
+export const MAX_FILTER_TOTAL_LENGTH = 4096
+
+/** Longest property value a `where` may compare against (the funnel's own). */
+export const MAX_FILTER_PROPERTY_VALUE_LENGTH = 256
 
 export function isFilterDimension(value: unknown): value is FilterDimension {
   return typeof value === 'string' && (FILTER_DIMENSIONS as readonly string[]).includes(value)
@@ -102,7 +227,7 @@ export function isFilterOperator(value: unknown): value is FilterOperator {
  * `dimension` is populated for the one case a client can actually act on
  * without reading prose — it named something this build does not have — and
  * `supported` travels with it so the recovery does not need a second request.
- * D-F5: refuse by name, never hang, never silently ignore.
+ * Refuse by name, never hang, never silently ignore.
  */
 export interface FilterRefusal {
   readonly ok: false
@@ -120,6 +245,26 @@ export interface FilterAcceptance {
 export type FilterParseResult = FilterAcceptance | FilterRefusal
 
 /**
+ * Whether two clauses on one dimension and operator are one clause.
+ *
+ * A negative pair always is: "never A" AND "never B" is "never any of A, B",
+ * for a session attribute and an event-scoped dimension alike, so merging
+ * changes the spelling and not the answer. A positive `is` pair is one clause
+ * only on a session attribute, where the AND could match nothing (the module
+ * header). A positive pair on an event-scoped dimension is two requirements,
+ * and a `contains` pair is two requirements everywhere — `contains blog` AND
+ * `contains 2026` is a narrower question than either.
+ */
+function mergesOnRepeat(filter: AnalyticsFilter): boolean {
+  if (isNegativeOperator(filter.operator)) return true
+  return filter.operator === 'is' && !isEventFilterDimension(filter.dimension)
+}
+
+function whereKey(where: FilterPropertyCondition | undefined): string {
+  return where === undefined ? '' : `${where.key}\u0000${where.value}`
+}
+
+/**
  * Normalizes a filter set into its canonical form.
  *
  * Two things depend on this being canonical rather than merely valid:
@@ -128,36 +273,68 @@ export type FilterParseResult = FilterAcceptance | FilterRefusal
  *   two requests that differ only in the order a user clicked their chips must
  *   produce the same bytes or a shared filtered link is a cache miss for every
  *   reader after the first.
- * - **Merging.** Two clauses on one dimension are unioned, not intersected.
- *   `country = US AND country = CA` is empty and is never what a chip row meant.
+ * - **Merging.** `mergesOnRepeat` says which repeated clauses are one.
  *
- * Clauses come out in `FILTER_DIMENSIONS` order, values sorted and deduplicated,
- * and the operator is `eq` exactly when one value survived.
+ * Clauses come out in `FILTER_DIMENSIONS` order, then operator order, values
+ * sorted and deduplicated, and an exact duplicate of a clause is dropped.
  */
 export function normalizeFilters(filters: readonly AnalyticsFilter[]): readonly AnalyticsFilter[] {
-  const byDimension = new Map<FilterDimension, Set<string>>()
+  const merged = new Map<string, { filter: AnalyticsFilter; values: Set<string> }>()
+  const separate: AnalyticsFilter[] = []
+
   for (const filter of filters) {
-    const existing = byDimension.get(filter.dimension) ?? new Set<string>()
-    for (const value of filter.values) existing.add(value)
-    byDimension.set(filter.dimension, existing)
+    if (filter.values.length === 0) continue
+    if (mergesOnRepeat(filter)) {
+      const key = `${filter.dimension}\u0000${filter.operator}\u0000${whereKey(filter.where)}`
+      const existing = merged.get(key) ?? { filter, values: new Set<string>() }
+      for (const value of filter.values) existing.values.add(value)
+      merged.set(key, existing)
+    } else {
+      separate.push({ ...filter, values: [...new Set(filter.values)].sort() })
+    }
   }
 
+  const all: AnalyticsFilter[] = [
+    ...[...merged.values()].map(({ filter, values }) => ({
+      ...filter,
+      values: [...values].sort(),
+    })),
+    ...separate,
+  ]
+
+  const sortKey = (filter: AnalyticsFilter): string =>
+    [
+      String(FILTER_DIMENSIONS.indexOf(filter.dimension)).padStart(2, '0'),
+      String(FILTER_OPERATORS.indexOf(filter.operator)),
+      whereKey(filter.where),
+      JSON.stringify(filter.values),
+    ].join('\u0001')
+
+  const seen = new Set<string>()
   const normalized: AnalyticsFilter[] = []
-  for (const dimension of FILTER_DIMENSIONS) {
-    const values = byDimension.get(dimension)
-    if (values === undefined || values.size === 0) continue
-    const sorted = [...values].sort()
-    normalized.push({
-      dimension,
-      operator: sorted.length === 1 ? 'eq' : 'in',
-      values: sorted,
-    })
+  for (const filter of all.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : 1))) {
+    const key = sortKey(filter)
+    if (seen.has(key)) continue
+    seen.add(key)
+    normalized.push(
+      filter.where === undefined
+        ? { dimension: filter.dimension, operator: filter.operator, values: filter.values }
+        : {
+            dimension: filter.dimension,
+            operator: filter.operator,
+            values: filter.values,
+            where: { key: filter.where.key, value: filter.where.value },
+          },
+    )
   }
   return normalized
 }
 
+const SHAPE_MESSAGE = 'filters must be a JSON array of {dimension, operator, values}'
+
 /**
- * Parses the wire form: a JSON array of `{dimension, operator, values}`.
+ * Parses the wire form: a JSON array of `{dimension, operator, values}`, with
+ * an optional `where: {key: value}` on an `event` clause.
  *
  * JSON rather than a compact `dimension:op:value` string, and that is a
  * deliberate trade of URL prettiness for one property: a city name may contain a
@@ -167,8 +344,8 @@ export function normalizeFilters(filters: readonly AnalyticsFilter[]): readonly 
  *
  * An **absent** parameter is the empty set rather than an error — every caller
  * written before filters existed keeps working, and an unfiltered read must stay
- * on the rollups (D-F4). A *present* but malformed one is refused, because the
- * caller believed it was filtering and silently would not have been.
+ * on the rollups. A *present* but malformed one is refused, because the caller
+ * believed it was filtering and silently would not have been.
  */
 export function parseAnalyticsFilters(raw: string | undefined | null): FilterParseResult {
   if (raw === undefined || raw === null || raw.trim() === '') return { ok: true, filters: [] }
@@ -177,24 +354,27 @@ export function parseAnalyticsFilters(raw: string | undefined | null): FilterPar
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return { ok: false, message: 'filters must be a JSON array of {dimension, operator, values}' }
+    return { ok: false, message: SHAPE_MESSAGE }
   }
-  if (!Array.isArray(parsed)) {
-    return { ok: false, message: 'filters must be a JSON array of {dimension, operator, values}' }
-  }
+  if (!Array.isArray(parsed)) return { ok: false, message: SHAPE_MESSAGE }
   if (parsed.length > MAX_FILTER_CLAUSES) {
-    return {
-      ok: false,
-      message: `filters accepts at most ${MAX_FILTER_CLAUSES} clauses, one per dimension`,
-    }
+    return { ok: false, message: `filters accepts at most ${MAX_FILTER_CLAUSES} clauses` }
   }
 
   const filters: AnalyticsFilter[] = []
+  let totalLength = 0
   for (const entry of parsed) {
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
       return { ok: false, message: 'each filter must be an object {dimension, operator, values}' }
     }
     const clause = entry as Record<string, unknown>
+    const unknownKey = Object.keys(clause).find(
+      (key) => !['dimension', 'operator', 'values', 'where'].includes(key),
+    )
+    if (unknownKey !== undefined) {
+      return { ok: false, message: `unsupported filter field: ${unknownKey}` }
+    }
+
     const dimension = clause['dimension']
     if (!isFilterDimension(dimension)) {
       return {
@@ -204,13 +384,22 @@ export function parseAnalyticsFilters(raw: string | undefined | null): FilterPar
         supported: FILTER_DIMENSIONS,
       }
     }
-    const operator = clause['operator'] ?? 'in'
-    if (!isFilterOperator(operator)) {
+
+    const rawOperator = clause['operator'] ?? 'is'
+    const operator =
+      typeof rawOperator === 'string' && Object.hasOwn(LEGACY_OPERATORS, rawOperator)
+        ? LEGACY_OPERATORS[rawOperator]
+        : rawOperator
+    const supportedOperators = operatorsFor(dimension)
+    if (!isFilterOperator(operator) || !supportedOperators.includes(operator)) {
       return {
         ok: false,
-        message: `unsupported filter operator: ${describe(operator)}`,
-        operator: typeof operator === 'string' ? operator : describe(operator),
-        supported: FILTER_OPERATORS,
+        message: isFilterOperator(operator)
+          ? `filter on ${dimension} does not take the ${operator} operator`
+          : `unsupported filter operator: ${describe(rawOperator)}`,
+        dimension,
+        operator: typeof rawOperator === 'string' ? rawOperator : describe(rawOperator),
+        supported: supportedOperators,
       }
     }
 
@@ -229,12 +418,12 @@ export function parseAnalyticsFilters(raw: string | undefined | null): FilterPar
         dimension,
       }
     }
-    if (operator === 'eq' && rawValues.length !== 1) {
+    if (rawOperator === 'eq' && rawValues.length !== 1) {
       return {
         ok: false,
-        message: `filter on ${dimension} uses eq, which takes exactly one value — use in`,
+        message: `filter on ${dimension} uses eq, which takes exactly one value — use is`,
         dimension,
-        operator,
+        operator: 'eq',
       }
     }
 
@@ -247,43 +436,329 @@ export function parseAnalyticsFilters(raw: string | undefined | null): FilterPar
           dimension,
         }
       }
+      // The empty string is a real stored value for a session attribute — no
+      // referrer is Direct, an untagged visit has no campaign — and `is ""` is
+      // how that is asked for. It is never a substring to search for, and no
+      // page, host or event is named by it.
+      if (value === '' && (isSubstringOperator(operator) || isEventFilterDimension(dimension))) {
+        return {
+          ok: false,
+          message: `filter on ${dimension} with ${operator} does not take an empty value`,
+          dimension,
+          operator,
+        }
+      }
+      if (dimension === 'channel' && !isChannel(value)) {
+        return {
+          ok: false,
+          message: `unsupported channel: ${value}`,
+          dimension,
+          supported: CHANNELS,
+        }
+      }
+      totalLength += value.length
       values.push(value)
     }
 
-    filters.push({ dimension, operator, values })
+    const where = parseWhere(clause['where'], dimension)
+    if (!where.ok) return where
+    if (where.condition !== undefined) {
+      totalLength += where.condition.key.length + where.condition.value.length
+    }
+
+    filters.push(
+      where.condition === undefined
+        ? { dimension, operator, values }
+        : { dimension, operator, values, where: where.condition },
+    )
   }
 
-  return { ok: true, filters: normalizeFilters(filters) }
+  if (totalLength > MAX_FILTER_TOTAL_LENGTH) {
+    return {
+      ok: false,
+      message: `filter values total at most ${MAX_FILTER_TOTAL_LENGTH} characters`,
+    }
+  }
+
+  const normalized = normalizeFilters(filters)
+  // Checked after the merge, because the merge is what can exceed it: two
+  // clauses of twenty countries are one clause of forty.
+  const tooWide = normalized.find((filter) => filter.values.length > MAX_FILTER_VALUES)
+  if (tooWide !== undefined) {
+    return {
+      ok: false,
+      message: `filter on ${tooWide.dimension} accepts at most ${MAX_FILTER_VALUES} values`,
+      dimension: tooWide.dimension,
+    }
+  }
+  const eventClauses = normalized.filter((filter) => isEventFilterDimension(filter.dimension))
+  if (eventClauses.length > MAX_EVENT_FILTER_CLAUSES) {
+    return {
+      ok: false,
+      message:
+        `filters accepts at most ${MAX_EVENT_FILTER_CLAUSES} clauses on ` +
+        `${EVENT_FILTER_DIMENSIONS.join(', ')} together`,
+    }
+  }
+
+  return { ok: true, filters: normalized }
+}
+
+function parseWhere(
+  raw: unknown,
+  dimension: FilterDimension,
+): { ok: true; condition: FilterPropertyCondition | undefined } | FilterRefusal {
+  if (raw === undefined || raw === null) return { ok: true, condition: undefined }
+  if (dimension !== 'event') {
+    return {
+      ok: false,
+      message: `filter on ${dimension} does not take a where condition — only event does`,
+      dimension,
+    }
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, message: 'where must be an object {property_key: value}', dimension }
+  }
+  const entries = Object.entries(raw as Record<string, unknown>)
+  if (entries.length === 0) return { ok: true, condition: undefined }
+  if (entries.length > 1) {
+    return { ok: false, message: 'where takes exactly one property condition', dimension }
+  }
+  const [key, value] = entries[0] as [string, unknown]
+  if (!propertyKeySchema.safeParse(key).success) {
+    return { ok: false, message: 'where names an invalid property key', dimension }
+  }
+  if (typeof value !== 'string' || value.length > MAX_FILTER_PROPERTY_VALUE_LENGTH) {
+    return {
+      ok: false,
+      message: `where compares against a string of at most ${MAX_FILTER_PROPERTY_VALUE_LENGTH} characters`,
+      dimension,
+    }
+  }
+  return { ok: true, condition: { key, value } }
 }
 
 function describe(value: unknown): string {
   return typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
 }
 
-/** Whether a read carries any filter at all — the D-F4 routing question. */
+/** Whether a read carries any filter at all — the routing question. */
 export function hasActiveFilters(filters: readonly AnalyticsFilter[]): boolean {
   return filters.some((filter) => filter.values.length > 0)
 }
 
-/**
- * The values bound for one dimension, or an empty list when it is not filtered.
- *
- * The gateway binds **every** dimension on every filtered read — an inactive one
- * as an empty list beside an `_on = 0` flag — because its definition checker
- * rejects an unbound placeholder and a bound-but-unused parameter with equal
- * loudness, and because a statement whose shape depends on the request is a
- * statement that is no longer a module-load constant (D-F3).
- */
-export function filterValuesFor(
-  filters: readonly AnalyticsFilter[],
-  dimension: FilterDimension,
-): readonly string[] {
-  return filters.find((filter) => filter.dimension === dimension)?.values ?? []
+/** Whether a filter set names a channel, and so needs resolving first. */
+export function hasChannelFilter(filters: readonly AnalyticsFilter[]): boolean {
+  return filters.some((filter) => filter.dimension === 'channel')
+}
+
+/** The wire form of a filter set: what `parseAnalyticsFilters` reads back. */
+export function serializeAnalyticsFilters(filters: readonly AnalyticsFilter[]): string {
+  return JSON.stringify(
+    filters.map((filter) => ({
+      dimension: filter.dimension,
+      operator: filter.operator,
+      values: filter.values,
+      ...(filter.where === undefined ? {} : { where: { [filter.where.key]: filter.where.value } }),
+    })),
+  )
 }
 
 /** A stable, human-readable rendering, for logs and error details. */
 export function describeFilters(filters: readonly AnalyticsFilter[]): string {
   return normalizeFilters(filters)
-    .map((filter) => `${filter.dimension} ${filter.operator} [${filter.values.join(', ')}]`)
+    .map((filter) => {
+      const where =
+        filter.where === undefined ? '' : ` where ${filter.where.key} = ${filter.where.value}`
+      return `${filter.dimension} ${filter.operator} [${filter.values.join(', ')}]${where}`
+    })
     .join(' AND ')
+}
+
+// ---------------------------------------------------------------------------
+// Channel resolution
+// ---------------------------------------------------------------------------
+
+/**
+ * The dimension a channel clause becomes before the gateway sees it.
+ *
+ * A channel is computed, never stored (`channel.ts`): the Sources card
+ * classifies each `(referrer, utm_source, utm_medium)` tuple at read time, and
+ * a rule that also lived in SQL would be a second definition that drifts from
+ * the first. So a channel filter is answered in two steps. The API reads the
+ * distinct entry tuples of the range's sessions, classifies each with the same
+ * function the card uses, and hands the gateway the tuples that matched as an
+ * ordinary `is` / `is_not` clause on this dimension.
+ *
+ * It is not part of the public vocabulary: `parseAnalyticsFilters` refuses it
+ * like any other unknown name.
+ */
+export const SOURCE_TUPLE_DIMENSION = 'source_tuple'
+
+/**
+ * The most distinct entry tuples a channel filter resolves over.
+ *
+ * Past it the filter is refused by name rather than answered from the head of
+ * the list — a channel filter that silently forgot the long tail would
+ * under-count exactly the channels made of many small sources.
+ */
+export const MAX_SOURCE_TUPLES = 1000
+
+const SOURCE_TUPLE_SEPARATOR = '\u001f'
+
+export interface SourceTuple {
+  readonly referrerDomain: string
+  readonly utmSource: string
+  readonly utmMedium: string
+}
+
+/** One tuple as the gateway compares it. The statement builds the same string. */
+export function sourceTupleKey(tuple: SourceTuple): string {
+  return [tuple.referrerDomain, tuple.utmSource, tuple.utmMedium].join(SOURCE_TUPLE_SEPARATOR)
+}
+
+export type ResolvedFilterDimension =
+  Exclude<FilterDimension, 'channel'> | typeof SOURCE_TUPLE_DIMENSION
+
+/** A clause as the gateway takes it: no `channel`, possibly a `source_tuple`. */
+export interface ResolvedAnalyticsFilter {
+  readonly dimension: ResolvedFilterDimension
+  readonly operator: FilterOperator
+  readonly values: readonly string[]
+  readonly where?: FilterPropertyCondition | undefined
+}
+
+export const RESOLVED_FILTER_DIMENSIONS: readonly ResolvedFilterDimension[] = [
+  ...FILTER_DIMENSIONS.filter(
+    (dimension): dimension is Exclude<FilterDimension, 'channel'> => dimension !== 'channel',
+  ),
+  SOURCE_TUPLE_DIMENSION,
+]
+
+/**
+ * Replaces every channel clause with the entry tuples that classify to it.
+ *
+ * A channel no tuple of the range belongs to resolves to an EMPTY value list,
+ * which is kept rather than dropped: `is` over nothing selects no session and
+ * `is_not` over nothing selects every one, and both are the right answer.
+ */
+export function resolveChannelFilters(
+  filters: readonly AnalyticsFilter[],
+  tuples: readonly SourceTuple[],
+): readonly ResolvedAnalyticsFilter[] {
+  let classified: readonly { key: string; channel: Channel }[] | null = null
+  return filters.map((filter) => {
+    if (filter.dimension !== 'channel') return filter as ResolvedAnalyticsFilter
+    classified ??= tuples.map((tuple) => ({
+      key: sourceTupleKey(tuple),
+      channel: classifyChannel(tuple),
+    }))
+    const wanted = new Set(filter.values)
+    return {
+      dimension: SOURCE_TUPLE_DIMENSION,
+      operator: filter.operator,
+      values: [
+        ...new Set(classified.filter((row) => wanted.has(row.channel)).map((row) => row.key)),
+      ].sort(),
+    }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// The reference semantics
+// ---------------------------------------------------------------------------
+
+/** What a filter is evaluated against: one session and the events inside it. */
+export interface FilterSubject {
+  /** The session's stored value per session attribute; absent reads as `''`. */
+  readonly attributes: Readonly<Partial<Record<SessionColumnDimension, string>>>
+  readonly events: readonly FilterSubjectEvent[]
+}
+
+export interface FilterSubjectEvent {
+  readonly type: 'page_view' | 'custom_event' | 'conversion'
+  /** The page path of a page view; ignored otherwise. */
+  readonly pagePath?: string
+  /** The host of a page view's URL; ignored otherwise. */
+  readonly hostname?: string
+  /** The name of a custom event or conversion; ignored for a page view. */
+  readonly name?: string
+  readonly properties?: Readonly<Record<string, unknown>>
+}
+
+/** One value against a clause's values, before any negation. */
+export function filterValueMatches(
+  operator: FilterOperator,
+  values: readonly string[],
+  actual: string,
+): boolean {
+  if (isSubstringOperator(operator)) {
+    const haystack = actual.toLowerCase()
+    return values.some((value) => haystack.includes(value.toLowerCase()))
+  }
+  return values.includes(actual)
+}
+
+function propertyText(value: unknown): string | null {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return JSON.stringify(value)
+  return null
+}
+
+function eventMatches(filter: AnalyticsFilter, event: FilterSubjectEvent): boolean {
+  switch (filter.dimension) {
+    case 'page':
+      return (
+        event.type === 'page_view' &&
+        filterValueMatches(filter.operator, filter.values, event.pagePath ?? '')
+      )
+    case 'hostname':
+      return (
+        event.type === 'page_view' &&
+        filterValueMatches(filter.operator, filter.values, (event.hostname ?? '').toLowerCase())
+      )
+    case 'event':
+      return (
+        event.type !== 'page_view' &&
+        filterValueMatches(filter.operator, filter.values, event.name ?? '') &&
+        (filter.where === undefined ||
+          propertyText(event.properties?.[filter.where.key]) === filter.where.value)
+      )
+    default:
+      return false
+  }
+}
+
+/**
+ * Whether one session is selected by a filter set — the rule, executable.
+ *
+ * This is the definition the gateway's statement is tested against, not a
+ * second implementation anyone calls at runtime: the integration suite builds
+ * sessions, asks ClickHouse, and compares with this.
+ */
+export function sessionMatchesFilters(
+  subject: FilterSubject,
+  filters: readonly AnalyticsFilter[],
+): boolean {
+  return normalizeFilters(filters).every((filter) => {
+    const negative = isNegativeOperator(filter.operator)
+    let matched: boolean
+    if (isEventFilterDimension(filter.dimension)) {
+      matched = subject.events.some((event) => eventMatches(filter, event))
+    } else if (filter.dimension === 'channel') {
+      const channel = classifyChannel({
+        referrerDomain: subject.attributes.referrer_domain ?? '',
+        utmSource: subject.attributes.utm_source ?? '',
+        utmMedium: subject.attributes.utm_medium ?? '',
+      })
+      matched = filter.values.includes(channel)
+    } else {
+      matched = filterValueMatches(
+        filter.operator,
+        filter.values,
+        subject.attributes[filter.dimension] ?? '',
+      )
+    }
+    return negative ? !matched : matched
+  })
 }

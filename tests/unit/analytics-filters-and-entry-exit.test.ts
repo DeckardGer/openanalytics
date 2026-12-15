@@ -1,4 +1,3 @@
-import { ApiError } from '@openanalytics/contracts'
 import { FILTER_DIMENSIONS, normalizeFilters, parseAnalyticsFilters } from '@openanalytics/domain'
 import { describe, expect, it } from 'vitest'
 import { AnalyticsService } from '../../apps/api/src/analytics/service.ts'
@@ -54,7 +53,7 @@ function serviceWith(responder: Responder) {
 }
 
 const base = { siteId: SITE, timezone: 'UTC', limit: 100, ...RANGE }
-const US = [{ dimension: 'country' as const, operator: 'eq' as const, values: ['US'] }]
+const US = [{ dimension: 'country' as const, operator: 'is' as const, values: ['US'] }]
 
 // ---------------------------------------------------------------------------
 // The grammar
@@ -69,14 +68,14 @@ describe('the filter grammar (D-F2, D-F5)', () => {
   })
 
   it('refuses an unknown dimension BY NAME and says what it does have', () => {
-    const parsed = parseAnalyticsFilters('[{"dimension":"browser","values":["Chrome"]}]')
+    const parsed = parseAnalyticsFilters('[{"dimension":"region","values":["CA"]}]')
     expect(parsed.ok).toBe(false)
     if (parsed.ok) return
-    expect(parsed.dimension).toBe('browser')
+    expect(parsed.dimension).toBe('region')
     expect(parsed.supported).toContain('country')
     // A silently dropped clause answers a question nobody asked with numbers
     // that look right, which is worse than a refusal a client can render.
-    expect(parsed.message).toContain('browser')
+    expect(parsed.message).toContain('region')
   })
 
   it('refuses an unknown operator and an eq with two values', () => {
@@ -96,7 +95,7 @@ describe('the filter grammar (D-F2, D-F5)', () => {
     )
     expect(parsed).toEqual({
       ok: true,
-      filters: [{ dimension: 'country', operator: 'in', values: ['CA', 'US'] }],
+      filters: [{ dimension: 'country', operator: 'is', values: ['CA', 'US'] }],
     })
   })
 
@@ -106,17 +105,17 @@ describe('the filter grammar (D-F2, D-F5)', () => {
     // clicked — otherwise the second reader pays for the first reader's query
     // all over again.
     const a = normalizeFilters([
-      { dimension: 'device_type', operator: 'eq', values: ['mobile'] },
-      { dimension: 'country', operator: 'in', values: ['US', 'CA', 'US'] },
+      { dimension: 'device_type', operator: 'is', values: ['mobile'] },
+      { dimension: 'country', operator: 'is', values: ['US', 'CA', 'US'] },
     ])
     const b = normalizeFilters([
-      { dimension: 'country', operator: 'in', values: ['CA', 'US'] },
-      { dimension: 'device_type', operator: 'eq', values: ['mobile'] },
+      { dimension: 'country', operator: 'is', values: ['CA', 'US'] },
+      { dimension: 'device_type', operator: 'is', values: ['mobile'] },
     ])
     expect(a).toEqual(b)
     expect(a).toEqual([
-      { dimension: 'country', operator: 'in', values: ['CA', 'US'] },
-      { dimension: 'device_type', operator: 'eq', values: ['mobile'] },
+      { dimension: 'country', operator: 'is', values: ['CA', 'US'] },
+      { dimension: 'device_type', operator: 'is', values: ['mobile'] },
     ])
   })
 })
@@ -178,16 +177,162 @@ describe('what a filtered read routes to', () => {
     await service.geography({
       ...base,
       filters: [
-        { dimension: 'device_type', operator: 'eq', values: ['mobile'] },
-        { dimension: 'country', operator: 'in', values: ['US', 'CA'] },
+        { dimension: 'device_type', operator: 'is', values: ['mobile'] },
+        { dimension: 'country', operator: 'is', values: ['US', 'CA'] },
       ],
     })
 
     const call = gateway.calls.find((c) => c.operation === 'analytics.filtered_geography_hour')
     expect(call?.params['filters']).toEqual([
-      { dimension: 'country', operator: 'in', values: ['CA', 'US'] },
-      { dimension: 'device_type', operator: 'eq', values: ['mobile'] },
+      { dimension: 'country', operator: 'is', values: ['CA', 'US'] },
+      { dimension: 'device_type', operator: 'is', values: ['mobile'] },
     ])
+    // No channel clause, so nothing had to be resolved first.
+    expect(gateway.calls.map((c) => c.operation)).not.toContain('analytics.session_source_tuples')
+  })
+
+  it('routes every filterable read to its filtered operation', async () => {
+    const { service, gateway } = serviceWith((operation) =>
+      operation === 'analytics.freshness' ? FRESH : [],
+    )
+    const page = [{ dimension: 'page' as const, operator: 'is_not' as const, values: ['/pricing'] }]
+    await service.customEvents({ ...base, filters: page })
+    await service.customEventProperties({
+      ...base,
+      limit: 10,
+      eventName: 'signup',
+      allowedKeys: null,
+      filters: page,
+    })
+    await service.sessions({
+      ...base,
+      finalizedThrough: new Date('2026-07-05T00:00:00.000Z'),
+      filters: page,
+    })
+    await service.funnel({
+      ...base,
+      scope: 'visitor',
+      steps: ['/', '/pricing'],
+      windowMs: 60_000,
+      withRevenue: false,
+      filters: page,
+    })
+
+    const operations = gateway.calls.map((call) => call.operation)
+    expect(operations).toEqual(
+      expect.arrayContaining([
+        'analytics.filtered_custom_events_hour',
+        'analytics.filtered_custom_event_properties_hour',
+        'analytics.filtered_sessions_hour',
+        'analytics.filtered_funnel_visitor',
+      ]),
+    )
+    // And none of the reads a filter cannot be applied to were made beside
+    // them: not the rollups, not either session layer, and not the event
+    // samples, which have no session and would describe excluded traffic.
+    for (const unfiltered of [
+      'analytics.custom_events_hour',
+      'analytics.custom_event_samples_hour',
+      'analytics.custom_event_properties_hour',
+      'analytics.sessions_finalized_hour',
+      'analytics.sessions_provisional_hour',
+      'analytics.funnel_visitor',
+    ]) {
+      expect(operations, unfiltered).not.toContain(unfiltered)
+    }
+    for (const call of gateway.calls) {
+      if (!call.operation.startsWith('analytics.filtered_')) continue
+      expect(call.params['filters'], call.operation).toEqual(page)
+    }
+  })
+
+  it('leaves an unfiltered funnel and session read on the statements they always ran', async () => {
+    const { service, gateway } = serviceWith((operation) =>
+      operation === 'analytics.freshness' ? FRESH : [],
+    )
+    await service.funnel({
+      ...base,
+      scope: 'session',
+      steps: ['/', '/pricing'],
+      windowMs: 60_000,
+      withRevenue: false,
+    })
+    await service.sessions({ ...base, finalizedThrough: new Date('2026-07-05T00:00:00.000Z') })
+    const operations = gateway.calls.map((call) => call.operation)
+    expect(operations).toContain('analytics.funnel_session')
+    expect(operations).toContain('analytics.sessions_finalized_hour')
+    expect(operations.filter((id) => id.startsWith('analytics.filtered_'))).toEqual([])
+  })
+})
+
+describe('a channel filter', () => {
+  const TUPLES = [
+    { referrer_domain: 'google.com', utm_source: '', utm_medium: '', sessions: '40' },
+    { referrer_domain: 'google.com', utm_source: 'google', utm_medium: 'cpc', sessions: '9' },
+    { referrer_domain: '', utm_source: '', utm_medium: '', sessions: '30' },
+  ]
+  const PAID = [{ dimension: 'channel' as const, operator: 'is' as const, values: ['paid'] }]
+
+  it('is resolved to the entry tuples the classifier calls that channel', async () => {
+    const { service, gateway } = serviceWith((operation) =>
+      operation === 'analytics.freshness'
+        ? FRESH
+        : operation === 'analytics.session_source_tuples'
+          ? TUPLES
+          : [],
+    )
+    await service.pages({ ...base, filters: PAID })
+
+    const tuples = gateway.calls.find((c) => c.operation === 'analytics.session_source_tuples')
+    // The window the filtered reads select sessions in: a session cap before
+    // the range, because such a session can own events inside it.
+    expect(tuples?.params).toEqual({
+      site_id: SITE,
+      from: '2026-06-30T00:00:00.000Z',
+      to: RANGE.to,
+    })
+    const call = gateway.calls.find((c) => c.operation === 'analytics.filtered_pages_hour')
+    expect(call?.params['filters']).toEqual([
+      { dimension: 'source_tuple', operator: 'is', values: ['google.com\u001fgoogle\u001fcpc'] },
+    ])
+  })
+
+  it('resolves the comparison period over its own sessions', async () => {
+    const { service, gateway } = serviceWith((operation) =>
+      operation === 'analytics.freshness'
+        ? FRESH
+        : operation === 'analytics.session_source_tuples'
+          ? TUPLES
+          : [{ events: '1', pageviews: '1', visitors: '1', billable_events: '1' }],
+    )
+    await service.overview({ ...base, filters: PAID, compare: true })
+    const windows = gateway.calls
+      .filter((c) => c.operation === 'analytics.session_source_tuples')
+      .map((c) => c.params['to'])
+    expect(new Set(windows).size).toBe(2)
+  })
+
+  it('is refused by name over a range with too many sources to classify', async () => {
+    // Resolving over the head of the list would drop the long tail silently,
+    // and a channel made of many small sources is where the tail is the answer.
+    const many = Array.from({ length: 1001 }, (_, index) => ({
+      referrer_domain: `site-${index}.example`,
+      utm_source: '',
+      utm_medium: '',
+      sessions: '1',
+    }))
+    const { service, gateway } = serviceWith((operation) =>
+      operation === 'analytics.freshness'
+        ? FRESH
+        : operation === 'analytics.session_source_tuples'
+          ? many
+          : [],
+    )
+    await expect(service.pages({ ...base, filters: PAID })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { dimension: 'channel', max_sources: 1000 },
+    })
+    expect(gateway.calls.map((c) => c.operation)).not.toContain('analytics.filtered_pages_hour')
   })
 
   it('reads the filtered entry/exit twin so one row describes one population', async () => {
@@ -207,13 +352,17 @@ describe('what a filtered read routes to', () => {
 
 describe('a filtered read that cannot be served is refused, not hung (D-F5)', () => {
   it('names the report that has no filtered operation', async () => {
-    const { service } = serviceWith((operation) =>
+    // Web vitals are stored per metric and device with no session in them, so
+    // there is nothing for a session filter to select. Refused by name rather
+    // than answered unfiltered under a filtered heading.
+    const { service, gateway } = serviceWith((operation) =>
       operation === 'analytics.freshness' ? FRESH : [],
     )
-    await expect(service.customEvents({ ...base, filters: US })).rejects.toThrow(ApiError)
-    await expect(service.customEvents({ ...base, filters: US })).rejects.toMatchObject({
+    await expect(service.performance({ ...base, filters: US })).rejects.toMatchObject({
       code: 'VALIDATION_FAILED',
+      message: 'this report does not accept a filter yet',
     })
+    expect(gateway.calls.map((call) => call.operation)).not.toContain('analytics.performance_hour')
   })
 
   it('names a range wider than the raw path can serve, with the cap in it', async () => {
@@ -393,7 +542,7 @@ describe('sorting is a server decision (D-E2)', () => {
 // ---------------------------------------------------------------------------
 
 describe('every read surface can ask the same question', () => {
-  /** The six reports D-F2 makes filterable, by the `/v1/read` path they mount at. */
+  /** Every read that applies a filter, by the `/v1/read` path it mounts at. */
   const FILTERABLE_PATHS = [
     '/read/analytics/overview',
     '/read/analytics/timeseries',
@@ -402,6 +551,10 @@ describe('every read surface can ask the same question', () => {
     '/read/analytics/sources/referrer-paths',
     '/read/analytics/geography',
     '/read/analytics/devices',
+    '/read/analytics/sessions',
+    '/read/analytics/custom-events',
+    '/read/analytics/custom-events/properties',
+    '/read/analytics/funnel',
   ]
 
   it('offers `filters` on every filterable MCP tool, and on no other', () => {

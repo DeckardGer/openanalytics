@@ -75,11 +75,17 @@ describe('operation registry', () => {
       'analytics.custom_events_hour',
       'analytics.devices_day',
       'analytics.devices_hour',
+      'analytics.filtered_custom_event_properties_day',
+      'analytics.filtered_custom_event_properties_hour',
+      'analytics.filtered_custom_events_day',
+      'analytics.filtered_custom_events_hour',
       // The filtered family (ADR-0075, D-F2/D-F3). Additional operations, never
       // a widening of the unfiltered ones: an unfiltered read must keep routing
       // to its rollup, and these refuse an empty filter set outright.
       'analytics.filtered_devices_day',
       'analytics.filtered_devices_hour',
+      'analytics.filtered_funnel_session',
+      'analytics.filtered_funnel_visitor',
       'analytics.filtered_geography_day',
       'analytics.filtered_geography_hour',
       'analytics.filtered_overview_day',
@@ -92,6 +98,9 @@ describe('operation registry', () => {
       // list and a per-host row cap. The filtered twin keeps a filtered card's
       // paths on the card's own sessions.
       'analytics.filtered_referrer_paths',
+      'analytics.filtered_sessions_day',
+      'analytics.filtered_sessions_day_local',
+      'analytics.filtered_sessions_hour',
       'analytics.filtered_sources_day',
       'analytics.filtered_sources_hour',
       'analytics.filtered_timeseries_day',
@@ -167,6 +176,7 @@ describe('operation registry', () => {
       'analytics.revenue_transaction_journey',
       'analytics.revenue_transactions',
       'analytics.revenue_unconverted',
+      'analytics.session_source_tuples',
       'analytics.sessions_finalized_day',
       'analytics.sessions_finalized_day_local',
       'analytics.sessions_finalized_hour',
@@ -227,6 +237,20 @@ describe('operation registry', () => {
       // a hard site filter, the way the funnel earns its own exception.
       'analytics.filtered_overview_hour',
       'analytics.filtered_overview_day',
+      'analytics.filtered_custom_events_hour',
+      'analytics.filtered_custom_events_day',
+      'analytics.filtered_custom_event_properties_hour',
+      'analytics.filtered_custom_event_properties_day',
+      'analytics.filtered_funnel_visitor',
+      'analytics.filtered_funnel_session',
+      // The two that count SESSIONS rather than events. They read the raw
+      // table only to match an event-scoped clause (page, hostname, event),
+      // behind the `{ev_on}` gate a set without one leaves closed.
+      'analytics.filtered_sessions_hour',
+      'analytics.filtered_sessions_day',
+      'analytics.filtered_sessions_day_local',
+      'analytics.filtered_page_sessions_hour',
+      'analytics.filtered_page_sessions_day',
       'analytics.filtered_timeseries_minute',
       'analytics.filtered_timeseries_hour',
       'analytics.filtered_timeseries_day',
@@ -255,12 +279,14 @@ describe('operation registry', () => {
     }
   })
 
-  it('keeps the entry/exit reads off the raw table entirely (ADR-0075, D-E1)', () => {
-    // Both variants — filtered and not — are pure session-fact reads. The
-    // filtered one is the single filtered operation that needs no raw access at
-    // all, because the population it counts IS the fact rows, and that is worth
-    // pinning: a future edit reaching for events_raw here would pay a raw scan
-    // for a number the facts already hold.
+  it('keeps the unfiltered entry/exit reads off the raw table entirely (ADR-0075, D-E1)', () => {
+    // A pure session-fact read: a future edit reaching for events_raw here
+    // would pay a raw scan for a number the facts already hold.
+    for (const id of ['analytics.page_sessions_hour', 'analytics.page_sessions_day']) {
+      const operation = findOperation(id)!
+      expect(operation.sql).not.toMatch(/events_raw/i)
+      expect(operation.sql).toContain('session_facts_versions')
+    }
     for (const id of [
       'analytics.page_sessions_hour',
       'analytics.page_sessions_day',
@@ -268,8 +294,6 @@ describe('operation registry', () => {
       'analytics.filtered_page_sessions_day',
     ]) {
       const operation = findOperation(id)!
-      expect(operation.sql).not.toMatch(/events_raw/i)
-      expect(operation.sql).toContain('session_facts_versions')
       // Migration 0013's read contract, in the only order that is correct:
       // latest version per session FIRST, retraction filtered AFTER.
       expect(operation.sql).toContain('argMax(sfv.engaged, sfv.version)')
@@ -277,6 +301,21 @@ describe('operation registry', () => {
         operation.sql.indexOf('WHERE cur.retracted = 0'),
       )
     }
+  })
+
+  it('reads events for a filter only behind a gate a session-attribute filter leaves closed', () => {
+    // Every filtered statement carries the events pass that matches the
+    // event-scoped clauses, and a filter set without one must not pay for it:
+    // `{ev_on}` is bound 0, the pass's WHERE is constant-false, and ClickHouse
+    // never opens the table for it.
+    const filtered = findOperation('analytics.filtered_page_sessions_hour')!
+    expect(filtered.sql).toMatch(
+      /FROM events_raw AS fe\s+WHERE fe\.site_id = \{site_id:UUID\}\s+AND \{ev_on:UInt8\} = 1/,
+    )
+    const bind = (filters: unknown) =>
+      filtered.bindParams({ site_id: SITE, ...DAY_RANGE, limit: 10, filters })
+    expect(bind([{ dimension: 'country', operator: 'is', values: ['US'] }])['ev_on']).toBe(0)
+    expect(bind([{ dimension: 'page', operator: 'is', values: ['/pricing'] }])['ev_on']).toBe(1)
   })
 
   it('refuses a filtered operation that carries no filter at all (ADR-0075, D-F4)', () => {
@@ -294,45 +333,102 @@ describe('operation registry', () => {
         site_id: SITE,
         ...DAY_RANGE,
         limit: 10,
-        filters: [{ dimension: 'country', operator: 'in', values: ['US'] }],
+        filters: [{ dimension: 'country', operator: 'is', values: ['US'] }],
       }),
     ).not.toThrow()
   })
 
-  it('binds a filter value, never splices it (ADR-0075, D-F3)', () => {
-    // The value never appears in the statement, and every dimension is bound on
-    // every call — an inactive one as an off-flag beside an empty list — which
-    // is what keeps the SQL a module-load constant a fifth dimension need not
-    // edit.
+  it('binds a clause into a slot, never splices it (ADR-0075, D-F3)', () => {
+    // The dimension, the operator and the values are all VALUES. The statement
+    // names every dimension it can compare as a literal of its own and takes
+    // which one a slot means as a parameter, so no caller string is ever part
+    // of the SQL and a new dimension edits a list, not a statement.
     const filtered = findOperation('analytics.filtered_geography_hour')!
     const bound = filtered.bindParams({
       site_id: SITE,
       ...DAY_RANGE,
       limit: 10,
-      // An apostrophe, because a real city has one and a hand-rolled ClickHouse
-      // array literal is exactly where that would have broken.
-      filters: [{ dimension: 'city', operator: 'eq', values: ["N'Djamena"] }],
+      filters: [
+        // An apostrophe, because a real city has one and a hand-rolled
+        // ClickHouse array literal is exactly where that would have broken.
+        { dimension: 'city', operator: 'is_not', values: ["N'Djamena"] },
+        { dimension: 'utm_campaign', operator: 'contains', values: ['50%_off'] },
+        { dimension: 'page', operator: 'not_contains', values: ['/admin'] },
+        {
+          dimension: 'event',
+          operator: 'is',
+          values: ['signup_done'],
+          where: { key: 'plan_tier', value: 'enterprise' },
+        },
+      ],
     })
-    expect(filtered.sql).not.toContain('Djamena')
-    expect(bound['f_city']).toBe(JSON.stringify(["N'Djamena"]))
-    expect(bound['f_city_on']).toBe(1)
-    expect(bound['f_country_on']).toBe(0)
-    expect(bound['f_country']).toBe('[]')
+    for (const value of [
+      'Djamena',
+      '50%_off',
+      '/admin',
+      'signup_done',
+      'plan_tier',
+      'enterprise',
+    ]) {
+      expect(filtered.sql, value).not.toContain(value)
+    }
+    expect(bound).toMatchObject({
+      s1_on: 1,
+      s1_dim: 'city',
+      s1_sub: 0,
+      s1_neg: 1,
+      s1_vals: JSON.stringify(["N'Djamena"]),
+      s2_on: 1,
+      s2_dim: 'utm_campaign',
+      s2_sub: 1,
+      s2_neg: 0,
+      // A `%` and an `_` travel as themselves: `contains` is a substring
+      // search, not a LIKE, so there is no pattern for them to be part of.
+      s2_vals: JSON.stringify(['50%_off']),
+      s3_on: 0,
+      s3_dim: '',
+      s3_vals: '[]',
+      ev_on: 1,
+      e1_dim: 'page',
+      e1_sub: 1,
+      e2_dim: 'event',
+      e2_pk: 'plan_tier',
+      e2_pv: 'enterprise',
+      e3_on: 0,
+      // Slot 1 is negative ("never"), slot 2 positive ("at least once").
+      ev_neg: 1,
+      ev_pos: 2,
+    })
+    expect(filtered.sql).not.toMatch(/\blike\(/i)
+    expect(filtered.sql).toContain('multiSearchAnyCaseInsensitiveUTF8(')
   })
 
   it('opens the session window a full session cap before the range (ADR-0075)', () => {
     // A session that began before `from` owns events inside it, and the cap is
     // what makes the widening exact rather than generous: 24 hours (ADR-0018),
     // because a session containing an event at t cannot have started earlier.
-    const filtered = findOperation('analytics.filtered_pages_hour')!
-    const bound = filtered.bindParams({
+    const filters = [{ dimension: 'country', operator: 'is', values: ['US'] }]
+    const bound = findOperation('analytics.filtered_pages_hour')!.bindParams({
       site_id: SITE,
       ...DAY_RANGE,
       limit: 10,
-      filters: [{ dimension: 'country', operator: 'eq', values: ['US'] }],
+      filters,
     })
     expect(bound['from']).toBe('2026-07-01 00:00:00.000')
     expect(bound['session_from']).toBe('2026-06-30 00:00:00.000')
+    // The events an event-scoped clause is matched against run a cap past the
+    // range as well: a session of the range can view its qualifying page after
+    // the range has ended.
+    expect(bound['ev_from']).toBe('2026-06-30 00:00:00.000')
+    expect(bound['ev_to']).toBe('2026-07-09 00:00:00.000')
+
+    // A read that counts SESSIONS counts the ones that began in the range.
+    const sessions = findOperation('analytics.filtered_sessions_day')!.bindParams({
+      site_id: SITE,
+      ...DAY_RANGE,
+      filters,
+    })
+    expect(sessions['session_from']).toBe('2026-07-01 00:00:00.000')
   })
 
   it('joins events to sessions through every hint, not just the entry one', () => {
@@ -1197,6 +1293,8 @@ describe('timezone binding', () => {
       // filtered breakdowns and totals have no bucket to label and no cutover to
       // render, so a zone bound to one of them is a "bound unused parameter"
       // rejection — the same rule this list already encodes for `performance`.
+      'analytics.filtered_sessions_day_local',
+      'analytics.filtered_sessions_hour',
       'analytics.filtered_timeseries_day',
       'analytics.filtered_timeseries_hour',
       'analytics.filtered_timeseries_minute',

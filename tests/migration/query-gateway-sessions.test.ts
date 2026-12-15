@@ -556,7 +556,7 @@ describeIfClickHouse('session-read and funnel gateway operations', () => {
       from,
       to,
       limit: 50,
-      filters: [{ dimension: 'referrer_domain', operator: 'eq', values: ['youtube.com'] }],
+      filters: [{ dimension: 'referrer_domain', operator: 'is', values: ['youtube.com'] }],
     })
     const paths = new Map(filtered.map((row) => [String(row['page_path']), Number(row['views'])]))
 
@@ -580,8 +580,8 @@ describeIfClickHouse('session-read and funnel gateway operations', () => {
       to,
       limit: 50,
       filters: [
-        { dimension: 'referrer_domain', operator: 'eq', values: ['youtube.com'] },
-        { dimension: 'device_type', operator: 'eq', values: ['mobile'] },
+        { dimension: 'referrer_domain', operator: 'is', values: ['youtube.com'] },
+        { dimension: 'device_type', operator: 'is', values: ['mobile'] },
       ],
     })
     expect(both.map((row) => String(row['page_path']))).toEqual(['/tabs'])
@@ -593,7 +593,7 @@ describeIfClickHouse('session-read and funnel gateway operations', () => {
       from,
       to,
       limit: 50,
-      filters: [{ dimension: 'city', operator: 'eq', values: ['Berlin'] }],
+      filters: [{ dimension: 'city', operator: 'is', values: ['Berlin'] }],
     })
     // The filter reads the SESSION's entry city (migration 0023's column, which
     // is why lane 0 had to land before this one); the row's own dimensions still
