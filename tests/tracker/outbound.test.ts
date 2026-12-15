@@ -123,6 +123,21 @@ describe('outbound-link clicks', () => {
     h.stop()
   })
 
+  it.each([
+    ['a sibling subdomain', 'https://blog.example.com/post', 'blog.example.com/post'],
+    ['a host that only ends in this one', 'https://myshop.example.com/', 'myshop.example.com/'],
+    ['a host this one only ends in', 'https://ample.com/', 'ample.com/'],
+  ])('counts %s as another site', async (_label, href, url) => {
+    html(`<a href="${href}">link</a>`)
+    const h = createHarness()
+
+    clickLink()
+    await settle()
+
+    expect(outbound(h).map((event) => event['properties'])).toEqual([{ url }])
+    h.stop()
+  })
+
   it('treats the hosts on the site’s allowlist as the same site', async () => {
     html('<a href="https://checkout.other-shop.net/pay">Pay</a>')
     const h = createHarness({

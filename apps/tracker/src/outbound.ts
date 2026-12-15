@@ -54,8 +54,7 @@ export interface OutboundDeps {
 
 export function createOutbound(deps: OutboundDeps) {
   const onClick = (event: Event): void => {
-    const target = event.target as Element
-    const link = (target.closest && target.closest('a[href]')) as HTMLAnchorElement | null
+    const link = (event.target as Element).closest?.('a[href]') as HTMLAnchorElement | null
     if (
       !link ||
       // `auxclick`: the middle button only, see the header.
@@ -66,13 +65,10 @@ export function createOutbound(deps: OutboundDeps) {
     }
     const host = link.hostname
     const page = deps.pageHost()
-    const allowed = deps.allowedDomains()
-    if (!(
-      host === page ||
-      host.endsWith('.' + page) ||
-      page.endsWith('.' + host) ||
-      (allowed.length > 0 && isHostAllowed(host, allowed))
-    )) {
+    // The same site: this host or under it, a host on the allowlist (the
+    // page's own host joins it, so the list is never the empty "allow all"),
+    // or a parent of this host. `isHostAllowed` is exact-or-under-a-dot.
+    if (!isHostAllowed(host, [page, ...deps.allowedDomains()]) && !isHostAllowed(page, [host])) {
       // 256 is the contract's property-value ceiling (`LIMITS`): one value
       // over it would fail the whole batch it travels in. Only the path is
       // redacted: a host has no email in it, and a digit run in one (an IP, a
