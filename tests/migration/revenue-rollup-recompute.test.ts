@@ -115,6 +115,29 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
     return siteId
   }
 
+  /**
+   * A watermark that every head of the site is at or before, read from
+   * Postgres's clock and never from this process's.
+   *
+   * Two clocks write `revenue_objects.updated_at`: `applyRevenueObservation`
+   * stamps the head with the api's `new Date()`, and the UPDATEs below stamp
+   * it with the database's `now()`. In CI the two are the same machine; on a
+   * laptop the database runs in a VM whose clock is a few milliseconds off
+   * the host's, in either direction, and a watermark taken from one clock
+   * could land before a head written by the other. So the watermark is the
+   * later of the database's clock and the newest head, rounded up to the
+   * millisecond a JS `Date` can carry.
+   */
+  const quietAsOf = async (siteId: string): Promise<Date> =>
+    (
+      await pool.query<{ at: Date }>(
+        `SELECT date_trunc('milliseconds', greatest(clock_timestamp(), max(updated_at)))
+                  + interval '1 millisecond' AS at
+           FROM revenue_objects WHERE site_id = $1`,
+        [siteId],
+      )
+    ).rows[0]!.at
+
   /** An observation of an arbitrary kind, for the dispute case. */
   const applyKind = async (
     siteId: string,
@@ -580,21 +603,18 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
       const opened = '2026-04-01T10:00:00.000Z'
       await applyKind(siteId, 'dp_1', 'dispute', opened, opened)
 
-      // Everything is quiet as of the watermark. Read from Postgres's clock,
-      // not this process's: the UPDATE below stamps `now()` from the database,
-      // and a test-runner clock even a millisecond ahead of the container's
-      // made this flake ("finds nothing") on a fast machine.
-      const watermark = (await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now'))
-        .rows[0]!.now
+      // Everything is quiet as of the watermark. See `quietAsOf` for why it is
+      // not this process's clock.
+      const watermark = await quietAsOf(siteId)
       expect(
         await readOldestChangedRevenueObjectOccurrence(db, { siteId, changedAfter: watermark }),
       ).toBeNull()
 
       // The dispute closes today. Only the dispute head moves.
       await pool.query(
-        `UPDATE revenue_objects SET updated_at = now(), version = version + 1
+        `UPDATE revenue_objects SET updated_at = greatest(now(), $2::timestamptz + interval '1 millisecond'), version = version + 1
           WHERE site_id = $1 AND object_id = 'dp_1'`,
-        [siteId],
+        [siteId, watermark],
       )
 
       // The charge-only hatch the ATTRIBUTION horizon uses sees nothing...
@@ -623,7 +643,7 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
     const settle = async (siteId: string): Promise<Date> => {
       // A watermark strictly after every head, so nothing is due — the state a
       // quiet site is in between passes.
-      const at = new Date()
+      const at = await quietAsOf(siteId)
       await pool.query(
         `INSERT INTO revenue_attribution_state (site_id, computed_through)
          VALUES ($1, $2) ON CONFLICT (site_id) DO UPDATE SET computed_through = $2`,
@@ -653,8 +673,8 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
       // The refund head moves — a `refund.updated`, or the refund arriving at
       // all. No charge is touched.
       await pool.query(
-        `UPDATE revenue_objects SET updated_at = now() WHERE site_id = $1 AND object_id = 're_1'`,
-        [siteId],
+        `UPDATE revenue_objects SET updated_at = greatest(now(), $2::timestamptz + interval '1 millisecond') WHERE site_id = $1 AND object_id = 're_1'`,
+        [siteId, watermark],
       )
 
       expect(await listSitesForRevenueAttribution(db, { staleBefore, limit: 50 })).toContain(siteId)
@@ -678,9 +698,9 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
 
       // `charge.dispute.closed` bumps the dispute head and nothing else.
       await pool.query(
-        `UPDATE revenue_objects SET updated_at = now(), version = version + 1
+        `UPDATE revenue_objects SET updated_at = greatest(now(), $2::timestamptz + interval '1 millisecond'), version = version + 1
           WHERE site_id = $1 AND object_id = 'dp_1'`,
-        [siteId],
+        [siteId, watermark],
       )
 
       expect(await listSitesForRevenueAttribution(db, { staleBefore, limit: 50 })).toContain(siteId)
@@ -698,8 +718,8 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
       const staleBefore = new Date(watermark.getTime() - 60_000)
 
       await pool.query(
-        `UPDATE revenue_objects SET updated_at = now() WHERE site_id = $1 AND object_id = 'ch_3'`,
-        [changed],
+        `UPDATE revenue_objects SET updated_at = greatest(now(), $2::timestamptz + interval '1 millisecond') WHERE site_id = $1 AND object_id = 'ch_3'`,
+        [changed, watermark],
       )
 
       const due = await listSitesForRevenueAttribution(db, { staleBefore, limit: 50 })

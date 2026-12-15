@@ -64,6 +64,16 @@ describeIfPostgres('outbox repository', () => {
       idempotencyKey: `email.verification:${token}`,
     })
 
+  /**
+   * Postgres's clock, not this process's. The outbox decides "due" and
+   * "late" with the database's `now()`, so a time the test derives from must
+   * come from the same clock: a test runner whose clock is a few milliseconds
+   * ahead of the database's (a Docker VM on a laptop) otherwise writes a row
+   * "due now" that the database still sees as due in the future.
+   */
+  const dbNowMs = async (): Promise<number> =>
+    (await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now')).rows[0]!.now.getTime()
+
   const statusOf = async (idempotencyKey: string) => {
     const result = await pool.query<{
       status: string
@@ -241,7 +251,7 @@ describeIfPostgres('outbox repository', () => {
       idempotencyKey: 'rapid_burn:site_backlog:2026-07-27',
       payload: { site_id: 'backlog' },
       // Old enough that the age is unambiguously non-zero.
-      availableAt: new Date(Date.now() - 60_000),
+      availableAt: new Date((await dbNowMs()) - 60_000),
     })
 
     const rows = await readOutboxBacklog(db)
@@ -301,7 +311,7 @@ describeIfPostgres('outbox repository', () => {
         topic,
         idempotencyKey,
         payload: { probe: idempotencyKey },
-        availableAt: new Date(Date.now() - dueSecondsAgo * 1000),
+        availableAt: new Date((await dbNowMs()) - dueSecondsAgo * 1000),
       })
       await claimDueOutbox(db, { topic, limit: 10 })
     }
