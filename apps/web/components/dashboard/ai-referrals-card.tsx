@@ -94,7 +94,7 @@ export function aiTotals(
 }
 
 export function AiReferralsCard() {
-  const { enabled, active, addFilter, hasValue } = useAnalyticsFilters();
+  const { filters, active, addFilter, hasValue } = useAnalyticsFilters();
   const resource = useSourcesResource();
   const [open, setOpen] = React.useState(false);
   // The share rides beside the title once the read is in; until then, and
@@ -155,14 +155,18 @@ export function AiReferralsCard() {
                       // qualified by its tag alone has no host to filter by
                       // and stays a plain row.
                       onSelect={
-                        enabled &&
+                        filters("referrer_domain") &&
                         row.raw.length > 0 &&
                         !row.raw.every((domain) =>
                           hasValue("referrer_domain", domain)
                         )
-                          ? () => {
+                          ? ({ exclude }) => {
                               for (const domain of row.raw) {
-                                addFilter("referrer_domain", domain);
+                                addFilter(
+                                  "referrer_domain",
+                                  domain,
+                                  exclude ? "is_not" : "is"
+                                );
                               }
                             }
                           : undefined

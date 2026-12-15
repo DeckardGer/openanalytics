@@ -148,29 +148,65 @@ export default function DashboardDocsPage() {
           sample of their properties. See{" "}
           <DocLink slug="custom-events">custom events</DocLink> to add them.
         </p>
-        <DocHeading>Filtering by a row</DocHeading>
+        <DocHeading>Filters</DocHeading>
         <p>
-          Clicking a row in Sources, Locations or the device cards keeps only
-          the sessions that match it, and the rest of the overview re-reads
-          with that filter applied. There is no separate filter picker: the row
-          is the door, which is why its name underlines under the pointer. What
-          you have picked appears as marks on the bar at the bottom of the
-          screen &mdash; a favicon, a flag, a device glyph &mdash; and each
-          mark clears on its own.
+          A filter keeps only the visits that match it, and the whole
+          overview re-reads for those visits: the totals, the chart, the
+          comparison, bounce rate and visit length, pages, sources, referring
+          pages, locations, devices and custom events. What you have picked
+          appears as marks on the bar at the bottom of the screen &mdash; a
+          favicon, a flag, a device glyph &mdash; and each mark clears on its
+          own. The filter is in the page address, so a filtered view survives
+          a reload and can be sent to someone.
         </p>
+        <p>
+          There are two ways to add one. <strong>Click a row</strong> in any
+          breakdown to keep the visits that match it; its name underlines
+          under the pointer to say so. <strong>Alt-click</strong>{" "}
+          (Option-click on a Mac) to do the opposite and leave those visits
+          out. Or press <strong>Filter</strong> beside the date range for
+          everything a row cannot say: a value that is not on screen, text a
+          value merely contains, a second page the same visit must have
+          viewed, an event with a particular property.
+        </p>
+        <DocHeading>What a filter means</DocHeading>
         <DocList
           items={[
-            "A filter selects sessions, and the report then describes everything those sessions did. Keeping the visits from Google shows every page they went on to read, not only the page they landed on.",
-            "Two picks in one breakdown mean either (Google or GitHub); picks in two breakdowns mean both (Google and mobile).",
-            "The four things you can filter by are all about the visit rather than the page: source, country, city and device. Pages are deliberately not one of them, because “filter by page” would have to choose between the sessions that touched a page and the pageviews of it, and those are different questions.",
-            "Custom events and performance answer the range but not the filter, and leave the marks alone rather than pretending to narrow.",
+            "A filter selects visits, and the report then describes everything those visits did. Keeping the visits from Google shows every page they went on to read, not only the page they landed on.",
+            "Source, channel, the UTM tags, country, city, device, browser, operating system, entry page and exit page are one value per visit, taken where the visit began. A filter compares that value.",
+            "Page, hostname and event are things that happened during a visit, and a visit has many. “Page is /pricing” keeps the visits that viewed /pricing at least once, and the Pages card then still lists every other page those visits viewed.",
+            "“Page is not /pricing” keeps the visits that never viewed /pricing. It does not mean “viewed some other page”, which is nearly every visit. The same goes for “never fired signup”.",
+            "An event filter matches any custom event or conversion by its name, and can also ask for one property: signup with plan = pro.",
+            "“Is” and “is not” compare exactly. “Contains” and “does not contain” look for the text anywhere in the value and ignore case. The text is taken literally: % and _ and * are ordinary characters.",
+            "Several values in one filter mean any of them (Germany or France). Several filters mean all of them (Germany and mobile and never viewed /pricing). Two “viewed” filters on Page mean the visit viewed both.",
+          ]}
+        />
+        <DocHeading>What a filter does not reach</DocHeading>
+        <DocList
+          items={[
+            "Revenue, the most valuable traffic card and ad campaigns. Revenue is read per charge and ad spend per campaign, not per visit, so there is nothing for a filter to select. While a filter is on these cards say “not filtered”, and the revenue shown on Sources and Pages rows is hidden rather than left beside filtered visitors.",
+            "Web vitals. A web-vital sample belongs to no visit. The card greys and says “not filtered”.",
+            "Realtime. It shows everyone on the site now, before there is a finished visit to select.",
+            "Visits recorded without a session, such as events sent from your server. They belong to no visit, so they are outside every filtered view; this is why a filtered total can be a little lower than you expect.",
+            "Imported history. Days imported from another provider carry no visits, so a filtered range that reaches into them shows live data only.",
+            "A custom event’s “last seen” and sample are blank under a filter: they are kept per event, not per visit.",
           ]}
         />
         <DocNote>
           A filtered view is rebuilt from raw events rather than read off a
           rollup, so it covers at most 92 days where the unfiltered report
           answers a year. Past that the cards say so and offer the two ways
-          out: shorten the range, or drop the filters and keep it.
+          out: shorten the range, or drop the filters and keep it. A view
+          takes up to ten filters, four of them on pages, hostnames and
+          events, and twenty values in each. A channel filter needs a range
+          with no more than a thousand distinct sources; filter by source
+          instead on a longer one. There is no region filter: the dashboard
+          knows a visit&apos;s country and city, and nothing in between.
+        </DocNote>
+        <DocNote>
+          On a public share the Filter button offers only what the share
+          already publishes &mdash; sources, countries, devices or pages
+          &mdash; and never cities or events.
         </DocNote>
       </DocSection>
 

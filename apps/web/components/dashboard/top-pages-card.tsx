@@ -11,7 +11,11 @@ import {
   BreakdownRow,
   RevenueAmount,
 } from "@/components/dashboard/breakdown-row";
-import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import {
+  useAnalyticsFilters,
+  useRowFilter,
+} from "@/components/dashboard/filter-context";
+import type { FilterDimension } from "@/lib/analytics-filters";
 import { usePublishPosterPages } from "@/components/dashboard/poster-publishers";
 import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { RowBar } from "@/components/dashboard/row-bar";
@@ -83,6 +87,13 @@ const SPRING = { type: "spring", stiffness: 550, damping: 38 } as const;
 
 type PagesView = "pages" | "entries" | "exits";
 
+/** What a row of each cut filters by. */
+const PAGE_DIMENSION: Record<PagesView, FilterDimension> = {
+  pages: "page",
+  entries: "entry_page",
+  exits: "exit_page",
+};
+
 const VIEWS: {
   id: PagesView;
   label: string;
@@ -132,6 +143,7 @@ function rateLabel(value: number | null): string {
 
 export function TopPagesCard() {
   const { active, filtersParam } = useAnalyticsFilters();
+  const rowFilter = useRowFilter();
   const [view, setView] = React.useState<PagesView>("pages");
   const current = VIEWS.find((entry) => entry.id === view) ?? VIEWS[0];
 
@@ -292,6 +304,12 @@ export function TopPagesCard() {
                         bar={bar}
                         key={page.page_path}
                         name={page.page_path}
+                        // The cut decides the question: a page viewed, the
+                        // page a visit began on, or the one it ended on.
+                        onSelect={rowFilter(
+                          PAGE_DIMENSION[current.id],
+                          page.page_path
+                        )}
                         value={measureLabel(current.measure(page))}
                       />
                     ))}

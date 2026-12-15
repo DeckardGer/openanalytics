@@ -70,12 +70,12 @@ export function BreakdownRow({
   /**
    * Makes the row a filter door: the whole row becomes a button, the name
    * underlines under the pointer so the affordance is visible before the
-   * press, and the press adds this row's value to the chip row (ADR-0075:
-   * row → chip is the entire discovery mechanism, there is no separate
-   * filter picker). Absent, the row renders exactly as before, which is
-   * what every non-filterable cut (UTM views, browsers, OS) passes.
+   * press, and the press adds this row's value to the chip row. Held with
+   * Alt (Option), the press excludes the value instead: `exclude` is true and
+   * the value joins the "is not" chip. Absent, the row renders exactly as
+   * before, which is what a cut with nothing to filter by passes.
    */
-  onSelect?: () => void;
+  onSelect?: (modifiers: { exclude: boolean }) => void;
   /** The bar behind the row (`stackedBars` / `barScale`); none when absent. */
   bar?: readonly BarSegment[];
   /**
@@ -182,12 +182,13 @@ export function BreakdownRow({
       </button>
     ) : onSelect !== undefined ? (
       <button
-        aria-label={`Filter by ${name}`}
+        aria-label={`Filter by ${name}. Hold Alt to exclude it.`}
         className={
           rowClass +
           " w-full cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         }
-        onClick={onSelect}
+        onClick={(event) => onSelect({ exclude: event.altKey })}
+        title="Click to filter · Alt-click to exclude"
         type="button"
       >
         {body}

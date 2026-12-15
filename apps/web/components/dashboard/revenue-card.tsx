@@ -5,6 +5,7 @@ import { AnimatePresence } from "motion/react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import * as React from "react";
+import { UnfilteredBadge } from "@/components/dashboard/filter-context";
 import { anonName } from "@/components/dashboard/anon-identity";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useOverviewRevenueSummary } from "@/components/dashboard/overview-revenue-summary";
@@ -111,6 +112,10 @@ function identityRows(totals: RevenueTotals): Array<{
   return rows;
 }
 
+/** Why revenue stays the whole site's under a filter. */
+const REVENUE_UNFILTERED =
+  "Revenue is read per charge, not per visit, so a filter cannot select it. This is the whole site's.";
+
 export function RevenueCard() {
   const params = useParams<{ site: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
@@ -204,6 +209,7 @@ export function RevenueCard() {
       title="Revenue"
       icon={<DollarCircleIcon aria-hidden="true" />}
       onSeeAll={() => setListOpen(true)}
+      titleAside={<UnfilteredBadge why={REVENUE_UNFILTERED} />}
     >
       <SkeletonReveal
         className="h-full [&>div]:h-full"

@@ -223,9 +223,8 @@ export function isRevenueChartable(input: {
 }
 
 /**
- * What can be charted besides traffic. `sessionsChartable` is false under a
- * filter: the sessions read takes none, so its line would be the whole
- * site's beside filtered tiles (the tiles themselves print a dash there).
+ * What can be charted besides traffic. `sessionsChartable` is false while
+ * the sessions read is out or served at a coarser grain than the chart's.
  */
 export type ChartableContext = {
   revenueChartable: boolean;
@@ -257,7 +256,7 @@ export function toggleChartMetric(
 /**
  * What the chart actually draws. A link can carry `metric=revenue` to someone
  * who cannot see revenue, or to a range with no sales, or a session metric
- * into a filtered view; they get the default chart rather than an empty one.
+ * the range cannot chart; they get the default chart rather than an empty one.
  */
 export function effectiveChartMetric(
   metric: ChartMetric | null,

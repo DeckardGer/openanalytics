@@ -55,9 +55,12 @@ export function OverviewSessionsProvider({ children }: { children: React.ReactNo
   const params = useParams<{ site: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
   const { range, rangePending } = useAnalyticsInterval();
-  const { active: filtersActive } = useAnalyticsFilters();
+  // The sessions read takes the screen's filter like every other read here,
+  // so bounce rate and average visit describe the same visits as the tiles
+  // beside them, and their previous period is those visits' too.
+  const { filtersParam } = useAnalyticsFilters();
   const { compare } = useOverviewView();
-  const comparing = compare && !filtersActive;
+  const comparing = compare;
   const [published, setPublished] = React.useState<PublishedComparison | null>(null);
   const publishComparison = React.useCallback((next: PublishedComparison) => {
     setPublished((current) =>
@@ -88,9 +91,12 @@ export function OverviewSessionsProvider({ children }: { children: React.ReactNo
         return new Promise<AnalyticsSessionsResponse>(() => {});
       }
       const { site_id } = await resolveSiteSlugCached(slug);
-      return getAnalyticsSessions(site_id, range, { signal });
+      return getAnalyticsSessions(site_id, range, {
+        signal,
+        ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+      });
     },
-    [slug, range, rangePending]
+    [slug, range, rangePending, filtersParam]
   );
   const current = useApiResource(loadCurrent);
 
@@ -105,9 +111,16 @@ export function OverviewSessionsProvider({ children }: { children: React.ReactNo
       if (previousKey === "none") return null;
       const [from = "", to = "", timezone = ""] = previousKey.split("|");
       const { site_id } = await resolveSiteSlugCached(slug);
-      return getAnalyticsSessions(site_id, { from, to, timezone }, { signal });
+      return getAnalyticsSessions(
+        site_id,
+        { from, to, timezone },
+        {
+          signal,
+          ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+        }
+      );
     },
-    [slug, rangePending, comparing, previousKey]
+    [slug, rangePending, comparing, previousKey, filtersParam]
   );
   const previous = useApiResource(loadPrevious);
 

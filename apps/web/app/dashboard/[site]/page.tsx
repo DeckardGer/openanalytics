@@ -3,6 +3,11 @@ import { AdCampaignsCard } from "@/components/dashboard/ad-campaigns-card";
 import { AiReferralsCard } from "@/components/dashboard/ai-referrals-card";
 import { AwaitingEventsBadge } from "@/components/dashboard/awaiting-events";
 import { CustomEventsCard } from "@/components/dashboard/custom-events-card";
+import { FilterButton } from "@/components/dashboard/filter-builder";
+import {
+  UnfilteredBadge,
+  UnfilteredBody,
+} from "@/components/dashboard/filter-context";
 import { IntervalProvider } from "@/components/dashboard/interval-context";
 import { IntervalSelect } from "@/components/dashboard/interval-select";
 import { LocationsCard } from "@/components/dashboard/locations-card";
@@ -82,11 +87,15 @@ export default async function OverviewPage({
         </div>
         {/* The active filters ride the tab bar's own tray (its filter face),
             which is the one piece of chrome on every screen and the only one
-            with nothing else to be beside. The interval picker stays here,
-            because the window and the filter are different kinds of
-            statement and only the filter has marks. */}
-        <div className="flex items-center gap-2">
+            with nothing else to be beside. The Filter button here is the
+            other door into the same set: a row press says "this one", and
+            the builder says what a row cannot (a value not on screen, a
+            `contains`, an event with a property). The interval picker stays
+            beside it, because the window and the filter are different kinds
+            of statement. */}
+        <div className="flex flex-wrap items-center gap-2">
           <ShareOverviewButton />
+          <FilterButton />
           {/* Beside the range it compares: the previous period is defined
               by the range, so the two controls read as one statement. */}
           <CompareToggle />
@@ -140,12 +149,20 @@ export default async function OverviewPage({
         <TechCard />
 
         {/* realtime has a whole page — its "See all" is a door, not a modal */}
+        {/* Realtime is the one card no filter reaches: it is a live stream
+            of who is here now, with no session yet to select on. It says so
+            and greys while a filter is on, rather than look filtered. */}
         <SquircleCard
           title="Realtime"
           icon={<Activity01Icon aria-hidden="true" />}
           seeAllHref={`/dashboard/${site}/realtime`}
+          titleAside={
+            <UnfilteredBadge why="Realtime shows everyone on the site right now. A filter selects finished visits, so it does not apply here." />
+          }
         >
-          <RealtimeCard />
+          <UnfilteredBody>
+            <RealtimeCard />
+          </UnfilteredBody>
         </SquircleCard>
 
         <WebVitalsCard />

@@ -5,6 +5,7 @@ import { AnimatePresence } from "motion/react";
 import * as React from "react";
 import { AnalyticsCardBody } from "@/components/dashboard/analytics-card";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
+import { UnfilteredBadge } from "@/components/dashboard/filter-context";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useOverviewRevenueSummary } from "@/components/dashboard/overview-revenue-summary";
 import {
@@ -141,6 +142,8 @@ function MostValuableTrafficCardBody() {
         onSeeAll={() => setOpen(true)}
         title="Most valuable traffic"
         titleAside={
+          <>
+          <UnfilteredBadge why="Revenue is read per charge, not per visit, so a filter cannot select it. This is the whole site's." />
           <SmoothingInfo
             edges={
               resource.status === "ready"
@@ -148,6 +151,7 @@ function MostValuableTrafficCardBody() {
                 : undefined
             }
           />
+          </>
         }
       >
         {tooLong ? (

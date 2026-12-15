@@ -366,7 +366,7 @@ export function OverviewChart({
   const params = useParams<{ site: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
   const { range, interval, rangePending } = useAnalyticsInterval();
-  const { filtersParam, active: filtersActive } = useAnalyticsFilters();
+  const { filtersParam } = useAnalyticsFilters();
   // Bounce rate and average visit over time: the sessions reads the stat
   // tiles already make, shared. `null` on the share board.
   const sharedSessions = useOverviewSessions();
@@ -726,16 +726,16 @@ export function OverviewChart({
     hasBars: showRevenue,
   });
   /*
-   * The sessions series can be the chart when it has been read, no filter is
-   * on (the sessions read takes none), and it is served at the chart's grain
-   * or finer: it folds into the chart's buckets by summing counts and
+   * The sessions series can be the chart when it has been read and it is
+   * served at the chart's grain or finer (it takes the screen's filter, as
+   * the traffic read does): it folds into the chart's buckets by summing
+   * counts and
    * re-deriving the rates (`bucketSessions`), never the other way round.
    */
   const sessionsRead =
     sharedSessions?.current.status === "ready" ? sharedSessions.current.data : null;
   const sessionsChartable =
     view.enabled &&
-    !filtersActive &&
     sessionsRead !== null &&
     sessionGrainFits(sessionsRead.meta.resolution, resolution);
   const metric = view.enabled
@@ -751,7 +751,6 @@ export function OverviewChart({
   const holdForSessions =
     view.enabled &&
     isSessionMetric(view.metric) &&
-    !filtersActive &&
     sharedSessions !== null &&
     sharedSessions.current.status === "loading";
   const sessionMetric = isSessionMetric(metric) ? metric : null;

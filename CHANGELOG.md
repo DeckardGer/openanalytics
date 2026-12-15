@@ -35,6 +35,19 @@ the API asks for operations only the new gateway registers.
   on the dashboard, `/v1/sites/{site_id}/analytics/*`, `/v1/read/analytics/*`
   and the MCP tools. The overview, chart, comparison, pages, sources,
   referring pages, locations and devices reports already did.
+- **A Filter button on the overview, and Alt-click to exclude.** Clicking a
+  breakdown row still keeps the visits that match it; Alt-click (Option-click)
+  now leaves them out instead. The Filter button beside the date range builds
+  what a row cannot say: a value that is not on screen, `contains`, a second
+  page the same visit must have viewed, an event with a property. Rows of
+  every cut are now filter doors — pages, entry and exit pages, channels,
+  campaigns, UTM source and medium, browsers, operating systems and custom
+  events, as well as sources, countries, cities and devices.
+- **Bounce rate and average visit follow the filter.** Those two tiles, their
+  comparison and their chart lines used to go blank while a filter was on.
+- **Cards a filter cannot reach say so.** Revenue, most valuable traffic, ad
+  campaigns, web vitals and realtime are marked "not filtered" while a filter
+  is on, and web vitals and realtime grey out.
 - **A public share can be filtered by what it publishes.** A share accepts a
   filter on a dimension only when its owner has opted in to the surface that
   shows that dimension (sources, geography, devices or pages), and never by

@@ -38,8 +38,14 @@ import {
   IntervalProvider,
   useAnalyticsInterval,
 } from "@/components/dashboard/interval-context";
+import { FilterButton } from "@/components/dashboard/filter-builder";
+import {
+  FilterProvider,
+  useAnalyticsFilters,
+} from "@/components/dashboard/filter-context";
 import { IntervalSelect } from "@/components/dashboard/interval-select";
 import { TimezonePill } from "@/components/dashboard/timezone-pill";
+import type { FilterDimension } from "@/lib/analytics-filters";
 import {
   InfoTip,
   StatCard,
@@ -133,6 +139,31 @@ const PUBLIC_INTERVALS = INTERVALS.filter((entry) => entry.key !== "all");
 /** Never fires: `useSyncExternalStore` only needs it to read the snapshot. */
 const zoneSubscribe = () => () => {};
 
+type FilterSurface = "sources" | "geography" | "devices" | "pages";
+
+/**
+ * What a share may be filtered by, per published surface: the server's own
+ * table (`PUBLIC_FILTER_SURFACE`). A filter is a question, and
+ * `referrer_domain is example.com` on the overview is the sources report
+ * with one row, so a clause is accepted only on a dimension the owner already
+ * publishes. `city` and `event` are in no list: the public geography report
+ * hides small cities, and no public surface shows custom events.
+ */
+const SURFACE_DIMENSIONS: Record<FilterSurface, readonly FilterDimension[]> = {
+  sources: [
+    "referrer_domain",
+    "channel",
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+  ],
+  geography: ["country"],
+  devices: ["device_type", "browser", "os"],
+  pages: ["entry_page", "exit_page", "page", "hostname"],
+};
+
 export function ShareBoard({ slug }: { slug: string }) {
   /**
    * The one non-analytics public read (ADR-0044), made once per page view
@@ -198,6 +229,28 @@ export function ShareBoard({ slug }: { slug: string }) {
     site: identity.data?.reporting_timezone ?? null,
   });
 
+  /**
+   * Which filterable surfaces this share has been seen to publish.
+   *
+   * No endpoint lists them, deliberately, so the board learns each one the
+   * way it learns everything else here: the read came back. It is sticky —
+   * a surface that has answered once stays known — because the reads that
+   * teach it are themselves filtered, and a filtered read that later fails
+   * must not be mistaken for a surface that was never shared.
+   */
+  const [published, setPublished] = React.useState<readonly FilterSurface[]>(
+    []
+  );
+  const markPublished = React.useCallback((surface: FilterSurface) => {
+    setPublished((current) =>
+      current.includes(surface) ? current : [...current, surface]
+    );
+  }, []);
+  const dimensions = React.useMemo(
+    () => published.flatMap((surface) => SURFACE_DIMENSIONS[surface]),
+    [published]
+  );
+
   return (
     // The dashboard's own interval machinery, with two changes for a surface
     // that renders in a stranger's browser: the pick is remembered per tab
@@ -216,12 +269,18 @@ export function ShareBoard({ slug }: { slug: string }) {
       memory="visit"
       timezone={timezone}
     >
-      <ShareScreen
-        identity={identity.data}
-        onPickZone={pickZone}
-        slug={slug}
-        timezone={timezone}
-      />
+      {/* A share is filtered only by what it publishes (see
+          `SURFACE_DIMENSIONS`), so the provider is handed the dimensions of
+          the surfaces that have answered and nothing else. */}
+      <FilterProvider dimensions={dimensions}>
+        <ShareScreen
+          identity={identity.data}
+          onPickZone={pickZone}
+          onPublished={markPublished}
+          slug={slug}
+          timezone={timezone}
+        />
+      </FilterProvider>
     </IntervalProvider>
   );
 }
@@ -231,23 +290,30 @@ function ShareScreen({
   slug,
   timezone,
   onPickZone,
+  onPublished,
 }: {
   identity: PublicSiteIdentity | null;
+  /** Reports a filterable surface the first time its read comes back. */
+  onPublished: (surface: FilterSurface) => void;
   slug: string;
   /** The resolved viewing zone — the same one the provider cuts ranges in. */
   timezone: string;
   onPickZone: (zone: string) => void;
 }) {
   const { interval, range } = useAnalyticsInterval();
-  const query = React.useMemo(
-    () =>
-      new URLSearchParams({
-        from: range.from,
-        to: range.to,
-        timezone: range.timezone,
-      }).toString(),
-    [range]
-  );
+  const { filtersParam, active: filtersActive, clearFilters } =
+    useAnalyticsFilters();
+  // The filter rides the one query string every read below is built from,
+  // the chart's included, so the whole board answers for the same sessions.
+  const query = React.useMemo(() => {
+    const params = new URLSearchParams({
+      from: range.from,
+      to: range.to,
+      timezone: range.timezone,
+    });
+    if (filtersParam !== undefined) params.set("filters", filtersParam);
+    return params.toString();
+  }, [range, filtersParam]);
 
   // `null` data on a settled read = the owner did not share that surface.
   const overview = useApi<PublicOverviewResponse | null>(
@@ -281,6 +347,17 @@ function ShareScreen({
     `${slug}?${query}`
   );
   const liveCount = useLiveCount(slug);
+
+  const sourcesShared = sources.data !== null && sources.data !== undefined;
+  const geographyShared = geography.data !== null && geography.data !== undefined;
+  const devicesShared = devices.data !== null && devices.data !== undefined;
+  const pagesShared = pages.data !== null && pages.data !== undefined;
+  React.useEffect(() => {
+    if (sourcesShared) onPublished("sources");
+    if (geographyShared) onPublished("geography");
+    if (devicesShared) onPublished("devices");
+    if (pagesShared) onPublished("pages");
+  }, [sourcesShared, geographyShared, devicesShared, pagesShared, onPublished]);
 
   /**
    * The chart reads for itself, through the dashboard component. Its loader is
@@ -416,8 +493,36 @@ function ShareScreen({
                   <LiveBadge className="text-base" count={liveCount} />
                 ) : null}
               </div>
-              <IntervalSelect />
+              <div className="flex items-center gap-2">
+                <FilterButton />
+                <IntervalSelect />
+              </div>
             </div>
+
+            {/* A filtered read that fails folds like an unshared surface, so
+                a filtered board that came back empty-handed says why and
+                offers the way out, rather than looking like a share that
+                publishes nothing. A filtered view covers at most 92 days. */}
+            {filtersActive &&
+            overview.phase === "ready" &&
+            overview.data === null ? (
+              <div
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm"
+                role="alert"
+              >
+                <span className="text-muted-foreground">
+                  This filtered view could not be loaded. A filtered view
+                  covers at most 92 days.
+                </span>
+                <button
+                  className="cursor-pointer text-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:underline"
+                  onClick={clearFilters}
+                  type="button"
+                >
+                  Clear filters
+                </button>
+              </div>
+            ) : null}
 
             {/* the dashboard's stat cards over the public totals — chrome
                 immediately, numbers when the read lands. Folded away only
