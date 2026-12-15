@@ -39,7 +39,10 @@ export function SearchConsolePanel({ site }: { site: SiteSummary }) {
   // boundary around the whole settings board.
   const [outcome, setOutcome] = React.useState<ReturnType<typeof parseCallbackOutcome>>(null);
   React.useEffect(() => {
-    setOutcome(parseCallbackOutcome(new URLSearchParams(window.location.search).get("search_console")));
+    // A microtask hop keeps the state write out of the effect body, as the
+    // tab bar and the globe do: a synchronous setState here cascades renders.
+    const read = parseCallbackOutcome(new URLSearchParams(window.location.search).get("search_console"));
+    void Promise.resolve().then(() => setOutcome(read));
   }, []);
   const [version, setVersion] = React.useState(0);
   /** The deployment does not offer Search Console: draw nothing. */
