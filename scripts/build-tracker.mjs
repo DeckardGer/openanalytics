@@ -41,6 +41,13 @@ const OUT_FILE = join(OUT_DIR, 'oa.js')
  * and the allowlist it reads. 41 bytes over, against a budget with no room in
  * it, which is the same way the previous raise arrived. The justification for
  * each number lives in ADR-0008's size-budget section.
+ *
+ * Cookie visitor identity then took the bundle to 10,198 B, 42 bytes under.
+ * A size pass in 2026-12 brought it back to **9,691 B** with no change in
+ * behaviour, wire format or browser targets — native `?.` (see `supported`
+ * below), more internal names mangled, and smaller spellings of the same code;
+ * the commits list each change and what it saved. The budget was not lowered
+ * to meet it: the room is for the features still queued behind it.
  */
 export const GZIP_BUDGET_BYTES = 10_240
 
@@ -50,6 +57,9 @@ export const GZIP_BUDGET_BYTES = 10_240
  * Deliberately not raised alongside the gzip budget in 2026-09: ADR-0081 took
  * raw to 24,811 B, which still fits. It fits with **789 bytes to spare**, so the
  * next change to this bundle meets this ceiling before it meets the other one.
+ *
+ * After cookie visitor identity (24,820 B) and the 2026-12 size pass it is
+ * **23,074 B**, 2,526 bytes under; gzip is again the ceiling met first.
  */
 export const RAW_BUDGET_BYTES = 25_600
 
