@@ -128,6 +128,29 @@ export default function RevenueDocsPage() {
         />
       </DocSection>
 
+      <DocSection title="Customer lifetime value">
+        <p>
+          The Customer lifetime value card on the Revenue page takes the
+          customers whose <em>first</em> payment fell in the selected range and
+          shows what they have paid since, up to now. It works the same for
+          Stripe and Polar. A customer is the payment provider&apos;s customer,
+          read through the same pseudonym the transactions carry; no customer
+          is ever named or listed.
+        </p>
+        <DocList
+          items={[
+            "Lifetime value is realised revenue to date, never a prediction: a customer's charges minus their refunds and the disputes held or lost against them, renewals and plan changes included, before provider fees. A customer acquired last week has a week of value, which is why the cohort table exists.",
+            "Average lifetime value is revenue to date divided by customers; the median is the middle customer (the mean of the middle two for an even count). Orders per customer counts every paid charge, renewals included.",
+            "Lifetime is measured in days from a customer's first payment: to now for a subscriber who is still paying, to their churn for one who stopped, and to their last payment for everybody else (so a single purchase is a lifetime of 0 days).",
+            "For subscriptions: MRR still paying is the monthly recurring revenue these customers bring in today, and churned is the share of the subscribers acquired in the range with no paying subscription left. That is not a monthly churn rate: the older the range, the higher it gets.",
+            "Which traffic brings the most valuable customers groups the same customers by the first visit of the payment that made them a customer: its channel, referrer, campaign, UTM source or medium, entry page, country or device. Each row's average is pulled toward the site's average as if it had ten more customers at the site's average, and its dot says how many customers stand behind it (hollow under 5, filled at 30). Customers whose first payment could not be tied to a visit are their own row, Unattributed.",
+            "The cohort table puts each month's new customers on a row and shows, for each month after, what they had paid per customer by the end of it. It covers the last twelve months whatever the selected range, in the site's timezone.",
+            "Left out, and said so under the figures: payments with no customer at all (a guest checkout), and customers whose earliest payment on record is a renewal, who were paying before the history this install holds. Reconnecting the provider loads its full history.",
+            "Over MCP, lifetime_value, lifetime_value_by_acquisition and lifetime_value_cohorts answer the same three questions, for the site owner only.",
+          ]}
+        />
+      </DocSection>
+
       <DocSection title="Privacy">
         <DocNote>
           Card numbers never touch our servers, provider payloads are never

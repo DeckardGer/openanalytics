@@ -924,6 +924,7 @@ they do in the dashboard. The read tools:
 | `revenue_summary`, `revenue_timeseries`                                                            | `revenue:read`   | Revenue totals and buckets. Owners only                                |
 | `revenue_by_source`, `events_before_purchase`                                                      | `revenue:read`   | Revenue by source or entry page; events before buying. Owners only     |
 | `revenue_segments`                                                                                 | `revenue:read`   | Visitor segments (source × country × device) by value. Owners only     |
+| `lifetime_value`, `lifetime_value_by_acquisition`, `lifetime_value_cohorts`                        | `revenue:read`   | Customer lifetime value, by acquisition and by cohort. Owners only     |
 | `subscription_summary`, `subscription_timeseries`                                                  | `revenue:read`   | MRR, churn, trials and new vs renewal charges. Owners only             |
 | `ads_campaigns`                                                                                    | `revenue:read`   | Meta ad spend, revenue and ROAS per campaign. Owners only              |
 | `team_members`                                                                                     | `team:read`      | A site's members, with email addresses                                 |
@@ -1049,7 +1050,9 @@ MCP tools show MRR, new, expansion, contraction and churned MRR, trials and
 cancellations, and every payment is labelled new, renewal, plan change or
 one-off. A renewal or a plan change is revenue but not a conversion: it does
 not count as an order or a buyer in revenue by source, revenue segments,
-funnel steps or events before purchase.
+funnel steps or events before purchase. Customer lifetime value reads a Polar
+customer exactly as it reads a Stripe one: their orders, refunds and
+subscriptions, joined by the same customer pseudonym.
 
 **The token.** An Organization Access Token, created in the Polar
 organization's settings, with exactly three scopes:

@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import * as React from "react";
 import { IntervalProvider } from "@/components/dashboard/interval-context";
 import { IntervalSelect } from "@/components/dashboard/interval-select";
+import { LifetimeValue } from "@/components/dashboard/lifetime-value";
 import { RevenueBySource } from "@/components/dashboard/revenue-by-source";
 import { RevenueOverview } from "@/components/dashboard/revenue-overview";
 import { RevenueSegments } from "@/components/dashboard/revenue-segments";
@@ -76,6 +77,10 @@ export default function RevenuePage() {
 
             {/* Which kinds of visitors convert, and what a visit is worth. */}
             <RevenueSegments siteId={site.data.site_id} />
+
+            {/* What the customers this range acquired have paid since, and
+                which traffic brought the ones worth the most. */}
+            <LifetimeValue siteId={site.data.site_id} />
 
             <SquircleSurface
               className="flex flex-col border border-border p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"

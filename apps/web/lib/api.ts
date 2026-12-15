@@ -212,6 +212,17 @@ export type RevenueAttributionResponse = Schemas["RevenueAttributionResponse"];
 export type RevenueSegment = Schemas["RevenueSegment"];
 export type RevenueSegmentConfidence = Schemas["RevenueSegmentConfidence"];
 export type RevenueSegmentsResponse = Schemas["RevenueSegmentsResponse"];
+export type LifetimeValueResponse = Schemas["LifetimeValueResponse"];
+export type LifetimeValueTotals = Schemas["LifetimeValueTotals"];
+export type LifetimeValueGroup = Schemas["LifetimeValueGroup"];
+export type LifetimeValueExcluded = Schemas["LifetimeValueExcluded"];
+export type LifetimeValueAcquisitionResponse =
+  Schemas["LifetimeValueAcquisitionResponse"];
+export type LifetimeValueAcquisitionRow = Schemas["LifetimeValueAcquisitionRow"];
+export type LifetimeValueAcquisitionDimension =
+  Schemas["LifetimeValueAcquisitionDimension"];
+export type LifetimeValueCohortsResponse = Schemas["LifetimeValueCohortsResponse"];
+export type LifetimeValueCohort = Schemas["LifetimeValueCohort"];
 export type Money = Schemas["Money"];
 export type SiteMentionSettings = Schemas["SiteMentionSettings"];
 export type UpdateSiteMentionSettings =
@@ -602,6 +613,57 @@ export const revenue = {
       limit ? { limit: String(limit) } : undefined
     );
   },
+
+  /**
+   * Customer lifetime value: the customers whose first payment is in the
+   * range, and what they have paid since, up to `as_of` (now). Owner-only.
+   */
+  lifetimeValue: (
+    siteId: string,
+    range: AnalyticsRange,
+    options?: RequestOptions
+  ) =>
+    analyticsRevenueGet<LifetimeValueResponse>(
+      siteId,
+      "lifetime-value",
+      range,
+      options
+    ),
+
+  /** The same customers per first-touch channel, source, campaign, page, country or device. */
+  lifetimeValueAcquisition: (
+    siteId: string,
+    range: AnalyticsRange,
+    options?: RequestOptions & {
+      dimension?: LifetimeValueAcquisitionDimension;
+      limit?: number;
+    }
+  ) => {
+    const { dimension, limit, ...rest } = options ?? {};
+    return analyticsRevenueGet<LifetimeValueAcquisitionResponse>(
+      siteId,
+      "lifetime-value/acquisition",
+      range,
+      rest,
+      {
+        ...(dimension ? { dimension } : {}),
+        ...(limit ? { limit: String(limit) } : {}),
+      }
+    );
+  },
+
+  /** Revenue by first-purchase month and month since; at most 24 months. */
+  lifetimeValueCohorts: (
+    siteId: string,
+    range: AnalyticsRange,
+    options?: RequestOptions
+  ) =>
+    analyticsRevenueGet<LifetimeValueCohortsResponse>(
+      siteId,
+      "lifetime-value/cohorts",
+      range,
+      options
+    ),
 
   /**
    * The range is load-bearing, not decoration: it bounds which partitions are

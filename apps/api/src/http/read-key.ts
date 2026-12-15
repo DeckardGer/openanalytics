@@ -57,6 +57,7 @@ import type { CredentialUseRecorder } from './credential-events.ts'
 import { bearerToken, canonicalSiteId } from './middleware.ts'
 import {
   parseEventsBeforePurchase,
+  parseLifetimeValueAcquisition,
   parseRevenueAttribution,
   parseRevenueSegments,
   readConnection,
@@ -1318,6 +1319,49 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         connection: await readConnection(db, siteId),
         ...parseRange(query),
         ...parseRevenueSegments(query),
+      }),
+    )
+  })
+
+  // Customer lifetime value: counts and sums over acquired customers, no
+  // customer, visitor or order id, so it travels on the same footing.
+  revenue.get('/lifetime-value', async (c) => {
+    const { siteId } = c.get('readPrincipal')
+    return c.json(
+      await analytics().lifetimeValue({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(c.req.query()),
+      }),
+    )
+  })
+
+  revenue.get('/lifetime-value/acquisition', async (c) => {
+    const { siteId } = c.get('readPrincipal')
+    const query = c.req.query()
+    return c.json(
+      await analytics().lifetimeValueAcquisition({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(query),
+        ...parseLifetimeValueAcquisition(query),
+      }),
+    )
+  })
+
+  revenue.get('/lifetime-value/cohorts', async (c) => {
+    const { siteId } = c.get('readPrincipal')
+    return c.json(
+      await analytics().lifetimeValueCohorts({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        reportingCurrency: c.get('siteReportingCurrency'),
+        connection: await readConnection(db, siteId),
+        ...parseRange(c.req.query()),
       }),
     )
   })

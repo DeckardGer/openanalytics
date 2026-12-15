@@ -44,6 +44,24 @@ Integrations, none on the server:
   order's own billing reason.
 - The Integrations panel shows Polar's scopes and webhook events when
   connecting Polar.
+- **Customer lifetime value (Stripe and Polar).** A new card on the Revenue
+  page, three reads on the API (`GET /v1/sites/{site_id}/revenue/lifetime-value`,
+  `…/lifetime-value/acquisition`, `…/lifetime-value/cohorts`, and the same
+  three under `/v1/read/revenue/`, owner-only with `revenue:read`) and three
+  MCP tools (`lifetime_value`, `lifetime_value_by_acquisition`,
+  `lifetime_value_cohorts`). It takes the customers whose first payment fell
+  in the range and reports what they have paid since, up to now: average and
+  median lifetime value, orders per customer, average lifetime, and for
+  subscribers the MRR still coming in and the share who churned. Lifetime
+  value is realised revenue to date (charges minus refunds and disputes,
+  renewals included, before fees), never a projection. The acquisition read
+  groups those customers by the first touch of their first payment: channel,
+  referrer, UTM source, medium or campaign, entry page, country or device,
+  with the customer count beside every average, the average also smoothed
+  toward the site's own (k = 10 customers) and a confidence band. The cohort
+  read is cumulative revenue per customer by first-purchase month, in the
+  site's timezone, for up to 24 months. Counts and sums only: no customer
+  identifier is returned anywhere. No migration and no setting.
 
 ### Changed
 
@@ -78,6 +96,15 @@ Integrations, none on the server:
 - The Polar subscription code was written from Polar's published API
   description (version 2026-10) and its open-source server, and has not been
   run against a live Polar organization.
+- Lifetime value leaves out payments with no customer at all (a guest
+  checkout without a provider customer), and customers whose earliest payment
+  on record is a renewal or plan change, who were paying before the history
+  the install holds. Both are counted in the response's `excluded` block.
+  Reconnecting a provider loads its full history.
+- Lifetime value reads every payment the site has ever had on each call
+  (cached like every analytics read), because a first payment is only first
+  against everything before it. A first-touch session that started more than
+  92 days before the range reads as an unknown country and device.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
