@@ -130,7 +130,7 @@ export function IntegrationsSection({ site }: { site: SiteSummary }) {
     if (!LIVE_API) {
       return [
         { id: "stripe", display_name: "Stripe", available: true },
-        { id: "polar", display_name: "Polar", available: false },
+        { id: "polar", display_name: "Polar", available: true },
         { id: "paddle", display_name: "Paddle", available: false },
       ];
     }
