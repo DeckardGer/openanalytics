@@ -98,9 +98,25 @@ describe("the note form", () => {
   it("starts on the chart's own clock and names the zone", () => {
     const html = form()
     // 09:00 UTC is 12:00 in Istanbul.
-    expect(html).toContain('value="2026-07-11T12:00"')
-    expect(html).toContain('type="datetime-local"')
+    expect(text(html)).toContain("Sat, Jul 11, 2026")
+    expect(html).toMatch(/<input[^>]*aria-label="Time"[^>]*value="12:00"/)
     expect(text(html)).toContain("Europe/Istanbul")
+  })
+
+  it("uses the app's own date and time fields, not the browser's picker", () => {
+    const html = form()
+    expect(html).not.toContain('type="datetime-local"')
+    expect(html).toContain('aria-label="Date: Saturday, July 11, 2026"')
+  })
+
+  it("starts on the zone's day when it is not UTC's", () => {
+    // 03:00 UTC on the 11th is still the 10th, 20:00, in Los Angeles.
+    const html = form({
+      timeZone: "America/Los_Angeles",
+      initialAtMs: Date.parse("2026-07-11T03:00:00.000Z"),
+    })
+    expect(text(html)).toContain("Fri, Jul 10, 2026")
+    expect(html).toMatch(/aria-label="Time"[^>]*value="20:00"/)
   })
 
   it("starts the counter at the text it was given", () => {
@@ -171,6 +187,19 @@ const click = async (target: HTMLElement) => {
 }
 
 const textarea = (scope: ParentNode) => scope.querySelector("textarea") as HTMLTextAreaElement
+const timeField = (scope: ParentNode) =>
+  scope.querySelector('input[aria-label="Time"]') as HTMLInputElement
+const dateButton = (scope: ParentNode) => buttonNamed(scope, /^Date: /)
+/** A day in the open calendar, by its number in the month on show. */
+const calendarDay = (day: number) => {
+  const found = [...document.querySelectorAll<HTMLButtonElement>("td[data-day] button")].find(
+    (button) =>
+      button.closest("td")?.hasAttribute("data-outside") !== true &&
+      button.textContent?.trim() === String(day)
+  )
+  if (!found) throw new Error(`no day ${day} in the calendar`)
+  return found
+}
 const submitButton = (scope: ParentNode) =>
   scope.querySelector('button[type="submit"]') as HTMLButtonElement
 
@@ -248,6 +277,62 @@ describe("the note form, in a DOM", () => {
     expect(submitButton(fits.el).disabled).toBe(false)
   })
 
+  it("moves the note to a day picked in the calendar, on the zone's clock", async () => {
+    // Los Angeles is UTC-7 in July: the note opens on the 10th at 20:00.
+    const { el, onSubmit } = formIn({
+      timeZone: "America/Los_Angeles",
+      initialAtMs: Date.parse("2026-07-11T03:00:00.000Z"),
+      initialText: "Launch",
+    })
+    await click(dateButton(el))
+    expect(document.querySelector('[data-slot="calendar"]')).not.toBeNull()
+    // The calendar opens on the note's own day, in its month.
+    expect(document.querySelector("[data-selected] button")?.textContent?.trim()).toBe("10")
+    await click(calendarDay(12))
+    // Picking a day closes the calendar and keeps the time.
+    expect(document.querySelector('[data-slot="calendar"]')).toBeNull()
+    expect(dateButton(el).getAttribute("aria-label")).toBe("Date: Sunday, July 12, 2026")
+    expect(timeField(el).value).toBe("20:00")
+    await act(async () => {
+      submitButton(el).click()
+      await Promise.resolve()
+    })
+    // 20:00 on the 12th in Los Angeles is 03:00 on the 13th in UTC.
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      atMs: Date.parse("2026-07-13T03:00:00.000Z"),
+      atChanged: true,
+      text: "Launch",
+    })
+  })
+
+  it("keeps the instant when the day is picked again unchanged", async () => {
+    const { el, onSubmit } = formIn({ initialText: "Launch" })
+    await click(dateButton(el))
+    await click(calendarDay(11))
+    await act(async () => {
+      submitButton(el).click()
+      await Promise.resolve()
+    })
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      atMs: Date.parse("2026-07-11T09:00:00.000Z"),
+      atChanged: false,
+      text: "Launch",
+    })
+  })
+
+  it("closes only the calendar on Escape, never the form around it", async () => {
+    const { el, onCancel } = formIn({ initialText: "Launch" })
+    await click(dateButton(el))
+    const day = document.querySelector<HTMLElement>("[data-selected] button") as HTMLElement
+    press(day, { key: "Escape" })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(onCancel).not.toHaveBeenCalled()
+    expect(el.querySelector("form")).not.toBeNull()
+    expect(document.querySelector('[data-slot="calendar"]')).toBeNull()
+  })
+
   it("announces the count only near the limit", () => {
     const { el } = formIn()
     const live = () => el.querySelector('[aria-live="polite"]')
@@ -320,10 +405,43 @@ describe("editing and deleting in the popover, in a DOM", () => {
   it("sends the time, and only the time, when only the time changed", async () => {
     const { el, writes } = popover()
     await click(buttonNamed(el, /^Edit note/))
-    typeInto(el.querySelector('input[type="datetime-local"]') as HTMLInputElement, "2026-07-11T13:00")
+    typeInto(timeField(el), "13:00")
     await click(buttonNamed(el, "Save"))
     // 13:00 in Istanbul is 10:00 UTC.
     expect(writes.update).toHaveBeenCalledWith(note().id, { at: "2026-07-11T10:00:00.000Z" })
+  })
+
+  it("reads a typed time on the chart's clock, however it was typed", async () => {
+    const { el, writes } = popover()
+    await click(buttonNamed(el, /^Edit note/))
+    typeInto(timeField(el), "2:30 pm")
+    act(() => timeField(el).dispatchEvent(new FocusEvent("focusout", { bubbles: true })))
+    expect(timeField(el).value).toBe("14:30")
+    await click(buttonNamed(el, "Save"))
+    // 14:30 in Istanbul is 11:30 UTC.
+    expect(writes.update).toHaveBeenCalledWith(note().id, { at: "2026-07-11T11:30:00.000Z" })
+  })
+
+  it("will not save a time it cannot read, and says the field is wrong", async () => {
+    const { el, writes } = popover()
+    await click(buttonNamed(el, /^Edit note/))
+    typeInto(timeField(el), "25:00")
+    expect(timeField(el).getAttribute("aria-invalid")).toBe("true")
+    expect(buttonNamed(el, "Save").disabled).toBe(true)
+    expect(writes.update).not.toHaveBeenCalled()
+  })
+
+  it("steps the hour or the minute under the caret with the arrow keys", async () => {
+    const { el } = popover()
+    await click(buttonNamed(el, /^Edit note/))
+    const field = timeField(el)
+    field.focus()
+    field.setSelectionRange(1, 1)
+    press(field, { key: "ArrowUp" })
+    expect(field.value).toBe("13:00")
+    field.setSelectionRange(4, 4)
+    press(field, { key: "ArrowDown" })
+    expect(field.value).toBe("13:59")
   })
 
   it("puts focus on Cancel when Delete asks to confirm", async () => {
