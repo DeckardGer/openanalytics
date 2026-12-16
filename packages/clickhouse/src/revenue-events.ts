@@ -104,6 +104,8 @@ export interface RevenueEventRow {
   readonly order_id: string
   readonly checkout_session_id: string
   readonly client_reference_id: string
+  /** The `oa_`-prefixed checkout reference from `oa.checkoutRef()` (0034), or ''. */
+  readonly checkout_reference: string
   readonly subscription_id: string
   readonly product_id: string
   readonly product_name: string
@@ -142,6 +144,9 @@ export interface CurrentRevenueEvent {
   readonly parentObjectId: string
   readonly orderId: string
   readonly checkoutSessionId: string
+  /** The site's checkout reference (0034); '' on a row written before it. */
+  readonly checkoutReference: string
+  readonly subscriptionId: string
   readonly customerHash: string
   readonly externalUserHash: string
 }
@@ -173,6 +178,8 @@ const CURRENT_ARGMAX_COLUMNS = `
   argMax(re.parent_object_id, re.version)                         AS parent_object_id,
   argMax(re.order_id, re.version)                                 AS order_id,
   argMax(re.checkout_session_id, re.version)                      AS checkout_session_id,
+  argMax(re.checkout_reference, re.version)                       AS checkout_reference,
+  argMax(re.subscription_id, re.version)                          AS subscription_id,
   argMax(re.customer_hash, re.version)                            AS customer_hash,
   argMax(re.external_user_hash, re.version)                       AS external_user_hash
 `
@@ -331,6 +338,8 @@ export function createRevenueEventsStore(options: RevenueEventsStoreOptions): Re
         parentObjectId: row['parent_object_id'] as string,
         orderId: row['order_id'] as string,
         checkoutSessionId: row['checkout_session_id'] as string,
+        checkoutReference: row['checkout_reference'] as string,
+        subscriptionId: row['subscription_id'] as string,
         customerHash: row['customer_hash'] as string,
         externalUserHash: row['external_user_hash'] as string,
       }))

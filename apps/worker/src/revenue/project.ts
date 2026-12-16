@@ -445,6 +445,7 @@ export function buildRevenueEventRow(input: BuildRevenueEventRowInput): RevenueE
       normalized.client_reference_id !== ''
         ? normalized.client_reference_id
         : (input.hint?.clientReferenceId ?? ''),
+    checkout_reference: normalized.checkout_reference ?? '',
     subscription_id: normalized.subscription_id,
     product_id: normalized.product_id,
     product_name: normalized.product_name,

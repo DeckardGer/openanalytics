@@ -15188,11 +15188,14 @@ export interface components {
         };
         /**
          * @description Which exact signal matched this transaction to a visitor (ADR-0033, D6),
-         *     in confidence order. `none` is a first-class outcome, not a gap: exact
+         *     in confidence order. `subscription` is a later payment of a
+         *     subscription (a renewal or a plan change) that took the attribution of
+         *     the subscription's earliest matched payment, with that payment's
+         *     confidence. `none` is a first-class outcome, not a gap: exact
          *     signals only, no IP or time-proximity matching (docs snapshot 05, D-102).
          * @enum {string}
          */
-        RevenueMatchedVia: "conversion_event" | "client_reference" | "customer_identity" | "none";
+        RevenueMatchedVia: "conversion_event" | "client_reference" | "customer_identity" | "subscription" | "none";
         /** @enum {string} */
         RevenueMatchConfidence: "exact" | "linked" | "none";
         /**

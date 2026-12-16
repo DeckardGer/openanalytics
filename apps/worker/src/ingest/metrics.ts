@@ -386,7 +386,7 @@ export const WORKER_METRICS = {
   revenueAttributionRows: 'worker_revenue_attribution_rows',
   /**
    * Charges considered, labelled `matched_via`
-   * (`conversion_event` | `client_reference` | `customer_identity` | `none`).
+   * (`conversion_event` | `client_reference` | `customer_identity` | `subscription` | `none`).
    *
    * The match-rate breakdown, and the one number that tells a customer whether
    * their `oa.conversion()` call is wired correctly: a site with purchases and

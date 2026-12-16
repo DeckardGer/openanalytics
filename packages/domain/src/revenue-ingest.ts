@@ -186,6 +186,15 @@ export interface RevenueNormalizedObject {
    * user id, and hashing it needs a secret this service does not hold — see the
    * note on `external_hint` below. */
   readonly client_reference_id: string
+  /**
+   * The reference the site gave the checkout from `oa.checkoutRef()`: an
+   * `oa_`-prefixed UUID and nothing else, read from the checkout's metadata.
+   * It names a checkout, not a person. **Optional and absent when empty**, so
+   * that every snapshot written before it existed keeps its payload hash
+   * (`canonicalize` skips an undefined field) and no stored head is rewritten
+   * for a field it does not have.
+   */
+  readonly checkout_reference?: string
   readonly subscription_id: string
   readonly product_id: string
   readonly product_name: string

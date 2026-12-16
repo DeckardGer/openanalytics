@@ -8,6 +8,69 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+Polar payments link to the visits that produced them with little or no setup,
+and a subscription's renewals stay with the source that brought the
+subscriber.
+
+**Upgrade notes.**
+
+1. **Migrations.** Postgres 0056 and ClickHouse 0034 run on the upgrade.
+   ClickHouse 0034 adds one column to `revenue_events` (no new grant, so a
+   restart is enough). Postgres 0056 is data only: it moves every site's
+   attribution watermark back to the epoch, so the worker's next pass of each
+   site re-reads its whole revenue history once under the new rules (the same
+   pass a newly connected site gets). Expect one longer attribution pass per
+   site after the upgrade; totals do not change.
+2. **Upgrade the collector before or with the tracker it serves.** The tracker
+   sends two new reserved event names, `oa:purchase` and `oa:checkout`, which
+   an older collector refuses. `upgrade.sh` upgrades every service together.
+3. **Nothing to do by hand.** To link Polar payments, a site owner sets a
+   success URL with `checkout_id={CHECKOUT_ID}`, or passes `oa.checkoutRef()`
+   into the checkout's metadata (see "Revenue from Polar" in SELF-HOSTING.md).
+
+### Added
+
+- **Polar success pages link payments with no code.** For a site with
+  Attributed revenue on, a page whose address carries Polar's `checkout_id`
+  sends one `oa:purchase` conversion with that id, and the order Polar creates
+  carries the same id. The `@polar-sh/nextjs` Checkout handler adds the
+  parameter by default; on a checkout you create or a checkout link, set the
+  success URL to `…?checkout_id={CHECKOUT_ID}`.
+- **`oa.checkoutRef()`** returns a checkout reference (`oa_` and a UUIDv7, one
+  per page) and records it against the visitor as an `oa:checkout`
+  conversion. Put it in a Polar checkout's metadata as `oa_ref`, or in a
+  checkout link's `reference_id`, and the payment links even when the buyer
+  never reaches the success page. The Polar adapter reads only a value of
+  exactly that shape. Tracker bundle: 9,931 → 10,094 bytes gzipped of 10,240.
+- **Renewals keep the visitor who subscribed.** A subscription's later
+  payments (renewals and plan changes) take the attribution of its earliest
+  linked payment, so recurring revenue counts toward that payment's source,
+  campaign and entry page. The transaction's `matched_via` reads
+  `subscription` (a new value in the API's `RevenueMatchedVia`).
+- A Polar order with no checkout of its own (a renewal, the first payment
+  after a trial) carries the checkout that started its subscription, so the
+  success-page link reaches it when no earlier payment can.
+
+### Fixed
+
+- **A fresh connect no longer strands its older payments.** When the first
+  attribution pass ran before the backfill had been projected, it moved the
+  watermark past the backfilled payments, and every one older than the 31-day
+  rolling window stayed unattributed for good. The watermark now stops short
+  of a payment the projection has not reached; 0056 repairs the sites it
+  already happened to.
+- **A Polar id in `order_id` is no longer partly redacted.** Polar's ids are
+  UUIDs, and about one in seven has nine digits in a row (15% of 100,000
+  random ones), which the digit-run rule redacted, so the conversion could
+  never match its order. A whole UUID under `order_id` is now kept. (The script's own client-side
+  redaction still applies to `oa.conversion("…", { order_id })` called by
+  hand; on a Polar success page, let the script send `oa:purchase` instead.)
+- The revenue docs said a checkout's client reference is never stored raw. It
+  is stored as received (the api cannot hash it) and only its hash is joined;
+  the docs now say so.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

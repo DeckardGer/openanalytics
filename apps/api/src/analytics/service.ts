@@ -4196,10 +4196,11 @@ function mapTouchBlock(r: Record<string, unknown>, prefix: 'ft_' | 'lt_'): Schem
  * empty string is what a `LEFT JOIN` produces for an unmatched transaction, and
  * `none` is precisely what the matcher itself would have written for one.
  */
-function matchedVia(value: string): Schemas['RevenueMatchedVia'] {
+export function matchedVia(value: string): Schemas['RevenueMatchedVia'] {
   return value === 'conversion_event' ||
     value === 'client_reference' ||
-    value === 'customer_identity'
+    value === 'customer_identity' ||
+    value === 'subscription'
     ? value
     : 'none'
 }

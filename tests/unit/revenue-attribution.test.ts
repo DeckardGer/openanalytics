@@ -860,3 +860,180 @@ it('recovers first touch on a different day and reports stable anonymous scope',
   expect(attribution.lastTouch.sessionId).toBe('last')
   expect(attribution.identityScope).toBe('anonymous_stable')
 })
+
+describe('a subscription keeps the visitor who started it (Polar linking)', () => {
+  /**
+   * A renewal has no checkout of its own: it is not on a success page, it
+   * carries no checkout id, and it lands a month or a year after the visit, far
+   * outside the 30-day window. The visitor who converted is the one the
+   * subscription's first payment was linked to, so every later payment of the
+   * same subscription takes that payment's attribution — its visitor and both
+   * touches — and says so with `matched_via = 'subscription'`.
+   */
+  const SUB = 'sub_1'
+  const RENEWAL_AT = CHARGE_AT + 35 * DAY
+
+  const firstOrder = (overrides: Partial<AttributableCharge> = {}) =>
+    charge({
+      objectId: 'ord_1',
+      provider: 'polar',
+      orderId: 'ord_1',
+      checkoutSessionId: 'chk_1',
+      subscriptionId: SUB,
+      ...overrides,
+    })
+  const renewal = (overrides: Partial<AttributableCharge> = {}) =>
+    charge({
+      objectId: 'ord_2',
+      provider: 'polar',
+      orderId: 'ord_2',
+      occurredAtMs: RENEWAL_AT,
+      subscriptionId: SUB,
+      ...overrides,
+    })
+
+  it('gives a renewal in the same pass the first payment’s visitor and touches', () => {
+    const plan = planRevenueAttributions({
+      charges: [firstOrder(), renewal()],
+      conversions: [conversion({ orderId: 'chk_1' })],
+      sessions: [session()],
+      stored: [],
+    })
+
+    const first = plan.attributions.find((row) => row.objectId === 'ord_1')!
+    const second = plan.attributions.find((row) => row.objectId === 'ord_2')!
+    expect(first.matchedVia).toBe('conversion_event')
+    expect(second.matchedVia).toBe('subscription')
+    expect(second.confidence).toBe(first.confidence)
+    expect(second.visitorId).toBe(first.visitorId)
+    expect(second.identityScope).toBe(first.identityScope)
+    expect(second.firstTouch).toEqual(first.firstTouch)
+    expect(second.lastTouch).toEqual(first.lastTouch)
+    expect(second.journey).toBe(first.journey)
+    // Its own occurrence: the row is still the renewal's.
+    expect(second.occurredAtMs).toBe(RENEWAL_AT)
+    expect(plan.matchedVia.subscription).toBe(1)
+  })
+
+  it('inherits from a first payment stored before this pass’s horizon', () => {
+    const anchor = only(
+      planRevenueAttributions({
+        charges: [firstOrder()],
+        conversions: [conversion({ orderId: 'chk_1' })],
+        sessions: [session()],
+        stored: [],
+      }),
+    )
+
+    const plan = planRevenueAttributions({
+      charges: [renewal()],
+      conversions: [],
+      sessions: [],
+      stored: [],
+      subscriptionAnchors: [{ ...storedFrom(anchor), subscriptionId: SUB }],
+    })
+
+    const second = only(plan)
+    expect(second.matchedVia).toBe('subscription')
+    expect(second.visitorId).toBe(anchor.visitorId)
+    expect(second.firstTouch).toEqual(anchor.firstTouch)
+  })
+
+  it('credits the acquisition even when the renewal has a signal of its own', () => {
+    // The subscriber came back later through a newsletter and is identified;
+    // the renewal's revenue still belongs to what brought them in.
+    const plan = planRevenueAttributions({
+      charges: [firstOrder(), renewal({ clientReferenceUserHash: USER })],
+      conversions: [conversion({ orderId: 'chk_1' })],
+      sessions: [
+        session(),
+        session({
+          sessionId: 'sess_2',
+          sessionStartMs: RENEWAL_AT - DAY,
+          referrerDomain: 'news.example',
+        }),
+      ],
+      stored: [],
+    })
+    const second = plan.attributions.find((row) => row.objectId === 'ord_2')!
+    expect(second.matchedVia).toBe('subscription')
+    expect(second.lastTouch.referrerDomain).toBe('google.com')
+  })
+
+  it('leaves a renewal unmatched when the first payment matched nothing', () => {
+    const plan = planRevenueAttributions({
+      charges: [firstOrder(), renewal()],
+      conversions: [],
+      sessions: [],
+      stored: [],
+    })
+    expect(plan.attributions.map((row) => row.matchedVia)).toEqual(['none', 'none'])
+  })
+
+  it('does not give a failed renewal a journey', () => {
+    const plan = planRevenueAttributions({
+      charges: [firstOrder(), renewal({ status: 'failed' })],
+      conversions: [conversion({ orderId: 'chk_1' })],
+      sessions: [session()],
+      stored: [],
+    })
+    const second = plan.attributions.find((row) => row.objectId === 'ord_2')!
+    expect(second.matchedVia).toBe('none')
+  })
+
+  it('never inherits across providers, nor from a later payment', () => {
+    const plan = planRevenueAttributions({
+      charges: [
+        // Matched, same subscription id, but another provider's.
+        firstOrder({ provider: 'stripe' }),
+        renewal(),
+      ],
+      conversions: [conversion({ orderId: 'chk_1' })],
+      sessions: [session()],
+      stored: [],
+    })
+    expect(plan.attributions.find((row) => row.objectId === 'ord_2')!.matchedVia).toBe('none')
+
+    // The earliest matched payment is the anchor; an earlier unmatched one
+    // does not borrow from a later one.
+    const later = planRevenueAttributions({
+      charges: [firstOrder({ checkoutSessionId: '' }), renewal({ checkoutSessionId: 'chk_2' })],
+      conversions: [conversion({ orderId: 'chk_2', occurredAtMs: RENEWAL_AT - 1_000 })],
+      sessions: [session({ sessionStartMs: RENEWAL_AT - DAY })],
+      stored: [],
+    })
+    expect(later.attributions.find((row) => row.objectId === 'ord_1')!.matchedVia).toBe('none')
+    expect(later.attributions.find((row) => row.objectId === 'ord_2')!.matchedVia).toBe(
+      'conversion_event',
+    )
+  })
+
+  it('writes nothing on an identical recompute', () => {
+    const input = {
+      charges: [firstOrder(), renewal()],
+      conversions: [conversion({ orderId: 'chk_1' })],
+      sessions: [session()],
+    }
+    const firstPass = planRevenueAttributions({ ...input, stored: [] })
+    const secondPass = planRevenueAttributions({
+      ...input,
+      stored: firstPass.attributions.map((row) => storedFrom(row)),
+    })
+    expect(secondPass.attributions).toHaveLength(0)
+  })
+})
+
+describe('the checkout reference (oa.checkoutRef)', () => {
+  it('matches a conversion that carried the reference the checkout was given', () => {
+    const ref = 'oa_01935a6e-1234-7567-8901-234567890123'
+    const plan = planRevenueAttributions({
+      charges: [charge({ objectId: 'ord_9', orderId: 'ord_9', checkoutReference: ref })],
+      conversions: [conversion({ orderId: ref })],
+      sessions: [session()],
+      stored: [],
+    })
+    const attribution = only(plan)
+    expect(attribution.matchedVia).toBe('conversion_event')
+    expect(attribution.confidence).toBe('exact')
+  })
+})

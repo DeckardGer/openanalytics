@@ -808,6 +808,7 @@ export {
   type RevenueMatchedVia,
   type SessionTouchpoint,
   type StoredRevenueAttribution,
+  type SubscriptionAnchor,
 } from './revenue-attribution.ts'
 
 export {

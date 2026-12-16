@@ -96,6 +96,11 @@ export interface RevenueAttributionRow {
 }
 
 /** The current (latest-version) attribution of one charge, for change detection. */
+/** A stored attribution and the subscription its charge paid. */
+export interface SubscriptionAnchorRow extends StoredAttributionRow {
+  readonly subscriptionId: string
+}
+
 export interface StoredAttributionRow {
   readonly objectId: string
   readonly provider: string
@@ -165,6 +170,7 @@ export interface RevenueAttributionsStoreOptions {
   readonly table?: string
   readonly sessionFactsTable?: string
   readonly eventsTable?: string
+  readonly revenueEventsTable?: string
 }
 
 export const DEFAULT_REVENUE_ATTRIBUTIONS_TIMEOUT_MS = 60_000
@@ -178,6 +184,20 @@ export interface RevenueAttributionsStore {
     fromMs: number
     toMs: number
   }): Promise<StoredAttributionRow[]>
+  /**
+   * Per subscription, the current attributions of its charges that occurred
+   * before `beforeMs` and were matched by a signal of their own (not `none`,
+   * not inherited). The anchors a subscription's later payments inherit from.
+   *
+   * Bounded by the subscription ids, which come from the charges in the
+   * pass's horizon, so on an ordinary tick this is a handful of rows. The
+   * caller picks the earliest per subscription.
+   */
+  readSubscriptionAnchors(input: {
+    siteId: string
+    beforeMs: number
+    subscriptionIds: readonly string[]
+  }): Promise<SubscriptionAnchorRow[]>
   /**
    * `conversion` events naming one of `orderIds`, over `[fromMs, toMs)`.
    *
@@ -276,12 +296,51 @@ const TOUCHPOINT_ARGMAX_COLUMNS = `
   argMax(sfv.retracted, sfv.version)                         AS retracted
 `
 
+/** One current attribution row, as the argMax projection returns it. */
+function toStoredAttributionRow(row: Record<string, string>): StoredAttributionRow {
+  return {
+    objectId: row['object_id'] as string,
+    provider: row['provider'] as string,
+    version: Number(row['version']),
+    occurredAtMs: Number(row['occurred_ms']),
+    modelVersion: Number(row['model_version']),
+    windowDays: Number(row['window_days']),
+    matchedVia: row['matched_via'] as string,
+    confidence: row['confidence'] as string,
+    identityScope: row['identity_scope'] as string,
+    visitorId: row['visitor_id'] as string,
+    userId: row['user_id'] as string,
+    ftSessionId: row['ft_session_id'] as string,
+    ftSessionStartMs: Number(row['ft_session_start_ms']),
+    ftReferrerDomain: row['ft_referrer_domain'] as string,
+    ftUtmSource: row['ft_utm_source'] as string,
+    ftUtmMedium: row['ft_utm_medium'] as string,
+    ftUtmCampaign: row['ft_utm_campaign'] as string,
+    ftUtmContent: row['ft_utm_content'] as string,
+    ftUtmTerm: row['ft_utm_term'] as string,
+    ftEntryPage: row['ft_entry_page'] as string,
+    ltSessionId: row['lt_session_id'] as string,
+    ltSessionStartMs: Number(row['lt_session_start_ms']),
+    ltReferrerDomain: row['lt_referrer_domain'] as string,
+    ltUtmSource: row['lt_utm_source'] as string,
+    ltUtmMedium: row['lt_utm_medium'] as string,
+    ltUtmCampaign: row['lt_utm_campaign'] as string,
+    ltUtmContent: row['lt_utm_content'] as string,
+    ltUtmTerm: row['lt_utm_term'] as string,
+    ltEntryPage: row['lt_entry_page'] as string,
+    touchpointCount: Number(row['touchpoint_count']),
+    journeyTruncated: Number(row['journey_truncated']),
+    journey: row['journey'] as string,
+  }
+}
+
 export function createRevenueAttributionsStore(
   options: RevenueAttributionsStoreOptions,
 ): RevenueAttributionsStore {
   const table = options.table ?? REVENUE_ATTRIBUTIONS_TABLE
   const factsTable = options.sessionFactsTable ?? 'session_facts_versions'
   const eventsTable = options.eventsTable ?? 'events_raw'
+  const revenueEventsTable = options.revenueEventsTable ?? 'revenue_events'
 
   const client: ClickHouseClient = createClient({
     url: options.url,
@@ -352,39 +411,82 @@ export function createRevenueAttributionsStore(
         { siteId, fromMs, toMs },
       )
 
+      return rows.map(toStoredAttributionRow)
+    },
+
+    async readSubscriptionAnchors({ siteId, beforeMs, subscriptionIds }) {
+      const wanted = [...new Set(subscriptionIds.filter((id) => id !== ''))]
+      if (wanted.length === 0) return []
+
+      // Both sides are grouped first and filtered after, by the read rule: a
+      // subscription id, a status or a match is a versioned value. Only
+      // `occurred_at`, which never moves between versions, is filtered before
+      // the grouping, and that is what keeps the scan inside the partitions
+      // before the pass's horizon.
+      const rows = await query<Record<string, string>>(
+        `SELECT
+           f.subscription_id AS subscription_id,
+           a.object_id AS object_id,
+           a.provider AS provider,
+           a.version AS version,
+           a.occurred_ms AS occurred_ms,
+           a.model_version AS model_version,
+           a.window_days AS window_days,
+           a.matched_via AS matched_via,
+           a.confidence AS confidence,
+           a.identity_scope AS identity_scope,
+           a.visitor_id AS visitor_id,
+           a.user_id AS user_id,
+           a.ft_session_id AS ft_session_id,
+           a.ft_session_start_ms AS ft_session_start_ms,
+           a.ft_referrer_domain AS ft_referrer_domain,
+           a.ft_utm_source AS ft_utm_source,
+           a.ft_utm_medium AS ft_utm_medium,
+           a.ft_utm_campaign AS ft_utm_campaign,
+           a.ft_utm_content AS ft_utm_content,
+           a.ft_utm_term AS ft_utm_term,
+           a.ft_entry_page AS ft_entry_page,
+           a.lt_session_id AS lt_session_id,
+           a.lt_session_start_ms AS lt_session_start_ms,
+           a.lt_referrer_domain AS lt_referrer_domain,
+           a.lt_utm_source AS lt_utm_source,
+           a.lt_utm_medium AS lt_utm_medium,
+           a.lt_utm_campaign AS lt_utm_campaign,
+           a.lt_utm_content AS lt_utm_content,
+           a.lt_utm_term AS lt_utm_term,
+           a.lt_entry_page AS lt_entry_page,
+           a.touchpoint_count AS touchpoint_count,
+           a.journey_truncated AS journey_truncated,
+           a.journey AS journey
+         FROM (
+           SELECT
+             re.provider                              AS provider,
+             re.object_id                             AS object_id,
+             argMax(re.subscription_id, re.version)   AS subscription_id,
+             argMax(re.object_kind, re.version)       AS object_kind
+           FROM ${revenueEventsTable} AS re
+           WHERE re.site_id = {siteId:String}
+             AND re.occurred_at < fromUnixTimestamp64Milli({beforeMs:Int64})
+           GROUP BY re.site_id, re.provider, re.object_id
+           HAVING object_kind = 'charge' AND subscription_id IN {subscriptionIds:Array(String)}
+         ) AS f
+         INNER JOIN (
+           SELECT
+             ra.object_id AS object_id,
+             ra.provider  AS provider,
+             ${ATTRIBUTION_ARGMAX_COLUMNS}
+           FROM ${table} AS ra
+           WHERE ra.site_id = {siteId:String}
+             AND ra.occurred_at < fromUnixTimestamp64Milli({beforeMs:Int64})
+           GROUP BY ra.site_id, ra.provider, ra.object_id
+           HAVING confidence != 'none' AND matched_via NOT IN ('none', 'subscription')
+         ) AS a ON a.provider = f.provider AND a.object_id = f.object_id
+         ORDER BY a.occurred_ms, a.object_id`,
+        { siteId, beforeMs, subscriptionIds: wanted },
+      )
       return rows.map((row) => ({
-        objectId: row['object_id'] as string,
-        provider: row['provider'] as string,
-        version: Number(row['version']),
-        occurredAtMs: Number(row['occurred_ms']),
-        modelVersion: Number(row['model_version']),
-        windowDays: Number(row['window_days']),
-        matchedVia: row['matched_via'] as string,
-        confidence: row['confidence'] as string,
-        identityScope: row['identity_scope'] as string,
-        visitorId: row['visitor_id'] as string,
-        userId: row['user_id'] as string,
-        ftSessionId: row['ft_session_id'] as string,
-        ftSessionStartMs: Number(row['ft_session_start_ms']),
-        ftReferrerDomain: row['ft_referrer_domain'] as string,
-        ftUtmSource: row['ft_utm_source'] as string,
-        ftUtmMedium: row['ft_utm_medium'] as string,
-        ftUtmCampaign: row['ft_utm_campaign'] as string,
-        ftUtmContent: row['ft_utm_content'] as string,
-        ftUtmTerm: row['ft_utm_term'] as string,
-        ftEntryPage: row['ft_entry_page'] as string,
-        ltSessionId: row['lt_session_id'] as string,
-        ltSessionStartMs: Number(row['lt_session_start_ms']),
-        ltReferrerDomain: row['lt_referrer_domain'] as string,
-        ltUtmSource: row['lt_utm_source'] as string,
-        ltUtmMedium: row['lt_utm_medium'] as string,
-        ltUtmCampaign: row['lt_utm_campaign'] as string,
-        ltUtmContent: row['lt_utm_content'] as string,
-        ltUtmTerm: row['lt_utm_term'] as string,
-        ltEntryPage: row['lt_entry_page'] as string,
-        touchpointCount: Number(row['touchpoint_count']),
-        journeyTruncated: Number(row['journey_truncated']),
-        journey: row['journey'] as string,
+        ...toStoredAttributionRow(row),
+        subscriptionId: row['subscription_id'] as string,
       }))
     },
 

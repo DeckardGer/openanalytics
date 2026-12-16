@@ -15,6 +15,7 @@ import {
   type RevenueMatchedVia,
   type SessionTouchpoint,
   type StoredRevenueAttribution,
+  type SubscriptionAnchor,
 } from '@openanalytics/domain'
 import type { Logger, Metrics } from '@openanalytics/observability'
 import {
@@ -27,6 +28,7 @@ import {
   readOldestChangedRevenueChargeOccurrence,
   readOldestChangedRevenueObjectOccurrence,
   readOldestRevenueAttributionWatermark,
+  readOldestUnprojectedRevenueChargeUpdate,
   readRevenueMatchHintsByOrder,
   readSiteIngestSettings,
   releaseRevenueAttributionSite,
@@ -245,6 +247,7 @@ export async function attributeRevenueOnce(
     conversion_event: 0,
     client_reference: 0,
     customer_identity: 0,
+    subscription: 0,
     none: 0,
   }
   if (discovered.length === 0) {
@@ -288,6 +291,7 @@ const NO_MATCHES: Readonly<Record<RevenueMatchedVia, number>> = {
   conversion_event: 0,
   client_reference: 0,
   customer_identity: 0,
+  subscription: 0,
   none: 0,
 }
 
@@ -352,6 +356,22 @@ export async function attributeSite(
     // advanced, and the cursor has moved on. Migration 0037 argues this at
     // length.
     const projectedBeforeRead = await isSiteFullyProjected(deps.db, siteId)
+
+    // --- How far the watermark may move -----------------------------------
+    //
+    // To `now`, unless a charge head is still waiting for the projection. Its
+    // fact is not in the read below, so this pass cannot attribute it, and a
+    // watermark past its `updated_at` would hide it from the changed-head
+    // escape hatch for good: on a fresh connect that is every backfilled charge
+    // older than the rolling window. Stopping one millisecond short of it keeps
+    // the head "changed since the watermark", so the pass after the projection
+    // lands reads back to it. Asked only when the projection is behind, which
+    // on the ordinary tick it is not.
+    const unprojectedSince = projectedBeforeRead
+      ? null
+      : await readOldestUnprojectedRevenueChargeUpdate(deps.db, siteId)
+    const advanceToMs =
+      unprojectedSince === null ? nowMs : Math.min(nowMs, unprojectedSince.getTime() - 1)
 
     // --- The rollup range, and the escape hatch the horizon cannot provide --
     //
@@ -493,7 +513,7 @@ export async function attributeSite(
       // out of the horizon would be rediscovered by the staleness clause on
       // every single tick forever.
       await runRollup()
-      await advance(deps, siteId, nowMs)
+      await advance(deps, siteId, { computedThroughMs: advanceToMs, nowMs })
       // Counted as a run, like every other path that reaches a decided state.
       // `revenueAttributionRuns` means "a site was processed and its watermark
       // advanced", so an empty horizon is a run — otherwise the counter would
@@ -542,7 +562,7 @@ export async function attributeSite(
         charges: chargeFacts.length,
       })
       await runRollup()
-      await advance(deps, siteId, nowMs)
+      await advance(deps, siteId, { computedThroughMs: advanceToMs, nowMs })
       deps.metrics.increment(WORKER_METRICS.revenueAttributionRuns)
       return { status: 'ok', rows: 0, matchedVia: NO_MATCHES }
     }
@@ -605,6 +625,7 @@ export async function attributeSite(
       charge.orderId,
       charge.checkoutSessionId,
       charge.objectId,
+      charge.checkoutReference ?? '',
     ])
     const conversions = await deps.store.readConversionSignals({
       siteId,
@@ -646,7 +667,8 @@ export async function attributeSite(
         charge.customerIdentityUserHash !== '' ||
         signalledOrderIds.has(charge.orderId) ||
         signalledOrderIds.has(charge.checkoutSessionId) ||
-        signalledOrderIds.has(charge.objectId)
+        signalledOrderIds.has(charge.objectId) ||
+        signalledOrderIds.has(charge.checkoutReference ?? '')
       if (!matchable) continue
 
       if (charge.occurredAtMs < oldestMatchableMs) oldestMatchableMs = charge.occurredAtMs
@@ -667,6 +689,25 @@ export async function attributeSite(
             toMs: newestMatchableMs,
             userIds,
             anonymousIds,
+          })
+
+    // --- The subscription anchors -----------------------------------------
+    //
+    // A renewal inherits the attribution of its subscription's earliest
+    // matched payment (`inheritFromSubscription` in the planner). A payment
+    // inside this horizon anchors in-plan; this read supplies the ones that
+    // occurred before it, which for a monthly subscription is every renewal
+    // after the first month. Bounded by the subscriptions in the horizon.
+    const subscriptionIds = [
+      ...new Set(charges.map((charge) => charge.subscriptionId ?? '').filter((id) => id !== '')),
+    ]
+    const anchorRows =
+      subscriptionIds.length === 0
+        ? []
+        : await deps.store.readSubscriptionAnchors({
+            siteId,
+            beforeMs: horizon.fromMs,
+            subscriptionIds,
           })
 
     // --- The pure planner -------------------------------------------------
@@ -693,6 +734,10 @@ export async function attributeSite(
         entryPagePath: session.entryPagePath,
       })),
       stored: stored.map(toStoredAttribution),
+      subscriptionAnchors: anchorRows.map((row): SubscriptionAnchor => ({
+        ...toStoredAttribution(row),
+        subscriptionId: row.subscriptionId,
+      })),
       windowDays,
     })
 
@@ -723,7 +768,7 @@ export async function attributeSite(
     // recomputes the same horizon and finds nothing left to do.
     await runRollup()
 
-    await advance(deps, siteId, nowMs)
+    await advance(deps, siteId, { computedThroughMs: advanceToMs, nowMs })
     deps.metrics.increment(WORKER_METRICS.revenueAttributionRuns)
 
     if (plan.changed > 0) {
@@ -829,6 +874,8 @@ function toAttributableCharge(input: {
     status: string
     orderId: string
     checkoutSessionId: string
+    checkoutReference: string
+    subscriptionId: string
     externalUserHash: string
   }
   hint: RevenueMatchHintRow | null
@@ -858,6 +905,8 @@ function toAttributableCharge(input: {
       fact.checkoutSessionId !== '' ? fact.checkoutSessionId : (hint?.checkoutSessionId ?? ''),
     clientReferenceUserHash,
     customerIdentityUserHash: '',
+    subscriptionId: fact.subscriptionId,
+    checkoutReference: fact.checkoutReference,
   }
 }
 
@@ -989,13 +1038,13 @@ export function toAttributionRow(input: {
 async function advance(
   deps: RevenueAttributionDeps,
   siteId: string,
-  computedThroughMs: number,
+  to: { readonly computedThroughMs: number; readonly nowMs: number },
 ): Promise<void> {
   await advanceRevenueAttributionWatermark(deps.db, {
     siteId,
     claimedBy: deps.claimedBy,
-    computedThrough: new Date(computedThroughMs),
-    now: new Date(computedThroughMs),
+    computedThrough: new Date(to.computedThroughMs),
+    now: new Date(to.nowMs),
   })
 }
 

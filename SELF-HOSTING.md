@@ -1154,6 +1154,40 @@ subscription older than the sync window
 (`REVENUE_RECONCILE_WINDOW_HOURS`); the sync does not re-list those, so
 without a webhook such a change is picked up only by a reconnect.
 
+**Linking payments to visits.** Revenue totals need nothing more. A payment
+counts toward a source, a campaign, a funnel or lifetime value by channel only
+when it is linked to a visit, and for that the site turns **Attributed
+revenue** on and uses one or both of these (they name the same visitor, so a
+payment is never counted twice):
+
+1. **The success page, no code.** Send the buyer back to a page that has the
+   script, with Polar's checkout id in the address:
+   `https://example.com/thanks?checkout_id={CHECKOUT_ID}` as the success URL
+   of a checkout you create (`success_url`), or in a checkout link's settings
+   in Polar. The `@polar-sh/nextjs` Checkout handler adds `checkout_id` by
+   default. The script then sends one `oa:purchase` conversion carrying that
+   id, and the order Polar creates carries the same id.
+2. **A checkout reference, for a buyer who never comes back.** In the browser,
+   `window.oa.checkoutRef()` returns a reference (`oa_` and a random UUIDv7,
+   one per page; it names the checkout, not the person) and records it
+   against the visitor as an `oa:checkout` conversion. Put it in the
+   checkout's metadata: `metadata: { oa_ref: ref }` on
+   `POST https://api.polar.sh/v1/checkouts/`,
+   `&metadata=${encodeURIComponent(JSON.stringify({ oa_ref: ref }))}` on the
+   `@polar-sh/nextjs` Checkout route, or `?reference_id=${ref}` on a checkout
+   link (the one key a link copies into the checkout's metadata). Polar copies
+   checkout metadata onto the order and the subscription. The adapter reads
+   back only a value of exactly that shape, so whatever else a site keeps
+   under `reference_id` is left alone. The in-app Revenue docs page has the
+   copy-paste versions.
+
+A subscription's renewals and plan changes need nothing of their own: each
+takes the attribution of the subscription's earliest linked payment and says
+`matched_via: subscription`. A renewal also carries the checkout that started
+its subscription, which is what links the first payment after a trial. With
+Attributed revenue off the script sends neither conversion, and the matcher
+skips the site.
+
 **What MRR means here.** Monthly-normalized list price: a yearly plan divided
 by twelve, a weekly one multiplied by 52/12, rounded once per subscription.
 Discounts are left out, as they are for Stripe: a launch code that takes 20 %

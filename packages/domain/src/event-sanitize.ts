@@ -188,6 +188,10 @@ export const OPAQUE_ID_PROPERTY_KEYS: readonly string[] = ['order_id']
 /** The longest value the `order_id` exemption covers. */
 export const OPAQUE_ID_MAX_LENGTH = 128
 
+/** A whole UUID, optionally with the tracker's `oa_` checkout-reference prefix. */
+const OPAQUE_UUID_PATTERN =
+  /^(?:oa_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /** Whether this property key carries an opaque provider id by convention. */
 export function isOpaqueIdPropertyKey(key: string): boolean {
   return OPAQUE_ID_PROPERTY_KEYS.includes(key.trim().toLowerCase())
@@ -214,6 +218,13 @@ export interface RedactOptions {
  */
 export function redactSensitiveText(value: string, options: RedactOptions = {}): string {
   if (options.allowOpaqueId !== true && looksLikeOpaqueToken(value)) return PII_REDACTED
+  // A whole UUID under an opaque-id key is kept as it is. Polar's order and
+  // checkout ids are UUIDs, and so is the tracker's checkout reference
+  // (`oa_` + UUIDv7): in hex a decimal digit is ten chances in sixteen, so a
+  // run of nine through the dashes is common, and the digit-run rule below cut
+  // those ids in half so they could never match. Nothing secret or personal is
+  // written in the 8-4-4-4-12 shape, so no explicit rule has anything to find.
+  if (options.allowOpaqueId === true && OPAQUE_UUID_PATTERN.test(value)) return value
 
   let out = value.replace(EMAIL_PATTERN, PII_REDACTED)
   for (const pattern of TOKEN_PATTERNS) out = out.replace(pattern, PII_REDACTED)

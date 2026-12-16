@@ -421,3 +421,12 @@ describe('buildRevenueEventRow — ClickHouse shapes', () => {
     ).toBe('webhook')
   })
 })
+
+describe('buildRevenueEventRow — the checkout reference (Polar linking)', () => {
+  it('projects the reference the adapter read, and the empty string without one', () => {
+    const ref = 'oa_01935a6e-1234-7567-8901-234567890123'
+    const withRef = build({ head: head({ normalized: normalized({ checkout_reference: ref }) }) })
+    expect(withRef.checkout_reference).toBe(ref)
+    expect(build().checkout_reference).toBe('')
+  })
+})
