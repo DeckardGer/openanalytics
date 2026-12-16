@@ -8,6 +8,78 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+**Upgrade notes.** No migration and nothing to do by hand. Upgrade the query
+gateway before or with the api, as always: the api asks the gateway for
+operations an older gateway does not have. One API behaviour changes, below:
+revenue reads no longer refuse `filters`.
+
+### Revenue follows the filters
+
+#### Added
+
+- **Revenue under a filter.** While a filter is on, revenue is the revenue of
+  the visits it selects. The rule is one sentence and every read shares it:
+  **a payment belongs to the visit it is attributed to at last touch (the
+  buyer's last visit at or before the payment), and a filtered revenue read
+  counts the payments of the visits the filter selects.** So a filter on
+  Germany is the revenue of payments made from a German visit, and a filter
+  on the page `/pricing` the revenue of payments whose buying visit viewed it.
+  - A refund or a dispute follows its charge, in its own period.
+  - A payment with no visit to check is left out and **counted**, never
+    guessed in: it matched no visitor, its attribution has no last touch, its
+    visit was retracted, or (a refund of an older charge only) its visit began
+    more than 31 days before the range. A filtered total is therefore a floor
+    when that count is above zero.
+  - Lifetime value selects **customers** by the visit of their first payment;
+    their later payments are still theirs.
+  - Rates divide like by like: visitors, where a read reports them, are the
+    visitors of the selected visits.
+- **`meta.revenue.filter`** on every revenue response: `null` when the read
+  was not filtered, otherwise `{ basis: "last_touch_visit", left_out,
+left_out_unit, adjustments_left_out }`. `left_out` counts payments, or
+  customers on the lifetime-value reads.
+- **On the overview**, the Revenue tile, its bars and sale markers on the
+  chart, the Revenue card, the revenue on Sources and Entry pages rows and
+  the most valuable traffic card all follow the chips, and print
+  "N payments not attributed, left out" when there are any. The "not
+  filtered" badge is gone from them. Revenue per visitor is back in the
+  chart tooltip under a filter, since both halves are now the same visits.
+- **`filters` on the MCP revenue tools**: `revenue_summary`,
+  `revenue_timeseries`, `revenue_by_source`, `events_before_purchase`,
+  `revenue_segments`, `lifetime_value`, `lifetime_value_acquisition` and
+  `lifetime_value_cohorts`.
+
+#### Changed
+
+- **Revenue reads take `filters` instead of refusing it.** `summary`,
+  `timeseries`, `transactions`, `attribution`, `events-before-purchase`,
+  `segments`, `lifetime-value`, `lifetime-value/acquisition` and
+  `lifetime-value/cohorts`, under `/v1/sites/{site_id}/revenue/` and (all but
+  `transactions`, which is not on that surface) `/v1/read/revenue/`. Until
+  now each answered `400 VALIDATION_FAILED` "Revenue does not take a filter".
+  A client that relied on that refusal now gets a filtered `200`.
+- **A filtered revenue read covers at most 92 days**, like every filtered
+  read, and a longer one is `400 RANGE_TOO_LARGE`. That is shorter than the
+  same read unfiltered (ten years for `summary`, `timeseries`, `transactions`
+  and lifetime value; 400 days for `attribution`), because a filter is
+  answered from the payments and the visits rather than from the revenue
+  rollup. Filtered lifetime-value cohorts are therefore about three months.
+  Unfiltered reads are unchanged, and issue the statements they always did.
+- **A filtered funnel's `buyers` and `revenue_minor`** count only the
+  payments whose last-touch visit is one of the selected sessions. They used
+  to count every attributed payment of a visitor who reached the step, from
+  whichever visit.
+- **Still refused, by name.** `revenue/subscriptions/summary` and
+  `/timeseries` ("Subscriptions does not take a filter"): MRR is a running
+  total over every subscription since it began, and the visit that began most
+  of them is older than a filter can check. `revenue/transactions/{id}/journey`
+  ("A transaction's journey does not take a filter"). Ad campaigns, as before:
+  spend is the ad platform's, per campaign, and the card stays greyed.
+- **The Revenue page is not filtered.** It shows no filter chips; filters
+  describe the overview.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

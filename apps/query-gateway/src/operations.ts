@@ -6824,8 +6824,11 @@ const revenueFilterLeftOutOperation = defineOperation({
   requiresSiteScope: true,
   params: z
     .strictObject(filteredRevenueRangeShape)
+    // An hour past the filtered cap: the api asks for the quarter hours
+    // around a range it has already held to 92 days, and the transactions
+    // list's range is not aligned to them.
     .superRefine((value, ctx) =>
-      halfOpenSpan(value, ctx, FILTERED_MAX_SPAN_MS, 'filtered revenue'),
+      halfOpenSpan(value, ctx, FILTERED_MAX_SPAN_MS + MS_PER_HOUR, 'filtered revenue'),
     ),
   sql: [
     'SELECT',
