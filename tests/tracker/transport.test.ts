@@ -152,17 +152,45 @@ describe('delivery', () => {
       schedule: () => {},
     })
 
+    let serializations = 0
     for (let index = 0; index < LIMITS.maxEventsPerBatch + 20; index += 1) {
-      transport.enqueue(event(`id_${index}`, `e_${index}`))
+      const entry = event(`id_${index}`, `e_${index}`)
+      const counted = {
+        ...entry,
+        toJSON() {
+          serializations++
+          return entry
+        },
+      }
+      transport.enqueue(counted)
     }
     transport.flush()
 
     expect(sent).toHaveLength(2)
+    expect(serializations).toBe(LIMITS.maxEventsPerBatch + 20)
     for (const payload of sent) {
       const batch = JSON.parse(payload) as { events: unknown[] }
       expect(batch.events.length).toBeLessThanOrEqual(LIMITS.maxEventsPerBatch)
       expect(payload.length).toBeLessThanOrEqual(LIMITS.maxBatchBytes)
     }
+  })
+
+  it('preserves order through repeated size splits and the final partial batch', () => {
+    const h = createHarness()
+    const properties = Object.fromEntries(
+      Array.from({ length: 32 }, (_, i) => [`field_${i}`, 'x'.repeat(256)]),
+    )
+    const names = Array.from({ length: 101 }, (_, i) => `event_${i}`)
+    for (const name of names) h.tracker.track(name, properties)
+    h.tracker.flush()
+    h.stop()
+
+    const batches = h.batches().slice(1) // Skip the initial pageview.
+    expect(batches.map(({ body }) => (body['events'] as unknown[]).length)).toEqual([
+      25, 25, 25, 25, 1,
+    ])
+    for (const { raw } of batches) expect(raw.length).toBeLessThanOrEqual(LIMITS.maxBatchBytes)
+    expect(h.eventsOfType('custom_event').map((entry) => entry['name'])).toEqual(names)
   })
 })
 
