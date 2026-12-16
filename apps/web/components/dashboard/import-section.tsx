@@ -15,6 +15,7 @@ import {
   SettingsPanel,
 } from "@/components/dashboard/settings-panel";
 import { Button } from "@/components/ui/button";
+import { DateField } from "@/components/ui/date-field";
 import { SkeletonBar, SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import {
   dataExports,
@@ -1116,7 +1117,7 @@ function UploadStep({
  * live event, which is exactly where the server would refuse it — so the
  * refusal never fires.
  */
-function ReviewStep({
+export function ReviewStep({
   run,
   siteId,
   canWrite,
@@ -1249,12 +1250,12 @@ function ReviewStep({
           <label className="text-xs font-medium" htmlFor="cutover">
             Imported history stops on
           </label>
-          <input
-            className="h-9 w-full max-w-56 rounded-lg border border-border bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          <DateField
+            className="max-w-56"
             id="cutover"
+            label="Imported history stops on"
             max={maxCutover}
-            onChange={(event) => setCutover(event.target.value)}
-            type="date"
+            onChange={setCutover}
             value={cutover}
           />
           <p className="text-xs leading-5 text-muted-foreground">
