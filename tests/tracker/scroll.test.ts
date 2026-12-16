@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHarness, resetBrowser, settle, type Harness } from './harness.ts'
 
 /**
@@ -190,13 +190,48 @@ describe('scroll goals (data-oa-scroll)', () => {
     h.stop()
   })
 
+  it('skips document rescans and visibility tracking during unrelated DOM churn', async () => {
+    const h = createHarness()
+    const documentScan = vi.spyOn(document, 'querySelectorAll')
+    const rootScan = vi.spyOn(document.documentElement, 'querySelectorAll')
+    try {
+      for (let i = 0; i < 20; i++) {
+        const row = document.createElement('div')
+        document.body.append(row)
+        row.textContent = String(i)
+        row.remove()
+      }
+      // Allow enough time for the former quarter-second rescan.
+      await sleep(350)
+      expect(documentScan).not.toHaveBeenCalledWith('[data-oa-scroll]')
+      expect(rootScan).not.toHaveBeenCalledWith('[data-oa-scroll]')
+      expect(observers).toHaveLength(0)
+    } finally {
+      documentScan.mockRestore()
+      rootScan.mockRestore()
+      h.stop()
+    }
+  })
+
+  it('finds the first goal nested in a subtree inserted on an existing route', async () => {
+    html('<main></main>')
+    const h = createHarness()
+    const wrapper = document.createElement('div')
+    wrapper.innerHTML = '<section data-oa-scroll="late_nested"></section>'
+    document.querySelector('main')!.append(wrapper)
+    await settle()
+    show(wrapper.firstElementChild, 1)
+    await drain(h)
+    h.stop()
+    expect(names(h)).toEqual(['late_nested'])
+  })
+
   it('observes an element that is rendered after the tracker started', async () => {
     const h = createHarness()
     const late = document.createElement('div')
     late.setAttribute('data-oa-scroll', 'late_section')
     document.body.appendChild(late)
-    // The mutation is coalesced into one rescan rather than one per node.
-    await sleep(400)
+    await settle()
 
     show(late, 1)
     await drain(h)
@@ -234,15 +269,16 @@ describe('scroll goals (data-oa-scroll)', () => {
     h.stop()
   })
 
-  it('does not re-observe elements from a queued mutation rescan after stop()', async () => {
+  it('does not observe queued insertions after stop()', async () => {
     const h = createHarness()
     const late = document.createElement('div')
     late.setAttribute('data-oa-scroll', 'after_stop')
     document.body.appendChild(late)
-    // Let the MutationObserver microtask queue the 250ms rescan, then stop.
-    await sleep(5)
     h.stop()
-    await sleep(300)
+    await settle()
+    window.history.pushState({}, '', '/next')
+    h.tracker.pageview()
+    expect(observers).toHaveLength(0)
 
     show(late, 1)
     await drain(h)
@@ -300,6 +336,58 @@ describe('scroll depth (data-scroll-depth)', () => {
     await drain(h)
     expect(names(h)).toEqual([])
     h.stop()
+  })
+
+  it('reads scrollHeight once per frame and keeps a milestone crossed before scrolling back', async () => {
+    const height = vi.fn(() => 4000)
+    Object.defineProperty(html, 'scrollHeight', { configurable: true, get: height })
+    const h = createHarness({ scrollDepth: true })
+    try {
+      scrollTo(0)
+      scrollTo(2000)
+      scrollTo(0)
+      await new Promise(requestAnimationFrame)
+      await drain(h)
+      expect(height).toHaveBeenCalledTimes(1)
+      expect(names(h)).toEqual(['oa:scroll_25', 'oa:scroll_50', 'oa:scroll_75'])
+
+      height.mockReturnValue(5000)
+      scrollTo(3000)
+      await new Promise(requestAnimationFrame)
+      await drain(h)
+      expect(height).toHaveBeenCalledTimes(2)
+      expect(names(h)).toHaveLength(3)
+    } finally {
+      h.stop()
+    }
+  })
+
+  it('stops reading layout at 100% and re-arms on the next SPA pageview', async () => {
+    const height = vi.fn(() => 4000)
+    Object.defineProperty(html, 'scrollHeight', { configurable: true, get: height })
+    const h = createHarness({ scrollDepth: true })
+    try {
+      scrollTo(3000)
+      await new Promise(requestAnimationFrame)
+      scrollTo(0)
+      scrollTo(3000)
+      await new Promise(requestAnimationFrame)
+      expect(height).toHaveBeenCalledTimes(1)
+      window.history.pushState({}, '', '/blog/next')
+      scrollTo(0)
+      await new Promise(requestAnimationFrame)
+      await drain(h)
+      expect(height).toHaveBeenCalledTimes(2)
+      expect(names(h)).toEqual([
+        'oa:scroll_25',
+        'oa:scroll_50',
+        'oa:scroll_75',
+        'oa:scroll_100',
+        'oa:scroll_25',
+      ])
+    } finally {
+      h.stop()
+    }
   })
 
   it('reports each milestone once, as reserved oa:scroll_* events', async () => {

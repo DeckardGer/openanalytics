@@ -28,11 +28,11 @@ import { isValidEventName } from './sanitize.ts'
  * than twice the screen count at all — its own visible share never reaches a
  * half, and a pricing table on a phone is exactly that section.
  *
- * One `IntersectionObserver` watches every marked element, and a coalesced
- * `MutationObserver` rescan picks up elements rendered after the tracker
- * started, which is how every single-page app renders the section a goal is
- * about. No scroll listener, no layout read, no polling. A browser without
- * `IntersectionObserver` reports no scroll goal rather than a wrong one.
+ * The first goal creates one shared `IntersectionObserver`. A child-list
+ * observer checks inserted subtrees because even the first goal can arrive
+ * after the page loads, without a route change. No scroll listener, layout
+ * read or polling for goals. Browsers without `IntersectionObserver` skip
+ * scroll goals.
  *
  * **Scroll depth** is opt-in (`data-scroll-depth` on the script tag): the
  * reserved events `oa:scroll_25`, `oa:scroll_50`, `oa:scroll_75` and
@@ -62,7 +62,7 @@ export function createScroll(deps: ScrollDeps) {
    */
   const state = new Map<Element, ReturnType<typeof setTimeout> | true>()
   let depths: number[] = []
-  let queued = false
+  let total: number | undefined
   let observer: IntersectionObserver | undefined
   let mutations: MutationObserver | undefined
   let offScroll: (() => void) | undefined
@@ -114,17 +114,32 @@ export function createScroll(deps: ScrollDeps) {
     }
   }
 
-  const scan = (): void => {
-    if (!observer) return
-    // `observe` on an element already observed is a no-op by specification,
-    // so a rescan only adds what is new.
-    doc.querySelectorAll(`[${ATTRIBUTE}]`).forEach((element) => {
-      if (state.get(element) !== true) observer!.observe(element)
+  const observe = (element: Element): void => {
+    if (state.get(element) === true) return
+    // Tenths: a threshold is met within 10% of itself, and a long scroll
+    // is not a callback per pixel.
+    observer ??= new win.IntersectionObserver(onEntries, {
+      threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1],
     })
+    observer.observe(element)
+  }
+
+  const scan = (node: Node): void => {
+    if (!(node instanceof win.Element) || !node.isConnected) return
+    if (node.getAttribute(ATTRIBUTE)) observe(node)
+    if (node.firstElementChild) node.querySelectorAll(`[${ATTRIBUTE}]`).forEach(observe)
   }
 
   const onScroll = (): void => {
-    const total = doc.documentElement.scrollHeight
+    if (!depths.length) return
+    // Share the height until the next frame, but check each position so a
+    // quick reversal or immediate navigation cannot lose a milestone.
+    if (total === undefined) {
+      total = doc.documentElement.scrollHeight
+      win.requestAnimationFrame(() => {
+        total = undefined
+      })
+    }
     if (!total) return
     const reached = ((win.scrollY + win.innerHeight) / total) * 100
     while ((depths[0] as number) <= reached) deps.emit('oa:scroll_' + depths.shift())
@@ -139,22 +154,11 @@ export function createScroll(deps: ScrollDeps) {
   return {
     start(): void {
       if (deps.scrollDepth) offScroll = on(win, 'scroll', onScroll, { passive: true })
-      const Observer = win.IntersectionObserver
-      if (Observer) {
-        // Tenths: a threshold is met within 10% of itself, and a long scroll
-        // is not a callback per pixel.
-        observer = new Observer(onEntries, {
-          threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1],
-        })
-        // At most one rescan per quarter second, however busy the page's DOM is.
-        mutations = new win.MutationObserver(() => {
-          if (!queued) {
-            queued = true
-            setTimeout(() => {
-              queued = false
-              scan()
-            }, 250)
-          }
+      if (win.IntersectionObserver) {
+        // Only search new branches. Text edits and removals need no query,
+        // and the whole page is searched just once per pageview.
+        mutations = new win.MutationObserver((records) => {
+          for (const record of records) record.addedNodes.forEach(scan)
         })
         mutations.observe(doc.documentElement, { childList: true, subtree: true })
       }
@@ -163,11 +167,12 @@ export function createScroll(deps: ScrollDeps) {
     /** A new pageview: every goal and milestone may fire again. */
     onPageView(): void {
       reset()
+      total = undefined
       depths = deps.scrollDepth ? [25, 50, 75, 100] : []
       // Disconnect and observe again, so an element already in view is
       // reported afresh for the new pageview.
       observer?.disconnect()
-      scan()
+      if (mutations) scan(doc.documentElement)
     },
 
     stop(): void {
@@ -175,6 +180,7 @@ export function createScroll(deps: ScrollDeps) {
       observer?.disconnect()
       observer = undefined
       mutations?.disconnect()
+      mutations = undefined
       reset()
     },
   }
