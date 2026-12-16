@@ -118,7 +118,7 @@ export default function AlertsDocsPage() {
       <DocSection title="History">
         <p>
           Settings → Alerts → History lists every alert for 90 days with each
-          channel's result: delivered, retrying (and why), failed, or not sent
+          channel’s result: delivered, retrying (and why), failed, or not sent
           on purpose (the hourly limit, a paused channel, nobody opted in).
           Use “Send test” on a channel to check it end to end. The{" "}
           <code>alert_history</code> MCP tool reads the same list.
