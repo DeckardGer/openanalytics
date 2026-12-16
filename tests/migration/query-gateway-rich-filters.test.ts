@@ -284,6 +284,70 @@ const SESSIONS: readonly SeedSession[] = [
       pv('2026-08-11 00:10:00.000', 'h-out', '/after-midnight'),
     ],
   },
+  // One tab left open and come back to, twice: three canonical sessions, split
+  // by the 30-minute rule, under ONE client hint. The tracker's heartbeats
+  // keep the hint alive while the page stays visible, so the hint outlasts the
+  // sessions it was sent under. A hint is therefore not a session: each event
+  // belongs to the session that was running when it happened.
+  {
+    id: 'idle-first',
+    start: '2026-08-10 16:00:00.000',
+    hints: ['h-idle'],
+    engaged: 1,
+    attributes: {
+      country: 'NL',
+      city: 'Amsterdam',
+      device_type: 'desktop',
+      browser: 'Chrome',
+      os: 'macOS',
+      entry_page: '/first-visit',
+      exit_page: '/shared-page',
+    },
+    events: [
+      pv('2026-08-10 16:00:00.000', 'h-idle', '/first-visit'),
+      pv('2026-08-10 16:02:00.000', 'h-idle', '/shared-page'),
+    ],
+  },
+  {
+    id: 'idle-second',
+    start: '2026-08-10 17:00:00.000',
+    hints: ['h-idle'],
+    engaged: 1,
+    attributes: {
+      country: 'NL',
+      city: 'Amsterdam',
+      device_type: 'desktop',
+      browser: 'Chrome',
+      os: 'macOS',
+      entry_page: '/second-visit',
+      exit_page: '/second-visit',
+    },
+    events: [
+      pv('2026-08-10 17:00:00.000', 'h-idle', '/second-visit'),
+      ev('2026-08-10 17:01:00.000', 'h-idle', 'resumed', { after: 'idle' }),
+    ],
+  },
+  {
+    // The third visit also opens a second tab, so it carries a hint of its
+    // own beside the shared one.
+    id: 'idle-third',
+    start: '2026-08-10 18:10:00.000',
+    hints: ['h-idle', 'h-idle-tab'],
+    engaged: 1,
+    attributes: {
+      country: 'NL',
+      city: 'Amsterdam',
+      device_type: 'desktop',
+      browser: 'Chrome',
+      os: 'macOS',
+      entry_page: '/shared-page',
+      exit_page: '/third-visit',
+    },
+    events: [
+      pv('2026-08-10 18:10:00.000', 'h-idle', '/shared-page'),
+      pv('2026-08-10 18:11:00.000', 'h-idle-tab', '/third-visit'),
+    ],
+  },
 ]
 
 const inRange = (at: string): boolean => {
@@ -598,8 +662,88 @@ describeIfClickHouse('rich filters on the gateway', () => {
 
   it('reads page is not as never viewed', async () => {
     const want = await check([{ dimension: 'page', operator: 'is_not', values: ['/pricing'] }])
-    expect(want.sessionsStarted.sort()).toEqual(['carried-out', 'direct', 'paid'])
+    expect(want.sessionsStarted.sort()).toEqual([
+      'carried-out',
+      'direct',
+      'idle-first',
+      'idle-second',
+      'idle-third',
+      'paid',
+    ])
     expect(want.pages.has('/pricing')).toBe(false)
+  })
+
+  describe('canonical sessions that share one client hint', () => {
+    // The selection used to ask "does any hint of this session have a matching
+    // event", and the count "is this event's hint one of a selected session's".
+    // With one hint under three sessions, both answered for all three.
+    it('selects only the session a page was viewed in', async () => {
+      const want = await check([{ dimension: 'page', operator: 'is', values: ['/second-visit'] }])
+      expect(want.sessionsStarted).toEqual(['idle-second'])
+      expect(want.pages).toEqual(new Map([['/second-visit', 1]]))
+      expect(want.events).toBe(2)
+    })
+
+    it('selects the first and the third when the page was viewed in those, not the one between', async () => {
+      const want = await check([{ dimension: 'page', operator: 'is', values: ['/shared-page'] }])
+      expect(want.sessionsStarted.sort()).toEqual(['idle-first', 'idle-third'])
+      expect(want.pages.has('/second-visit')).toBe(false)
+      // The third visit's other tab is still the third visit.
+      expect(want.pages.get('/third-visit')).toBe(1)
+    })
+
+    it('excludes only that session from a negative page filter', async () => {
+      const want = await check([
+        { dimension: 'page', operator: 'is_not', values: ['/second-visit'] },
+        { dimension: 'city', operator: 'is', values: ['Amsterdam'] },
+      ])
+      expect(want.sessionsStarted.sort()).toEqual(['idle-first', 'idle-third'])
+      expect(want.pages).toEqual(
+        new Map([
+          ['/first-visit', 1],
+          ['/shared-page', 2],
+          ['/third-visit', 1],
+        ]),
+      )
+    })
+
+    it('matches an event filter to the session the event happened in, either way round', async () => {
+      const positive = await check([{ dimension: 'event', operator: 'is', values: ['resumed'] }])
+      expect(positive.sessionsStarted).toEqual(['idle-second'])
+      const negative = await check([
+        { dimension: 'event', operator: 'is_not', values: ['resumed'] },
+        { dimension: 'country', operator: 'is', values: ['NL'] },
+      ])
+      expect(negative.sessionsStarted.sort()).toEqual(['idle-first', 'idle-third'])
+    })
+
+    it('counts only the selected session’s events when a session attribute tells them apart', async () => {
+      // No event clause at all: the selection is right by its own columns, and
+      // what must not happen is the other sessions' events riding in on the hint.
+      const want = await check([
+        { dimension: 'entry_page', operator: 'is', values: ['/first-visit'] },
+      ])
+      expect(want.sessionsStarted).toEqual(['idle-first'])
+      expect(want.pages).toEqual(
+        new Map([
+          ['/first-visit', 1],
+          ['/shared-page', 1],
+        ]),
+      )
+      const filters = await resolve([
+        { dimension: 'entry_page', operator: 'is', values: ['/second-visit'] },
+      ])
+      const events = await run('analytics.filtered_custom_events_hour', {
+        site_id: site,
+        from: FROM,
+        to: TO,
+        filters,
+        limit: 50,
+      })
+      expect(events.map((row) => [row['event_name'], Number(row['events'])])).toEqual([
+        ['resumed', 1],
+      ])
+    })
   })
 
   it('selects per session, not per tab', async () => {
