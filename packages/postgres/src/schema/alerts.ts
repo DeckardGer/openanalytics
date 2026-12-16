@@ -23,6 +23,15 @@ import { siteMembers, sites } from './sites.ts'
 export type AlertRuleKindColumn =
   'revenue' | 'tracking_stopped' | 'traffic_anomaly' | 'goal' | 'summary'
 export type AlertChannelKindColumn = 'telegram' | 'email' | 'webhook'
+/**
+ * What became of one recipient of a queued alert email (`recipient_outcomes`):
+ * `delivered` to a relay, `dropped` (no longer allowed it), `failed` at the
+ * relay, `not_configured` (the install has no mail transport, so it was never
+ * sent) or `disabled` (`ALERTS_ENABLED=false` while it was queued).
+ */
+export type AlertEmailOutcomeColumn =
+  'delivered' | 'dropped' | 'failed' | 'not_configured' | 'disabled'
+
 export type AlertDeliveryStatusColumn =
   'pending' | 'sending' | 'queued' | 'delivered' | 'failed' | 'suppressed'
 
@@ -184,7 +193,7 @@ export const alertDeliveries = pgTable(
     lastError: text('last_error'),
     recipients: integer('recipients'),
     recipientOutcomes: jsonb('recipient_outcomes')
-      .$type<Record<string, 'delivered' | 'dropped' | 'failed'>>()
+      .$type<Record<string, AlertEmailOutcomeColumn>>()
       .notNull()
       .default({}),
     deliveredAt: instant('delivered_at'),

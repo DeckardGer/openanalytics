@@ -232,7 +232,15 @@ export function startEmailDrain(deps: EmailDrainDeps): EmailDrain {
     running = true
     try {
       const selected = await resolveTransport()
-      const result = await processEmailOutbox({ store, transport: selected, log, alerts })
+      const result = await processEmailOutbox({
+        store,
+        transport: selected,
+        log,
+        alerts,
+        // The kill switch reaches mail already queued: an alert email in the
+        // outbox ends as `alerts_disabled` rather than going out.
+        alertsEnabled: deps.env.ALERTS_ENABLED,
+      })
       if (result.claimed > 0) {
         deps.logger.info('email_outbox_drained', { ...result, transport: selected.id })
       }

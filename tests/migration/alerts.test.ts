@@ -638,6 +638,90 @@ describeIfPostgres('alerts (migration 0057)', () => {
     })
   })
 
+  it('records email that went nowhere as such: no transport, or alerts switched off', async () => {
+    const siteId = await makeSite()
+    const created = await createAlertChannel(db, {
+      siteId,
+      kind: 'email',
+      label: 'Email',
+      includeRevenue: true,
+      actorUserId: ownerId,
+    })
+    if (!created.ok) throw new Error(created.conflict)
+    const now = new Date(Date.now() + 1000)
+    const claimOne = async () => {
+      const alertId = await queueAlert(siteId, created.channel)
+      const claimed = await claim(siteId, now)
+      if (claimed?.kind !== 'claimed') throw new Error('expected a claim')
+      return { alertId, delivery: claimed.delivery }
+    }
+    const markQueued = (delivery: { id: string; claimToken: string }, recipients: number) =>
+      settleAlertDelivery(db, {
+        deliveryId: delivery.id,
+        claimToken: delivery.claimToken,
+        channelId: created.channel.id,
+        now,
+        result: { status: 'queued', recipients },
+      })
+    const historyOf = async (alertId: string) =>
+      (await listAlertHistory(db, { siteId, includeRevenue: true, limit: 50 })).find(
+        (item) => item.id === alertId,
+      )?.deliveries[0]
+    const channelError = async () =>
+      (await listAlertChannels(db, siteId)).find((c) => c.id === created.channel.id)?.lastError
+    const member = newId()
+
+    // No mail transport on this install: failed, and the channel says why.
+    const a = await claimOne()
+    await markQueued(a.delivery, 1)
+    await settleAlertEmailRecipient(db, {
+      deliveryId: a.delivery.id,
+      memberId: member,
+      outcome: 'not_configured',
+      now,
+    })
+    expect(await historyOf(a.alertId)).toMatchObject({
+      status: 'failed',
+      lastError: 'email_not_configured',
+      recipientsDelivered: 0,
+      deliveredAt: null,
+    })
+    expect(await channelError()).toBe('email_not_configured')
+
+    // The same, when the email drain was quicker than the delivery drain.
+    const b = await claimOne()
+    await settleAlertEmailRecipient(db, {
+      deliveryId: b.delivery.id,
+      memberId: member,
+      outcome: 'not_configured',
+      now,
+    })
+    await pool.query(`UPDATE alert_channels SET last_error = NULL WHERE id = $1`, [
+      created.channel.id,
+    ])
+    await markQueued(b.delivery, 1)
+    expect(await historyOf(b.alertId)).toMatchObject({
+      status: 'failed',
+      lastError: 'email_not_configured',
+    })
+    expect(await channelError()).toBe('email_not_configured')
+
+    // Alerts switched off while it was queued: not sent, and not a failure.
+    const c = await claimOne()
+    await markQueued(c.delivery, 1)
+    await settleAlertEmailRecipient(db, {
+      deliveryId: c.delivery.id,
+      memberId: member,
+      outcome: 'disabled',
+      now,
+    })
+    expect(await historyOf(c.alertId)).toMatchObject({
+      status: 'suppressed',
+      lastError: 'alerts_disabled',
+      deliveredAt: null,
+    })
+  })
+
   const insertCharge = async (
     siteId: string,
     objectId: string,

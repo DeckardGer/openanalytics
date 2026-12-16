@@ -12,6 +12,7 @@ import {
   alertTelegramLinks,
   type AlertChannelKindColumn,
   type AlertDeliveryStatusColumn,
+  type AlertEmailOutcomeColumn,
   type AlertRuleKindColumn,
 } from '../schema/alerts.ts'
 import { users } from '../schema/auth.ts'
@@ -1431,7 +1432,7 @@ export async function settleAlertDelivery(
         )
         .for('update')
       const reached = emailDeliveryStatus(result.recipients, current?.outcomes ?? {})
-      status = reached
+      status = reached.status
       queuedFields = emailDeliveryFields(reached, now)
     }
     const settled = await tx
@@ -1474,6 +1475,13 @@ export async function settleAlertDelivery(
         .update(alertChannels)
         .set({ lastError: result.error, ...cooldown })
         .where(eq(alertChannels.id, input.channelId))
+    } else if (result.status === 'queued' && status === 'failed') {
+      // The email drain settled every recipient first, and none got it: the
+      // channel says why, as it does when the email drain settles last.
+      await tx
+        .update(alertChannels)
+        .set({ lastError: queuedFields.lastError, ...cooldown })
+        .where(eq(alertChannels.id, input.channelId))
     }
     return true
   })
@@ -1482,31 +1490,32 @@ export async function settleAlertDelivery(
 /**
  * Where an email delivery stands, from what the transport has reported for
  * each of the recipients it was queued for: still `queued` while any is
- * outstanding, then `delivered` if anybody got it, `failed` if a transport
- * failure is why nobody did, `suppressed` if every recipient had been dropped
- * (left, demoted, opted out) by the time it was sent.
+ * outstanding, then `delivered` if anybody got it; `failed` if a transport
+ * failure (`email_failed`) or a missing transport (`email_not_configured`) is
+ * why nobody did; `suppressed` if alerts were switched off while it waited
+ * (`alerts_disabled`) or every recipient had been dropped (left, demoted,
+ * opted out) by the time it was sent (`no_recipients`).
  */
 function emailDeliveryStatus(
   recipients: number,
-  outcomes: Record<string, 'delivered' | 'dropped' | 'failed'>,
-): 'queued' | 'delivered' | 'failed' | 'suppressed' {
+  outcomes: Record<string, AlertEmailOutcomeColumn>,
+): { status: 'queued' | 'delivered' | 'failed' | 'suppressed'; error: string | null } {
   const values = Object.values(outcomes)
-  if (values.length < recipients) return 'queued'
-  if (values.includes('delivered')) return 'delivered'
-  return values.includes('failed') ? 'failed' : 'suppressed'
+  if (values.length < recipients) return { status: 'queued', error: null }
+  if (values.includes('delivered')) return { status: 'delivered', error: null }
+  if (values.includes('failed')) return { status: 'failed', error: 'email_failed' }
+  if (values.includes('not_configured')) return { status: 'failed', error: 'email_not_configured' }
+  if (values.includes('disabled')) return { status: 'suppressed', error: 'alerts_disabled' }
+  return { status: 'suppressed', error: 'no_recipients' }
 }
 
 const emailDeliveryFields = (
-  status: 'queued' | 'delivered' | 'failed' | 'suppressed',
+  reached: ReturnType<typeof emailDeliveryStatus>,
   now: Date,
 ): { deliveredAt?: Date; lastError: string | null } =>
-  status === 'delivered'
+  reached.status === 'delivered'
     ? { deliveredAt: now, lastError: null }
-    : status === 'failed'
-      ? { lastError: 'email_failed' }
-      : status === 'suppressed'
-        ? { lastError: 'no_recipients' }
-        : { lastError: null }
+    : { lastError: reached.error }
 
 /**
  * What the email transport did with one recipient of a queued delivery.
@@ -1522,7 +1531,7 @@ export async function settleAlertEmailRecipient(
   input: {
     readonly deliveryId: string
     readonly memberId: string
-    readonly outcome: 'delivered' | 'dropped' | 'failed'
+    readonly outcome: AlertEmailOutcomeColumn
     readonly now: Date
   },
 ): Promise<void> {
@@ -1556,14 +1565,15 @@ export async function settleAlertEmailRecipient(
         .where(eq(alertDeliveries.id, input.deliveryId))
       return
     }
-    const status = emailDeliveryStatus(row.recipients ?? 0, outcomes)
+    const reached = emailDeliveryStatus(row.recipients ?? 0, outcomes)
+    const { status } = reached
     await tx
       .update(alertDeliveries)
       .set({
         recipientOutcomes: outcomes,
         status,
         updatedAt: input.now,
-        ...(status === 'queued' ? {} : emailDeliveryFields(status, input.now)),
+        ...(status === 'queued' ? {} : emailDeliveryFields(reached, input.now)),
       })
       .where(eq(alertDeliveries.id, input.deliveryId))
     if (row.channelId === null || status === 'queued' || status === 'suppressed') return
@@ -1572,7 +1582,7 @@ export async function settleAlertEmailRecipient(
       .set(
         status === 'delivered'
           ? { lastDeliveredAt: input.now, lastError: null }
-          : { lastError: 'email_failed' },
+          : { lastError: reached.error },
       )
       .where(eq(alertChannels.id, row.channelId))
   })

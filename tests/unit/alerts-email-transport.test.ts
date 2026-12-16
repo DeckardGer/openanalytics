@@ -38,6 +38,9 @@ function harness(options: {
   authorize?: (ref: AlertEmailRef) => Promise<string | null>
   send?: EmailTransport['send']
   failuresAreFinal?: boolean
+  /** A real relay by default; `log` is the install with no mail transport. */
+  transportId?: string
+  alertsEnabled?: boolean
 }) {
   const sent: EmailMessage[] = []
   const marks: string[] = []
@@ -53,7 +56,7 @@ function harness(options: {
     },
   }
   const transport: EmailTransport = {
-    id: 'log',
+    id: options.transportId ?? 'resend',
     send:
       options.send ??
       (async (message) => {
@@ -65,6 +68,7 @@ function harness(options: {
     processEmailOutbox({
       store,
       transport,
+      ...(options.alertsEnabled === undefined ? {} : { alertsEnabled: options.alertsEnabled }),
       ...(options.authorize
         ? {
             alerts: {
@@ -158,5 +162,44 @@ describe('alert email at the transport', () => {
     expect(await h.run()).toEqual({ claimed: 1, delivered: 1, failed: 0 })
     expect(h.sent.map((m) => m.to)).toEqual(['new@example.com'])
     expect(h.settled).toEqual([])
+  })
+
+  it('sends no alert email once the operator has switched alerts off, and says why', async () => {
+    const asked: AlertEmailRef[] = []
+    const h = harness({
+      rows: [
+        { id: 'o1', payload: alertPayload() },
+        // Ordinary mail is not an alert: the switch is not about it.
+        { id: 'o2', payload: { kind: 'magic_link', to: 'a@b.c', subject: 's', html: 'h' } },
+      ],
+      authorize: async (r) => {
+        asked.push(r)
+        return 'owner@example.com'
+      },
+      alertsEnabled: false,
+    })
+    expect(await h.run()).toEqual({ claimed: 2, delivered: 1, failed: 1 })
+    expect(h.sent.map((m) => m.to)).toEqual(['a@b.c'])
+    // Not even the address is read for a message that will not be sent.
+    expect(asked).toEqual([])
+    expect(h.settled).toEqual([{ ref, outcome: 'disabled' }])
+    expect(h.marks).toEqual(['failed:o1:alerts_disabled:terminal', 'delivered:o2'])
+  })
+
+  it('never reports an alert email delivered when the install has no mail transport', async () => {
+    const h = harness({
+      rows: [
+        { id: 'o1', payload: alertPayload() },
+        { id: 'o2', payload: { kind: 'magic_link', to: 'a@b.c', subject: 's', html: 'h' } },
+      ],
+      authorize: async () => 'owner@example.com',
+      transportId: 'log',
+    })
+    expect(await h.run()).toEqual({ claimed: 2, delivered: 1, failed: 1 })
+    // The log transport writes nothing anybody reads: the alert is not handed
+    // to it, and the delivery hears that email is not configured.
+    expect(h.sent.map((m) => m.to)).toEqual(['a@b.c'])
+    expect(h.settled).toEqual([{ ref, outcome: 'not_configured' }])
+    expect(h.marks).toEqual(['failed:o1:not_configured:terminal', 'delivered:o2'])
   })
 })

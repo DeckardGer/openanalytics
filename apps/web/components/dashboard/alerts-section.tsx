@@ -23,6 +23,7 @@ import {
   channelSummary,
   deliveryErrorText,
   deliveryStatusText,
+  emailChannelWarning,
   generateSigningSecret,
   ruleSummary,
 } from "@/lib/alerts";
@@ -166,6 +167,7 @@ function ChannelsPanel({
 
   const channels = data.channels.filter((channel) => channel.kind !== "email");
   const email = data.channels.find((channel) => channel.kind === "email") ?? null;
+  const emailWarning = emailChannelWarning(email);
 
   return (
     <SettingsPanel title="Channels">
@@ -193,6 +195,9 @@ function ChannelsPanel({
                 ? "To your account address. Each owner and admin opts in for themselves."
                 : `${String(data.email.recipients)} ${data.email.recipients === 1 ? "person gets" : "people get"} these by email. Revenue goes to owners only.`}
             </span>
+            {emailWarning ? (
+              <span className="block text-xs text-destructive-foreground">{emailWarning}</span>
+            ) : null}
           </span>
           {email && data.email.subscribed ? (
             <Button

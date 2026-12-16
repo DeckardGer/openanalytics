@@ -414,8 +414,17 @@ export interface AlertEmailHooks {
    */
   authorize(ref: AlertEmailRef): Promise<string | null>
   /** What became of the message, so the delivery can leave `queued`. */
-  settled(ref: AlertEmailRef, outcome: 'delivered' | 'dropped' | 'failed'): Promise<void>
+  settled(ref: AlertEmailRef, outcome: AlertEmailOutcome): Promise<void>
 }
+
+/**
+ * What became of one alert email: `delivered` to a real relay, `dropped`
+ * (the member may no longer receive it), `failed` at the relay,
+ * `not_configured` (this install has no mail transport, so it was never
+ * handed to one) or `disabled` (the operator switched alerts off,
+ * `ALERTS_ENABLED=false`, while it was queued).
+ */
+export type AlertEmailOutcome = 'delivered' | 'dropped' | 'failed' | 'not_configured' | 'disabled'
 
 export interface ProcessEmailOutboxDeps {
   readonly store: EmailOutboxStore
@@ -424,6 +433,12 @@ export interface ProcessEmailOutboxDeps {
   readonly log?: EmailLogFn
   /** Absent, every alert email is dropped: reauthorization fails closed. */
   readonly alerts?: AlertEmailHooks
+  /**
+   * `ALERTS_ENABLED`, default on. Off, a queued alert email is not sent: it
+   * ends as `alerts_disabled` and its delivery is told so. The switch stops
+   * the alert drains, and mail already in the outbox is part of what it stops.
+   */
+  readonly alertsEnabled?: boolean
 }
 
 export interface ProcessEmailOutboxResult {
@@ -461,6 +476,30 @@ export async function processEmailOutbox(
     }
 
     if (alert !== undefined) {
+      // Ended, not left pending: an alert held until the switch is turned back
+      // on would arrive describing a moment long gone. The delivery records
+      // why, so nothing reads as sent and nothing vanishes.
+      const unsendable =
+        deps.alertsEnabled === false
+          ? ({ reason: 'alerts_disabled', outcome: 'disabled' } as const)
+          : // The log transport delivers nothing anybody reads. Ordinary mail
+            // keeps its old behaviour (and the worker's boot warning); an alert
+            // is not reported delivered when it went nowhere.
+            deps.transport.id === 'log'
+            ? ({ reason: 'not_configured', outcome: 'not_configured' } as const)
+            : null
+      if (unsendable !== null) {
+        deps.log?.('alert_email_not_sent', {
+          delivery_id: alert.deliveryId,
+          outboxId: row.id,
+          reason: unsendable.reason,
+          terminal: true,
+        })
+        await deps.store.markFailed(row.id, unsendable.reason, { terminal: true })
+        await deps.alerts?.settled(alert, unsendable.outcome)
+        failed += 1
+        continue
+      }
       // Authorized again, now. Terminal when refused: the member's standing
       // may change back, but this message was for the moment it was queued in.
       const address = deps.alerts === undefined ? null : await deps.alerts.authorize(alert)
