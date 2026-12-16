@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto'
 import {
   createRevenueAdapterRegistry,
   revenueCredentialAad,
+  type RevenueLifecycleAdapter,
+  type RevenueLifecycleListOutcome,
   type RevenueListOutcome,
   type RevenueNormalizedObject,
   type RevenueObservation,
@@ -605,6 +607,32 @@ describe('reconcileRevenueOnce — recovery and backoff', () => {
     expect(attempts).toBe(2)
   })
 
+  it('does not stamp freshness, and backs off, when a subscription read was rate-limited', async () => {
+    store.due = [due()]
+    let attempts = 0
+    const failing = subscriptionsFailingAdapter({
+      reason: 'unavailable',
+      detail: 'polar responded 429',
+      retryAfterMs: 600_000,
+    })
+    const adapter = {
+      ...failing,
+      listLifecycle: async (...args: Parameters<typeof failing.listLifecycle>) => {
+        attempts += 1
+        return await failing.listLifecycle(...args)
+      },
+    }
+    const deps = reconcileDeps(adapter).deps
+    const result = await reconcileRevenueOnce(deps, NOW)
+    expect(result).toMatchObject({ synced: 0, partial: 1 })
+    expect(store.credentialUpdates).toHaveLength(0)
+    expect(attempts).toBe(1)
+
+    const skipped = await reconcileRevenueOnce(deps, new Date(NOW.getTime() + 60_000))
+    expect(skipped.skipped).toBe(1)
+    expect(attempts).toBe(1)
+  })
+
   it('stops between credentials when the loop is shutting down', async () => {
     // S3: a SIGTERM during a provider outage must not hold the shutdown for a
     // whole batch of 30-second timeouts ahead of `jobs.stop()`.
@@ -685,6 +713,22 @@ function jobContext(
     phases,
     captured,
   }
+}
+
+/** A money-complete adapter whose subscription read fails the way `failure` says. */
+function subscriptionsFailingAdapter(failure: {
+  readonly reason: 'unavailable'
+  readonly detail: string
+  readonly retryAfterMs?: number
+}) {
+  const lifecycle: Pick<RevenueLifecycleAdapter, 'listLifecycle' | 'fetchSubscription'> = {
+    listLifecycle: async (): Promise<RevenueLifecycleListOutcome> => {
+      await Promise.resolve()
+      return { ok: false, ...failure }
+    },
+    fetchSubscription: async () => await Promise.resolve({ ok: true, observation: null }),
+  }
+  return { ...pagedAdapter(['ch_1']).adapter, ...lifecycle }
 }
 
 describe('executeRevenueBackfill', () => {
@@ -772,6 +816,37 @@ describe('executeRevenueBackfill', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await expect(executeRevenueBackfill(context as any)).rejects.toThrow(/unavailable/u)
     // The credential is untouched: an outage is not a bad credential.
+    expect(store.credentialUpdates).toHaveLength(0)
+  })
+
+  it('does not finish while a subscription read was rate-limited, and waits as asked', async () => {
+    // The money walk completed, but the subscriptions walk never ran: stamping
+    // the backfill done here is what lost every pre-window subscription from
+    // MRR, because the reconcile sweep only ever looks at a trailing window.
+    store.credential = credentialRow()
+    const adapter = subscriptionsFailingAdapter({
+      reason: 'unavailable',
+      detail: 'polar responded 429',
+      retryAfterMs: 42_000,
+    })
+    const { context } = jobContext(adapter)
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const outcome = await executeRevenueBackfill(context as any)
+    expect(outcome).toMatchObject({ retry: { delayMs: 42_000 } })
+    expect(store.credentialUpdates).toHaveLength(0)
+  })
+
+  it('throws, so the runner backs off, when a subscription read was unavailable', async () => {
+    store.credential = credentialRow()
+    const adapter = subscriptionsFailingAdapter({
+      reason: 'unavailable',
+      detail: 'polar responded 503',
+    })
+    const { context } = jobContext(adapter)
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(executeRevenueBackfill(context as any)).rejects.toThrow(/unavailable/u)
     expect(store.credentialUpdates).toHaveLength(0)
   })
 
