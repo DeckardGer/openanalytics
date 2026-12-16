@@ -819,6 +819,11 @@ export interface ResolvedRevenue {
   readonly timeseriesOperation: string
   /** The range-total operation — the summary surface. */
   readonly summaryOperation: string
+  /**
+   * The recurring part of the timeseries' buckets, at the same grain and in
+   * the same zone: a fact read, so capped at the hour-rollup span.
+   */
+  readonly recurringOperation: string
   readonly withTimezone: boolean
   readonly effectiveFrom: string
   readonly effectiveTo: string
@@ -864,6 +869,7 @@ export function resolveRevenue(
       grain: 'day',
       timeseriesOperation: 'analytics.revenue_timeseries_day',
       summaryOperation: 'analytics.revenue_summary_day',
+      recurringOperation: 'analytics.revenue_recurring_day',
       withTimezone: false,
       effectiveFrom,
       effectiveTo,
@@ -877,6 +883,7 @@ export function resolveRevenue(
       grain: 'day',
       timeseriesOperation: 'analytics.revenue_timeseries_day_local',
       summaryOperation: 'analytics.revenue_summary_hour',
+      recurringOperation: 'analytics.revenue_recurring_day_local',
       withTimezone: true,
       effectiveFrom,
       effectiveTo,
@@ -888,6 +895,7 @@ export function resolveRevenue(
     grain: 'hour',
     timeseriesOperation: 'analytics.revenue_timeseries_hour',
     summaryOperation: 'analytics.revenue_summary_hour',
+    recurringOperation: 'analytics.revenue_recurring_hour',
     withTimezone: true,
     effectiveFrom,
     effectiveTo,

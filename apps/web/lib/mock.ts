@@ -1132,11 +1132,15 @@ export const MOCK_REVENUE_TIMESERIES: RevenueTimeseriesResponse = {
         refund_count: 0,
         dispute_count: 0,
         unconverted_count: 0,
+        recurring_gross_minor: 0,
       };
       if (sale.reporting === null) {
         point.unconverted_count += 1;
       } else {
         point.charge_gross_minor += sale.gross.amount_minor;
+        if (sale.purchase_kind === "renewal" || sale.purchase_kind === "plan_change") {
+          point.recurring_gross_minor = (point.recurring_gross_minor ?? 0) + sale.gross.amount_minor;
+        }
         point.refund_minor += sale.refund.amount_minor;
         point.refund_count += sale.refund.amount_minor > 0 ? 1 : 0;
         point.fee_minor += sale.fee.amount_minor;

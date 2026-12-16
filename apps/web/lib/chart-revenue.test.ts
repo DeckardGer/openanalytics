@@ -35,6 +35,7 @@ const point = (
   refund_count: 0,
   dispute_count: 0,
   unconverted_count: 0,
+  recurring_gross_minor: 0,
   ...overrides,
 })
 
