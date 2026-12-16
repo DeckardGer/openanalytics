@@ -41,6 +41,7 @@ import {
   parseFunnelStep,
   REVENUE_SEGMENT_MIN_VISITORS,
   REVENUE_SEGMENT_PRIOR_K,
+  SEARCH_CONSOLE_GENERATION_DATASET,
   type RollupResolution,
 } from '@openanalytics/domain'
 import { z } from 'zod'
@@ -8814,7 +8815,9 @@ const outboundLinkOperations: readonly QueryOperation[] = [
 //   * per (dataset, day), only the rows of the highest generation count. A
 //     day re-read with fewer rows than before must not leave the missing ones
 //     counted, merged or not, so the generation filter is a subquery and
-//     never `FINAL`.
+//     never `FINAL`. A re-read with NO rows counts too: the worker writes a
+//     generation marker for every read, and the highest generation is taken
+//     over the markers and the rows together (`searchConsoleCurrentRows`).
 //
 // Position is Google's average per row. Summed across rows (days, or the URLs
 // of one page) it is weighted by impressions: `position_weight` is the sum of
@@ -8859,23 +8862,35 @@ function searchConsoleRangeShape<T extends z.ZodRawShape>(extra: T) {
     })
 }
 
-/** The current rows of one dataset in the range, as `r`. */
+/**
+ * The current rows of one dataset in the range, as `r`.
+ *
+ * A day's current generation is the highest among the dataset's rows **and its
+ * generation markers** (`SEARCH_CONSOLE_GENERATION_DATASET`, one per read of a
+ * dataset and day, `query` naming the dataset). A read that returned nothing
+ * left only a marker, at a generation no row carries, so that day selects no
+ * row at all, which is the answer Google gave. Taking the maximum from the rows
+ * alone kept reporting the rows of the read before it. Only rows of the
+ * dataset are selected; a marker is never one.
+ */
 function searchConsoleCurrentRows(dataset: string): string {
-  const scope = (alias: string) =>
+  const range = (alias: string) =>
     [
       `${alias}.site_id = {site_id:UUID}`,
       `${alias}.property = {property:String}`,
-      `${alias}.dataset = '${dataset}'`,
       `${alias}.date >= toDate({from_day:String})`,
       `${alias}.date <= toDate({to_day:String})`,
     ].join(' AND ')
   return [
     'FROM search_console_rows AS r',
-    `WHERE ${scope('r')}`,
+    `WHERE ${range('r')}`,
+    `  AND r.dataset = '${dataset}'`,
     '  AND (r.date, r.generation) IN (',
     '    SELECT g.date, max(g.generation)',
     '    FROM search_console_rows AS g',
-    `    WHERE ${scope('g')}`,
+    `    WHERE ${range('g')}`,
+    `      AND (g.dataset = '${dataset}'`,
+    `        OR (g.dataset = '${SEARCH_CONSOLE_GENERATION_DATASET}' AND g.query = '${dataset}'))`,
     '    GROUP BY g.date',
     '  )',
   ].join('\n')

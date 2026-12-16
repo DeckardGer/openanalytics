@@ -181,7 +181,10 @@ export {
 export {
   SEARCH_CONSOLE_ROWS_TABLE,
   createSearchConsoleStore,
+  searchConsoleGenerationMarker,
   searchConsoleInsertToken,
+  type SearchConsoleDatasetWrite,
+  type SearchConsoleInsertOptions,
   type SearchConsoleRowInsert,
   type SearchConsoleStore,
   type SearchConsoleStoreOptions,

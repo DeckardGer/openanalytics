@@ -22,7 +22,8 @@ import { findOperation } from '../../apps/query-gateway/src/operations.ts'
  * - only the bound property and site are read;
  * - position is weighted by impressions across days;
  * - the comparison read's key filter and one page's queries;
- * - a retried insert deduplicates.
+ * - a retried insert deduplicates;
+ * - a re-read that returns nothing replaces the day with nothing.
  */
 
 const URL_ = process.env['TEST_CLICKHOUSE_URL']
@@ -37,6 +38,7 @@ const MIGRATIONS_DIR = fileURLToPath(
 const SITE = randomUUID()
 const OTHER_SITE = randomUUID()
 const PROPERTY = 'sc-domain:example.com'
+const WRITTEN_AT = '2026-12-15 00:00:00.000'
 
 function row(overrides: Partial<SearchConsoleRowInsert>): SearchConsoleRowInsert {
   return {
@@ -171,6 +173,56 @@ describeIfClickHouse('query gateway — Search Console reads (ClickHouse 0032)',
       ]
       await s.insertRows(retry)
       await s.insertRows(retry)
+      // 10 Dec, as the worker writes it: read once with rows, then read again
+      // (a reconnect to the same property) and Google has nothing for the day.
+      const day = { siteId: SITE, property: PROPERTY, date: '2026-12-10', writtenAt: WRITTEN_AT }
+      for (const dataset of ['query', 'totals']) {
+        await s.writeDataset({
+          ...day,
+          dataset,
+          generation: 1,
+          rows: [
+            row({
+              dataset,
+              date: '2026-12-10',
+              query: dataset === 'query' ? 'gone since' : '',
+              clicks: 7,
+              impressions: 70,
+              position: 3,
+            }),
+          ],
+        })
+        // With the ceiling the worker sets, so a real server is asked to
+        // accept that setting on an insert.
+        await s.writeDataset(
+          { ...day, dataset, generation: 2, rows: [] },
+          { maxExecutionSeconds: 50 },
+        )
+      }
+      // 11 Dec: empty first, rows on the re-read. The newer read wins this way too.
+      await s.writeDataset({
+        ...day,
+        date: '2026-12-11',
+        dataset: 'query',
+        generation: 1,
+        rows: [],
+      })
+      await s.writeDataset({
+        ...day,
+        date: '2026-12-11',
+        dataset: 'query',
+        generation: 2,
+        rows: [
+          row({
+            date: '2026-12-11',
+            generation: 2,
+            query: 'came back',
+            clicks: 2,
+            impressions: 20,
+            position: 6,
+          }),
+        ],
+      })
     } finally {
       await s.close()
     }
@@ -224,6 +276,35 @@ describeIfClickHouse('query gateway — Search Console reads (ClickHouse 0032)',
     expect(await run('analytics.search_console_device', { limit: 10 })).toEqual([
       { key: 'mobile', clicks: 3, impressions: 30, position_weight: 120 },
     ])
+  })
+
+  // A refresh that returned nothing used to write nothing, so the day's highest
+  // generation stayed the old populated one and its rows kept being reported.
+  it('reads a day as empty once a newer read of it returned nothing', async () => {
+    const day = { from_day: '2026-12-10', to_day: '2026-12-10' }
+    expect(await run('analytics.search_console_query', { ...day, limit: 10 })).toEqual([])
+    expect(await run('analytics.search_console_totals', day)).toEqual([])
+    await client.command({ query: 'OPTIMIZE TABLE search_console_rows FINAL' })
+    expect(await run('analytics.search_console_query', { ...day, limit: 10 })).toEqual([])
+    expect(await run('analytics.search_console_totals', day)).toEqual([])
+  })
+
+  it('reads the rows of a newer read over an older empty one, and never the marker itself', async () => {
+    const day = { from_day: '2026-12-11', to_day: '2026-12-11' }
+    expect(await run('analytics.search_console_query', { ...day, limit: 10 })).toEqual([
+      { key: 'came back', clicks: 2, impressions: 20, position_weight: 120 },
+    ])
+    // No report reads the marker as a row of its own, whatever its dataset.
+    for (const report of ['query', 'page', 'country', 'device']) {
+      const keys = (
+        await run(`analytics.search_console_${report}`, {
+          from_day: '2026-12-01',
+          to_day: '2026-12-11',
+          limit: 100,
+        })
+      ).map((r) => r['key'])
+      expect(keys, report).not.toContain('')
+    }
   })
 
   it('refuses a range past the cap and an inverted one', () => {

@@ -116,6 +116,19 @@ export const SEARCH_CONSOLE_DATASETS = [
 ] as const
 export type SearchConsoleDataset = (typeof SEARCH_CONSOLE_DATASETS)[number]
 
+/**
+ * The `dataset` value of a generation marker in `search_console_rows`.
+ *
+ * Every read of one (dataset, day) is written with one marker row beside its
+ * rows, at the read's generation: `dataset` is this value and `query` names
+ * the dataset that was read. A read that returned nothing writes the marker
+ * alone. The gateway takes a day's highest generation from the markers and the
+ * rows together, so a day read again as empty is empty, instead of showing the
+ * rows of the read before. Not a dataset: nothing asks Google for it, and no
+ * report reads it as rows.
+ */
+export const SEARCH_CONSOLE_GENERATION_DATASET = 'generation'
+
 /** The Search Analytics dimensions each dataset asks for, in key order. */
 export const SEARCH_CONSOLE_DATASET_DIMENSIONS: Readonly<
   Record<SearchConsoleDataset, readonly SearchAnalyticsDimension[]>

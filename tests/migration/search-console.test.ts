@@ -572,11 +572,13 @@ describeIfPostgres('google search console (migration 0053)', () => {
     const recordingStore = (beforeInsert?: (siteId: string) => Promise<void>) => {
       const inserted: SearchConsoleRowInsert[] = []
       const store: SearchConsoleStore = {
-        insertRows: async (rows) => {
-          if (rows.length === 0) return { token: null }
-          await beforeInsert?.(rows[0]!.site_id)
-          inserted.push(...rows)
+        writeDataset: async (write) => {
+          await beforeInsert?.(write.siteId)
+          inserted.push(...write.rows)
           return { token: 't' }
+        },
+        insertRows: async () => {
+          throw new Error('the worker writes whole datasets')
         },
         close: async () => {},
       }

@@ -1,4 +1,8 @@
-import type { SearchConsoleRowInsert, SearchConsoleStore } from '@openanalytics/clickhouse'
+import type {
+  SearchConsoleDatasetWrite,
+  SearchConsoleRowInsert,
+  SearchConsoleStore,
+} from '@openanalytics/clickhouse'
 import {
   SEARCH_CONSOLE_BACKFILL_PACE_MINUTES,
   SEARCH_CONSOLE_DATASETS,
@@ -43,8 +47,10 @@ import { WORKER_METRICS } from '../ingest/metrics.ts'
  *    history back to Google's sixteen-month floor, at most fourteen days a
  *    sync;
  * 4. writes each (dataset, day) to ClickHouse in one insert at one
- *    generation, and moves the stored range in Postgres only once every
- *    dataset of a day is written.
+ *    generation, a read that returned no rows included (the store writes its
+ *    generation marker alone, which is what makes the day read as empty), and
+ *    moves the stored range in Postgres only once every dataset of a day is
+ *    written.
  *
  * The stored range is always one contiguous run of days, so a sync cut short
  * by a quota, an outage or a restart resumes where it stopped, and a day is
@@ -303,9 +309,7 @@ async function syncSite(
    * One fenced insert. `gone` when the site or the connection no longer is
    * what this sync started from; `busy` when the lease stayed held.
    */
-  const write = async (
-    rows: readonly SearchConsoleRowInsert[],
-  ): Promise<'written' | 'gone' | 'busy'> => {
+  const write = async (read: SearchConsoleDatasetWrite): Promise<'written' | 'gone' | 'busy'> => {
     let held = false
     for (let attempt = 0; attempt < LEASE_ATTEMPTS && !held; attempt += 1) {
       if (attempt > 0) {
@@ -319,7 +323,7 @@ async function syncSite(
     try {
       if (!(await deps.fence.live(identity))) return 'gone'
       try {
-        await deps.store.insertRows(rows, { maxExecutionSeconds: INSERT_MAX_SECONDS })
+        await deps.store.writeDataset(read, { maxExecutionSeconds: INSERT_MAX_SECONDS })
       } catch (err) {
         throw new StoreFailed(storeErrorCode(err))
       }
@@ -425,10 +429,21 @@ async function syncSite(
           position: row.position,
           written_at: writtenAt,
         }))
-        if (rows.length === 0) continue
-        const wrote = await write(rows)
+        // Written even when Google returned nothing: the store records the
+        // read's generation, so an empty day replaces what was stored for it.
+        const wrote = await write({
+          siteId: connection.siteId,
+          property,
+          dataset,
+          date: day,
+          generation,
+          writtenAt,
+          rows,
+        })
         if (wrote !== 'written') return { ok: false, fenced: wrote }
-        deps.metrics.increment(WORKER_METRICS.searchConsoleRows, { dataset }, rows.length)
+        if (rows.length > 0) {
+          deps.metrics.increment(WORKER_METRICS.searchConsoleRows, { dataset }, rows.length)
+        }
       }
       return { ok: true }
     }

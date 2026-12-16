@@ -4,7 +4,11 @@ import type {
   SearchConsoleConnectionRecord,
   SearchConsoleSyncIdentity,
 } from '@openanalytics/postgres'
-import type { SearchConsoleRowInsert, SearchConsoleStore } from '@openanalytics/clickhouse'
+import type {
+  SearchConsoleDatasetWrite,
+  SearchConsoleRowInsert,
+  SearchConsoleStore,
+} from '@openanalytics/clickhouse'
 import {
   createCredentialVault,
   createGoogleSearchConsoleClient,
@@ -225,19 +229,23 @@ const fence: SearchConsoleFence = {
 function recordingStore(fail: Error | null = null) {
   const inserts: SearchConsoleRowInsert[][] = []
   const caps: number[] = []
+  /** Every (dataset, day) written, with or without rows. */
+  const writes: SearchConsoleDatasetWrite[] = []
   const store: SearchConsoleStore = {
-    insertRows: async (rows, options) => {
+    writeDataset: async (write, options) => {
       if (fail !== null) throw fail
-      if (rows.length > 0) {
-        timeline.push(`insert:${rows[0]!.site_id.slice(0, 1)}`)
-        inserts.push([...rows])
-        if (options?.maxExecutionSeconds !== undefined) caps.push(options.maxExecutionSeconds)
-      }
-      return { token: rows.length > 0 ? 't' : null }
+      timeline.push(`insert:${write.siteId.slice(0, 1)}`)
+      writes.push(write)
+      if (write.rows.length > 0) inserts.push([...write.rows])
+      if (options?.maxExecutionSeconds !== undefined) caps.push(options.maxExecutionSeconds)
+      return { token: 't' }
+    },
+    insertRows: async () => {
+      throw new Error('the worker writes whole datasets')
     },
     close: async () => {},
   }
-  return { store, inserts, caps }
+  return { store, inserts, caps, writes }
 }
 
 function recordingMetrics() {
@@ -417,6 +425,31 @@ describe('a routine sync', () => {
       name: 'worker_search_console_sync',
       labels: { status: 'superseded' },
     })
+  })
+})
+
+describe('a read that returns nothing', () => {
+  // Google has no rows for a dataset of a day: no countries on a quiet day,
+  // or nothing at all once a property lost its traffic. That is an answer, and
+  // it has to replace what an earlier read of the same day stored.
+  it('is still written, at this sync’s generation, for every dataset of the day', async () => {
+    state.due = [connection()]
+    const { store, writes } = recordingStore()
+    const { deps: d } = deps(google().impl, store, { daysPerSync: 1 })
+
+    await syncSearchConsoleOnce(d)
+
+    expect(writes.map((write) => [write.dataset, write.rows.length])).toEqual([
+      ['totals', 0],
+      ['query', 1],
+      ['page', 0],
+      ['query_page', 0],
+      ['country', 0],
+      ['device', 0],
+    ])
+    expect(new Set(writes.map((write) => write.generation))).toEqual(new Set([NOW.getTime()]))
+    expect(new Set(writes.map((write) => write.date))).toEqual(new Set(['2026-12-12']))
+    expect(state.advances).toHaveLength(1)
   })
 })
 
