@@ -133,11 +133,17 @@ export interface QueryOperation {
    * `visitor_type`. It is the one family that reads a second table and holds
    * sets the size of the window's visitors, so the gateway lets only a few of
    * them run at once (`QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY`).
+   *
+   * `heavy` is a read that aggregates `events_raw` per visitor over the whole
+   * range: the visitor search, the profile reads, the funnels and the filtered
+   * lifetime-value family. Most are never cached, and one holds a state per
+   * visitor of the range, so they have their own, smaller limit
+   * (`QUERY_HEAVY_MAX_CONCURRENCY`) instead of the door's.
    */
   admissionClass(parameters: Readonly<Record<string, QueryParameterValue>>): AdmissionClass | null
 }
 
-export type AdmissionClass = 'visitor_lookup'
+export type AdmissionClass = 'visitor_lookup' | 'heavy'
 
 function placeholdersOf(sql: string): Set<string> {
   return new Set(Array.from(sql.matchAll(PLACEHOLDER), (match) => match[1] as string))
@@ -2061,6 +2067,7 @@ function defineFunnel(definition: {
     summary: definition.summary,
     requiresSiteScope: true,
     allowRawEvents: true,
+    admission: 'heavy',
     params: filtered ? filteredFunnelParamsSchema() : funnelParamsSchema,
     sql,
     maxRows: 1,
@@ -2800,6 +2807,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
       : 'Visitors in a range, newest last-seen first, by id prefix, identify() hash or kind; keyset-paged.',
     requiresSiteScope: true,
     allowRawEvents: true,
+    admission: 'heavy',
     params,
     sql,
     maxRows: VISITOR_SEARCH_MAX_ROWS,
@@ -2856,6 +2864,7 @@ const visitorIdentityOperation = defineOperation({
   summary: 'The anonymous ids linked to one visitor through identify() in a range.',
   requiresSiteScope: true,
   allowRawEvents: true,
+  admission: 'heavy',
   params: z
     .strictObject({
       site_id: z.uuid(),
@@ -2937,6 +2946,7 @@ const visitorProfileSummaryOperation = defineOperation({
   summary: "One visitor's identity summary and first touch over a range.",
   requiresSiteScope: true,
   allowRawEvents: true,
+  admission: 'heavy',
   params: profileSetSchema,
   sql: [
     'SELECT',
@@ -2983,6 +2993,7 @@ const visitorTimelineOperation = defineOperation({
   summary: "One visitor's page views and events over a range, newest first.",
   requiresSiteScope: true,
   allowRawEvents: true,
+  admission: 'heavy',
   params: profileSetSchema,
   sql: [
     'SELECT',
@@ -5379,6 +5390,7 @@ function defineLifetimeValueSummary(filtered: boolean): QueryOperation {
       'Customers whose first payment is in a range: revenue to date, median, orders, lifetime, subscribers, MRR, and what was left out.',
     requiresSiteScope: true,
     allowRawEvents: filtered,
+    ...(filtered ? { admission: 'heavy' as const } : {}),
     params: filtered ? filteredLifetimeValueParams({}) : lifetimeValueRangeParams,
     sql: [
       'SELECT',
@@ -5485,6 +5497,7 @@ function defineLifetimeValueAcquisition(definition: {
     summary: `Customers whose first payment is in a range, and their revenue to date, per first-touch ${definition.slug}.`,
     requiresSiteScope: true,
     allowRawEvents: filtered,
+    ...(filtered ? { admission: 'heavy' as const } : {}),
     params: filtered
       ? filteredLifetimeValueParams({
           limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
@@ -5559,6 +5572,7 @@ function defineLifetimeValueTouchTuples(filtered: boolean): QueryOperation {
       'Customers whose first payment is in a range, and their revenue to date, per first-touch referrer x utm source x utm medium.',
     requiresSiteScope: true,
     allowRawEvents: filtered,
+    ...(filtered ? { admission: 'heavy' as const } : {}),
     params: filtered
       ? filteredLifetimeValueParams({
           limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
@@ -5617,6 +5631,7 @@ function defineLifetimeValueCohorts(filtered: boolean): QueryOperation {
       'Revenue per first-payment month and month since, in the site timezone, with the paying customers of each month.',
     requiresSiteScope: true,
     allowRawEvents: filtered,
+    ...(filtered ? { admission: 'heavy' as const } : {}),
     params: z
       .strictObject({
         site_id: z.uuid(),

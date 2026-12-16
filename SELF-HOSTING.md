@@ -1881,6 +1881,25 @@ like every other read, the default `days` included. On the dashboard, search is
 throttled per person (30 a minute). Person-level responses are sent
 `Cache-Control: private, no-store`.
 
+**What they cost.** A visitor search, a profile and a funnel aggregate the raw
+events of their whole range, and most are never cached. Two things keep one of
+them from taking ClickHouse down on a small host:
+
+- The query gateway runs only `QUERY_HEAVY_MAX_CONCURRENCY` of them at a time
+  (default `2`; the visitor search, the profile reads, funnels, and lifetime
+  value under a filter) and queues the rest inside the request's own timeout.
+  It is a separate limit from `QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY`.
+- The ClickHouse image gives every dashboard read (the `oa_read` user) a
+  ceiling: 2 threads, 600 MB of memory, and GROUP BY / ORDER BY state that
+  moves to disk past 250 MB. A read that needs more fails alone, with a `503`
+  on that card and `MEMORY_LIMIT_EXCEEDED` (code 241) in ClickHouse's log,
+  instead of the kernel killing the server. On a larger host raise them in
+  `env/clickhouse.env` (`OA_CLICKHOUSE_READ_MAX_THREADS`,
+  `OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE`, `OA_CLICKHOUSE_READ_SPILL_BYTES`, the
+  last two in bytes) and recreate the container: a restart keeps the old ones.
+  Measured on a visitor search over 200k events: 175 MB at 4 threads, 89 MB at
+  2, the same latency.
+
 **Deletion.** Profiles are read from the same event and revenue facts as every
 other report: deleting a site removes them with it, and a deleted site answers
 `404`. There is no per-visitor erase.

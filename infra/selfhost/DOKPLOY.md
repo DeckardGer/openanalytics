@@ -99,8 +99,15 @@ wins over anything in the environment. Magic links work regardless.
 The rest are optional, carry a default and need nothing unless you want a
 different one: `OA_ALERTS_ENABLED` (`false` turns alerts off on the api and the
 worker together), `OA_ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS` (`true` lets an
-alert webhook reach a LAN address) and `OA_QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY`
-(the gateway's new-vs-returning concurrency, default `2`). Email alerts need
+alert webhook reach a LAN address), `OA_QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY`
+(the gateway's new-vs-returning concurrency, default `2`),
+`OA_QUERY_HEAVY_MAX_CONCURRENCY` (visitor search, profiles and funnels at once,
+default `2`) and the per-read ClickHouse ceilings
+`OA_CLICKHOUSE_READ_MAX_THREADS` (`2`), `OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE`
+(`600000000` bytes) and `OA_CLICKHOUSE_READ_SPILL_BYTES` (`250000000`), which
+are sized for the 2 GB ClickHouse container and worth raising only with it;
+see "What they cost" under Visitor search and profiles in SELF-HOSTING.md.
+Email alerts need
 the mail relay above; without one, Telegram and webhook alerts still go out and
 email alerts are recorded as failed, never as sent.
 

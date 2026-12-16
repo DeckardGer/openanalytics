@@ -185,6 +185,14 @@ services:
       CLICKHOUSE_READ_PASSWORD: ${SERVICE_PASSWORD_CHREAD}
       CLICKHOUSE_MAINTENANCE_PASSWORD: ${SERVICE_PASSWORD_CHMAINT}
       CLICKHOUSE_MIGRATION_PASSWORD: ${SERVICE_PASSWORD_CHMIGRATE}
+      # What one dashboard read (the oa_read user) may take: threads, bytes of
+      # memory, and bytes of GROUP BY or ORDER BY state before it continues on
+      # disk. A read that needs more fails alone (code 241) instead of the
+      # kernel killing the server. Sized for this container's memory limit;
+      # raise them with it. A change takes a recreate, which a redeploy is.
+      OA_CLICKHOUSE_READ_MAX_THREADS: ${OA_CLICKHOUSE_READ_MAX_THREADS:-2}
+      OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE: ${OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE:-600000000}
+      OA_CLICKHOUSE_READ_SPILL_BYTES: ${OA_CLICKHOUSE_READ_SPILL_BYTES:-250000000}
     volumes:
       - ch-data:/var/lib/clickhouse
     ulimits:
@@ -502,6 +510,9 @@ services:
       # visitor_type) may run at once; the rest wait their turn. Raise it on a
       # ClickHouse larger than a couple of GB.
       QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY: ${OA_QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY:-2}
+      # How many heavy reads (visitor search, a profile, a funnel, lifetime
+      # value under a filter) may run at once; the rest wait their turn.
+      QUERY_HEAVY_MAX_CONCURRENCY: ${OA_QUERY_HEAVY_MAX_CONCURRENCY:-2}
     volumes:
       - keys-gateway:/keys:ro
     healthcheck: *node-healthcheck
