@@ -512,3 +512,78 @@ describe('the slim backend stage', () => {
     expect(backend).toHaveLength(6)
   })
 })
+
+/**
+ * The optional overrides a release added are findable where they are read.
+ *
+ * The root `.env.example` is generated from the schema and names the services
+ * that read each variable (`# api, worker · optional`). An operator editing
+ * `env/worker.env` or a platform blueprint never opens that file, so a setting
+ * that is only there is a setting they cannot find. These families are the
+ * ones 0.12.0 added; each must be named — commented out is fine — in every
+ * per-service example of a service that reads it, and in both blueprints'
+ * environment for that service, set or mentioned in a comment.
+ */
+describe('the optional settings 0.12.0 added', () => {
+  const FAMILIES = /^(ALERTS_|IDENTIFY_LOOKUP_|QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY$)/
+  const EXAMPLE: Record<string, string> = {
+    api: 'api',
+    worker: 'worker',
+    collector: 'collector',
+    'query-gateway': 'gateway',
+  }
+
+  /** variable → the services the generated example says read it. */
+  function readers(): Map<string, string[]> {
+    const found = new Map<string, string[]>()
+    const lines = read('.env.example').split('\n')
+    for (let i = 1; i < lines.length; i += 1) {
+      const assignment = /^([A-Z][A-Z0-9_]*)=/.exec(lines[i] ?? '')
+      if (!assignment?.[1] || !FAMILIES.test(assignment[1])) continue
+      // The service line is the first comment of the block above it.
+      let j = i - 1
+      while (j > 0 && (lines[j - 1] ?? '').startsWith('#')) j -= 1
+      const services = /^# ([a-z, -]+) ·/.exec(lines[j] ?? '')?.[1]
+      found.set(assignment[1], services ? services.split(', ') : [])
+    }
+    return found
+  }
+
+  /** A service's block of a compose file, comments included. */
+  function blockOf(file: string, service: string): string {
+    const name = service === 'query-gateway' ? 'gateway' : service
+    const block = new RegExp(
+      `\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [a-z][a-z0-9-]*:\\n|\\n[a-z]+:\\n|$)`,
+    )
+    return block.exec(read(file))?.[1] ?? ''
+  }
+
+  it('reads the families from the generated example', () => {
+    const found = readers()
+    expect(found.get('ALERTS_ENABLED')).toEqual(['api', 'worker'])
+    expect(found.get('QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY')).toEqual(['query-gateway'])
+    expect(found.get('IDENTIFY_LOOKUP_HOSTNAME')).toEqual(['collector'])
+  })
+
+  for (const [variable, services] of readers()) {
+    for (const service of services) {
+      const example = EXAMPLE[service]
+      if (example === undefined) continue
+      it(`names ${variable} in env/${example}.env.example`, () => {
+        expect(read(`infra/selfhost/env/${example}.env.example`)).toMatch(
+          new RegExp(`\\b${variable}=`),
+        )
+      })
+      // The Telegram token, the lookup's hostname and audience have no
+      // default a blueprint could carry; a comment naming them is the place.
+      for (const file of [
+        'infra/selfhost/docker-compose.coolify.yml',
+        'infra/selfhost/dokploy/docker-compose.yml',
+      ]) {
+        it(`names ${variable} on ${service} in ${file}`, () => {
+          expect(blockOf(file, service)).toMatch(new RegExp(`\\b${variable}\\b`))
+        })
+      }
+    }
+  }
+})
