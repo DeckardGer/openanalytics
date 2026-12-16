@@ -62,12 +62,15 @@ type Setup = {
   tooltipIndex?: number | null
   selection?: ChartSelection | null
   days?: number[]
+  /** A just-saved item to point out (`EventMarkers`' `highlight`). */
+  highlight?: { atMs: number; key: number } | null
 }
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
 let setHover: (index: number | null) => void = () => {}
 const setTooltipData = vi.fn()
+const onHighlightEnd = vi.fn()
 
 function tooltipAt(index: number | null): TooltipData | null {
   if (index === null) return null
@@ -141,6 +144,8 @@ function Chart({
       items: markers,
       kinds,
       renderContent,
+      highlight: setup.highlight ?? null,
+      onHighlightEnd,
     })
   )
   return createElement(ChartProvider, { value, children })
@@ -184,6 +189,7 @@ beforeEach(() => {
   motionPreference.reduced = false
   faceCalls.mockClear()
   setTooltipData.mockClear()
+  onHighlightEnd.mockClear()
 })
 
 afterEach(async () => {
@@ -315,5 +321,47 @@ describe("the marker layer, drawn into a chart", () => {
     for (const trigger of triggers(dense)) {
       expect(Number.parseFloat(trigger.style.width)).toBeLessThanOrEqual(10)
     }
+  })
+})
+
+describe("pointing out a just-saved item", () => {
+  const rings = (container: HTMLElement) => [
+    ...container.querySelectorAll<HTMLElement>("[data-marker-landed]"),
+  ]
+
+  it("rings the bucket the item landed in, once, for about a second", async () => {
+    // Day 4's sale is at noon; the ring finds its bucket from any instant in it.
+    const container = await render({ highlight: { atMs: START + 4 * DAY + 3_600_000, key: 7 } })
+    const found = rings(container)
+    expect(found).toHaveLength(1)
+    expect(found[0]!.closest("[data-marker-bucket]")?.getAttribute("data-marker-bucket")).toBe("4")
+    expect(found[0]!.getAttribute("data-marker-landed")).toBe("pulse")
+    expect(found[0]!.className).toContain("animate-marker-landed")
+    expect(found[0]!.getAttribute("aria-hidden")).toBe("true")
+    expect(found[0]!.className).toContain("pointer-events-none")
+    // Done when its animation ends, and says which ring it was.
+    await act(async () => {
+      found[0]!.dispatchEvent(new Event("animationend", { bubbles: true }))
+    })
+    expect(onHighlightEnd).toHaveBeenCalledWith(7)
+  })
+
+  it("does not pulse under reduced motion: a still ring that fades", async () => {
+    motionPreference.reduced = true
+    const container = await render({ highlight: { atMs: START + 4 * DAY, key: 1 } })
+    const [ring] = rings(container)
+    expect(ring?.getAttribute("data-marker-landed")).toBe("still")
+    expect(ring?.className).toContain("animate-marker-landed-still")
+    expect(ring?.className).not.toMatch(/animate-marker-landed(\s|$)/)
+  })
+
+  it("rings nothing for an instant the chart does not draw", async () => {
+    const after = await render({ highlight: { atMs: START + BUCKETS * DAY, key: 1 } })
+    expect(rings(after)).toHaveLength(0)
+    await act(async () => root?.unmount())
+    document.body.innerHTML = ""
+    // A drawn day with no marker on it has nothing to ring either.
+    const empty = await render({ highlight: { atMs: START + 2 * DAY, key: 1 } })
+    expect(rings(empty)).toHaveLength(0)
   })
 })

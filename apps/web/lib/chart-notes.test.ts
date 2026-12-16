@@ -6,7 +6,9 @@ import {
   createMockNoteStore,
   defaultNoteTime,
   fromZonedInput,
+  noteLandingView,
   NOTE_TEXT_MAX,
+  presetHolding,
   noteTextLength,
   noteTextProblem,
   toZonedInput,
@@ -111,5 +113,104 @@ describe("the mock-mode note store", () => {
     await store.remove("n1")
     expect((await store.list()).items.map((entry) => entry.text)).toEqual(["Later"])
     await expect(store.update("n1", { text: "x" })).rejects.toThrow()
+  })
+})
+
+describe("where a saved note landed", () => {
+  const DAY = 86_400_000
+  // The chart draws Dec 10 to the end of Dec 16, UTC.
+  const window = {
+    startMs: Date.parse("2026-12-10T00:00:00.000Z"),
+    endMs: Date.parse("2026-12-17T00:00:00.000Z"),
+  }
+  const presets = [
+    { key: "today", label: "Today", fromMs: Date.parse("2026-12-16T00:00:00.000Z"), toMs: window.endMs },
+    { key: "30d", label: "Last 30 days", fromMs: window.endMs - 30 * DAY, toMs: window.endMs },
+    { key: "90d", label: "Last 90 days", fromMs: window.endMs - 90 * DAY, toMs: window.endMs },
+    { key: "all", label: "All time", fromMs: Number.NEGATIVE_INFINITY, toMs: window.endMs },
+  ]
+  const view = (
+    atIso: string,
+    options: { inRange?: boolean; widen?: { key: string; label: string } | null; hidden?: boolean } = {}
+  ) =>
+    noteLandingView(
+      {
+        atMs: Date.parse(atIso),
+        inRange: options.inRange ?? false,
+        rangeKey: "r",
+        widen: options.widen ?? null,
+      },
+      { window, notesHidden: options.hidden ?? false, timeZone: "UTC" }
+    )
+
+  it("picks the smallest preset that holds the note's day", () => {
+    expect(presetHolding(Date.parse("2026-12-16T09:00:00.000Z"), presets)?.key).toBe("today")
+    expect(presetHolding(Date.parse("2026-11-18T09:00:00.000Z"), presets)?.key).toBe("30d")
+    expect(presetHolding(Date.parse("2026-10-01T09:00:00.000Z"), presets)?.key).toBe("90d")
+    expect(presetHolding(Date.parse("2024-01-01T09:00:00.000Z"), presets)?.key).toBe("all")
+    // Every preset ends today: a note for next week fits none of them.
+    expect(presetHolding(Date.parse("2026-12-24T09:00:00.000Z"), presets)).toBeNull()
+  })
+
+  it("is shown when the chart draws its moment, and says so to a screen reader", () => {
+    expect(view("2026-12-12T09:00:00.000Z")).toEqual({
+      kind: "shown",
+      message: "Note saved for Dec 12",
+    })
+  })
+
+  it("says a note outside the range was saved, and offers a range that shows it", () => {
+    expect(view("2026-11-18T09:00:00.000Z", { widen: { key: "30d", label: "Last 30 days" } })).toEqual({
+      kind: "notice",
+      message: "Saved for Nov 18, outside this range",
+      action: { kind: "range", key: "30d", label: "Show last 30 days" },
+    })
+  })
+
+  it("says so plainly when no range offered can show it", () => {
+    expect(view("2026-12-24T09:00:00.000Z")).toEqual({
+      kind: "notice",
+      message: "Saved for Dec 24, outside this range",
+      action: null,
+    })
+  })
+
+  it("names the year of a day in another year", () => {
+    expect(view("2025-11-18T09:00:00.000Z")).toMatchObject({
+      message: "Saved for Nov 18, 2025, outside this range",
+    })
+  })
+
+  it("names the day in the chart's zone, not UTC's", () => {
+    const late = noteLandingView(
+      { atMs: Date.parse("2026-11-19T02:00:00.000Z"), inRange: false, rangeKey: "r", widen: null },
+      { window, notesHidden: false, timeZone: "America/Los_Angeles" }
+    )
+    expect(late).toMatchObject({ message: "Saved for Nov 18, outside this range" })
+  })
+
+  it("tells apart a note in the range but past the chart's latest data", () => {
+    expect(view("2026-12-17T09:30:00.000Z", { inRange: true })).toEqual({
+      kind: "notice",
+      message: "Saved for Dec 17, 09:30, after the chart's latest data",
+      action: null,
+    })
+  })
+
+  it("offers to show the notes when they are hidden on the chart", () => {
+    expect(view("2026-12-12T09:00:00.000Z", { hidden: true })).toEqual({
+      kind: "notice",
+      message: "Saved for Dec 12. Notes are hidden on this chart",
+      action: { kind: "show-notes", label: "Show notes" },
+    })
+  })
+
+  it("waits while the chart has nothing drawn", () => {
+    expect(
+      noteLandingView(
+        { atMs: 0, inRange: true, rangeKey: "r", widen: null },
+        { window: null, notesHidden: false, timeZone: "UTC" }
+      )
+    ).toEqual({ kind: "waiting" })
   })
 })

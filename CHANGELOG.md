@@ -1239,6 +1239,14 @@ Found in review of the release candidate, in features this release adds.
 
 - **Hovering a note popover on the overview chart no longer throws the
   crosshair back to the chart's first day.**
+- **A saved note always says where it went.** A note saved for a day the
+  chart did not show used to vanish without a word. Now, after adding a note
+  (from the legend or a day's popover) or moving one: if the chart draws its
+  moment, its marker rings once (still, and fading, under reduced motion);
+  if not, a notice under the legend says so ("Saved for Nov 18, outside this
+  range") with a button for the smallest range that shows it ("Show last 30
+  days"). It also says when the note is after the chart's latest data, or
+  when notes are hidden on the chart, with "Show notes".
 - **An unsigned request to the collector's identify lookup logs one line.**
   It was logged as `request_failed` with the error's stack; it is now a
   warning, `identify_lookup_refused`, with its `code` and `reason`.

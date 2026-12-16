@@ -112,6 +112,126 @@ export function canWriteNotes(role: string): boolean {
   return role === "owner" || role === "admin";
 }
 
+/* ------------------------------------------------------------------ */
+/* Where a saved note landed                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A range the dashboard's picker offers, as the instants it covers. `all`'s
+ * start is open: it reaches back to the site's first day.
+ */
+export type NotePreset<K extends string = string> = {
+  key: K;
+  label: string;
+  fromMs: number;
+  toMs: number;
+};
+
+/**
+ * The first of `presets` (listed smallest first, as the picker lists them)
+ * whose `[from, to)` holds `atMs`, or null when none does: every preset ends
+ * today, so a note dated next week fits none.
+ */
+export function presetHolding<K extends string>(
+  atMs: number,
+  presets: readonly NotePreset<K>[]
+): NotePreset<K> | null {
+  return presets.find((preset) => atMs >= preset.fromMs && atMs < preset.toMs) ?? null;
+}
+
+/**
+ * A save, as the dashboard saw it at the moment the server confirmed it:
+ * when the note is, whether the range on screen then covered that moment,
+ * which range would, and which range it was (`rangeKey`), so a notice about
+ * one range is not shown over another.
+ */
+export type NoteLanding<K extends string = string> = {
+  atMs: number;
+  /** In the range's `[from, to)`, though the chart may not draw that far. */
+  inRange: boolean;
+  rangeKey: string;
+  /** The smallest other preset that covers the note, if any. */
+  widen: { key: K; label: string } | null;
+};
+
+export type NoteLandingAction<K extends string = string> =
+  | { kind: "range"; key: K; label: string }
+  | { kind: "show-notes"; label: string };
+
+/**
+ * What to tell the person about a save. `shown`: the chart draws the note,
+ * so its marker is pointed out and a screen reader hears the message.
+ * `notice`: it is saved but not on the chart, and the message says why, with
+ * the way to see it when there is one. `waiting`: nothing is drawn yet.
+ */
+export type NoteLandingView<K extends string = string> =
+  | { kind: "waiting" }
+  | { kind: "shown"; message: string }
+  | { kind: "notice"; message: string; action: NoteLandingAction<K> | null };
+
+/** "Nov 18", with the year when it is not the chart's: "Nov 18, 2025". */
+function noteDay(atMs: number, timeZone: string, chartYear: number, withTime: boolean): string {
+  const at = zonedParts(atMs, timeZone);
+  const month = new Intl.DateTimeFormat("en-US", { timeZone, month: "short" }).format(atMs);
+  const year = at.year === chartYear ? "" : `, ${at.year}`;
+  const time = withTime ? `, ${pad(at.hour)}:${pad(at.minute)}` : "";
+  return `${month} ${at.day}${year}${time}`;
+}
+
+/**
+ * Where a saved note is, against what the chart draws: `window` is the
+ * marker layer's own span (the first bucket's start to `layerEndMs`), so a
+ * note is "shown" exactly when the layer would place it.
+ *
+ * The owner who first asked for this saved a note on a day outside the range
+ * and saw nothing happen; every save now ends in one of these.
+ */
+export function noteLandingView<K extends string>(
+  landing: NoteLanding<K>,
+  context: {
+    window: { startMs: number; endMs: number } | null;
+    notesHidden: boolean;
+    timeZone: string;
+  }
+): NoteLandingView<K> {
+  const { window, notesHidden, timeZone } = context;
+  if (window === null) return { kind: "waiting" };
+  const { atMs } = landing;
+  // The year the chart is in, from its last drawn moment.
+  const chartYear = zonedParts(window.endMs - 1, timeZone).year;
+  const drawn = atMs >= window.startMs && atMs < window.endMs;
+  if (drawn) {
+    const day = noteDay(atMs, timeZone, chartYear, false);
+    return notesHidden
+      ? {
+          kind: "notice",
+          message: `Saved for ${day}. Notes are hidden on this chart`,
+          action: { kind: "show-notes", label: "Show notes" },
+        }
+      : { kind: "shown", message: `Note saved for ${day}` };
+  }
+  if (landing.inRange) {
+    // In the range, past where the chart's data ends (later today, or a
+    // freshness cap): no other range draws it sooner.
+    return {
+      kind: "notice",
+      message: `Saved for ${noteDay(atMs, timeZone, chartYear, true)}, after the chart's latest data`,
+      action: null,
+    };
+  }
+  return {
+    kind: "notice",
+    message: `Saved for ${noteDay(atMs, timeZone, chartYear, false)}, outside this range`,
+    action: landing.widen
+      ? {
+          kind: "range",
+          key: landing.widen.key,
+          label: `Show ${landing.widen.label.toLowerCase()}`,
+        }
+      : null,
+  };
+}
+
 /**
  * Mock mode's notes (`NEXT_PUBLIC_MOCK_API=1`): an in-memory site that
  * answers the way the API does, so design mode can add, edit and delete.

@@ -18,6 +18,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
+  bucketIndexOf,
   bucketMarkers,
   MARKER_FACE,
   MARKER_GLYPH,
@@ -92,6 +93,12 @@ import { scrubDimCut } from "./scrub-dim";
  * wrong for a half-typed note. `renderContent` gets `setEngaged`; while it is
  * set, only Escape, a click outside or a close from the content end it.
  *
+ * **A just-saved item is pointed out.** `highlight` names an instant (a note
+ * the person just saved); the bucket holding it rings once, about a second,
+ * so the eye finds where it landed. Under reduced motion the ring does not
+ * pulse outward: it is simply there, and fades. `onHighlightEnd` hears when
+ * it is done.
+ *
  * **HTML, not SVG.** The chart's `<svg>` is `aria-hidden`, so a marker drawn
  * inside it could be neither focused nor read. The markers portal into the
  * chart's container (the same door the tooltip uses) as real buttons, each
@@ -143,6 +150,10 @@ export interface EventMarkersProps<K extends string, P> {
    * bucket fade to this opacity, as the series do. Omit for no dim.
    */
   dimOpacity?: number;
+  /** A just-saved item to point out; a new `key` rings again. */
+  highlight?: { atMs: number; key: number } | null;
+  /** The ring for `key` has played. */
+  onHighlightEnd?: (key: number) => void;
 }
 
 /**
@@ -209,6 +220,8 @@ function EventMarkersLayer<K extends string, P>({
   renderContent,
   anchorKey,
   dimOpacity,
+  highlight = null,
+  onHighlightEnd,
 }: EventMarkersProps<K, P>) {
   const {
     data,
@@ -317,6 +330,11 @@ function EventMarkersLayer<K extends string, P>({
     [faces, setTooltipData]
   );
 
+  // The bucket a just-saved item fell in, by the rule `bucketMarkers` uses:
+  // nothing at or past the end, nothing before the first bucket.
+  const highlightIndex =
+    highlight !== null && highlight.atMs < endMs ? bucketIndexOf(starts, highlight.atMs) : -1;
+
   // Drawn while the series is: wiping in, at rest, and wiping out.
   const drawn =
     chartPhase === "revealing" || chartPhase === "ready" || chartPhase === "exitingReady";
@@ -383,7 +401,12 @@ function EventMarkersLayer<K extends string, P>({
           innerHeight={innerHeight}
           key={entry.bucket.startMs}
           kinds={kinds}
+          landedKey={
+            highlight !== null && entry.bucket.index === highlightIndex ? highlight.key : null
+          }
           margin={margin}
+          onLandedEnd={onHighlightEnd}
+          reduceMotion={reduceMotion}
           renderContent={renderContent}
         />
       ))}
@@ -409,6 +432,10 @@ type MarkerBucketProps<K extends string, P> = {
   kinds: Readonly<Record<K, EventMarkerKind<P>>>;
   handlers: TriggerHandlers;
   renderContent: EventMarkersProps<K, P>["renderContent"];
+  /** This bucket holds the just-saved item: ring once (`MarkerLandedRing`). */
+  landedKey: number | null;
+  onLandedEnd?: (key: number) => void;
+  reduceMotion: boolean;
 };
 
 /**
@@ -426,8 +453,14 @@ const MarkerBucket = memo(function MarkerBucket<K extends string, P>({
   kinds,
   handlers,
   renderContent,
+  landedKey,
+  onLandedEnd,
+  reduceMotion,
 }: MarkerBucketProps<K, P>) {
   const { bucket, marks, offsets, stackHeight, at, pointX, centre, label } = entry;
+  // The hit area: 4px past the stack on each side, which the ring traces.
+  const hitHeight = stackHeight + 8;
+  const hitTransform = `translate(${centre - hitWidth / 2}px, ${margin.top + at.stackTop - 4}px)`;
   return (
     <div
       className="absolute inset-0"
@@ -471,9 +504,8 @@ const MarkerBucket = memo(function MarkerBucket<K extends string, P>({
           {...handlers}
           style={{
             width: hitWidth,
-            height: stackHeight + 8,
-            // The hit area reaches 4px past the stack on each side.
-            transform: `translate(${centre - hitWidth / 2}px, ${margin.top + at.stackTop - 4}px)`,
+            height: hitHeight,
+            transform: hitTransform,
             transition: "background-color 150ms ease-out",
           }}
         >
@@ -497,9 +529,55 @@ const MarkerBucket = memo(function MarkerBucket<K extends string, P>({
           {(controls) => renderContent(bucket, controls)}
         </MarkerPopoverContent>
       </MarkerPopover>
+      {landedKey !== null ? (
+        <MarkerLandedRing
+          // Keyed on the save, so a second save to this bucket rings anew.
+          height={hitHeight}
+          key={landedKey}
+          onEnd={() => onLandedEnd?.(landedKey)}
+          reduceMotion={reduceMotion}
+          transform={hitTransform}
+          width={hitWidth}
+        />
+      ) : null}
     </div>
   );
 }) as <K extends string, P>(props: MarkerBucketProps<K, P>) => ReactNode;
+
+/**
+ * The ring around a marker whose item was just saved: once, about 1.2s
+ * (`marker-landed` in `globals.css`), then `onEnd`. With motion it pulses
+ * outward and fades; under reduced motion it stays where it is and fades.
+ * Decorative: the save is announced in words elsewhere.
+ */
+function MarkerLandedRing({
+  width,
+  height,
+  transform,
+  reduceMotion,
+  onEnd,
+}: {
+  width: number;
+  height: number;
+  transform: string;
+  reduceMotion: boolean;
+  onEnd: () => void;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute top-0 left-0 rounded-full",
+        reduceMotion ? "animate-marker-landed-still" : "animate-marker-landed"
+      )}
+      data-marker-landed={reduceMotion ? "still" : "pulse"}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) onEnd();
+      }}
+      style={{ width, height, transform }}
+    />
+  );
+}
 
 const NOT_ENGAGED: EventMarkerContentControls = { setEngaged: () => {} };
 const MarkerControlsContext = createContext<EventMarkerContentControls>(NOT_ENGAGED);

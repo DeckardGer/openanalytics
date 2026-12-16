@@ -13,9 +13,17 @@ import {
   ProvenanceChips,
 } from "@/components/dashboard/data-state";
 import {
+  rangeForInterval,
   useAnalyticsInterval,
   type IntervalKey,
 } from "@/components/dashboard/interval-context";
+import { NoteLandingStatus, useNoteLanding } from "@/components/dashboard/chart-notes";
+import {
+  noteLandingView,
+  presetHolding,
+  type NoteLanding,
+  type NoteLandingAction,
+} from "@/lib/chart-notes";
 import {
   posterKey,
   publishPosterSeries,
@@ -365,7 +373,13 @@ export function OverviewChart({
 } = {}) {
   const params = useParams<{ site: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
-  const { range, interval, rangePending } = useAnalyticsInterval();
+  const {
+    range,
+    interval,
+    rangePending,
+    intervals,
+    setInterval: pickInterval,
+  } = useAnalyticsInterval();
   const { filtersParam } = useAnalyticsFilters();
   // Bounce rate and average visit over time: the sessions reads the stat
   // tiles already make, shared. `null` on the share board.
@@ -448,10 +462,48 @@ export function OverviewChart({
 
   // Mentions and notes on the timeline: the dashboard's chart only. A
   // share board has no member and no business showing any of them.
-  const { items: markers, noteActions } = useOverviewMarkers(
+  const { items: markers, noteActions: markerNoteActions } = useOverviewMarkers(
     range,
     rangePending || loadOverride !== undefined
   );
+
+  // Where a saved note went. Every save, from the legend's "Add note" or a
+  // marker's popover, and every edit that moves a note, is checked against
+  // what the chart draws: a note on the chart rings its marker; one off it
+  // gets a notice that says so, with the smallest range that shows it.
+  const rangeKey = `${range.from}|${range.to}|${range.timezone}`;
+  const landingFor = React.useCallback(
+    (atMs: number): NoteLanding<IntervalKey> => {
+      const inRange = atMs >= Date.parse(range.from) && atMs < Date.parse(range.to);
+      // The picker's other ranges as they stand now, smallest first. "All
+      // time" reaches back to the site's first day, before any note.
+      const presets = intervals
+        .filter((option) => option.key !== interval)
+        .map((option) => {
+          const bounds = rangeForInterval(option.key, range.timezone);
+          return {
+            key: option.key,
+            label: option.label,
+            fromMs: option.key === "all" ? Number.NEGATIVE_INFINITY : Date.parse(bounds.from),
+            toMs: Date.parse(bounds.to),
+          };
+        });
+      const preset = inRange ? null : presetHolding(atMs, presets);
+      return {
+        atMs,
+        inRange,
+        rangeKey,
+        widen: preset ? { key: preset.key, label: preset.label } : null,
+      };
+    },
+    [range, rangeKey, interval, intervals]
+  );
+  const {
+    actions: noteActions,
+    landed,
+    endRing,
+    dismiss: dismissLanding,
+  } = useNoteLanding({ actions: markerNoteActions, landingFor });
 
   // Revenue bars: the dashboard's chart only, for the members who may read revenue.
   // Asked at the grain the chart asks for, so the read runs beside the
@@ -467,7 +519,7 @@ export function OverviewChart({
     askedGrain,
     rangePending || loadOverride !== undefined
   );
-  const [hiddenLayers] = useHiddenChartLayers();
+  const [hiddenLayers, toggleLayer] = useHiddenChartLayers();
 
   const response = resource.status === "ready" ? resource.data.series : null;
   const receivedAtMs =
@@ -700,6 +752,36 @@ export function OverviewChart({
   // (Mock mode's `as_of` ends its fixed June series, so this holds there too.)
   const layerEndMs = plotWindow?.layerEndMs ?? toMs;
   const bucketStarts = data.map((point) => point.date.getTime());
+
+  // The last save, against the buckets just drawn: the marker layer's own
+  // span, so "on the chart" means exactly what the layer would place.
+  const landingView =
+    landed === null
+      ? null
+      : noteLandingView(landed, {
+          window:
+            response && bucketStarts.length > 0
+              ? { startMs: bucketStarts[0] as number, endMs: layerEndMs }
+              : null,
+          notesHidden: hiddenLayers.includes("note"),
+          timeZone: range.timezone,
+        });
+  const landedRing =
+    landed !== null && landed.ring && landingView?.kind === "shown"
+      ? { atMs: landed.atMs, key: landed.key }
+      : null;
+  // A notice speaks for the range it was given in, until it is put away.
+  const landingStatus =
+    landed === null ||
+    landed.dismissed ||
+    (landingView?.kind === "notice" && landed.rangeKey !== rangeKey)
+      ? null
+      : landingView;
+  const onLandingAction = (action: NoteLandingAction<IntervalKey>) => {
+    dismissLanding();
+    if (action.kind === "range") pickInterval(action.key);
+    else if (hiddenLayers.includes("note")) toggleLayer("note");
+  };
   const revenueModel = bucketRevenue(
     bucketStarts,
     layerEndMs,
@@ -895,6 +977,15 @@ export function OverviewChart({
           // Only beside traffic can the bars be hidden: as the main series
           // they are the chart, and a single traffic series draws none.
           revenue={showRevenue && metric === null}
+        />
+      ) : null}
+      {/* Under the legend, where "Add note" is: where a save went. */}
+      {loadOverride === undefined && noteActions ? (
+        <NoteLandingStatus
+          className="absolute left-3 top-8 z-20"
+          onAction={onLandingAction}
+          onDismiss={dismissLanding}
+          view={landingStatus}
         />
       ) : null}
       {response ? (
@@ -1145,8 +1236,10 @@ export function OverviewChart({
           bucketLabel={titleFormat}
           dimOpacity={SCRUB_DIM_OPACITY}
           endMs={layerEndMs}
+          highlight={landedRing}
           items={markers}
           noteActions={noteActions}
+          onHighlightEnd={endRing}
           slug={slug}
           timeLabel={weekView ? fmt.timeTitle.format : fmt.time.format}
         />

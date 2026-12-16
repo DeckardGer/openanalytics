@@ -5,7 +5,14 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { ChartNote } from "@/lib/api"
-import { MarkerDayHeader, NoteForm, NotesSection, type NoteActions } from "./chart-notes"
+import {
+  MarkerDayHeader,
+  NoteForm,
+  NoteLandingStatus,
+  NotesSection,
+  useNoteLanding,
+  type NoteActions,
+} from "./chart-notes"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -632,5 +639,151 @@ describe("editing and deleting in the popover, in a DOM", () => {
     await click(buttonNamed(el, "Add note"))
     await click(buttonNamed(el, "Cancel"))
     expect(document.activeElement).toBe(buttonNamed(el, "Add note"))
+  })
+})
+
+describe("telling the person where a saved note went", () => {
+  it("offers a range that shows a note saved outside this one", async () => {
+    const onAction = vi.fn()
+    const onDismiss = vi.fn()
+    const el = mount(
+      createElement(NoteLandingStatus, {
+        view: {
+          kind: "notice",
+          message: "Saved for Nov 18, outside this range",
+          action: { kind: "range", key: "90d", label: "Show last 90 days" },
+        },
+        onAction,
+        onDismiss,
+      })
+    )
+    const status = el.querySelector('[role="status"]') as HTMLElement
+    expect(status.textContent).toContain("Saved for Nov 18, outside this range")
+    await click(buttonNamed(el, "Show last 90 days"))
+    expect(onAction).toHaveBeenCalledWith({ kind: "range", key: "90d", label: "Show last 90 days" })
+    await click(buttonNamed(el, "Dismiss"))
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
+  it("only tells a screen reader when the note is on the chart", () => {
+    const el = mount(
+      createElement(NoteLandingStatus, {
+        view: { kind: "shown", message: "Note saved for Dec 12" },
+        onAction: () => {},
+        onDismiss: () => {},
+      })
+    )
+    const status = el.querySelector('[role="status"]') as HTMLElement
+    expect(status.textContent).toBe("Note saved for Dec 12")
+    expect(status.querySelector(".sr-only")?.textContent).toBe("Note saved for Dec 12")
+    expect(el.querySelectorAll("button")).toHaveLength(0)
+  })
+
+  it("keeps its live region in the page with nothing to say, so the next save is heard", () => {
+    const el = mount(
+      createElement(NoteLandingStatus, { view: null, onAction: () => {}, onDismiss: () => {} })
+    )
+    expect(el.querySelector('[role="status"]')?.textContent).toBe("")
+  })
+
+  /** The hook over writes that succeed or fail, its answer kept for the test. */
+  function landingHarness(write: { fail?: boolean } = {}) {
+    const base = actions()
+    if (write.fail) base.create.mockRejectedValue(new Error("500"))
+    const seen: { current: ReturnType<typeof useNoteLanding> | null } = { current: null }
+    const landingFor = vi.fn((atMs: number) => ({
+      atMs,
+      inRange: false,
+      rangeKey: "7d",
+      widen: { key: "30d", label: "Last 30 days" },
+    }))
+    function Harness() {
+      seen.current = useNoteLanding({ actions: base, landingFor })
+      return null
+    }
+    mount(createElement(Harness))
+    return { base, seen, landingFor }
+  }
+
+  it("records where a new note landed once the server has it", async () => {
+    const { seen, landingFor } = landingHarness()
+    await act(async () => {
+      await seen.current?.actions?.create({ at: "2026-11-18T09:00:00.000Z", text: "Launch" })
+    })
+    expect(landingFor).toHaveBeenCalledWith(Date.parse("2026-11-18T09:00:00.000Z"))
+    expect(seen.current?.landed).toMatchObject({
+      atMs: Date.parse("2026-11-18T09:00:00.000Z"),
+      rangeKey: "7d",
+      ring: true,
+      dismissed: false,
+    })
+  })
+
+  it("records an edit that moved a note, and not one that only changed its text", async () => {
+    const { seen } = landingHarness()
+    await act(async () => {
+      await seen.current?.actions?.update("n1", { text: "Reworded" })
+    })
+    expect(seen.current?.landed).toBeNull()
+    await act(async () => {
+      await seen.current?.actions?.update("n1", { at: "2026-12-01T10:00:00.000Z" })
+    })
+    expect(seen.current?.landed?.atMs).toBe(Date.parse("2026-12-01T10:00:00.000Z"))
+  })
+
+  it("records nothing for a save that failed", async () => {
+    const { seen } = landingHarness({ fail: true })
+    await act(async () => {
+      await seen.current?.actions?.create({ at: "2026-11-18T09:00:00.000Z", text: "x" }).catch(() => {})
+    })
+    expect(seen.current?.landed).toBeNull()
+  })
+
+  it("ends the ring when its animation ends, or after a while if it never draws", async () => {
+    vi.useFakeTimers()
+    try {
+      const { seen } = landingHarness()
+      await act(async () => {
+        await seen.current?.actions?.create({ at: "2026-11-18T09:00:00.000Z", text: "a" })
+      })
+      const first = seen.current?.landed?.key as number
+      act(() => seen.current?.endRing(first))
+      expect(seen.current?.landed?.ring).toBe(false)
+
+      await act(async () => {
+        await seen.current?.actions?.create({ at: "2026-11-19T09:00:00.000Z", text: "b" })
+      })
+      expect(seen.current?.landed?.ring).toBe(true)
+      // A stale end, from the ring before, leaves this one alone.
+      act(() => seen.current?.endRing(first))
+      expect(seen.current?.landed?.ring).toBe(true)
+      act(() => {
+        vi.advanceTimersByTime(15_000)
+      })
+      expect(seen.current?.landed?.ring).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("puts the notice away when dismissed", async () => {
+    const { seen } = landingHarness()
+    await act(async () => {
+      await seen.current?.actions?.create({ at: "2026-11-18T09:00:00.000Z", text: "a" })
+    })
+    act(() => seen.current?.dismiss())
+    expect(seen.current?.landed?.dismissed).toBe(true)
+  })
+
+  it("gives a viewer nothing to wrap", () => {
+    const seen: { current: ReturnType<typeof useNoteLanding> | null } = { current: null }
+    function Harness() {
+      seen.current = useNoteLanding({ actions: null, landingFor: () => {
+        throw new Error("never asked")
+      } })
+      return null
+    }
+    mount(createElement(Harness))
+    expect(seen.current?.actions).toBeNull()
   })
 })

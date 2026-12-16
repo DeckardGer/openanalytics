@@ -10,6 +10,8 @@
   --animate-skeleton: skeleton 2s -1s infinite linear;
   --animate-shimmer-sweep: shimmer-sweep 3.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   --animate-caret-blink: 1s ease-out infinite caret-blink;
+  --animate-marker-landed: marker-landed 1.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-marker-landed-still: marker-landed-still 1.2s ease-out both;
   --animate-toast-success-odd: toast-success-odd 0.32s cubic-bezier(0.5, 1, 0.89, 1);
   --animate-toast-success-even: toast-success-even 0.32s cubic-bezier(0.5, 1, 0.89, 1);
   --animate-toast-error-odd: toast-error-odd 0.28s cubic-bezier(0.5, 1, 0.89, 1);
@@ -99,6 +101,39 @@
     }
   75%, to {
     transform: translateX(100%);
+    }
+  }
+  /* A chart marker whose note was just saved (`MarkerLandedRing`): a ring in
+     the primary colour that pulses outward once and fades. The still one is
+     for reduced motion: the same ring, in place, fading. */
+  @keyframes marker-landed {
+  0% {
+    opacity: 1;
+    box-shadow:
+      0 0 0 2px var(--primary),
+      0 0 0 2px color-mix(in srgb, var(--primary) 45%, transparent);
+    }
+  70% {
+    opacity: 1;
+    box-shadow:
+      0 0 0 2px var(--primary),
+      0 0 0 12px color-mix(in srgb, var(--primary) 0%, transparent);
+    }
+  to {
+    opacity: 0;
+    box-shadow:
+      0 0 0 2px var(--primary),
+      0 0 0 12px color-mix(in srgb, var(--primary) 0%, transparent);
+    }
+  }
+  @keyframes marker-landed-still {
+  0%, 70% {
+    opacity: 1;
+    box-shadow: 0 0 0 2px var(--primary);
+    }
+  to {
+    opacity: 0;
+    box-shadow: 0 0 0 2px var(--primary);
     }
   }
   @keyframes caret-blink {

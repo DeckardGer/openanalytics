@@ -430,6 +430,8 @@ export function OverviewMarkers({
   noteActions = null,
   anchorKey,
   dimOpacity,
+  highlight = null,
+  onHighlightEnd,
 }: {
   items: readonly OverviewMarkerItem[];
   endMs: number;
@@ -444,6 +446,9 @@ export function OverviewMarkers({
   anchorKey: string;
   /** The chart's scrub dim, which the markers follow. */
   dimOpacity?: number;
+  /** A note just saved: its marker rings once (`EventMarkers`). */
+  highlight?: { atMs: number; key: number } | null;
+  onHighlightEnd?: (key: number) => void;
 }) {
   const [hidden] = useHiddenChartLayers();
   const visible = React.useMemo(
@@ -457,8 +462,10 @@ export function OverviewMarkers({
       bucketLabel={bucketLabel}
       dimOpacity={dimOpacity}
       endMs={endMs}
+      highlight={highlight}
       items={visible}
       kinds={OVERVIEW_MARKER_KINDS}
+      onHighlightEnd={onHighlightEnd}
       renderContent={(bucket, controls) => (
         <BucketPopover
           base={base}

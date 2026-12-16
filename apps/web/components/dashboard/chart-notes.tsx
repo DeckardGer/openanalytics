@@ -8,6 +8,7 @@ import {
   FlagIcon,
   PencilEditIcon,
   PlusIcon,
+  XIcon,
 } from "@/components/icons/hugeicons";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
@@ -16,6 +17,9 @@ import { TimeField } from "@/components/ui/time-field";
 import type { ChartNote } from "@/lib/api";
 import {
   fromZonedInput,
+  type NoteLanding,
+  type NoteLandingAction,
+  type NoteLandingView,
   normalizeNoteText,
   NOTE_TEXT_MAX,
   noteTextLength,
@@ -605,5 +609,159 @@ export function NotesSection({
         </Button>
       ) : null}
     </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* After a save: where the note went                                   */
+/* ------------------------------------------------------------------ */
+
+/** A confirmed save, and what is left to show about it. */
+export type LandedNote<K extends string = string> = NoteLanding<K> & {
+  /** One per save, so a second save to the same moment rings again. */
+  key: number;
+  /** The marker's ring is still to play (or playing). */
+  ring: boolean;
+  /** The person put the notice away, or acted on it. */
+  dismissed: boolean;
+};
+
+/**
+ * A ring that never draws (its bucket is not on screen, or the person moved
+ * to a range that does not hold it) stops waiting after this long, so a
+ * range picked much later does not ring a note saved long before.
+ */
+const RING_WAIT_MS = 15_000;
+
+/**
+ * The dashboard's note writes, wrapped to remember where each confirmed save
+ * put its note: a new note, and an edit that moved one (an edit of the text
+ * alone stays where it was, and says nothing). A failed save remembers
+ * nothing; its form shows the reason.
+ *
+ * `landingFor` is asked at the moment of the save, with the range on screen
+ * then. What to show is worked out at render from `landed` and what the
+ * chart draws (`noteLandingView`).
+ */
+export function useNoteLanding<K extends string>({
+  actions,
+  landingFor,
+}: {
+  actions: NoteActions | null;
+  landingFor: (atMs: number) => NoteLanding<K>;
+}): {
+  actions: NoteActions | null;
+  landed: LandedNote<K> | null;
+  /** The ring for save `key` has played (or will not). */
+  endRing: (key: number) => void;
+  dismiss: () => void;
+} {
+  const [landed, setLanded] = React.useState<LandedNote<K> | null>(null);
+  const counter = React.useRef(0);
+  const timers = React.useRef(new Set<ReturnType<typeof setTimeout>>());
+
+  React.useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const timer of pending) clearTimeout(timer);
+      pending.clear();
+    };
+  }, []);
+
+  const endRing = React.useCallback((key: number) => {
+    setLanded((current) =>
+      current && current.key === key && current.ring ? { ...current, ring: false } : current
+    );
+  }, []);
+
+  const dismiss = React.useCallback(() => {
+    setLanded((current) => (current ? { ...current, dismissed: true } : current));
+  }, []);
+
+  const wrapped = React.useMemo<NoteActions | null>(() => {
+    if (actions === null) return null;
+    const land = (at: string) => {
+      const atMs = Date.parse(at);
+      if (!Number.isFinite(atMs)) return;
+      counter.current += 1;
+      const key = counter.current;
+      setLanded({ ...landingFor(atMs), key, ring: true, dismissed: false });
+      const timer = setTimeout(() => {
+        timers.current.delete(timer);
+        endRing(key);
+      }, RING_WAIT_MS);
+      timers.current.add(timer);
+    };
+    return {
+      ...actions,
+      create: async (body) => {
+        await actions.create(body);
+        land(body.at);
+      },
+      update: async (id, body) => {
+        await actions.update(id, body);
+        if (body.at !== undefined) land(body.at);
+      },
+    };
+  }, [actions, landingFor, endRing]);
+
+  return { actions: wrapped, landed, endRing, dismiss };
+}
+
+/**
+ * What a save says. A polite live region that is always in the page, so the
+ * next save is heard: a note the chart draws is announced only (its marker
+ * rings for the eyes); one it does not draw gets a small card with why, the
+ * way to see it, and a close.
+ */
+export function NoteLandingStatus<K extends string>({
+  view,
+  onAction,
+  onDismiss,
+  className,
+}: {
+  view: NoteLandingView<K> | null;
+  onAction: (action: NoteLandingAction<K>) => void;
+  onDismiss: () => void;
+  className?: string;
+}) {
+  const notice = view?.kind === "notice" ? view : null;
+  return (
+    <div
+      aria-live="polite"
+      className={cn(
+        notice
+          ? "flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-lg border bg-popover py-1 pr-1 pl-2.5 text-xs text-popover-foreground shadow-md/5"
+          : "sr-only",
+        className
+      )}
+      role="status"
+    >
+      {view?.kind === "shown" ? <span className="sr-only">{view.message}</span> : null}
+      {notice ? (
+        <>
+          <FlagIcon
+            aria-hidden="true"
+            className="block shrink-0 text-muted-foreground"
+            size={12}
+            strokeWidth={2}
+          />
+          <span className="min-w-0 px-1 leading-5">{notice.message}</span>
+          {notice.action ? (
+            <Button
+              className="shrink-0 text-foreground [@media(hover:hover)]:hover:bg-black/5"
+              onClick={() => onAction(notice.action as NoteLandingAction<K>)}
+              size="xs"
+              variant="ghost"
+            >
+              {notice.action.label}
+            </Button>
+          ) : null}
+          <IconAction aria-label="Dismiss" className="shrink-0" onClick={onDismiss} title="Dismiss">
+            <XIcon aria-hidden="true" />
+          </IconAction>
+        </>
+      ) : null}
+    </div>
   );
 }
