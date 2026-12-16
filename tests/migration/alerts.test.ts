@@ -600,6 +600,27 @@ describeIfPostgres('alerts (migration 0056)', () => {
     expect(done).toMatchObject({ status: 'delivered', recipients: 2, recipientsDelivered: 1 })
     expect(done?.deliveredAt).not.toBeNull()
 
+    // The email drain can be quicker than the delivery drain: it takes the
+    // message the moment it is in the outbox, before the delivery is marked
+    // queued. That outcome is kept and counted, not lost.
+    const racedAlert = await queueAlert(siteId, created.channel)
+    const raced = await claim(siteId, now)
+    if (raced?.kind !== 'claimed') throw new Error('expected a claim')
+    await settle(raced.delivery.id, m1, 'delivered')
+    expect(await historyOf(racedAlert)).toMatchObject({ status: 'sending' })
+    await settleAlertDelivery(db, {
+      deliveryId: raced.delivery.id,
+      claimToken: raced.delivery.claimToken,
+      channelId: created.channel.id,
+      now,
+      result: { status: 'queued', recipients: 1 },
+    })
+    expect(await historyOf(racedAlert)).toMatchObject({
+      status: 'delivered',
+      recipients: 1,
+      recipientsDelivered: 1,
+    })
+
     // Everybody left before it was sent: suppressed, not delivered.
     const b = await queue(1)
     await settle(b.deliveryId, m1, 'dropped')
@@ -1051,18 +1072,27 @@ describeIfPostgres('alerts (migration 0056)', () => {
     ])
     expect(grant.ok).toBe(true)
     const after = await stored(racy.id)
-    // Either the redirect landed first (and the owner then approved the
-    // channel as it is), or it was refused. Never: revenue on, URL moved after.
+    // Whichever took the row lock first went first. If it was the admin, the
+    // channel had no revenue yet and the move was allowed; the owner then
+    // switched revenue on for the channel as it stood. If it was the owner,
+    // the admin's move found revenue on and was refused. What cannot happen
+    // is the third order: refused checks passing against a stale read.
     if (redirect.ok) {
-      const audit = await pool.query<{ metadata: { secret_replaced?: boolean } }>(
-        `SELECT metadata FROM audit_logs WHERE target_id = $1 AND action = 'site.alerts.channel_updated' ORDER BY occurred_at, id`,
-        [racy.id],
-      )
-      expect(audit.rows[0]?.metadata.secret_replaced).toBe(true)
+      expect(after).toMatchObject({ encryptedSecret: moved.stored, includeRevenue: true })
     } else {
       expect(redirect).toEqual({ ok: false, reason: 'owner_required' })
-      expect(after?.encryptedSecret).toBe(CIPHERTEXT)
+      expect(after).toMatchObject({ encryptedSecret: CIPHERTEXT, includeRevenue: true })
     }
+    // And decided in a fixed order it is exactly that: revenue first, move refused.
+    const ordered = await webhookChannel(siteId, false)
+    await updateAlertChannel(db, {
+      siteId,
+      channelId: ordered.id,
+      includeRevenue: true,
+      actorUserId: ownerId,
+      actorIsOwner: true,
+    })
+    expect(await change(ordered.id, false)).toEqual({ ok: false, reason: 'owner_required' })
     expect(
       await updateAlertChannel(db, {
         siteId,

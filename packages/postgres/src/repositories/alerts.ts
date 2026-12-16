@@ -1414,7 +1414,26 @@ export async function settleAlertDelivery(
 ): Promise<boolean> {
   const { result, now } = input
   return await db.transaction(async (tx) => {
-    const status: AlertDeliveryStatusColumn = result.status === 'retry' ? 'pending' : result.status
+    let status: AlertDeliveryStatusColumn = result.status === 'retry' ? 'pending' : result.status
+    let queuedFields: { deliveredAt?: Date; lastError: string | null } = { lastError: null }
+    if (result.status === 'queued') {
+      // The email drain may already have sent some of these: it runs on its
+      // own clock and can take a message the instant it is in the outbox.
+      // Whatever it reported is on the row; count it now.
+      const [current] = await tx
+        .select({ outcomes: alertDeliveries.recipientOutcomes })
+        .from(alertDeliveries)
+        .where(
+          and(
+            eq(alertDeliveries.id, input.deliveryId),
+            eq(alertDeliveries.claimToken, input.claimToken),
+          ),
+        )
+        .for('update')
+      const reached = emailDeliveryStatus(result.recipients, current?.outcomes ?? {})
+      status = reached
+      queuedFields = emailDeliveryFields(reached, now)
+    }
     const settled = await tx
       .update(alertDeliveries)
       .set({
@@ -1425,7 +1444,7 @@ export async function settleAlertDelivery(
         ...(result.status === 'delivered'
           ? { deliveredAt: now, lastError: null }
           : result.status === 'queued'
-            ? { lastError: null, recipients: result.recipients, recipientOutcomes: {} }
+            ? { recipients: result.recipients, ...queuedFields }
             : { lastError: result.error }),
         ...(result.status === 'retry' ? { nextAttemptAt: result.nextAttemptAt } : {}),
       })
@@ -1445,7 +1464,7 @@ export async function settleAlertDelivery(
         : {
             cooldownUntil: sql`GREATEST(COALESCE(${alertChannels.cooldownUntil}, ${input.channelCooldownUntil}), ${input.channelCooldownUntil})`,
           }
-    if (result.status === 'delivered') {
+    if (status === 'delivered') {
       await tx
         .update(alertChannels)
         .set({ lastDeliveredAt: now, lastError: null, ...cooldown })
@@ -1459,6 +1478,35 @@ export async function settleAlertDelivery(
     return true
   })
 }
+
+/**
+ * Where an email delivery stands, from what the transport has reported for
+ * each of the recipients it was queued for: still `queued` while any is
+ * outstanding, then `delivered` if anybody got it, `failed` if a transport
+ * failure is why nobody did, `suppressed` if every recipient had been dropped
+ * (left, demoted, opted out) by the time it was sent.
+ */
+function emailDeliveryStatus(
+  recipients: number,
+  outcomes: Record<string, 'delivered' | 'dropped' | 'failed'>,
+): 'queued' | 'delivered' | 'failed' | 'suppressed' {
+  const values = Object.values(outcomes)
+  if (values.length < recipients) return 'queued'
+  if (values.includes('delivered')) return 'delivered'
+  return values.includes('failed') ? 'failed' : 'suppressed'
+}
+
+const emailDeliveryFields = (
+  status: 'queued' | 'delivered' | 'failed' | 'suppressed',
+  now: Date,
+): { deliveredAt?: Date; lastError: string | null } =>
+  status === 'delivered'
+    ? { deliveredAt: now, lastError: null }
+    : status === 'failed'
+      ? { lastError: 'email_failed' }
+      : status === 'suppressed'
+        ? { lastError: 'no_recipients' }
+        : { lastError: null }
 
 /**
  * What the email transport did with one recipient of a queued delivery.
@@ -1489,33 +1537,33 @@ export async function settleAlertEmailRecipient(
       .from(alertDeliveries)
       .where(eq(alertDeliveries.id, input.deliveryId))
       .for('update')
-    if (row === undefined || row.status !== 'queued') return
+    if (row === undefined) return
+    // A delivery that has reached its end keeps it.
+    if (row.status !== 'queued' && row.status !== 'sending' && row.status !== 'pending') return
     // A delivered message stays delivered if the outbox reports it again.
     const previous = row.outcomes[input.memberId]
     const outcomes = {
       ...row.outcomes,
       [input.memberId]: previous === 'delivered' ? previous : input.outcome,
     }
-    const values = Object.values(outcomes)
-    const done = values.length >= (row.recipients ?? 0)
-    const delivered = values.filter((value) => value === 'delivered').length
-    const failed = values.some((value) => value === 'failed')
-    const status: AlertDeliveryStatusColumn = !done
-      ? 'queued'
-      : delivered > 0
-        ? 'delivered'
-        : failed
-          ? 'failed'
-          : 'suppressed'
+    if (row.status !== 'queued') {
+      // The email drain was quicker than the delivery drain: the message went
+      // out before the delivery was marked `queued`. The outcome is kept, and
+      // `settleAlertDelivery` counts it when it marks the delivery.
+      await tx
+        .update(alertDeliveries)
+        .set({ recipientOutcomes: outcomes })
+        .where(eq(alertDeliveries.id, input.deliveryId))
+      return
+    }
+    const status = emailDeliveryStatus(row.recipients ?? 0, outcomes)
     await tx
       .update(alertDeliveries)
       .set({
         recipientOutcomes: outcomes,
         status,
         updatedAt: input.now,
-        ...(status === 'delivered' ? { deliveredAt: input.now, lastError: null } : {}),
-        ...(status === 'failed' ? { lastError: 'email_failed' } : {}),
-        ...(status === 'suppressed' ? { lastError: 'no_recipients' } : {}),
+        ...(status === 'queued' ? {} : emailDeliveryFields(status, input.now)),
       })
       .where(eq(alertDeliveries.id, input.deliveryId))
     if (row.channelId === null || status === 'queued' || status === 'suppressed') return
