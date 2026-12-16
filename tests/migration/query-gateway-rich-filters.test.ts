@@ -744,6 +744,216 @@ describeIfClickHouse('rich filters on the gateway', () => {
         ['resumed', 1],
       ])
     })
+
+    // The reads below join events to the selection themselves, each with its
+    // own statement. One hint under three sessions is the case all of them
+    // have to get right, and none of them was asked it.
+    const only = (page: string): AnalyticsFilter[] => [
+      { dimension: 'entry_page', operator: 'is', values: [page] },
+    ]
+
+    it('walks a funnel through the selected session’s events only', async () => {
+      const funnel = async (filters: readonly AnalyticsFilter[]) => {
+        const rows = await run('analytics.filtered_funnel_visitor', {
+          site_id: site,
+          from: FROM,
+          to: TO,
+          steps: ['/shared-page', '/third-visit'],
+          window_ms: 3_600_000,
+          filters: await resolve(filters),
+        })
+        return [Number(rows[0]?.['step_1']), Number(rows[0]?.['step_2'])]
+      }
+      // The first visit viewed /shared-page and nothing after it. The third
+      // visit's /shared-page, under the same hint, is not the first visit's.
+      expect(await funnel(only('/first-visit'))).toEqual([1, 0])
+      // The third visit went on, in its other tab.
+      expect(await funnel(only('/shared-page'))).toEqual([1, 1])
+      // The second visit never saw either page, whatever its hint did.
+      expect(await funnel(only('/second-visit'))).toEqual([0, 0])
+      // And chosen by what happened in it rather than by an attribute: the
+      // sessions that viewed /shared-page are the first and the third.
+      expect(
+        await funnel([{ dimension: 'page', operator: 'is', values: ['/shared-page'] }]),
+      ).toEqual([2, 1])
+      expect(
+        await funnel([
+          { dimension: 'page', operator: 'is', values: ['/shared-page'] },
+          { dimension: 'page', operator: 'is_not', values: ['/third-visit'] },
+        ]),
+      ).toEqual([1, 0])
+    })
+
+    it('lists a visitor with the selected session’s counts only', async () => {
+      const search = async (filters: readonly AnalyticsFilter[]) => {
+        const rows = await run('analytics.visitor_search_filtered', {
+          site_id: site,
+          from: FROM,
+          to: TO,
+          filters: await resolve(filters),
+        })
+        return rows
+          .map((row) => [row['visitor'], Number(row['pageviews']), Number(row['events'])])
+          .sort()
+      }
+      // Each visit of the seed has its own visitor id, so a visitor listed
+      // here is a session that was selected, and its counts are that
+      // session's: not the three visits' that shared its hint.
+      expect(await search(only('/second-visit'))).toEqual([['v-idle-second', 1, 1]])
+      expect(await search(only('/first-visit'))).toEqual([['v-idle-first', 2, 0]])
+      expect(
+        await search([{ dimension: 'page', operator: 'is', values: ['/shared-page'] }]),
+      ).toEqual([
+        ['v-idle-first', 2, 0],
+        ['v-idle-third', 2, 0],
+      ])
+      expect(await search([{ dimension: 'event', operator: 'is', values: ['resumed'] }])).toEqual([
+        ['v-idle-second', 1, 1],
+      ])
+      // "Never fired it", among the three: the visits either side of it.
+      expect(
+        await search([
+          { dimension: 'event', operator: 'is_not', values: ['resumed'] },
+          { dimension: 'city', operator: 'is', values: ['Amsterdam'] },
+        ]),
+      ).toEqual([
+        ['v-idle-first', 2, 0],
+        ['v-idle-third', 2, 0],
+      ])
+    })
+
+    it('counts an event before a purchase for the session it was fired in', async () => {
+      // No payment is seeded here, so every visitor is a non-buyer and the
+      // read is its baseline alone: the non-buyers of the SELECTED visits who
+      // fired each event. That is the half that asks whose event it is, with
+      // an `ASOF LEFT` of its own.
+      const baseline = async (filters: readonly AnalyticsFilter[]) => {
+        const rows = await run('analytics.filtered_revenue_events_before_purchase', {
+          site_id: site,
+          from: FROM,
+          to: TO,
+          window_ms: 86_400_000,
+          limit: 50,
+          filters: await resolve(filters),
+        })
+        return rows.map((row) => [
+          row['event_name'],
+          Number(row['buyers']),
+          Number(row['non_buyer_visitors']),
+        ])
+      }
+      // `resumed` was fired on the second visit.
+      expect(await baseline(only('/second-visit'))).toEqual([['resumed', 0, 1]])
+      // The first and the third visit carried the hint it was sent under, and
+      // neither fired it.
+      expect(await baseline(only('/first-visit'))).toEqual([])
+      expect(await baseline(only('/shared-page'))).toEqual([])
+      expect(
+        await baseline([{ dimension: 'page', operator: 'is', values: ['/shared-page'] }]),
+      ).toEqual([])
+      expect(
+        await baseline([
+          { dimension: 'page', operator: 'is_not', values: ['/shared-page'] },
+          { dimension: 'country', operator: 'is', values: ['NL'] },
+        ]),
+      ).toEqual([['resumed', 0, 1]])
+    })
+  })
+
+  describe('several event clauses at once', () => {
+    // Every event clause of a filter set is answered by one pass over the
+    // events: each matching event carries which clauses it matched, and a
+    // session passes when it owns a match for every positive clause and for
+    // no negative one. These are the combinations that pass has to tell
+    // apart; the expected sessions are the domain rule's, as everywhere here.
+    const page = (operator: AnalyticsFilter['operator'], ...values: string[]): AnalyticsFilter => ({
+      dimension: 'page',
+      operator,
+      values,
+    })
+    const event = (
+      operator: AnalyticsFilter['operator'],
+      ...values: string[]
+    ): AnalyticsFilter => ({ dimension: 'event', operator, values })
+    const hostname = (
+      operator: AnalyticsFilter['operator'],
+      ...values: string[]
+    ): AnalyticsFilter => ({ dimension: 'hostname', operator, values })
+
+    it('requires the positive clause and refuses the negative one', async () => {
+      // Viewed /pricing and never signed up: organic and newsletter did both.
+      const want = await check([page('is', '/pricing'), event('is_not', 'signup')])
+      expect(want.sessionsStarted.sort()).toEqual(['social', 'two-tabs'])
+      // The other way round: signed up and never viewed /pricing.
+      const reverse = await check([event('is', 'signup'), page('is_not', '/pricing')])
+      expect(reverse.sessionsStarted).toEqual(['paid'])
+    })
+
+    it('answers negative clauses alone, with no positive one to start from', async () => {
+      const want = await check([page('is_not', '/pricing'), event('is_not', 'signup')])
+      expect(want.sessionsStarted.sort()).toEqual([
+        'carried-out',
+        'direct',
+        'idle-first',
+        'idle-second',
+        'idle-third',
+      ])
+      // Three of them, one of which no session matches at all.
+      const three = await check([
+        page('is_not', '/pricing'),
+        event('is_not', 'signup'),
+        hostname('not_contains', 'never-a-host'),
+        { dimension: 'country', operator: 'is', values: ['NL'] },
+      ])
+      expect(three.sessionsStarted.sort()).toEqual(['idle-first', 'idle-second', 'idle-third'])
+    })
+
+    it('fails a session that misses one positive clause of several', async () => {
+      // A session passing one clause must not pass for the set: /pricing and
+      // /docs/install were both viewed by the newsletter session only.
+      const want = await check([page('is', '/pricing'), page('is', '/docs/install')])
+      expect(want.sessionsStarted).toEqual(['newsletter'])
+      // And a clause nothing matches selects nothing, whatever the others do.
+      const none = await check([page('is', '/pricing'), event('is', 'never-fired')])
+      expect(none.sessionsStarted).toEqual([])
+      expect(none.events).toBe(0)
+    })
+
+    it('uses all four slots, two each way', async () => {
+      const want = await check([
+        page('is', '/'),
+        event('is', 'signup'),
+        page('is_not', '/docs/install'),
+        hostname('is_not', 'app.example.com'),
+      ])
+      // Began at / and signed up: organic, newsletter and paid. The newsletter
+      // read the install docs and paid signed up on the app's own host.
+      expect(want.sessionsStarted).toEqual(['organic'])
+      // Four negative clauses are four bits no session may carry.
+      const never = await check([
+        page('is_not', '/pricing'),
+        event('is_not', 'signup'),
+        page('not_contains', '/blog'),
+        event('is_not', 'resumed'),
+      ])
+      expect(never.sessionsStarted.sort()).toEqual(['carried-out', 'idle-first', 'idle-third'])
+    })
+
+    it('reads each clause against the session an event was in, under a shared hint', async () => {
+      // /shared-page was viewed on the first and the third visit, /third-visit
+      // on the third only and in its other tab.
+      const first = await check([page('is', '/shared-page'), page('is_not', '/third-visit')])
+      expect(first.sessionsStarted).toEqual(['idle-first'])
+      const third = await check([page('is', '/shared-page'), page('is', '/third-visit')])
+      expect(third.sessionsStarted).toEqual(['idle-third'])
+      // The second visit fired `resumed` and viewed neither.
+      const second = await check([
+        event('is', 'resumed'),
+        page('is_not', '/shared-page'),
+        page('is_not', '/first-visit'),
+      ])
+      expect(second.sessionsStarted).toEqual(['idle-second'])
+    })
   })
 
   it('selects per session, not per tab', async () => {
