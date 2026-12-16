@@ -130,6 +130,7 @@ function charge(overrides: Partial<RevenueEventRow>): RevenueEventRow {
     order_id: 'pi_1',
     checkout_session_id: '',
     client_reference_id: '',
+    checkout_reference: '',
     subscription_id: '',
     product_id: '',
     product_name: '',
