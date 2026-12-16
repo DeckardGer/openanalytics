@@ -7,9 +7,20 @@ import { cn } from "@/lib/utils";
 /** Same near-instant glide as the header logo menu's hover highlight. */
 const HOVER_TRANSITION = { duration: 0.04, ease: "easeOut" } as const;
 
+/**
+ * How the white glide fades: in quickly so it lands with the pointer, out a
+ * little slower so leaving the list doesn't blink. The row bar's tint change
+ * (`RowBar`) runs on the same clock, so the two never disagree mid-way.
+ */
+const FADE_IN = { duration: 0.08, ease: "easeOut" } as const;
+const FADE_OUT = { duration: 0.16, ease: "easeOut" } as const;
+
 type HoverListContextValue = {
+  /** The row under the pointer, or null once the pointer left the list. */
   hovered: string | null;
-  setHovered: (key: string | null) => void;
+  /** The row the glide sits on: the hovered one, or the last one while it fades out. */
+  resting: string | null;
+  enter: (key: string) => void;
   layoutId: string;
 };
 
@@ -28,10 +39,19 @@ export function HoverList({
   children: React.ReactNode;
 }) {
   const [hovered, setHovered] = React.useState<string | null>(null);
+  const [resting, setResting] = React.useState<string | null>(null);
   const layoutId = React.useId();
+  const enter = React.useCallback((key: string) => {
+    setHovered(key);
+    setResting(key);
+  }, []);
+  const value = React.useMemo(
+    () => ({ hovered, resting, enter, layoutId }),
+    [hovered, resting, enter, layoutId]
+  );
   return (
     <ul className={className} onMouseLeave={() => setHovered(null)}>
-      <HoverListContext.Provider value={{ hovered, setHovered, layoutId }}>
+      <HoverListContext.Provider value={value}>
         {children}
       </HoverListContext.Provider>
     </ul>
@@ -56,19 +76,27 @@ export function HoverRow({
   const key = React.useId();
   const context = React.useContext(HoverListContext);
   if (!context) throw new Error("HoverRow must be used inside a HoverList");
-  const { hovered, setHovered, layoutId } = context;
+  const { hovered, resting, enter, layoutId } = context;
+  const isHovered = hovered === key;
 
+  // One source of truth for "hovered": this state, not CSS `:hover`. The glide
+  // follows the state (it stays on a row while the pointer crosses the 1px
+  // gap to the next), so anything that reacts to hover inside the row reads
+  // `data-hovered` (`group-data-[hovered]:`) and changes with the glide.
   return (
     <li
-      onMouseEnter={() => setHovered(key)}
+      data-hovered={isHovered || undefined}
+      onMouseEnter={() => enter(key)}
       className={cn("group relative cursor-default select-none", className)}
     >
-      {hovered === key && (
+      {resting === key && (
         <motion.span
           layoutId={layoutId}
-          transition={HOVER_TRANSITION}
+          initial={false}
+          animate={{ opacity: isHovered ? 1 : 0 }}
+          transition={{ layout: HOVER_TRANSITION, opacity: isHovered ? FADE_IN : FADE_OUT }}
           aria-hidden="true"
-          className="absolute inset-x-0 inset-y-0 bg-white/90"
+          className="absolute inset-x-0 inset-y-px bg-white/90"
         />
       )}
       {backdrop}

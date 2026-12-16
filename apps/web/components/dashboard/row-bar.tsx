@@ -16,8 +16,8 @@ import { cn } from "@/lib/utils";
  * chosen to stay AA on the deeper hover tint.
  */
 const TONE: Record<BarTone, string> = {
-  traffic: "bg-primary/10 group-hover:bg-primary/14",
-  revenue: "bg-success/10 group-hover:bg-success/14",
+  traffic: "bg-primary/10 group-data-[hovered]:bg-primary/18",
+  revenue: "bg-success/10 group-data-[hovered]:bg-success/18",
 };
 
 const percent = (fraction: number) => `${Math.round(fraction * 10_000) / 100}%`;
@@ -46,7 +46,7 @@ export function RowBar({
       >
         {segments.map((segment) => (
           <span
-            className={`h-full transition-colors ${TONE[segment.tone]}`}
+            className={`h-full transition-colors duration-100 ease-out ${TONE[segment.tone]}`}
             key={segment.tone}
             style={{ width: percent(segment.fraction / total) }}
           />

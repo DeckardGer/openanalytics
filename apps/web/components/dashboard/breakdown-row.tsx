@@ -118,14 +118,14 @@ export function BreakdownRow({
         ) : (
           <span
             aria-hidden="true"
-            className="size-2 shrink-0 rounded-full bg-primary/50 transition-colors group-hover:bg-primary"
+            className="size-2 shrink-0 rounded-full bg-primary/50 transition-colors duration-100 ease-out group-data-[hovered]:bg-primary"
           />
         )}
         <span
           className={
             "truncate text-sm" +
             (onSelect !== undefined
-              ? " underline-offset-2 group-hover:underline"
+              ? " underline-offset-2 group-data-[hovered]:underline"
               : "")
           }
         >

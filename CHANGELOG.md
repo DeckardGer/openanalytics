@@ -1198,6 +1198,13 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **Hovering a breakdown row no longer flickers.** The white highlight and the
+  row's bar answered two different hovers (React state and CSS `:hover`), so
+  crossing the gap between rows or leaving the list showed one without the
+  other, and the highlight vanished instead of fading. Both now follow one
+  state, fade together, and the hovered bar reads a step deeper rather than
+  paler on the white.
+
 - **An application reads revenue only when its authorization carries
   `revenue:read`.** The Search Console landing pages on
   `/v1/sites/{site_id}/marketing/search-console/landing-pages` open to an
