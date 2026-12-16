@@ -747,7 +747,7 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
       expect(clickhouse).not.toContain('revenue_1h')
       expect(clickhouse).toContain('revenue_1d')
       expect(clickhouse).toContain('revenue_15m')
-      expect(targets.filter((t) => t.store === 'postgres')).toHaveLength(38)
+      expect(targets.filter((t) => t.store === 'postgres')).toHaveLength(39)
       expect(targets.filter((t) => t.store === 'redis')).toHaveLength(5)
       expect(targets.filter((t) => t.store === 'object')).toHaveLength(1)
     })

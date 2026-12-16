@@ -506,7 +506,7 @@ describeIfPostgres('import runs', () => {
       const byStore = (store: string) => targets.filter((t) => t.store === store).length
       expect(byStore('clickhouse')).toBe(42)
       expect(byStore('redis')).toBe(5)
-      expect(byStore('postgres')).toBe(38)
+      expect(byStore('postgres')).toBe(39)
       expect(byStore('object')).toBe(1)
 
       // The row exists even with nothing to purge. Omitting it would make the
