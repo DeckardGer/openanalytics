@@ -79,6 +79,7 @@ import { createFunnelRoutes } from './funnels.ts'
 import { createMentionRoutes } from './mentions.ts'
 import { createNoteRoutes } from './notes.ts'
 import { createAdsRoutes } from './ads.ts'
+import { createAlertRoutes } from './alerts.ts'
 import {
   SEARCH_CONSOLE_CALLBACK_PATH,
   createSearchConsoleCallbackRoutes,
@@ -699,6 +700,22 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
             },
           }
         : {}),
+    }),
+  )
+
+  // Alerts (migration 0056): rules, channels, the Telegram connect flow, test
+  // sends and the history. Unconditional, like mentions: Postgres only, and the
+  // worker evaluates and delivers. Webhooks and Telegram need the keyring, and
+  // say so per route rather than disappearing; ALERTS_ENABLED=false is
+  // reported so the screen can explain why nothing will be sent.
+  authed.route(
+    '/',
+    createAlertRoutes({
+      db,
+      enabled: env.ALERTS_ENABLED,
+      allowPrivateNetworks: env.ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS,
+      rateLimiter: deps.testEmailRateLimiter,
+      ...(deps.vault ? { vault: deps.vault } : {}),
     }),
   )
 

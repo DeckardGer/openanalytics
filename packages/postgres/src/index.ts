@@ -677,6 +677,7 @@ export {
   pruneAlertHistory,
   readAlertChannel,
   readAlertTelegramLink,
+  readSiteMemberId,
   recordAlert,
   replaceAlertChannelSecret,
   saveAlertRule,

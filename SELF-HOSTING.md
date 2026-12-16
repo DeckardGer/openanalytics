@@ -990,6 +990,7 @@ they do in the dashboard. The read tools:
 | `subscription_summary`, `subscription_timeseries`                                                  | `revenue:read`   | MRR, churn, trials and new vs renewal charges. Owners only                                                                    |
 | `ads_campaigns`                                                                                    | `revenue:read`   | Meta ad spend, revenue and ROAS per campaign. Owners only                                                                     |
 | `search_console`, `search_console_landing_pages`                                                   | `analytics:read` | Google Search Console queries, pages, countries, devices; landing pages beside visitors and revenue (revenue for owners only) |
+| `alert_history`                                                                                    | `analytics:read` | Alerts the site sent and each channel's delivery status. Owners and admins; revenue alerts to owners only                     |
 | `team_members`                                                                                     | `team:read`      | A site's members, with email addresses                                                                                        |
 
 The write tools need the matching write scope (`sites:write`, `funnels:write`,

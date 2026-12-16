@@ -103,6 +103,8 @@ export const ERROR_CODES = [
   // connection is marked `needs_reconnect`. Its own code because the remedy is
   // to connect again, not to fix the request.
   'SEARCH_CONSOLE_RECONNECT_REQUIRED',
+  // A Telegram bot token Telegram refused (migration 0056). Not retryable.
+  'ALERT_CREDENTIAL_REJECTED',
   'RATE_LIMITED',
   // The declared range is wider than this surface's ceiling (ADR-0043, D7). Its
   // own code rather than `VALIDATION_FAILED` because the request is well-formed
@@ -229,6 +231,8 @@ const PRODUCT_ERROR_STATUS = {
   ADS_CREDENTIAL_REJECTED: 422,
   // The stored token is not usable; the request was fine. Not retryable.
   SEARCH_CONSOLE_RECONNECT_REQUIRED: 422,
+  // The token in the request is not usable; the request was fine. Not retryable.
+  ALERT_CREDENTIAL_REJECTED: 422,
   PROVIDER_UNAVAILABLE: 503,
   DATA_NOT_READY: 503,
   SERVICE_UNAVAILABLE: 503,

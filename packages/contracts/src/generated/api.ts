@@ -260,6 +260,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/deployment/settings/telegram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store the Telegram bot that delivers alerts.
+         * @description The bot an operator created with @BotFather. The token is **checked with
+         *     Telegram's `getMe` before anything is stored**, which also reads the
+         *     bot's username for the `t.me` links sites connect chats with. It is
+         *     stored encrypted with `OA_CREDENTIAL_KEYRING` and never returned; the
+         *     response carries `bot_username` and `secret_last4`.
+         *
+         *     One bot serves every site on the deployment. Sites connect their own
+         *     chats to it from Settings → Alerts. The worker reads the stored token
+         *     on every delivery, so a replaced token is used at once, with no
+         *     restart.
+         *
+         *     - `422 ALERT_CREDENTIAL_REJECTED`: Telegram refused the token.
+         *     - `503 PROVIDER_UNAVAILABLE`: Telegram did not answer; nothing stored.
+         */
+        put: operations["setDeploymentTelegramSettings"];
+        post?: never;
+        /**
+         * Remove the stored Telegram bot.
+         * @description Telegram alerts stop being delivered (their deliveries wait and then
+         *     fail) and no chat can be connected until a bot is stored again. The
+         *     chats already connected stay, and work again with a new token for the
+         *     same bot.
+         */
+        delete: operations["clearDeploymentTelegramSettings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -9282,6 +9321,278 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sites/{site_id}/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The site's alert rules, channels and what the deployment offers. Owner or admin.
+         * @description Everything Settings → Alerts draws, in one read.
+         *
+         *     - `available` says which channel kinds this deployment can deliver:
+         *       Telegram needs a bot stored by the operator and a credential keyring,
+         *       a webhook needs the keyring. Email is always offered; it is delivered
+         *       by the deployment's mail transport.
+         *     - `rules` has one entry per kind, with the defaults filled in for a
+         *       kind nobody changed. `channel_ids: null` means "every enabled channel".
+         *     - A channel never carries its secret: no chat id, no webhook URL, no
+         *       signing secret. `label` names it (a chat's title, a webhook's host).
+         *     - `email.subscribed` is the caller's own opt-in.
+         *
+         *     `alerts_enabled: false` means the operator turned alerts off
+         *     (`ALERTS_ENABLED=false`); the screen says so instead of offering
+         *     controls that would do nothing.
+         */
+        get: operations["getSiteAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/alerts/rules/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                kind: components["schemas"]["AlertRuleKind"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn one alert kind on or off, and set its options. Owner or admin; `revenue` owner-only.
+         * @description A whole-rule replace: `settings` is validated against the kind (unknown
+         *     keys are refused, missing ones take their defaults). Switching a rule on
+         *     re-arms it, so nothing that happened while it was off is announced.
+         *
+         *     The `revenue` kind is owner-only (`revenue:read`), because what it sends
+         *     is a statement about money. `goal` cannot be switched on with no events.
+         */
+        put: operations["saveSiteAlertRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/alerts/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an email or webhook channel. Owner or admin.
+         * @description Telegram chats are added through the connect flow
+         *     (`POST /v1/sites/{site_id}/alerts/telegram/links`), not here.
+         *
+         *     - `email`: one per site. Creating it opts the caller in; every other
+         *       owner or admin opts in for themselves (`PUT .../alerts/email/me`).
+         *     - `webhook`: an `https` URL and a signing secret **you** choose (at
+         *       least 24 characters). Neither is ever returned. Each delivery is a
+         *       JSON `POST` signed with `X-OpenAnalytics-Signature: t=<unix>,v1=<hex
+         *       HMAC-SHA256 of "<t>.<body>">`. A URL whose host resolves to a private,
+         *       loopback or link-local address is refused unless the operator set
+         *       `ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`.
+         *
+         *     `include_revenue` is honoured for owners only; a channel an admin adds
+         *     receives no revenue until an owner allows it.
+         *
+         *     - `409 IDEMPOTENCY_CONFLICT`: the site already has an email channel.
+         *     - `404 NOT_FOUND`: a webhook needs the credential keyring and this
+         *       deployment has none.
+         */
+        post: operations["createSiteAlertChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/alerts/channels/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                channel_id: components["parameters"]["AlertChannelIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a channel. Owner or admin.
+         * @description Its secret goes with it. Past deliveries stay in the history under the
+         *     channel's name; pending ones are marked failed.
+         */
+        delete: operations["deleteSiteAlertChannel"];
+        options?: never;
+        head?: never;
+        /**
+         * Pause, rename or reconfigure a channel. Owner or admin.
+         * @description Every field is optional. `include_revenue` may be changed by an owner
+         *     only. A webhook's `url` and `signing_secret` may be replaced (each on
+         *     its own); they are never returned.
+         */
+        patch: operations["updateSiteAlertChannel"];
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/alerts/channels/{channel_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                channel_id: components["parameters"]["AlertChannelIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test alert to one channel. Owner or admin.
+         * @description Queued, not sent from this request: the worker delivers it like any
+         *     other alert, so what it proves is the path a real alert takes. It
+         *     appears in the history; poll `GET .../alerts/history` for its delivery
+         *     status. Five a minute per caller.
+         */
+        post: operations["testSiteAlertChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/alerts/telegram/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start connecting a Telegram chat. Owner or admin.
+         * @description Mints a one-time code (valid fifteen minutes) and returns the deep
+         *     links that carry it: `url` opens a private chat with the deployment's
+         *     bot, `group_url` asks which group to add the bot to. Pressing Start
+         *     sends the bot `/start <code>`; the worker sees it, attaches the chat to
+         *     this site, and answers in the chat. Poll
+         *     `GET .../alerts/telegram/links/{link_id}` for the outcome.
+         *
+         *     Only the code's hash is stored. `include_revenue` is honoured for
+         *     owners only.
+         *
+         *     `404 NOT_FOUND` when the deployment has no Telegram bot or no
+         *     credential keyring.
+         */
+        post: operations["createSiteAlertTelegramLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/alerts/telegram/links/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        /** Whether a Telegram connect code has been used. Owner or admin. */
+        get: operations["getSiteAlertTelegramLink"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/alerts/email/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Opt the caller in to, or out of, email alerts for this site. Owner or admin.
+         * @description Email alerts go to the site's owners and admins who opted in, at their
+         *     account address. Each person decides for themselves; nobody can opt
+         *     anybody else in. Opting in creates the site's email channel when it has
+         *     none. Revenue alerts and the revenue lines of a summary go to owners
+         *     only.
+         */
+        put: operations["setSiteAlertEmailOptIn"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/alerts/history": {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Alerts sent for this site, newest first, with each channel's delivery status. Owner or admin.
+         * @description Kept for 90 days. Revenue alerts are listed to owners only. A delivery's
+         *     `error` is a category (`rate_limited`, `chat_unavailable`,
+         *     `blocked_address`, `webhook_500`, …), never a provider's message. An
+         *     email delivery's `recipients` is how many opted-in people it was queued
+         *     for.
+         *
+         *     Readable with an OAuth grant carrying `analytics:read` (the
+         *     `alert_history` MCP tool); the rest of the alerts surface is
+         *     session-only.
+         */
+        get: operations["listSiteAlertHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sites/{site_id}/marketing/campaigns": {
         parameters: {
             query: {
@@ -10389,7 +10700,7 @@ export interface components {
          *     `message` (docs snapshot 03 §6.1).
          * @enum {string}
          */
-        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "REAUTH_REQUIRED" | "SITE_SUSPENDED" | "SITE_NOT_FOUND" | "NOT_FOUND" | "VALIDATION_FAILED" | "PAYLOAD_TOO_LARGE" | "IDEMPOTENCY_CONFLICT" | "ALREADY_MEMBER" | "ACCOUNT_DELETION_BLOCKED" | "IMPORT_IN_PROGRESS" | "IMPORT_UPLOAD_MISSING" | "IMPORT_ROLLBACK_UNAVAILABLE" | "EXPORT_IN_PROGRESS" | "EXPORT_EXPIRED" | "REVENUE_ALREADY_CONNECTED" | "REVENUE_CREDENTIAL_REJECTED" | "ADS_CREDENTIAL_REJECTED" | "SEARCH_CONSOLE_RECONNECT_REQUIRED" | "RATE_LIMITED" | "RANGE_TOO_LARGE" | "RESOLUTION_NOT_AVAILABLE" | "EVENT_DEFINITION_NAME_TAKEN" | "EVENT_DEFINITION_VERSION_CONFLICT" | "IMPORT_FAILED" | "PROVIDER_UNAVAILABLE" | "DATA_NOT_READY" | "SERVICE_UNAVAILABLE" | "INTERNAL_ERROR";
+        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "REAUTH_REQUIRED" | "SITE_SUSPENDED" | "SITE_NOT_FOUND" | "NOT_FOUND" | "VALIDATION_FAILED" | "PAYLOAD_TOO_LARGE" | "IDEMPOTENCY_CONFLICT" | "ALREADY_MEMBER" | "ACCOUNT_DELETION_BLOCKED" | "IMPORT_IN_PROGRESS" | "IMPORT_UPLOAD_MISSING" | "IMPORT_ROLLBACK_UNAVAILABLE" | "EXPORT_IN_PROGRESS" | "EXPORT_EXPIRED" | "REVENUE_ALREADY_CONNECTED" | "REVENUE_CREDENTIAL_REJECTED" | "ADS_CREDENTIAL_REJECTED" | "SEARCH_CONSOLE_RECONNECT_REQUIRED" | "ALERT_CREDENTIAL_REJECTED" | "RATE_LIMITED" | "RANGE_TOO_LARGE" | "RESOLUTION_NOT_AVAILABLE" | "EVENT_DEFINITION_NAME_TAKEN" | "EVENT_DEFINITION_VERSION_CONFLICT" | "IMPORT_FAILED" | "PROVIDER_UNAVAILABLE" | "DATA_NOT_READY" | "SERVICE_UNAVAILABLE" | "INTERNAL_ERROR";
         ErrorEnvelope: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -11468,6 +11779,8 @@ export interface components {
             model?: string;
             /** @description Assistant scope only. */
             base_url?: string;
+            /** @description Telegram scope only. The bot's username, read from Telegram when the token was stored. */
+            bot_username?: string;
             secret_set: boolean;
             /**
              * @description The last four characters of the stored secret, or empty — both when
@@ -11487,6 +11800,10 @@ export interface components {
              *     the test send answers that end to end.
              */
             email?: {
+                stored: components["schemas"]["DeploymentStoredSetting"] | null;
+            };
+            /** @description The bot that delivers alerts to Telegram chats. Null `stored` means none. */
+            telegram?: {
                 stored: components["schemas"]["DeploymentStoredSetting"] | null;
             };
             assistant?: {
@@ -11535,6 +11852,172 @@ export interface components {
             model?: string | null;
             /** @description An http or https URL. */
             base_url?: string | null;
+        };
+        DeploymentTelegramSettingsRequest: {
+            /**
+             * @description The token @BotFather gave you, `<digits>:<35 characters>`. Checked
+             *     with Telegram before it is stored; never returned.
+             */
+            bot_token: string;
+        };
+        /**
+         * @description - `revenue`: a new sale, a new subscription, a trial, a cancellation
+         *       (and renewals and plan changes, off by default). Owner-only.
+         *     - `tracking_stopped`: no events for `hours` on a site that normally has
+         *       them, and a message when they resume.
+         *     - `traffic_anomaly`: an hour's visitors against the median of the same
+         *       local hour in the previous four weeks.
+         *     - `goal`: chosen custom events, conversions or `oa:` events, as they
+         *       happen or once a daily count is reached.
+         *     - `summary`: a daily and/or weekly digest in the site's reporting
+         *       timezone.
+         * @enum {string}
+         */
+        AlertRuleKind: "revenue" | "tracking_stopped" | "traffic_anomaly" | "goal" | "summary";
+        /** @enum {string} */
+        AlertChannelKind: "telegram" | "email" | "webhook";
+        /** @enum {string} */
+        AlertEvent: "sale" | "subscription_new" | "trial_started" | "renewal" | "plan_change" | "subscription_canceled" | "tracking_stopped" | "tracking_resumed" | "traffic_spike" | "traffic_drop" | "goal_hit" | "summary_daily" | "summary_weekly" | "test";
+        /**
+         * @description The kind's options. Keys by kind (defaults in brackets):
+         *
+         *     - `revenue`: `sales` [true], `new_subscriptions` [true], `trials`
+         *       [true], `renewals` [false], `plan_changes` [false], `cancellations`
+         *       [true], `min_amount_minor` [0].
+         *     - `tracking_stopped`: `hours` [6], 1–168.
+         *     - `traffic_anomaly`: `spikes` [true], `drops` [true], `sensitivity`
+         *       [`medium`; `low`/`high`], `min_visitors` [20].
+         *     - `goal`: `events` [[]] (up to 20 names), `mode` [`each`;
+         *       `daily_count`], `daily_threshold` [10].
+         *     - `summary`: `daily` [false], `weekly` [true], `hour` [8], the local
+         *       hour in the site's reporting timezone.
+         */
+        AlertRuleSettings: {
+            [key: string]: unknown;
+        };
+        AlertRule: {
+            kind: components["schemas"]["AlertRuleKind"];
+            enabled: boolean;
+            settings: components["schemas"]["AlertRuleSettings"];
+            /** @description The channels it goes to; null for every enabled channel. */
+            channel_ids: string[] | null;
+            /** @description Null for a kind nobody has changed or evaluated yet. */
+            updated_at: string | null;
+        };
+        SaveAlertRuleRequest: {
+            enabled: boolean;
+            settings?: components["schemas"]["AlertRuleSettings"];
+            channel_ids?: string[] | null;
+        };
+        /**
+         * @description A channel, without its secret. `detail` holds what can be shown:
+         *     a Telegram chat's `chat_type` (`private`, `group`, `supergroup`), a
+         *     webhook's `host`.
+         */
+        AlertChannel: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["AlertChannelKind"];
+            label: string;
+            enabled: boolean;
+            include_revenue: boolean;
+            detail: {
+                chat_type?: string;
+                host?: string;
+            };
+            last_delivered_at: string | null;
+            /** @description The category of the most recent failed delivery, cleared by a success. */
+            last_error: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        CreateAlertChannelRequest: {
+            /** @enum {string} */
+            kind: "email" | "webhook";
+            /** @description Webhook only. `https`, no credentials in the URL. */
+            url?: string;
+            /** @description Webhook only. Never returned; keep your own copy. */
+            signing_secret?: string;
+            label?: string;
+            include_revenue?: boolean;
+        };
+        UpdateAlertChannelRequest: {
+            enabled?: boolean;
+            include_revenue?: boolean;
+            label?: string;
+            url?: string;
+            signing_secret?: string;
+        };
+        SiteAlerts: {
+            alerts_enabled: boolean;
+            available: {
+                telegram: boolean;
+                email: boolean;
+                webhook: boolean;
+            };
+            /** @description The deployment's bot, when one is stored. */
+            telegram_bot: {
+                username: string;
+            } | null;
+            /** @description Whether the caller may change the revenue rule and `include_revenue` (owners). */
+            can_manage_revenue: boolean;
+            rules: components["schemas"]["AlertRule"][];
+            channels: components["schemas"]["AlertChannel"][];
+            email: {
+                /** @description The caller's own opt-in. */
+                subscribed: boolean;
+                /** @description How many owners and admins have opted in. */
+                recipients: number;
+            };
+        };
+        AlertTelegramLink: {
+            /** Format: uuid */
+            id: string;
+            /** @description `https://t.me/<bot>?start=<code>`: a private chat with the bot. */
+            url: string;
+            /** @description `https://t.me/<bot>?startgroup=<code>`: pick a group to add the bot to. */
+            group_url: string;
+            bot_username: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        AlertTelegramLinkStatus: {
+            /** @enum {string} */
+            status: "pending" | "connected" | "expired";
+            channel: components["schemas"]["AlertChannel"] | null;
+        };
+        AlertDelivery: {
+            /** Format: uuid */
+            id: string;
+            /** @description Null once the channel was removed. */
+            channel_id: string | null;
+            channel_kind: components["schemas"]["AlertChannelKind"];
+            channel_label: string;
+            /**
+             * @description `suppressed`: deliberately not sent — the channel's hourly ceiling,
+             *     a paused channel, no opted-in recipient, or revenue the channel may
+             *     not receive.
+             * @enum {string}
+             */
+            status: "pending" | "sending" | "delivered" | "failed" | "suppressed";
+            attempts: number;
+            error: string | null;
+            /** @description Email only. */
+            recipients: number | null;
+            delivered_at: string | null;
+        };
+        AlertHistoryItem: {
+            /** Format: uuid */
+            id: string;
+            event: components["schemas"]["AlertEvent"];
+            title: string;
+            /** Format: date-time */
+            occurred_at: string;
+            deliveries: components["schemas"]["AlertDelivery"][];
+        };
+        AlertHistoryPage: {
+            items: components["schemas"]["AlertHistoryItem"][];
+            next_cursor: string | null;
         };
         DeploymentTestEmailStatus: {
             /** @enum {string} */
@@ -16797,6 +17280,7 @@ export interface components {
          */
         IdempotencyKey: string;
         SiteIdPath: components["schemas"]["SiteId"];
+        AlertChannelIdPath: string;
         /** @description An import run id from `POST`/`GET .../imports`. */
         ImportRunIdPath: string;
         /** @description An export id from `POST`/`GET .../exports`. */
@@ -17508,6 +17992,87 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description No stored model provider remains. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description The surface is closed (`FORBIDDEN`, with `details.reason`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    setDeploymentTelegramSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeploymentTelegramSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored settings, without the token. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentStoredSetting"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description The surface is closed (`FORBIDDEN`, with `details.reason`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Telegram refused the token (`ALERT_CREDENTIAL_REJECTED`). Nothing was stored. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Telegram did not answer (`PROVIDER_UNAVAILABLE`). Nothing was stored. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clearDeploymentTelegramSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No stored bot remains. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -27343,6 +27908,308 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    getSiteAlerts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's alert settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteAlerts"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    saveSiteAlertRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                kind: components["schemas"]["AlertRuleKind"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAlertRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored rule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRule"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    createSiteAlertChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAlertChannelRequest"];
+            };
+        };
+        responses: {
+            /** @description The channel, without its secret. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertChannel"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+            /** @description The site already has an email channel. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteSiteAlertChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                channel_id: components["parameters"]["AlertChannelIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    updateSiteAlertChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                channel_id: components["parameters"]["AlertChannelIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAlertChannelRequest"];
+            };
+        };
+        responses: {
+            /** @description The channel, without its secret. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertChannel"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    testSiteAlertChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                channel_id: components["parameters"]["AlertChannelIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        alert_id: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createSiteAlertTelegramLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    include_revenue?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The links to open. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertTelegramLink"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getSiteAlertTelegramLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link's state, and the channel once connected. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertTelegramLinkStatus"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    setSiteAlertEmailOptIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    subscribed: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The caller's opt-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subscribed: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    listSiteAlertHistory: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of history. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertHistoryPage"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["SiteNotFound"];

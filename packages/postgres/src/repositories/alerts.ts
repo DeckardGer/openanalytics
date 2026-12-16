@@ -1103,3 +1103,16 @@ export async function eraseSiteAlertChannels(
     .returning({ id: alertChannels.id })
   return removed.length
 }
+
+/** The caller's own membership row id on a site, for the email opt-in. */
+export async function readSiteMemberId(
+  db: Executor,
+  input: { readonly siteId: string; readonly userId: string },
+): Promise<string | null> {
+  const [row] = await db
+    .select({ id: siteMembers.id })
+    .from(siteMembers)
+    .where(and(eq(siteMembers.siteId, input.siteId), eq(siteMembers.userId, input.userId)))
+    .limit(1)
+  return row?.id ?? null
+}
