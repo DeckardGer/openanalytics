@@ -445,7 +445,11 @@ jobs:
           users=$(q "SELECT count() FROM system.users WHERE name IN ('oa_ingest','oa_read','oa_migration','oa_maintenance')")
           profiler=$(q "SELECT sum(toUInt64(value)) FROM system.server_settings WHERE name LIKE 'global_profiler%time_period_ns'")
           removed=$(q "SELECT groupArray(name) FROM system.tables WHERE database = 'system' AND name IN ('trace_log','metric_log','asynchronous_metric_log','part_log','processors_profile_log','query_metric_log','query_thread_log','query_views_log','background_schedule_pool_log')")
-          echo "users=$users profiler=$profiler removed=$removed"
+          # The per-read ceilings of the oa_read profile, as the server holds
+          # them: threads, memory, and the two spill thresholds.
+          read_profile=$(q "SELECT arrayStringConcat(arraySort(groupArray(concat(setting_name, '=', value))), ' ') FROM system.settings_profile_elements WHERE profile_name = 'oa_read' AND setting_name IN ('max_threads', 'max_memory_usage', 'max_bytes_before_external_group_by', 'max_bytes_before_external_sort')")
+          echo "users=$users profiler=$profiler removed=$removed read_profile=$read_profile"
+          [ "$read_profile" = "max_bytes_before_external_group_by=250000000 max_bytes_before_external_sort=250000000 max_memory_usage=600000000 max_threads=2" ] || { echo "::error::the oa_read profile does not carry the read ceilings: $read_profile"; exit 1; }
           [ "$users" = 4 ] || { echo "::error::expected the four oa_* users, found $users"; exit 1; }
           [ "$profiler" = 0 ] || { echo "::error::the global profiler is still on"; exit 1; }
           [ "$removed" = "[]" ] || { echo "::error::removed logs were created: $removed"; exit 1; }

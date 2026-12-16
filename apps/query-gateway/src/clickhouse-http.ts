@@ -32,8 +32,11 @@ export function createHttpClickHouseReader(options: HttpClickHouseOptions): Clic
       url.searchParams.set('default_format', 'JSON')
       url.searchParams.set('query_id', input.queryId)
       // Cost guards travel as ordinary settings. readonly=2 lets the gateway
-      // lower them per query; the profile's ceilings still bound anything it
-      // does not send (infra/fly/clickhouse).
+      // set them per query; what it does not send is bounded by the oa_read
+      // profile, which is where the per-read memory ceiling, the thread count
+      // and the spill-to-disk thresholds live
+      // (infra/selfhost/clickhouse/oa-entrypoint.sh). The gateway sends only
+      // an execution time and a result-row cap, both under the profile's.
       for (const [name, value] of Object.entries(input.settings ?? {})) {
         url.searchParams.set(name, String(value))
       }
