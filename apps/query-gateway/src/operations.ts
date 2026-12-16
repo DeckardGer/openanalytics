@@ -2539,6 +2539,577 @@ const recentVisitorOperations: readonly QueryOperation[] = [
 ]
 
 // ---------------------------------------------------------------------------
+// Visitor search and profiles.
+//
+// The days-deep companion to the recent-visitor reads above. Same row identity
+// (the D-102 anonymous id, ADR-0036 D3), same identify() fold, and the same
+// exception for reading `events_raw`: a hard site filter, a span cap (the
+// funnel's 92 days, the widest raw-event scan this registry already allows),
+// a row cap on every operation, and an aggregate or a bounded event list as the
+// result.
+//
+// A profile is one anonymous id **plus the anonymous ids the same identify()
+// hash was paired with in the range** — that is what identify() is for, and it
+// is the unit the funnel's `scope=visitor` already counts. The pairing is read
+// from the identify rows themselves (they carry both ids), so the link is
+// proven by an event, never inferred. The set is capped, and the caller passes
+// it back in as `visitors` so every profile read agrees on who "the visitor" is.
+//
+// The identify() hash never leaves the api as a field. It is bound in (as the
+// search's `user_ids`, already hashed by the collector) and read out (as the
+// join key the revenue reads need), exactly as the recent-visitor fold does.
+//
+// Built by a function, not at module load: the filtered variant of the search
+// uses the filter slots defined further down this module.
+// ---------------------------------------------------------------------------
+
+/** The widest raw-event span a profile or a search reads — the funnel's cap. */
+export const VISITOR_PROFILE_MAX_SPAN_MS = 92 * MS_PER_DAY
+const VISITOR_SEARCH_MAX_ROWS = 100
+/** Most anonymous ids one profile spans (the visitor plus identify() links). */
+export const VISITOR_IDENTITY_MAX_IDS = 50
+const VISITOR_TIMELINE_MAX_ROWS = 1000
+const VISITOR_PAYMENTS_MAX_ROWS = 200
+const VISITOR_SUBSCRIPTIONS_MAX_ROWS = 50
+/** Most revenue keys one lifetime-revenue read takes (a page's ids and hashes). */
+const VISITOR_REVENUE_KEYS_MAX = 2 * VISITOR_SEARCH_MAX_ROWS
+
+const VISITOR_SEARCH_KINDS = ['recent', 'identified', 'revenue'] as const
+
+function profileSpan(value: { from: string; to: string }, ctx: z.core.$RefinementCtx): void {
+  const fromMs = Date.parse(value.from)
+  const toMs = Date.parse(value.to)
+  if (fromMs >= toMs) {
+    ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+    return
+  }
+  if (toMs - fromMs > VISITOR_PROFILE_MAX_SPAN_MS) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `visitor profile range span exceeds the ${VISITOR_PROFILE_MAX_SPAN_MS}ms maximum`,
+    })
+  }
+}
+
+const RAW_IN_RANGE = [
+  "  AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+  "  AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+].join('\n')
+
+/**
+ * The profile's rows: an event of one of the profile's anonymous ids, or of a
+ * session one of them shares with another id on the same UTC date — the
+ * visitor trail's rotation branch (an IP that moved mid-visit), widened from
+ * one id to the profile's set and bounded the same way.
+ */
+const PROFILE_IDENTITY_PREDICATE = [
+  '  AND (',
+  '    er.anonymous_id IN {visitors:Array(String)}',
+  '    OR (',
+  "      er.session_id != ''",
+  '      AND (er.session_id, toDate(er.occurred_at)) IN (',
+  '        SELECT session_id, toDate(occurred_at) FROM events_raw',
+  '        WHERE site_id = {site_id:UUID}',
+  '          AND anonymous_id IN {visitors:Array(String)}',
+  "          AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+  "          AND occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+  "          AND session_id != ''",
+  '      )',
+  '    )',
+  '  )',
+].join('\n')
+
+const profileSetSchema = z
+  .strictObject({
+    site_id: z.uuid(),
+    from: utcInstantSchema,
+    to: utcInstantSchema,
+    visitors: z.array(z.string().min(1).max(128)).min(1).max(VISITOR_IDENTITY_MAX_IDS),
+  })
+  .superRefine(profileSpan)
+
+/**
+ * Attributed, eligible charges' identity keys over the site's whole history —
+ * the "with revenue" browse's membership test. Not range-bound: a visitor seen
+ * in the range who paid before it still has revenue. Constant-false (and so
+ * never read) unless the browse asked for it.
+ */
+const REVENUE_VISITOR_KEYS = [
+  'SELECT att.visitor_id',
+  'FROM (',
+  '  SELECT ra.object_id AS object_id, argMax(ra.visitor_id, ra.version) AS visitor_id',
+  '  FROM revenue_attributions AS ra',
+  "  WHERE ra.site_id = {site_id:UUID} AND {kind:String} = 'revenue'",
+  '  GROUP BY ra.site_id, ra.provider, ra.object_id',
+  ') AS att',
+  'INNER JOIN (',
+  '  SELECT',
+  '    re.object_id AS object_id,',
+  '    argMax(re.object_kind, re.version) AS object_kind,',
+  '    argMax(re.status, re.version) AS status',
+  '  FROM revenue_events AS re',
+  "  WHERE re.site_id = {site_id:UUID} AND {kind:String} = 'revenue'",
+  '  GROUP BY re.site_id, re.provider, re.object_id',
+  ') AS cur ON cur.object_id = att.object_id',
+  "WHERE cur.object_kind = 'charge'",
+  "  AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
+  "  AND att.visitor_id != ''",
+].join('\n')
+
+function visitorSearchShape() {
+  return {
+    site_id: z.uuid(),
+    from: utcInstantSchema,
+    to: utcInstantSchema,
+    kind: z.enum(VISITOR_SEARCH_KINDS).default('recent'),
+    /** identify() hashes to match — already derived by the collector. Empty: no user filter. */
+    user_ids: z.array(z.string().min(1).max(128)).max(4).default([]),
+    /** An anonymous id, or the start of one (at least 6 characters). Empty: no id filter. */
+    visitor_prefix: z.union([z.literal(''), z.string().min(6).max(128)]).default(''),
+    /** Keyset: the previous page's last row. `to` and '' on the first page. */
+    cursor_last_seen: utcInstantSchema.optional(),
+    cursor_visitor: z.string().max(128).default(''),
+    limit: z.number().int().min(1).max(VISITOR_SEARCH_MAX_ROWS).default(50),
+  }
+}
+
+function defineVisitorSearch(filtered: boolean): QueryOperation {
+  const sql = [
+    'SELECT',
+    '  er.anonymous_id AS visitor,',
+    // Labels from the most recent event that carries each, as the recent list does.
+    "  argMaxIf(er.country, er.occurred_at, er.country != '') AS country,",
+    "  argMaxIf(er.device_type, er.occurred_at, er.device_type != '') AS device_type,",
+    "  argMaxIf(er.browser, er.occurred_at, er.browser != '') AS browser,",
+    "  argMaxIf(er.os, er.occurred_at, er.os != '') AS os,",
+    // The identify() fold: the api's revenue join key and the `identified`
+    // flag. Never a response field.
+    "  argMaxIf(er.user_id, er.occurred_at, er.user_id != '') AS user_id,",
+    '  min(er.occurred_at) AS first_seen,',
+    '  max(er.occurred_at) AS last_seen,',
+    "  countIf(er.type = 'page_view') AS pageviews,",
+    "  uniqExactIf(er.session_id, er.session_id != '') AS sessions,",
+    "  countIf(er.type IN ('custom_event', 'conversion')) AS events,",
+    "  countIf(er.type = 'conversion') AS conversions",
+    'FROM events_raw AS er',
+    'WHERE er.site_id = {site_id:UUID}',
+    RAW_IN_RANGE,
+    "  AND er.anonymous_id != ''",
+    "  AND ({visitor_prefix:String} = '' OR startsWith(er.anonymous_id, {visitor_prefix:String}))",
+    '  AND (empty({user_ids:Array(String)}) OR er.anonymous_id IN (',
+    '    SELECT ix.anonymous_id FROM events_raw AS ix',
+    '    WHERE ix.site_id = {site_id:UUID}',
+    "      AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "      AND ix.type = 'identify'",
+    '      AND ix.user_id IN {user_ids:Array(String)}',
+    '  ))',
+    // Filtered: only the events of the sessions the filter set selects, so the
+    // counts are the filtered sessions' — the rule every filtered read keeps.
+    ...(filtered
+      ? [
+          "  AND er.session_id != ''",
+          '  AND (er.site_id, er.session_id) IN (',
+          FILTER_SESSION_SUBQUERY,
+          '  )',
+        ]
+      : []),
+    'GROUP BY visitor',
+    "HAVING ({kind:String} != 'identified' OR user_id != '')",
+    "  AND ({kind:String} != 'revenue' OR visitor IN (",
+    indentSql(REVENUE_VISITOR_KEYS, '    '),
+    "  ) OR (user_id != '' AND user_id IN (",
+    indentSql(REVENUE_VISITOR_KEYS, '    '),
+    '  )))',
+    "  AND (last_seen < toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
+    "    OR (last_seen = toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
+    '      AND visitor > {cursor_visitor:String}))',
+    'ORDER BY last_seen DESC, visitor ASC',
+    'LIMIT {limit:UInt32}',
+  ].join('\n')
+
+  const shape = visitorSearchShape()
+  const params = filtered
+    ? z.strictObject({ ...shape, filters: filtersParamSchema }).superRefine(profileSpan)
+    : z.strictObject(shape).superRefine(profileSpan)
+
+  return defineOperation({
+    id: filtered ? 'analytics.visitor_search_filtered' : 'analytics.visitor_search',
+    summary: filtered
+      ? 'Visitors of the sessions a filter set selects, newest last-seen first, keyset-paged.'
+      : 'Visitors in a range, newest last-seen first, by id prefix, identify() hash or kind; keyset-paged.',
+    requiresSiteScope: true,
+    allowRawEvents: true,
+    params,
+    sql,
+    maxRows: VISITOR_SEARCH_MAX_ROWS,
+    // A page of people is not a figure two viewers share, and the range ends
+    // at `now` (ADR-0035 D7, the recent reads' reason).
+    cacheable: false,
+    bind: (input) => {
+      const p = input as z.infer<z.ZodObject<ReturnType<typeof visitorSearchShape>>>
+      return {
+        site_id: p.site_id,
+        from: toClickHouseInstant(p.from),
+        to: toClickHouseInstant(p.to),
+        kind: p.kind,
+        user_ids: toClickHouseStringArray(p.user_ids),
+        visitor_prefix: p.visitor_prefix,
+        cursor_last_seen: toClickHouseInstant(p.cursor_last_seen ?? p.to),
+        cursor_visitor: p.cursor_visitor,
+        limit: p.limit,
+        ...(filtered
+          ? bindFilters(
+              (input as unknown as { filters: readonly BoundFilter[] }).filters,
+              p,
+              'events',
+            )
+          : {}),
+      }
+    },
+  })
+}
+
+/**
+ * The profile's identity set: the anonymous ids paired, in the range, with any
+ * identify() hash the asked-for id was paired with. One row per (id, hash);
+ * an id that never identified returns nothing and the profile is that id alone.
+ */
+const visitorIdentityOperation = defineOperation({
+  id: 'analytics.visitor_identity',
+  summary: 'The anonymous ids linked to one visitor through identify() in a range.',
+  requiresSiteScope: true,
+  allowRawEvents: true,
+  params: z
+    .strictObject({
+      site_id: z.uuid(),
+      from: utcInstantSchema,
+      to: utcInstantSchema,
+      visitor: z.string().min(1).max(128),
+    })
+    .superRefine(profileSpan),
+  sql: [
+    'SELECT',
+    '  ix.anonymous_id AS visitor,',
+    '  ix.user_id AS user_id,',
+    '  max(ix.occurred_at) AS last_identified',
+    'FROM events_raw AS ix',
+    'WHERE ix.site_id = {site_id:UUID}',
+    "  AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "  AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "  AND ix.type = 'identify'",
+    "  AND ix.user_id != ''",
+    "  AND ix.anonymous_id != ''",
+    '  AND ix.user_id IN (',
+    '    SELECT own.user_id FROM events_raw AS own',
+    '    WHERE own.site_id = {site_id:UUID}',
+    "      AND own.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "      AND own.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "      AND own.type = 'identify'",
+    '      AND own.anonymous_id = {visitor:String}',
+    "      AND own.user_id != ''",
+    '  )',
+    'GROUP BY visitor, user_id',
+    // The asked-for id first, so the cap can never drop it; then the newest links.
+    'ORDER BY (visitor = {visitor:String}) DESC, last_identified DESC, visitor ASC',
+    `LIMIT ${VISITOR_IDENTITY_MAX_IDS}`,
+  ].join('\n'),
+  maxRows: VISITOR_IDENTITY_MAX_IDS,
+  cacheable: false,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    visitor: params.visitor,
+  }),
+})
+
+/**
+ * One row about the whole identity set: when, how much, the latest labels and
+ * the first touch. First touch is the set's first page view in the range — its
+ * referrer, tags and page — which for a cookieless visitor is the first page
+ * of the day their id lived, and the contract says so.
+ */
+const visitorProfileSummaryOperation = defineOperation({
+  id: 'analytics.visitor_profile',
+  summary: "One visitor's identity summary and first touch over a range.",
+  requiresSiteScope: true,
+  allowRawEvents: true,
+  params: profileSetSchema,
+  sql: [
+    'SELECT',
+    '  count() AS rows,',
+    '  min(er.occurred_at) AS first_seen,',
+    '  max(er.occurred_at) AS last_seen,',
+    "  countIf(er.type = 'page_view') AS pageviews,",
+    "  uniqExactIf(er.session_id, er.session_id != '') AS sessions,",
+    "  countIf(er.type IN ('custom_event', 'conversion')) AS events,",
+    "  countIf(er.type = 'conversion') AS conversions,",
+    "  countIf(er.type = 'identify') AS identifies,",
+    "  argMaxIf(er.country, er.occurred_at, er.country != '') AS country,",
+    "  argMaxIf(er.device_type, er.occurred_at, er.device_type != '') AS device_type,",
+    "  argMaxIf(er.browser, er.occurred_at, er.browser != '') AS browser,",
+    "  argMaxIf(er.os, er.occurred_at, er.os != '') AS os,",
+    "  minIf(er.occurred_at, er.type = 'page_view') AS ft_at,",
+    "  argMinIf(er.referrer_domain, er.occurred_at, er.type = 'page_view') AS ft_referrer_domain,",
+    "  argMinIf(er.utm_source, er.occurred_at, er.type = 'page_view') AS ft_utm_source,",
+    "  argMinIf(er.utm_medium, er.occurred_at, er.type = 'page_view') AS ft_utm_medium,",
+    "  argMinIf(er.utm_campaign, er.occurred_at, er.type = 'page_view') AS ft_utm_campaign,",
+    "  argMinIf(er.page_path, er.occurred_at, er.type = 'page_view') AS ft_page_path",
+    'FROM events_raw AS er',
+    'WHERE er.site_id = {site_id:UUID}',
+    RAW_IN_RANGE,
+    PROFILE_IDENTITY_PREDICATE,
+  ].join('\n'),
+  maxRows: 1,
+  cacheable: false,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    visitors: toClickHouseStringArray(params.visitors),
+  }),
+})
+
+/**
+ * The identity set's page views, events, conversions and identify() calls,
+ * newest first and capped — the cap drops the oldest, as the trail's does. The
+ * api groups the rows into sessions on the client hint.
+ */
+const visitorTimelineOperation = defineOperation({
+  id: 'analytics.visitor_timeline',
+  summary: "One visitor's page views and events over a range, newest first.",
+  requiresSiteScope: true,
+  allowRawEvents: true,
+  params: profileSetSchema,
+  sql: [
+    'SELECT',
+    '  er.session_id AS session_id,',
+    '  er.event_id AS event_id,',
+    '  er.type AS type,',
+    '  er.name AS name,',
+    '  er.occurred_at AS occurred_at,',
+    '  er.page_path AS page_path,',
+    '  er.page_title AS page_title,',
+    '  er.referrer_domain AS referrer_domain,',
+    '  er.utm_source AS utm_source,',
+    '  er.utm_medium AS utm_medium,',
+    '  er.utm_campaign AS utm_campaign,',
+    // Properties only where a name gives them meaning, and bounded: they were
+    // sanitized at ingest; this only keeps one event from filling a response.
+    "  if(er.type IN ('custom_event', 'conversion'), substring(er.properties, 1, 2048), '') AS properties",
+    'FROM events_raw AS er',
+    'WHERE er.site_id = {site_id:UUID}',
+    RAW_IN_RANGE,
+    "  AND er.type IN ('page_view', 'custom_event', 'conversion', 'identify')",
+    PROFILE_IDENTITY_PREDICATE,
+    'ORDER BY er.occurred_at DESC, er.event_id DESC',
+    `LIMIT ${VISITOR_TIMELINE_MAX_ROWS}`,
+  ].join('\n'),
+  maxRows: VISITOR_TIMELINE_MAX_ROWS,
+  cacheable: false,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    visitors: toClickHouseStringArray(params.visitors),
+  }),
+})
+
+const revenueKeysSchema = z.strictObject({
+  site_id: z.uuid(),
+  /** Attribution keys: the profile's anonymous ids and identify() hashes. */
+  keys: z.array(z.string().min(1).max(128)).min(1).max(VISITOR_REVENUE_KEYS_MAX),
+})
+
+/** Attributed charges of a key set over the site's whole history — no range:
+ * "lifetime value to date" is the point, and a site's money facts are small. */
+const KEYED_ATTRIBUTIONS = [
+  '  SELECT',
+  '    ra.object_id AS object_id,',
+  '    argMax(ra.visitor_id, ra.version) AS visitor_id,',
+  '    argMax(ra.lt_session_id, ra.version) AS lt_session_id',
+  '  FROM revenue_attributions AS ra',
+  '  WHERE ra.site_id = {site_id:UUID}',
+  // A superset (every version's key); the current key is checked after argMax.
+  '    AND ra.object_id IN (',
+  '      SELECT k.object_id FROM revenue_attributions AS k',
+  '      WHERE k.site_id = {site_id:UUID} AND k.visitor_id IN {keys:Array(String)}',
+  '    )',
+  '  GROUP BY ra.site_id, ra.provider, ra.object_id',
+].join('\n')
+
+const KEYED_FACTS = [
+  '  SELECT',
+  '    re.object_id AS object_id,',
+  '    argMax(re.object_kind, re.version) AS object_kind,',
+  "    toDateTime64(argMax(re.occurred_at, re.version), 3, 'UTC') AS occurred_at,",
+  '    argMax(re.status, re.version) AS status,',
+  '    argMax(re.order_id, re.version) AS order_id,',
+  '    argMax(re.currency, re.version) AS currency,',
+  '    argMax(re.gross_minor, re.version) AS gross_minor,',
+  '    argMax(re.reporting_currency, re.version) AS reporting_currency,',
+  '    argMax(re.reporting_gross_minor, re.version) AS reporting_gross_minor,',
+  '    argMax(re.conversion_source, re.version) AS conversion_source,',
+  '    argMax(re.subscription_id, re.version) AS subscription_id,',
+  '    argMax(re.product_name, re.version) AS product_name',
+  '  FROM revenue_events AS re',
+  '  WHERE re.site_id = {site_id:UUID}',
+  '    AND re.object_id IN (',
+  '      SELECT k.object_id FROM revenue_attributions AS k',
+  '      WHERE k.site_id = {site_id:UUID} AND k.visitor_id IN {keys:Array(String)}',
+  '    )',
+  '  GROUP BY re.site_id, re.provider, re.object_id',
+].join('\n')
+
+/**
+ * Attributed, converted charge totals per key over the site's history — the
+ * lifetime marker on search rows. Same eligibility as the recent marker.
+ */
+const visitorLifetimeRevenueOperation = defineOperation({
+  id: 'analytics.visitor_lifetime_revenue',
+  summary: 'Attributed, converted charge totals per visitor identity key, all time.',
+  requiresSiteScope: true,
+  params: revenueKeysSchema,
+  sql: [
+    'SELECT',
+    '  att.visitor_id AS visitor_key,',
+    '  sum(cur.reporting_gross_minor) AS amount_minor,',
+    '  any(cur.reporting_currency) AS currency,',
+    '  count() AS transaction_count',
+    'FROM (',
+    KEYED_FACTS,
+    ') AS cur',
+    'INNER JOIN (',
+    KEYED_ATTRIBUTIONS,
+    ') AS att ON att.object_id = cur.object_id',
+    VISITOR_REVENUE_ELIGIBLE,
+    "  AND cur.conversion_source != 'unavailable'",
+    '  AND att.visitor_id IN {keys:Array(String)}',
+    'GROUP BY att.visitor_id',
+    'ORDER BY visitor_key ASC',
+    `LIMIT ${VISITOR_REVENUE_KEYS_MAX}`,
+  ].join('\n'),
+  maxRows: VISITOR_REVENUE_KEYS_MAX,
+  cacheable: false,
+  bind: (params) => ({ site_id: params.site_id, keys: toClickHouseStringArray(params.keys) }),
+})
+
+/**
+ * Every attributed charge of a key set, newest first — the profile's payments.
+ * Unconverted charges are listed (the api keeps them out of the sum), as the
+ * trail's revenue entries are.
+ */
+const visitorPaymentsOperation = defineOperation({
+  id: 'analytics.visitor_payments',
+  summary: "One visitor's attributed charges over the site's history, newest first.",
+  requiresSiteScope: true,
+  params: revenueKeysSchema,
+  sql: [
+    'SELECT',
+    '  cur.object_id AS object_id,',
+    '  cur.occurred_at AS occurred_at,',
+    '  cur.status AS status,',
+    '  cur.currency AS currency,',
+    '  cur.gross_minor AS gross_minor,',
+    '  cur.reporting_currency AS reporting_currency,',
+    '  cur.reporting_gross_minor AS reporting_gross_minor,',
+    '  cur.conversion_source AS conversion_source,',
+    '  cur.subscription_id AS subscription_id,',
+    '  cur.product_name AS product_name,',
+    `  ${purchaseKindExpr('cur.object_kind')} AS purchase_kind,`,
+    '  att.lt_session_id AS session_id',
+    'FROM (',
+    KEYED_FACTS,
+    ') AS cur',
+    'INNER JOIN (',
+    KEYED_ATTRIBUTIONS,
+    ') AS att ON att.object_id = cur.object_id',
+    ...purchaseKindJoins('cur.object_id', 'cur.order_id', 'site'),
+    VISITOR_REVENUE_ELIGIBLE,
+    '  AND att.visitor_id IN {keys:Array(String)}',
+    'ORDER BY cur.occurred_at DESC, cur.object_id DESC',
+    `LIMIT ${VISITOR_PAYMENTS_MAX_ROWS}`,
+  ].join('\n'),
+  maxRows: VISITOR_PAYMENTS_MAX_ROWS,
+  cacheable: false,
+  bind: (params) => ({ site_id: params.site_id, keys: toClickHouseStringArray(params.keys) }),
+})
+
+/**
+ * The current state of the subscriptions a visitor's charges belong to: the
+ * latest provider status, interval and MRR, from 0031's current facts.
+ */
+const visitorSubscriptionsOperation = defineOperation({
+  id: 'analytics.visitor_subscriptions',
+  summary: "The current state of the subscriptions behind one visitor's charges.",
+  requiresSiteScope: true,
+  params: z.strictObject({
+    site_id: z.uuid(),
+    subscription_ids: z
+      .array(z.string().min(1).max(255))
+      .min(1)
+      .max(VISITOR_SUBSCRIPTIONS_MAX_ROWS),
+  }),
+  sql: [
+    'SELECT',
+    '  s.subscription_id AS subscription_id,',
+    '  argMax(s.status, (s.occurred_at, s.seq)) AS status,',
+    '  argMax(s.billing_interval, (s.occurred_at, s.seq)) AS billing_interval,',
+    '  min(s.occurred_at) AS started_at,',
+    '  max(s.occurred_at) AS updated_at,',
+    '  sum(s.mrr_delta) AS mrr_minor,',
+    "  anyIf(s.reporting_currency, s.reporting_currency != '') AS currency",
+    'FROM (',
+    '  SELECT',
+    '    sl.subscription_id AS subscription_id,',
+    '    sl.seq AS seq,',
+    '    argMax(sl.occurred_at, sl.generation) AS occurred_at,',
+    '    argMax(sl.status, sl.generation) AS status,',
+    '    argMax(sl.billing_interval, sl.generation) AS billing_interval,',
+    '    argMax(sl.reporting_mrr_delta_minor, sl.generation) AS mrr_delta,',
+    '    argMax(sl.reporting_currency, sl.generation) AS reporting_currency,',
+    '    max(sl.generation) AS generation',
+    '  FROM subscription_lifecycle AS sl',
+    '  WHERE sl.site_id = {site_id:UUID}',
+    '    AND sl.subscription_id IN {subscription_ids:Array(String)}',
+    '  GROUP BY sl.provider, sl.subscription_id, sl.seq',
+    ') AS s',
+    // 0031's head rule: only the facts of each subscription's newest generation.
+    'INNER JOIN (',
+    '  SELECT h.subscription_id AS subscription_id, max(h.generation) AS head_generation',
+    '  FROM subscription_lifecycle AS h',
+    '  WHERE h.site_id = {site_id:UUID}',
+    '    AND h.subscription_id IN {subscription_ids:Array(String)}',
+    '  GROUP BY h.provider, h.subscription_id',
+    ') AS heads ON heads.subscription_id = s.subscription_id',
+    'WHERE s.generation = heads.head_generation',
+    'GROUP BY s.subscription_id',
+    'ORDER BY updated_at DESC, subscription_id ASC',
+    `LIMIT ${VISITOR_SUBSCRIPTIONS_MAX_ROWS}`,
+  ].join('\n'),
+  maxRows: VISITOR_SUBSCRIPTIONS_MAX_ROWS,
+  cacheable: false,
+  bind: (params) => ({
+    site_id: params.site_id,
+    subscription_ids: toClickHouseStringArray(params.subscription_ids),
+  }),
+})
+
+function visitorProfileOperations(): readonly QueryOperation[] {
+  return [
+    defineVisitorSearch(false),
+    defineVisitorSearch(true),
+    visitorIdentityOperation,
+    visitorProfileSummaryOperation,
+    visitorTimelineOperation,
+    visitorLifetimeRevenueOperation,
+    visitorPaymentsOperation,
+    visitorSubscriptionsOperation,
+  ]
+}
+
+// ---------------------------------------------------------------------------
 // Revenue (ADR-0033, D7; ClickHouse 0016/0017/0018). Milestone 12 Checkpoint 5.
 //
 // Four families, and the split between them is the D-212 layering made visible:
@@ -7040,6 +7611,7 @@ const OPERATIONS: readonly QueryOperation[] = [
   ...pageSessionOperations,
   ...funnelOperations(),
   ...recentVisitorOperations,
+  ...visitorProfileOperations(),
   ...filteredOperations,
   ...referrerPathOperations,
   ...outboundLinkOperations,

@@ -1,0 +1,636 @@
+import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { createClient } from '@clickhouse/client'
+import { migrateClickHouse } from '@openanalytics/clickhouse'
+import { createCapturedLogger } from '@openanalytics/testkit'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createHttpClickHouseReader } from '../../apps/query-gateway/src/clickhouse-http.ts'
+import type { QueryParameterValue } from '../../apps/query-gateway/src/clickhouse.ts'
+import { findOperation } from '../../apps/query-gateway/src/operations.ts'
+
+/**
+ * Visitor search and profiles, against a real migrated ClickHouse.
+ *
+ * What only a real server proves: the identify() link set (one person under
+ * two cookieless ids is one profile), the keyset paging over an aggregate, the
+ * `kind` browse filters including the revenue membership test, the identity
+ * predicate's rotation branch, and the all-time revenue reads' current-version
+ * rule. And, as everywhere, that another site's rows never come back.
+ */
+
+const URL_ = process.env['TEST_CLICKHOUSE_URL']
+const USERNAME = process.env['TEST_CLICKHOUSE_USER'] ?? 'default'
+const PASSWORD = process.env['TEST_CLICKHOUSE_PASSWORD'] ?? ''
+const describeIfClickHouse = URL_ ? describe : describe.skip
+
+const MIGRATIONS_DIR = fileURLToPath(
+  new URL('../../packages/clickhouse/migrations/', import.meta.url),
+)
+
+const FROM = '2026-07-01T00:00:00.000Z'
+const TO = '2026-07-08T00:00:00.000Z'
+
+const at = (iso: string): string => iso.replace('T', ' ').replace('Z', '')
+
+function charge(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    provider: 'stripe',
+    object_kind: 'charge',
+    version: 1,
+    status: 'succeeded',
+    livemode: 1,
+    currency: 'eur',
+    gross_minor: 1000,
+    reporting_currency: 'EUR',
+    reporting_gross_minor: 1000,
+    conversion_source: 'identity',
+    conversion_rate: 1,
+    ingested_via: 'webhook',
+    ingested_at: '2026-07-10 00:00:00.000',
+    ...over,
+  }
+}
+
+function attribution(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    provider: 'stripe',
+    version: 1,
+    model_version: 1,
+    window_days: 30,
+    matched_via: 'conversion_event',
+    confidence: 'exact',
+    identity_scope: 'identified',
+    journey: '[]',
+    computed_at: '2026-07-10 00:00:00.000',
+    ...over,
+  }
+}
+
+describeIfClickHouse('visitor search and profile gateway operations', () => {
+  const url = URL_ as string
+  const database = `vp_${Date.now()}_${Math.floor(Math.random() * 1e6)}`
+  let client: ReturnType<typeof createClient>
+
+  const reader = createHttpClickHouseReader({
+    url,
+    database,
+    username: USERNAME,
+    password: PASSWORD,
+  })
+
+  const run = async (
+    operationId: string,
+    input: Record<string, unknown>,
+  ): Promise<Record<string, unknown>[]> => {
+    const operation = findOperation(operationId)
+    if (!operation) throw new Error(`no such operation ${operationId}`)
+    const parameters = operation.bindParams(input) as Record<string, QueryParameterValue>
+    const result = await reader.query({
+      sql: operation.sql,
+      parameters,
+      signal: new AbortController().signal,
+      queryId: randomUUID(),
+      settings: { max_execution_time: 20, max_result_rows: 200_000, result_overflow_mode: 'throw' },
+    })
+    return [...result.rows]
+  }
+
+  let seq = 0
+  const raw = (over: Record<string, unknown>): Record<string, unknown> => {
+    seq += 1
+    return {
+      schema_version: 1,
+      batch_id: 'b',
+      event_id: `00000000-0000-4000-8000-${String(seq).padStart(12, '0')}`,
+      type: 'page_view',
+      name: '',
+      billable: 1,
+      anonymous_id: '',
+      user_id: '',
+      session_id: '',
+      page_path: '',
+      page_title: '',
+      referrer_domain: '',
+      utm_source: '',
+      utm_medium: '',
+      utm_campaign: '',
+      country: '',
+      city: '',
+      device_type: '',
+      browser: '',
+      os: '',
+      properties: '{}',
+      ...over,
+      occurred_at: at(String(over['occurred_at'])),
+    }
+  }
+
+  const insert = async (table: string, rows: readonly Record<string, unknown>[]) => {
+    await client.insert({ table, values: rows, format: 'JSONEachRow' })
+  }
+
+  const site = randomUUID()
+  const other = randomUUID()
+
+  beforeAll(async () => {
+    const { logger } = createCapturedLogger()
+    await migrateClickHouse({
+      url,
+      username: USERNAME,
+      password: PASSWORD,
+      database,
+      directory: MIGRATIONS_DIR,
+      logger,
+    })
+    client = createClient({
+      url,
+      username: USERNAME,
+      password: PASSWORD,
+      database,
+      clickhouse_settings: { async_insert: 0, wait_for_async_insert: 1 },
+    })
+
+    await insert('events_raw', [
+      // Ana, day 1, cookieless id `d1-ana`: lands from Google, reads pricing.
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-02T09:00:00.000Z',
+        anonymous_id: 'd1-ana',
+        session_id: 's-ana-1',
+        page_path: '/',
+        referrer_domain: 'google.com',
+        utm_campaign: 'launch',
+        country: 'NL',
+        device_type: 'desktop',
+        browser: 'firefox',
+        os: 'linux',
+      }),
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-02T09:01:00.000Z',
+        anonymous_id: 'd1-ana',
+        session_id: 's-ana-1',
+        page_path: '/pricing',
+      }),
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-02T09:02:00.000Z',
+        type: 'identify',
+        anonymous_id: 'd1-ana',
+        user_id: 'uh-ana',
+        session_id: 's-ana-1',
+      }),
+      // Her IP moved mid-visit: the same session hint, another id, same date.
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-02T09:03:00.000Z',
+        anonymous_id: 'd1-ana-moved',
+        session_id: 's-ana-1',
+        page_path: '/signup',
+      }),
+      // Ana, day 3, rotated id `d3-ana`, identifies again: one profile.
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-04T10:00:00.000Z',
+        anonymous_id: 'd3-ana',
+        session_id: 's-ana-2',
+        page_path: '/docs',
+        country: 'BE',
+        device_type: 'mobile',
+        browser: 'safari',
+        os: 'ios',
+      }),
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-04T10:01:00.000Z',
+        type: 'identify',
+        anonymous_id: 'd3-ana',
+        user_id: 'uh-ana',
+        session_id: 's-ana-2',
+      }),
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-04T10:02:00.000Z',
+        type: 'conversion',
+        name: 'purchase',
+        anonymous_id: 'd3-ana',
+        session_id: 's-ana-2',
+        properties: '{"plan":"pro"}',
+      }),
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-04T10:03:00.000Z',
+        type: 'custom_event',
+        name: 'oa:scroll_50',
+        anonymous_id: 'd3-ana',
+        session_id: 's-ana-2',
+      }),
+      // Bo: a stable cookie id, never identifies, never pays.
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-03T08:00:00.000Z',
+        anonymous_id: 'v_bo',
+        session_id: 's-bo-1',
+        page_path: '/',
+      }),
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-05T08:00:00.000Z',
+        anonymous_id: 'v_bo',
+        session_id: 's-bo-2',
+        page_path: '/blog',
+      }),
+      // Cy: identifies as somebody else.
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-06T12:00:00.000Z',
+        anonymous_id: 'v_cy',
+        session_id: 's-cy-1',
+        page_path: '/',
+      }),
+      raw({
+        site_id: site,
+        occurred_at: '2026-07-06T12:01:00.000Z',
+        type: 'identify',
+        anonymous_id: 'v_cy',
+        user_id: 'uh-cy',
+        session_id: 's-cy-1',
+      }),
+      // Another site's visitor under Ana's hash and id: never returned.
+      raw({
+        site_id: other,
+        occurred_at: '2026-07-04T11:00:00.000Z',
+        anonymous_id: 'd3-ana',
+        session_id: 's-x',
+        page_path: '/elsewhere',
+      }),
+      raw({
+        site_id: other,
+        occurred_at: '2026-07-04T11:01:00.000Z',
+        type: 'identify',
+        anonymous_id: 'x-ana',
+        user_id: 'uh-ana',
+        session_id: 's-x',
+      }),
+    ])
+
+    await insert('revenue_events', [
+      // Ana's purchase, attributed to her identify hash, in June — before the
+      // profile's range: lifetime value is not range-bound.
+      charge({
+        site_id: site,
+        object_id: 'ch_ana_1',
+        occurred_at: '2026-06-20 10:00:00.000',
+        gross_minor: 2900,
+        reporting_gross_minor: 2900,
+        subscription_id: 'sub_ana',
+        product_name: 'Pro',
+      }),
+      // A renewal, attributed to the day-3 anonymous id.
+      charge({
+        site_id: site,
+        object_id: 'ch_ana_2',
+        occurred_at: '2026-07-04 10:02:00.000',
+        gross_minor: 2900,
+        reporting_gross_minor: 2900,
+        subscription_id: 'sub_ana',
+        product_name: 'Pro',
+      }),
+      // An unconverted charge: listed, never summed.
+      charge({
+        site_id: site,
+        object_id: 'ch_ana_3',
+        occurred_at: '2026-07-05 10:00:00.000',
+        currency: 'jpy',
+        gross_minor: 500,
+        reporting_gross_minor: 0,
+        conversion_source: 'unavailable',
+      }),
+      // A failed charge: never eligible.
+      charge({
+        site_id: site,
+        object_id: 'ch_ana_failed',
+        occurred_at: '2026-07-05 11:00:00.000',
+        status: 'failed',
+      }),
+      // Re-attributed away from Ana in its newest version.
+      charge({ site_id: site, object_id: 'ch_moved', occurred_at: '2026-07-03 10:00:00.000' }),
+      // Another site's money under Ana's hash.
+      charge({ site_id: other, object_id: 'ch_other', occurred_at: '2026-07-04 10:00:00.000' }),
+    ])
+    await insert('revenue_attributions', [
+      attribution({
+        site_id: site,
+        object_id: 'ch_ana_1',
+        occurred_at: '2026-06-20 10:00:00.000',
+        visitor_id: 'uh-ana',
+        user_id: 'uh-ana',
+        lt_session_id: 'lt-1',
+      }),
+      attribution({
+        site_id: site,
+        object_id: 'ch_ana_2',
+        occurred_at: '2026-07-04 10:02:00.000',
+        visitor_id: 'd3-ana',
+        identity_scope: 'anonymous_day',
+        lt_session_id: 'lt-2',
+      }),
+      attribution({
+        site_id: site,
+        object_id: 'ch_ana_3',
+        occurred_at: '2026-07-05 10:00:00.000',
+        visitor_id: 'uh-ana',
+      }),
+      attribution({
+        site_id: site,
+        object_id: 'ch_ana_failed',
+        occurred_at: '2026-07-05 11:00:00.000',
+        visitor_id: 'uh-ana',
+      }),
+      attribution({
+        site_id: site,
+        object_id: 'ch_moved',
+        occurred_at: '2026-07-03 10:00:00.000',
+        visitor_id: 'uh-ana',
+        version: 1,
+      }),
+      attribution({
+        site_id: site,
+        object_id: 'ch_moved',
+        occurred_at: '2026-07-03 10:00:00.000',
+        visitor_id: 'somebody-else',
+        version: 2,
+      }),
+      attribution({
+        site_id: other,
+        object_id: 'ch_other',
+        occurred_at: '2026-07-04 10:00:00.000',
+        visitor_id: 'uh-ana',
+      }),
+    ])
+
+    const lifecycle = (over: Record<string, unknown>) => ({
+      site_id: site,
+      provider: 'stripe',
+      subscription_id: 'sub_ana',
+      generation: 2,
+      livemode: 1,
+      billing_interval: 'month',
+      currency: 'eur',
+      mrr_delta_minor: 0,
+      reporting_currency: 'EUR',
+      reporting_mrr_delta_minor: 0,
+      conversion_source: 'identity',
+      active_delta: 0,
+      trial_delta: 0,
+      customer_hash: 'c',
+      ingested_at: '2026-07-10 00:00:00.000',
+      ...over,
+    })
+    await insert('subscription_lifecycle', [
+      lifecycle({
+        seq: 0,
+        kind: 'started',
+        occurred_at: '2026-06-20 10:00:00.000',
+        status: 'active',
+        reporting_mrr_delta_minor: 2900,
+        active_delta: 1,
+      }),
+      lifecycle({
+        seq: 1,
+        kind: 'cancel_scheduled',
+        occurred_at: '2026-07-05 09:00:00.000',
+        status: 'active',
+      }),
+      // A superseded generation that said something else: ignored.
+      lifecycle({
+        seq: 2,
+        generation: 1,
+        kind: 'ended',
+        occurred_at: '2026-07-06 09:00:00.000',
+        status: 'canceled',
+      }),
+    ])
+  }, 120_000)
+
+  afterAll(async () => {
+    if (client) {
+      await client.command({ query: `DROP DATABASE IF EXISTS ${database}` })
+      await client.close()
+    }
+  })
+
+  const search = (over: Record<string, unknown> = {}) =>
+    run('analytics.visitor_search', { site_id: site, from: FROM, to: TO, ...over })
+
+  it('browses visitors newest last-seen first, with the identify() fold and counts', async () => {
+    const rows = await search()
+    expect(rows.map((row) => row['visitor'])).toEqual([
+      'v_cy',
+      'v_bo',
+      'd3-ana',
+      'd1-ana-moved',
+      'd1-ana',
+    ])
+    const bo = rows.find((row) => row['visitor'] === 'v_bo')!
+    expect(Number(bo['pageviews'])).toBe(2)
+    expect(Number(bo['sessions'])).toBe(2)
+    expect(bo['user_id']).toBe('')
+    const ana = rows.find((row) => row['visitor'] === 'd3-ana')!
+    expect(ana['user_id']).toBe('uh-ana')
+    expect(Number(ana['events'])).toBe(2)
+    expect(Number(ana['conversions'])).toBe(1)
+    expect(ana['country']).toBe('BE')
+  })
+
+  it('pages on the (last_seen, visitor) keyset without skipping or repeating', async () => {
+    const first = await search({ limit: 2 })
+    expect(first.map((row) => row['visitor'])).toEqual(['v_cy', 'v_bo'])
+    const last = first[1]!
+    const second = await search({
+      limit: 2,
+      cursor_last_seen: new Date(`${String(last['last_seen']).replace(' ', 'T')}Z`).toISOString(),
+      cursor_visitor: String(last['visitor']),
+    })
+    expect(second.map((row) => row['visitor'])).toEqual(['d3-ana', 'd1-ana-moved'])
+  })
+
+  it('finds every anonymous id an identify() hash was paired with, on this site only', async () => {
+    const rows = await search({ user_ids: ['uh-ana'] })
+    expect(rows.map((row) => row['visitor']).sort()).toEqual(['d1-ana', 'd3-ana'])
+    expect(await search({ user_ids: ['uh-nobody'] })).toEqual([])
+  })
+
+  it('finds a visitor by id or id prefix', async () => {
+    expect((await search({ visitor_prefix: 'd1-ana-moved' })).map((row) => row['visitor'])).toEqual(
+      ['d1-ana-moved'],
+    )
+    expect((await search({ visitor_prefix: 'd1-ana' })).map((row) => row['visitor'])).toEqual([
+      'd1-ana-moved',
+      'd1-ana',
+    ])
+  })
+
+  it('narrows the browse to identified visitors, and to visitors with eligible revenue', async () => {
+    const identified = await search({ kind: 'identified' })
+    expect(identified.map((row) => row['visitor'])).toEqual(['v_cy', 'd3-ana', 'd1-ana'])
+    const paying = await search({ kind: 'revenue' })
+    // d3-ana by its own attributed charge, d1-ana through its identify() hash.
+    expect(paying.map((row) => row['visitor'])).toEqual(['d3-ana', 'd1-ana'])
+  })
+
+  it('narrows the browse to the sessions a filter set selects', async () => {
+    const fact = (over: Record<string, unknown>) => ({
+      site_id: site,
+      version: 1,
+      visitor_id: '',
+      user_id: '',
+      anonymous_id: '',
+      session_hint: '',
+      midnight_bridged: 0,
+      session_end: '2026-07-02 09:05:00.000',
+      pageviews: 1,
+      engaged: 1,
+      active_duration_ms: 0,
+      session_duration_ms: 0,
+      entry_page_path: '/',
+      exit_page_path: '/',
+      referrer_domain: '',
+      utm_source: '',
+      utm_medium: '',
+      utm_campaign: '',
+      device_type: '',
+      browser: '',
+      os: '',
+      city: '',
+      finalized: 1,
+      retracted: 0,
+      computed_at: '2026-07-10 00:00:00.000',
+      ...over,
+    })
+    await insert('session_facts_versions', [
+      fact({
+        session_id: 'f-ana-1',
+        session_hints: ['s-ana-1'],
+        session_start: '2026-07-02 09:00:00.000',
+        country: 'NL',
+      }),
+      fact({
+        session_id: 'f-bo-1',
+        session_hints: ['s-bo-1'],
+        session_start: '2026-07-03 08:00:00.000',
+        country: 'US',
+      }),
+    ])
+    const rows = await run('analytics.visitor_search_filtered', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+      filters: [{ dimension: 'country', operator: 'is', values: ['NL'] }],
+    })
+    // Both ids of the session the filter selected, and nobody else's.
+    expect(rows.map((row) => row['visitor'])).toEqual(['d1-ana-moved', 'd1-ana'])
+    expect(Number(rows[1]!['pageviews'])).toBe(2)
+  })
+
+  it('refuses a range past the cap and a prefix too short to mean anything', () => {
+    const op = findOperation('analytics.visitor_search')!
+    expect(() =>
+      op.bindParams({ site_id: site, from: '2026-01-01T00:00:00.000Z', to: TO }),
+    ).toThrow()
+    expect(() =>
+      op.bindParams({ site_id: site, from: FROM, to: TO, visitor_prefix: 'v_' }),
+    ).toThrow()
+  })
+
+  it('resolves the identity set through identify(), the asked-for id first', async () => {
+    const rows = await run('analytics.visitor_identity', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+      visitor: 'd3-ana',
+    })
+    expect(rows.map((row) => row['visitor'])).toEqual(['d3-ana', 'd1-ana'])
+    expect(new Set(rows.map((row) => row['user_id']))).toEqual(new Set(['uh-ana']))
+    expect(
+      await run('analytics.visitor_identity', {
+        site_id: site,
+        from: FROM,
+        to: TO,
+        visitor: 'v_bo',
+      }),
+    ).toEqual([])
+  })
+
+  it('summarises the set: first touch, latest labels, counts, rotation branch included', async () => {
+    const [row] = await run('analytics.visitor_profile', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+      visitors: ['d3-ana', 'd1-ana'],
+    })
+    expect(Number(row!['pageviews'])).toBe(4) // '/', '/pricing', '/signup' (moved id), '/docs'
+    expect(Number(row!['sessions'])).toBe(2)
+    expect(Number(row!['conversions'])).toBe(1)
+    expect(Number(row!['identifies'])).toBe(2)
+    expect(row!['ft_referrer_domain']).toBe('google.com')
+    expect(row!['ft_utm_campaign']).toBe('launch')
+    expect(row!['ft_page_path']).toBe('/')
+    expect(row!['country']).toBe('BE')
+    expect(row!['browser']).toBe('safari')
+    expect(String(row!['first_seen'])).toContain('2026-07-02 09:00:00')
+    expect(String(row!['last_seen'])).toContain('2026-07-04 10:03:00')
+  })
+
+  it('lists the timeline newest first, with events and identify() rows, on this site only', async () => {
+    const rows = await run('analytics.visitor_timeline', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+      visitors: ['d3-ana', 'd1-ana'],
+    })
+    expect(rows.map((row) => [row['type'], row['name'] || row['page_path']])).toEqual([
+      ['custom_event', 'oa:scroll_50'],
+      ['conversion', 'purchase'],
+      ['identify', ''],
+      ['page_view', '/docs'],
+      ['page_view', '/signup'],
+      ['identify', ''],
+      ['page_view', '/pricing'],
+      ['page_view', '/'],
+    ])
+    expect(rows[1]!['properties']).toBe('{"plan":"pro"}')
+    expect(rows.some((row) => row['page_path'] === '/elsewhere')).toBe(false)
+  })
+
+  it('reads payments for every key, all time, current version, eligible only', async () => {
+    const rows = await run('analytics.visitor_payments', {
+      site_id: site,
+      keys: ['d3-ana', 'd1-ana', 'uh-ana'],
+    })
+    expect(rows.map((row) => row['object_id'])).toEqual(['ch_ana_3', 'ch_ana_2', 'ch_ana_1'])
+    expect(rows[2]!['subscription_id']).toBe('sub_ana')
+    expect(rows[2]!['session_id']).toBe('lt-1')
+
+    const totals = await run('analytics.visitor_lifetime_revenue', {
+      site_id: site,
+      keys: ['d3-ana', 'd1-ana', 'uh-ana'],
+    })
+    const byKey = Object.fromEntries(
+      totals.map((row) => [row['visitor_key'], Number(row['amount_minor'])]),
+    )
+    // The unconverted charge is listed above and summed nowhere.
+    expect(byKey).toEqual({ 'd3-ana': 2900, 'uh-ana': 2900 })
+  })
+
+  it('reads the current state of the subscriptions behind the charges', async () => {
+    const rows = await run('analytics.visitor_subscriptions', {
+      site_id: site,
+      subscription_ids: ['sub_ana'],
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!['status']).toBe('active')
+    expect(rows[0]!['billing_interval']).toBe('month')
+    expect(Number(rows[0]!['mrr_minor'])).toBe(2900)
+  })
+})
