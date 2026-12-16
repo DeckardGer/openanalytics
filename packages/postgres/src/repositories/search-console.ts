@@ -8,7 +8,7 @@ import {
 import type { Database, Executor } from '../client.ts'
 import { writeAudit } from './audit.ts'
 import { searchConsoleConnections } from '../schema/search-console.ts'
-import { sites, type SiteStatus } from '../schema/sites.ts'
+import { siteMembers, sites, type SiteStatus } from '../schema/sites.ts'
 
 /**
  * Google Search Console (migration 0053): a site's connection to one Google
@@ -22,6 +22,14 @@ import { sites, type SiteStatus } from '../schema/sites.ts'
  * the connection through a function that names every field it returns, and
  * the ciphertext is not one of them. Audit metadata carries neither the token
  * nor the property.
+ *
+ * **The connection is one person's Google account.** `authorizedByUserId` is
+ * the owner who went through Google's consent screen, and the token reads
+ * every property that account can read. So a save is refused unless its actor
+ * is an owner of the site, only the authorizer changes the property, and the
+ * row is deleted by a trigger on `site_members` in the transaction that ends
+ * their ownership (migration 0053): removal, demotion, a successor's cutover,
+ * an account deletion.
  */
 
 export interface SearchConsoleConnectionRecord {
@@ -31,6 +39,8 @@ export interface SearchConsoleConnectionRecord {
   readonly encryptedRefreshToken: string
   readonly keyVersion: string
   readonly status: SearchConsoleStatus
+  /** The owner whose Google account the token is. */
+  readonly authorizedByUserId: string
   readonly connectedAt: Date
   readonly nextSyncAt: Date
   readonly lastAttemptedAt: Date | null
@@ -74,7 +84,7 @@ export interface SaveSearchConsoleAuthorizationInput {
 
 export type SaveSearchConsoleAuthorizationResult =
   | { readonly ok: true; readonly connection: SearchConsoleConnectionRecord }
-  | { readonly ok: false; readonly conflict: 'site_unavailable' }
+  | { readonly ok: false; readonly conflict: 'site_unavailable' | 'not_owner' }
 
 /**
  * Store a new refresh token from the OAuth callback: a first connect, or a
@@ -84,6 +94,13 @@ export type SaveSearchConsoleAuthorizationResult =
  * `startSiteDeletion` locks `FOR UPDATE` before it drops the token: either
  * this commits first and the deletion drops what it wrote, or the deletion
  * commits first and this reads `deleting` and stores nothing.
+ *
+ * The actor becomes the connection's authorizer, and must be an owner of the
+ * site as of this transaction: their membership row is read `FOR SHARE`, so a
+ * removal, a demotion or an account deletion racing this either waits and then
+ * drops what this wrote (the `site_members` trigger), or commits first and
+ * this stores nothing. Without the lock the two could pass each other and
+ * leave a token whose owner is gone.
  *
  * A reconnect that keeps the same property keeps the stored run of days, so
  * only what is missing is read again; anything else starts over. The rows in
@@ -103,6 +120,19 @@ export async function saveSearchConsoleAuthorization(
     if (siteStatus === undefined || siteStatus === 'deleting' || siteStatus === 'deleted') {
       return { ok: false, conflict: 'site_unavailable' }
     }
+    const [owner] = await tx
+      .select({ id: siteMembers.id })
+      .from(siteMembers)
+      .where(
+        and(
+          eq(siteMembers.siteId, input.siteId),
+          eq(siteMembers.userId, input.actorUserId),
+          eq(siteMembers.role, 'owner'),
+        ),
+      )
+      .for('share')
+      .limit(1)
+    if (owner === undefined) return { ok: false, conflict: 'not_owner' }
     const [existing] = await tx
       .select()
       .from(searchConsoleConnections)
@@ -119,6 +149,7 @@ export async function saveSearchConsoleAuthorization(
       permissionLevel: input.keepProperty?.permissionLevel ?? null,
       encryptedRefreshToken: input.encryptedRefreshToken,
       keyVersion: input.keyVersion,
+      authorizedByUserId: input.actorUserId,
       status: (input.keepProperty === null ? 'needs_property' : 'active') as SearchConsoleStatus,
       connectedAt: now,
       nextSyncAt: now,
@@ -149,9 +180,15 @@ export async function saveSearchConsoleAuthorization(
 }
 
 /**
- * The owner's pick of a property. A different property than the stored one
- * starts the history over; the same one keeps it. Either way the connection is
- * active, its error cleared and due now. Null when the site has no connection.
+ * The authorizing owner's pick of a property. A different property than the
+ * stored one starts the history over; the same one keeps it. Either way the
+ * connection is active, its error cleared and due now.
+ *
+ * Null when the site has no connection, or when the connection is somebody
+ * else's Google account: `actorUserId` must be the user who authorized it.
+ * Checked here under the row lock as well as in the route, so a reconnect by
+ * another owner between the route's read and this write cannot be overwritten
+ * with a property from the previous account's list.
  */
 export async function selectSearchConsoleProperty(
   db: Database,
@@ -171,7 +208,7 @@ export async function selectSearchConsoleProperty(
       .where(eq(searchConsoleConnections.siteId, input.siteId))
       .for('update')
       .limit(1)
-    if (existing === undefined) return null
+    if (existing === undefined || existing.authorizedByUserId !== input.actorUserId) return null
     const same = existing.property === input.property
     const [row] = await tx
       .update(searchConsoleConnections)

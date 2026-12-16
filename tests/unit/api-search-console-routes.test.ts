@@ -131,6 +131,7 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     ) => {
       world.saves.push(input)
       world.connection = stored({
+        authorizedByUserId: input.actorUserId,
         encryptedRefreshToken: input.encryptedRefreshToken,
         property: input.keepProperty?.property ?? null,
         permissionLevel: input.keepProperty?.permissionLevel ?? null,
@@ -306,6 +307,7 @@ function stored(
     ).stored,
     keyVersion: 'k1',
     status: 'active',
+    authorizedByUserId: OWNER,
     connectedAt: new Date('2026-12-10T10:00:00.000Z'),
     nextSyncAt: new Date('2026-12-15T16:00:00.000Z'),
     lastAttemptedAt: new Date('2026-12-15T10:00:00.000Z'),
@@ -404,9 +406,66 @@ describe('the connection', () => {
       history_from: '2025-08-15',
       history_complete: true,
       last_error: null,
+      authorized_by_you: true,
     })
     noSecret(body)
     expect(body).not.toContain('k1.')
+  })
+})
+
+describe('whose Google account it is', () => {
+  // The stored grant is one person's view of Google: every property their
+  // account can read, most of which have nothing to do with this site. Being
+  // an owner of the site is not consent from that person, so a second owner
+  // can see the connection and remove it, and cannot look through it.
+  it('shows another owner the status, and that the Google account is not theirs', async () => {
+    world.connection = stored()
+    const res = await send('GET', `${BASE}/connection`, CO_OWNER)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as Record<string, unknown>
+    expect(body).toMatchObject({ status: 'active', property: PROPERTY, authorized_by_you: false })
+    // Who it is stays out of the response: an id or an email here would be a
+    // member's identity in a payload that has never carried one.
+    expect(JSON.stringify(body)).not.toContain(OWNER)
+  })
+
+  it('refuses another owner the property list without asking Google anything', async () => {
+    world.connection = stored()
+    const res = await send('GET', `${BASE}/properties`, CO_OWNER)
+    expect(res.status).toBe(403)
+    expect((await errorOf(res)).code).toBe('FORBIDDEN')
+    expect(google.calls).toEqual([])
+  })
+
+  it('refuses another owner a different property, and stores nothing', async () => {
+    world.connection = stored()
+    const res = await send('PUT', `${BASE}/connection`, CO_OWNER, {
+      property: 'sc-domain:other.test',
+    })
+    expect(res.status).toBe(403)
+    expect(google.calls).toEqual([])
+    expect(world.selects).toEqual([])
+    expect(world.connection.property).toBe(PROPERTY)
+  })
+
+  it('lets another owner disconnect', async () => {
+    world.connection = stored()
+    expect((await send('DELETE', `${BASE}/connection`, CO_OWNER)).status).toBe(204)
+    expect(world.connection).toBeNull()
+  })
+
+  it('makes the connection the reconnecting owner’s, who can then pick', async () => {
+    world.connection = stored()
+    const state = await startFlow(CO_OWNER)
+    const back = await send(
+      'GET',
+      `${CALLBACK}?code=${GSC_AUTH_CODE}&state=${encodeURIComponent(state)}`,
+      CO_OWNER,
+    )
+    expect(back.status).toBe(302)
+    expect(world.saves.at(-1)?.actorUserId).toBe(CO_OWNER)
+    expect((await send('GET', `${BASE}/properties`, CO_OWNER)).status).toBe(200)
+    expect((await send('GET', `${BASE}/properties`, OWNER)).status).toBe(403)
   })
 })
 

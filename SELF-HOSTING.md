@@ -1311,7 +1311,21 @@ the site's own entry visitors and (for the owner) revenue. Every member sees
 the card; connecting, the property and the revenue column are the owner's.
 `/v1/read/search-console/report` and `/landing-pages` serve the same numbers
 to a key or a token with `analytics:read`, and the `search_console` and
-`search_console_landing_pages` MCP tools call them.
+`search_console_landing_pages` MCP tools call them. The revenue column is
+filled only for an owner, and through an application or a token only when its
+authorization also carries `revenue:read`.
+
+**The connection is one owner's Google account, not the site's.** The stored
+grant can read every Search Console property that person's account can read,
+so on a site with several owners only the owner who connected lists the
+account's properties and picks or changes the property. Another owner sees the
+status and can disconnect, or connect their own Google account, which replaces
+the grant. When the owner who connected stops being an owner of the site
+(removed, demoted, replaced by a successor, or their account is deleted) the
+connection and its stored token are deleted in the same transaction, and
+another owner connects again to resume. The token is deleted here, not revoked
+at Google: the person can remove the app in their Google account if they want
+the grant gone there too.
 
 **It is off until you configure it.** Without both variables below, on the api
 **and** the worker, and `OA_CREDENTIAL_KEYRING`, every Search Console route

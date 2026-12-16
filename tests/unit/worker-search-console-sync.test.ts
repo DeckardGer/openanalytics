@@ -99,6 +99,7 @@ function connection(overrides: Partial<SearchConsoleConnectionRecord> = {}) {
     permissionLevel: 'siteOwner',
     encryptedRefreshToken: encrypted.stored,
     keyVersion: encrypted.keyVersion,
+    authorizedByUserId: '22222222-2222-4222-8222-222222222222',
     status: 'active',
     connectedAt: new Date('2026-12-01T00:00:00.000Z'),
     nextSyncAt: new Date('2026-12-15T00:00:00.000Z'),

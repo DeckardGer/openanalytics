@@ -1,4 +1,5 @@
 import {
+  addMember,
   advanceSearchConsoleRange,
   createDatabase,
   createPool,
@@ -6,12 +7,16 @@ import {
   deleteSearchConsoleConnection,
   listDueSearchConsoleConnections,
   newId,
+  purgeAccountPostgres,
   purgeSitePostgres,
   readSearchConsoleConnection,
   recordSearchConsoleSync,
+  removeMember,
   saveSearchConsoleAuthorization,
   selectSearchConsoleProperty,
   startSiteDeletion,
+  transferSiteOwnership,
+  updateMemberRole,
   type Database,
 } from '@openanalytics/postgres'
 import { createCapturedLogger } from '@openanalytics/testkit'
@@ -32,6 +37,10 @@ import { applyPostgresStreams } from '../support/postgres-streams.ts'
  *    property and no token.
  * 7. Site deletion drops the token at start; a save after that refuses.
  * 8. The CHECKs: an active connection names a property, the range is ordered.
+ * 9. Whose Google account it is: the connection names the owner who
+ *    authorized it, only they pick its property, and it goes -- token and all
+ *    -- in the transaction that ends their ownership of the site, whichever
+ *    way that happens.
  */
 
 const CONNECTION_STRING = process.env['TEST_POSTGRES_URL']
@@ -345,5 +354,143 @@ describeIfPostgres('google search console (migration 0053)', () => {
         [siteId],
       ),
     ).rejects.toThrow(/search_console_connections_property_check/)
+  })
+
+  describe('whose Google account it is', () => {
+    const makeUser = async (): Promise<string> => {
+      const id = newId()
+      await pool.query(
+        `INSERT INTO users (id, name, email, email_verified) VALUES ($1, 'Co', $2, true)`,
+        [id, `${id}@example.com`],
+      )
+      return id
+    }
+
+    /** A site `ownerId` owns of record, with a second owner who connected Google. */
+    const connectedByCoOwner = async () => {
+      const siteId = await makeSite()
+      const coOwner = await makeUser()
+      await addMember(db, { siteId, userId: coOwner, role: 'owner' })
+      const saved = await saveSearchConsoleAuthorization(db, {
+        siteId,
+        encryptedRefreshToken: TOKEN_CIPHERTEXT,
+        keyVersion: 'k1',
+        keepProperty: { property: PROPERTY, permissionLevel: 'siteOwner' },
+        actorUserId: coOwner,
+      })
+      if (!saved.ok) throw new Error(`save refused: ${saved.conflict}`)
+      return { siteId, coOwner, connection: saved.connection }
+    }
+
+    const tokenRows = async (siteId: string) =>
+      (await pool.query(`SELECT 1 FROM search_console_connections WHERE site_id = $1`, [siteId]))
+        .rowCount
+
+    it('records who authorized it, and a reconnect by another owner makes it theirs', async () => {
+      const { siteId, coOwner, connection } = await connectedByCoOwner()
+      expect(connection.authorizedByUserId).toBe(coOwner)
+      expect((await authorize(siteId)).authorizedByUserId).toBe(ownerId)
+    })
+
+    it('refuses a save by somebody who is not an owner of the site', async () => {
+      const siteId = await makeSite()
+      const admin = await makeUser()
+      await addMember(db, { siteId, userId: admin, role: 'admin' })
+      for (const actorUserId of [admin, await makeUser()]) {
+        expect(
+          await saveSearchConsoleAuthorization(db, {
+            siteId,
+            encryptedRefreshToken: TOKEN_CIPHERTEXT,
+            keyVersion: 'k1',
+            keepProperty: null,
+            actorUserId,
+          }),
+        ).toEqual({ ok: false, conflict: 'not_owner' })
+      }
+      expect(await tokenRows(siteId)).toBe(0)
+    })
+
+    it('lets only the authorizing owner pick the property', async () => {
+      const { siteId, coOwner } = await connectedByCoOwner()
+      expect(
+        await selectSearchConsoleProperty(db, {
+          siteId,
+          property: 'sc-domain:another-client.test',
+          permissionLevel: 'siteOwner',
+          actorUserId: ownerId,
+        }),
+      ).toBeNull()
+      expect((await readSearchConsoleConnection(db, siteId))?.property).toBe(PROPERTY)
+      expect(
+        (
+          await selectSearchConsoleProperty(db, {
+            siteId,
+            property: 'sc-domain:example.org',
+            permissionLevel: 'siteOwner',
+            actorUserId: coOwner,
+          })
+        )?.property,
+      ).toBe('sc-domain:example.org')
+    })
+
+    it('goes when the authorizing owner is removed from the site', async () => {
+      const { siteId, coOwner } = await connectedByCoOwner()
+      await removeMember(db, { siteId, userId: coOwner, actorUserId: ownerId })
+      expect(await tokenRows(siteId)).toBe(0)
+      const audits = await pool.query<{ actor_type: string; metadata: unknown }>(
+        `SELECT actor_type, metadata FROM audit_logs
+          WHERE site_id = $1 AND action = 'site.search_console.disconnected'`,
+        [siteId],
+      )
+      expect(audits.rows).toEqual([
+        { actor_type: 'system', metadata: { reason: 'authorizer_lost_ownership' } },
+      ])
+    })
+
+    it('goes when the authorizing owner is demoted', async () => {
+      const { siteId, coOwner } = await connectedByCoOwner()
+      await updateMemberRole(db, { siteId, userId: coOwner, role: 'admin', actorUserId: ownerId })
+      expect(await tokenRows(siteId)).toBe(0)
+    })
+
+    it('goes when the authorizing owner is cut over by a successor', async () => {
+      const siteId = await makeSite()
+      const successor = await makeUser()
+      await addMember(db, { siteId, userId: successor, role: 'owner' })
+      await authorize(siteId, { property: PROPERTY, permissionLevel: 'siteOwner' })
+      await db.transaction(async (tx) => {
+        await transferSiteOwnership(tx, {
+          siteId,
+          successorUserId: successor,
+          actorUserId: successor,
+          mode: 'removal_cutover',
+        })
+      })
+      expect(await tokenRows(siteId)).toBe(0)
+    })
+
+    it('goes when the authorizing owner deletes their account', async () => {
+      const { siteId, coOwner } = await connectedByCoOwner()
+      await purgeAccountPostgres(db, { userId: coOwner })
+      expect(await tokenRows(siteId)).toBe(0)
+    })
+
+    it('stays when somebody else leaves, and when ownership is handed over', async () => {
+      const { siteId, coOwner } = await connectedByCoOwner()
+      const third = await makeUser()
+      await addMember(db, { siteId, userId: third, role: 'owner' })
+      await updateMemberRole(db, { siteId, userId: third, role: 'viewer', actorUserId: ownerId })
+      await removeMember(db, { siteId, userId: third, actorUserId: ownerId })
+      // A handover keeps the previous owner of record as an owner member.
+      await db.transaction(async (tx) => {
+        await transferSiteOwnership(tx, {
+          siteId,
+          successorUserId: coOwner,
+          actorUserId: coOwner,
+          mode: 'voluntary_handover',
+        })
+      })
+      expect((await readSearchConsoleConnection(db, siteId))?.authorizedByUserId).toBe(coOwner)
+    })
   })
 })

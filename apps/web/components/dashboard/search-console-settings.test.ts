@@ -17,6 +17,7 @@ const connected = (overrides: Partial<SearchConsoleConnection> = {}): SearchCons
   history_from: "2025-08-15",
   history_complete: true,
   last_error: null,
+  authorized_by_you: true,
   ...overrides,
 })
 
@@ -77,6 +78,24 @@ describe("the settings panel", () => {
     const html = render(connected())
     expect(html).toContain("Data from 2025-08-15 to 2026-12-12")
     expect(html).toContain("Change property")
+  })
+
+  it("gives another owner's Google account no property picker, only a way to replace or remove it", () => {
+    const html = render(connected({ authorized_by_you: false }))
+    expect(html).toContain("Connected with another owner’s Google account")
+    expect(html).not.toContain("Change property")
+    expect(html).toContain("Use my Google account")
+    expect(html).toContain("Disconnect")
+
+    // Waiting for a pick that is not theirs to make: no list is asked for or drawn.
+    const waiting = render(
+      connected({ authorized_by_you: false, status: "needs_property", property: null, permission_level: null }),
+      { properties }
+    )
+    expect(waiting).not.toContain("Use this property")
+    expect(waiting).not.toContain("Asking Google")
+    expect(waiting).toContain("has not picked a property yet")
+    expect(waiting).toContain("Use my Google account")
   })
 
   it("prompts a reconnect, naming the seven-day Testing expiry when that is what happened", () => {

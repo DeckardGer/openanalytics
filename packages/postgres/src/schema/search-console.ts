@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { boolean, check, date, index, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import { idColumn, instant } from './_shared.ts'
 import { sites } from './sites.ts'
+import { users } from './auth.ts'
 
 /**
  * Google Search Console (mirror of migration 0053).
@@ -33,6 +34,9 @@ export const searchConsoleConnections = pgTable(
     permissionLevel: text('permission_level').$type<SearchConsolePermissionColumn>(),
     encryptedRefreshToken: text('encrypted_refresh_token').notNull(),
     keyVersion: text('key_version').notNull(),
+    authorizedByUserId: idColumn('authorized_by_user_id')
+      .notNull()
+      .references(() => users.id),
     status: text('status').$type<SearchConsoleStatusColumn>().notNull().default('needs_property'),
     connectedAt: timestamp('connected_at', { withTimezone: true }).notNull().defaultNow(),
     nextSyncAt: timestamp('next_sync_at', { withTimezone: true }).notNull().defaultNow(),
@@ -48,6 +52,7 @@ export const searchConsoleConnections = pgTable(
       .on(t.nextSyncAt, t.siteId)
       .where(sql`status = 'active'`),
     index('search_console_connections_key_version_idx').on(t.keyVersion),
+    index('search_console_connections_authorizer_idx').on(t.authorizedByUserId),
     check(
       'search_console_connections_property_check',
       sql`${t.property} IS NULL OR (char_length(${t.property}) <= 2048 AND (${t.property} ~ '^sc-domain:[a-z0-9.-]+$' OR ${t.property} ~ '^https?://[^?#]+/$'))`,

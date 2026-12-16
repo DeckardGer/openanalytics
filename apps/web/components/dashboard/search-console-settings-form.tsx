@@ -34,6 +34,10 @@ import { cn } from '@/lib/utils'
  *   synced; change property or disconnect.
  * - **Needs reconnecting**: why Google stopped accepting the grant (with the
  *   seven-day Testing-app case named when it fits) and a Reconnect button.
+ *
+ * The connection is one owner's Google account (`authorized_by_you`). Another
+ * owner of the site is never shown that account's property list: they get the
+ * status, Disconnect, and a button that connects their own account instead.
  */
 
 export function searchConsoleStatusLine(connection: SearchConsoleConnection): string {
@@ -159,7 +163,8 @@ export function SearchConsoleSettingsForm({
 }) {
   const [changing, setChanging] = React.useState(false)
   const [confirming, setConfirming] = React.useState(false)
-  const picking = state.status === 'needs_property' || changing
+  const mine = state.status !== 'not_connected' && state.authorized_by_you
+  const picking = mine && (state.status === 'needs_property' || changing)
   const wantsProperties = canManage && picking && properties === null
   React.useEffect(() => {
     if (wantsProperties) onLoadProperties()
@@ -239,6 +244,29 @@ export function SearchConsoleSettingsForm({
     )
   }
 
+  if (state.status === 'needs_property' && !mine) {
+    return (
+      <div className="flex flex-col gap-3 p-5">
+        <p className="text-sm font-medium">Google Search Console</p>
+        {banner}
+        <p className="text-xs leading-5 text-muted-foreground">
+          Another owner connected their Google account and has not picked a property yet. Only
+          they can pick one from it. To use your own Google account instead, connect it: that
+          replaces theirs.
+        </p>
+        <div className="flex items-center gap-2">
+          <Button loading={busy} onClick={onConnect} size="sm">
+            Use my Google account
+          </Button>
+          <Button disabled={busy} onClick={onDisconnect} size="sm" variant="secondary">
+            Disconnect
+          </Button>
+        </div>
+        {failure}
+      </div>
+    )
+  }
+
   if (picking) {
     return (
       <div className="flex flex-col gap-3 p-5">
@@ -268,6 +296,12 @@ export function SearchConsoleSettingsForm({
           {state.property === null ? 'Google Search Console' : propertyLabel(state.property)}
         </p>
         {history ? <p className="text-xs text-muted-foreground">{history}</p> : null}
+        {mine ? null : (
+          <p className="text-xs leading-5 text-muted-foreground">
+            Connected with another owner’s Google account. Only they can change the property; it
+            is disconnected if they stop being an owner of this site.
+          </p>
+        )}
         {banner}
       </div>
       <div className="flex flex-col gap-2 border-t border-border px-5 py-4">
@@ -289,9 +323,15 @@ export function SearchConsoleSettingsForm({
           </>
         ) : (
           <div className="flex items-center gap-2">
-            <Button onClick={() => setChanging(true)} size="sm" variant="secondary">
-              Change property
-            </Button>
+            {mine ? (
+              <Button onClick={() => setChanging(true)} size="sm" variant="secondary">
+                Change property
+              </Button>
+            ) : (
+              <Button loading={busy} onClick={onConnect} size="sm" variant="secondary">
+                Use my Google account
+              </Button>
+            )}
             <Button onClick={() => setConfirming(true)} size="sm" variant="secondary">
               Disconnect
             </Button>

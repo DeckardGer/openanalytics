@@ -224,8 +224,8 @@ type Send = (token: string) => Promise<Response>
 
 const route =
   (method: 'GET' | 'POST', path: string, body?: unknown): Send =>
-  (token) =>
-    app.fetch(
+  async (token) =>
+    await app.fetch(
       new Request(`http://api.test${path}`, {
         method,
         headers: {

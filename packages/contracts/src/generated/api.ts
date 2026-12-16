@@ -10800,14 +10800,23 @@ export interface paths {
          *     those refresh tokens seven days after consent), or the account lost
          *     access to the property. `last_error` names the category.
          *
+         *     The connection is one owner's Google account, not the site's:
+         *     `authorized_by_you` says whether it is the caller's. Only that owner
+         *     lists its properties or picks one; any owner can read this, disconnect,
+         *     or connect their own Google account, which replaces the grant. When
+         *     the authorizing owner stops being an owner of the site (removed,
+         *     demoted, replaced by a successor, account deleted) the connection and
+         *     its token are deleted, and this answers `not_connected`.
+         *
          *     Mounted only when the deployment has a Google Search Console OAuth
          *     client and a credential keyring; `404` otherwise, which the dashboard
          *     reads as "not offered here".
          */
         get: operations["getSiteSearchConsoleConnection"];
         /**
-         * Pick the Search Console property the site reads. Owner-only.
-         * @description The property must be one the connected Google account can read
+         * Pick the Search Console property the site reads. The authorizing owner only.
+         * @description For the owner who connected the Google account (`authorized_by_you`).
+         *     The property must be one the connected Google account can read
          *     right now: it is checked against Google's property list before
          *     anything changes. Picking another property than the stored one starts
          *     the sixteen-month history over; the rows read for the old one stay
@@ -10815,6 +10824,8 @@ export interface paths {
          *
          *     - `400 VALIDATION_FAILED`: the property is malformed, or not one this
          *       account can read.
+         *     - `403 FORBIDDEN`: the caller is not an owner, or is an owner but not
+         *       the one whose Google account is connected. Nothing is sent to Google.
          *     - `404 NOT_FOUND`: the site has no connection; connect first.
          *     - `422 SEARCH_CONSOLE_RECONNECT_REQUIRED`: Google refused the stored
          *       token. The connection is marked `needs_reconnect`.
@@ -10871,8 +10882,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The Search Console properties the connected Google account can read. Owner-only.
-         * @description Read live from Google (`sites.list`) with the stored grant. Only
+         * The Search Console properties the connected Google account can read. The authorizing owner only.
+         * @description For the owner who connected the Google account (`authorized_by_you`):
+         *     the list is that person's whole Search Console, so another owner of
+         *     the site gets `403` and Google is not asked.
+         *
+         *     Read live from Google (`sites.list`) with the stored grant. Only
          *     verified access is listed (owner, full or restricted user) and only
          *     websites (Domain and URL-prefix properties). `suggested` is the property
          *     that best matches the site's domains: a Domain property first, then an
@@ -16872,6 +16887,13 @@ export interface components {
             /** @description True once history reaches Google's sixteen-month limit. */
             history_complete: boolean;
             last_error: components["schemas"]["SearchConsoleError"] | null;
+            /**
+             * @description Whether the connected Google account is the caller's: they are the
+             *     owner who went through Google's consent. Only that owner can list
+             *     the account's properties or pick another. Who it is otherwise is
+             *     not returned.
+             */
+            authorized_by_you: boolean;
         };
         SearchConsoleNotConnected: {
             /** @enum {string} */

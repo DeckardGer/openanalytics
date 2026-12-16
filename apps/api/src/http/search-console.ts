@@ -53,7 +53,16 @@ import {
  * **The connection is owner-only and session-only.** Connecting decides whose
  * Google account's view of the site this install holds a grant for, so an
  * admin and a viewer get 403, and no OAuth grant (MCP) reaches it: there is
- * no `GRANT_WRITE_ALLOWLIST` row. The two reads are for every member (they
+ * no `GRANT_WRITE_ALLOWLIST` row.
+ *
+ * **And the Google account is one owner's, not the site's.** The stored token
+ * reads every property the person who authorized it can read, most of which
+ * have nothing to do with this site. So the property list and the property
+ * pick are for that person only (`authorized_by_user_id`): another owner sees
+ * the status and can disconnect, or connect their own Google account, which
+ * replaces the grant and makes the connection theirs. When the authorizer
+ * stops being an owner of the site the row and its token are deleted with
+ * their ownership, by a trigger on `site_members` (migration 0053). The two reads are for every member (they
  * are Google's numbers about search, not money), except the revenue beside a
  * landing page, which is the owner's like every revenue read — and, for an
  * application, only when its grant carries `revenue:read` (`servesRevenue`).
@@ -99,8 +108,14 @@ export interface SearchConsoleRoutesDeps {
   readonly analytics?: AnalyticsService
 }
 
-/** The wire shape of a connection. Names every field it returns; never the token. */
-export function searchConsoleConnectionJson(row: SearchConsoleConnectionRecord) {
+/**
+ * The wire shape of a connection. Names every field it returns; never the
+ * token, and never who authorized it: only whether that is the person asking.
+ */
+export function searchConsoleConnectionJson(
+  row: SearchConsoleConnectionRecord,
+  viewerUserId: string,
+) {
   return {
     status: row.status,
     property: row.property,
@@ -113,6 +128,7 @@ export function searchConsoleConnectionJson(row: SearchConsoleConnectionRecord) 
     history_from: row.backfillCursor,
     history_complete: row.backfillComplete,
     last_error: row.lastError,
+    authorized_by_you: row.authorizedByUserId === viewerUserId,
   }
 }
 
@@ -264,6 +280,21 @@ export function createSearchConsoleRoutes(deps: SearchConsoleRoutesDeps): Hono<E
     return row
   }
 
+  /**
+   * The connection, for the one person who may look through its Google
+   * account. Refused before anything is decrypted or sent to Google.
+   */
+  const connectedByCaller = async (c: Context<Env>) => {
+    const row = await connected(c.get('membership').siteId)
+    if (row.authorizedByUserId !== c.get('user').id) {
+      throw new ApiError(
+        'FORBIDDEN',
+        'Only the owner who connected this Google account can choose its property. Connect your own Google account to replace it.',
+      )
+    }
+    return row
+  }
+
   app.use(`${BASE}/connection`, siteMembership(db), requireOwner)
   app.use(`${BASE}/authorize`, siteMembership(db), requireOwner)
   app.use(`${BASE}/properties`, siteMembership(db), requireOwner)
@@ -271,7 +302,11 @@ export function createSearchConsoleRoutes(deps: SearchConsoleRoutesDeps): Hono<E
   app.get(`${BASE}/connection`, async (c) => {
     const { siteId } = c.get('membership')
     const row = await readSearchConsoleConnection(db, siteId)
-    return c.json(row === null ? { status: 'not_connected' } : searchConsoleConnectionJson(row))
+    return c.json(
+      row === null
+        ? { status: 'not_connected' }
+        : searchConsoleConnectionJson(row, c.get('user').id),
+    )
   })
 
   app.post(`${BASE}/authorize`, async (c) => {
@@ -301,7 +336,7 @@ export function createSearchConsoleRoutes(deps: SearchConsoleRoutesDeps): Hono<E
 
   app.get(`${BASE}/properties`, async (c) => {
     const { siteId } = c.get('membership')
-    const row = await connected(siteId)
+    const row = await connectedByCaller(c)
     const [properties, hosts] = await Promise.all([listProperties(c, row), siteHosts(db, siteId)])
     return c.json({
       properties: properties.map((property) => ({
@@ -345,7 +380,7 @@ export function createSearchConsoleRoutes(deps: SearchConsoleRoutesDeps): Hono<E
         },
       )
     }
-    const row = await connected(siteId)
+    const row = await connectedByCaller(c)
     const properties = await listProperties(c, row)
     const match = properties.find((p) => p.siteUrl === property.siteUrl)
     if (match === undefined) {
@@ -371,7 +406,7 @@ export function createSearchConsoleRoutes(deps: SearchConsoleRoutesDeps): Hono<E
     if (saved === null) {
       throw new ApiError('NOT_FOUND', 'This site has no Google Search Console connection')
     }
-    return c.json(searchConsoleConnectionJson(saved))
+    return c.json(searchConsoleConnectionJson(saved, c.get('user').id))
   })
 
   app.delete(`${BASE}/connection`, async (c) => {
