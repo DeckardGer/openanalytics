@@ -1425,7 +1425,7 @@ already knew counts as new on their next visit.
 **What it costs.** The reads scan the range's session facts and the site's
 first-seen rows, so they are capped at 92 days. On 1.2M sessions over 92 days
 the card took 0.6 s and 283 MB of ClickHouse memory, and 0.1 s and 42 MB for a
-week. A filter set that does not name `visitor_type` costs what it did before.
+week. A filter set that does not name `visitor_type` never opens the table.
 
 **Deleting.** `visitor_first_seen` is purged with the site. To rebuild one
 site's rows, delete them and refill:

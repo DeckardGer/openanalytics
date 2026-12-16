@@ -77,10 +77,11 @@ with the small-host config, warm:
 | Sessions filtered by `visitor_type`   | 0.11 s, 43 MB | 0.25 s, 170 MB | 0.49 s, 274 MB |
 | Sessions filtered by country (before) | 0.04 s, 12 MB | 0.31 s, 68 MB  | 0.72 s, 154 MB |
 
-The last row is an existing filtered read, for scale: a filter set that does
-not name `visitor_type` costs what it cost before, because the lookup stays
-closed. A read that does name it scans the site's first-seen rows once (about
-0.1 s and 30 to 120 MB here). The backfill of that site took 0.33 s.
+The last row is an existing filtered read, for scale. A filter set that does
+not name `visitor_type` leaves the lookup closed: that read touched the session
+facts and not one first-seen row. A read that does name it scans the site's
+first-seen rows once (about 0.1 s and 30 to 120 MB here). The backfill of that
+site took 0.33 s.
 
 ## [0.12.0] - 2026-12-15
 
