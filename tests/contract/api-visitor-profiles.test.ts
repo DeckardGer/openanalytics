@@ -598,6 +598,35 @@ describe('the visitor profile on the dashboard', () => {
     expect(Date.parse(range.to) - Date.parse(range.from)).toBe(90 * 86_400_000)
   })
 
+  it('labels each payment by its stored purchase kind, a trial start included', async () => {
+    const base = rowsFor('analytics.visitor_payments')[0]!
+    overrides = {
+      'analytics.visitor_payments': (
+        ['trial', 'new', 'renewal', 'plan_change', 'one_off', '', 'mystery'] as const
+      ).map((kind, index) => ({
+        ...base,
+        object_id: `ch_${index}`,
+        purchase_kind: kind,
+      })),
+    }
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    const body = (await res.json()) as Profile
+    // A trial's zero-value start order is a trial, never a one-off sale; a
+    // kind the build does not know reads as the one-off it always did.
+    expect(body.payments?.map((p) => p.purchase_kind)).toEqual([
+      'trial',
+      'new',
+      'renewal',
+      'plan_change',
+      'one_off',
+      'one_off',
+      'one_off',
+    ])
+  })
+
   it('withholds money from an admin, who is not an owner', async () => {
     membershipRole.value = 'admin'
     const { app } = buildApp()

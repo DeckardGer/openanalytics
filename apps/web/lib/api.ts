@@ -560,7 +560,7 @@ export const revenue = {
   /**
    * MRR, active and trialing subscriptions at both ends of the range, what
    * moved in between, and the range's charges split new / renewal /
-   * plan_change / one_off (Perier fork, gap 7). Owner-only.
+   * plan_change / one_off / trial (Perier fork, gap 7). Owner-only.
    */
   subscriptionSummary: (
     siteId: string,
