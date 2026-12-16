@@ -246,3 +246,47 @@ describe("the subscriptions card", () => {
     expect(container.textContent).toContain("Revenue did not load.");
   });
 });
+
+describe("the transaction list", () => {
+  it("keeps the newer filter's list when the older filter's answer arrives last", async () => {
+    world.filtersParam = "country==NL";
+    await render(RevenueTransactions);
+    const older = last("transactions");
+
+    world.filtersParam = "country==DE";
+    await render(RevenueTransactions);
+    const newer = last("transactions");
+    expect(newer).not.toBe(older);
+
+    await settle(newer, page(["ch_de"]));
+    await settle(older, page(["ch_nl"]));
+
+    expect(container.textContent).toContain("product ch_de");
+    expect(container.textContent).not.toContain("product ch_nl");
+  });
+
+  it("never appends an older filter's next page to the newer filter's list", async () => {
+    world.filtersParam = "country==NL";
+    await render(RevenueTransactions);
+    await settle(last("transactions"), page(["ch_nl_1"], true));
+
+    const more = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Load more"
+    );
+    expect(more).toBeDefined();
+    await act(async () => {
+      more?.click();
+    });
+    const olderPage = last("transactions");
+    expect(olderPage.options?.cursor).toBe("after-ch_nl_1");
+
+    world.filtersParam = "country==DE";
+    await render(RevenueTransactions);
+    await settle(last("transactions"), page(["ch_de_1"]));
+    await settle(olderPage, page(["ch_nl_2"]));
+
+    expect(container.textContent).toContain("product ch_de_1");
+    expect(container.textContent).not.toContain("product ch_nl_2");
+    expect(container.textContent).not.toContain("product ch_nl_1");
+  });
+});
