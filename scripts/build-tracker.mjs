@@ -48,8 +48,17 @@ const OUT_FILE = join(OUT_DIR, 'oa.js')
  * below), more internal names mangled, and smaller spellings of the same code;
  * the commits list each change and what it saved. The budget was not lowered
  * to meet it: the room is for the features still queued behind it.
+ *
+ * Raised from 10,240 for 0.12.0, which measured **10,262 B** after outbound
+ * links, scroll goals, checkout linking, and the round of fixes before release
+ * (consent gating checkout capture, scroll timers, scroll work per frame). The
+ * new number is that measurement plus room to work in, as above.
+ *
+ * Measure on the Node version in `.nvmrc`. gzip output is Node's zlib, and a
+ * newer Node compresses this bundle about 40 bytes smaller, which is enough to
+ * pass locally and fail in CI.
  */
-export const GZIP_BUDGET_BYTES = 10_240
+export const GZIP_BUDGET_BYTES = 10_752
 
 /**
  * Uncompressed bytes. Bounds parse and compile cost, which gzip hides.

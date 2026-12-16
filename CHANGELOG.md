@@ -1111,6 +1111,10 @@ Found in review of the release candidate, in features this release adds.
 
 #### Changed
 
+- **The tracker's gzip budget is 10,752 B (10.5 KiB), up from 10,240.** The
+  bundle is 10,262 B gzipped on the Node version in `.nvmrc` after the consent
+  and scroll fixes below; a newer Node compresses it about 40 bytes smaller,
+  so the budget is measured on the pinned one.
 - **A Google Search Console connection belongs to the owner who connected
   it.** The stored grant can read every property that person's Google account
   can read, so only they list the account's properties and pick or change the
