@@ -1,6 +1,7 @@
 /**
  * Small pure helpers for the tracker's own events on the dashboard: the
- * Outbound links card and the reserved `oa:` names in the custom-events list.
+ * Outbound links card and the reserved `oa:` names wherever an event name is
+ * shown (the custom-events list, filter chips, funnel steps).
  *
  * The names are restated here rather than imported: `apps/web` reads the
  * contract's *types*, and importing the runtime list would pull the contract's
@@ -14,6 +15,10 @@ const SCROLL_DEPTH = /^oa:scroll_(25|50|75|100)$/;
 /** Words for a tracker event name, or `null` for anyone else's event. */
 export function trackerEventLabel(name: string): string | null {
   if (name === "oa:outbound_link") return "Outbound link click";
+  // The payment-linking signals, in the words a visitor profile uses for
+  // them (the api's `describeTimelineEntry`).
+  if (name === "oa:purchase") return "Returned from a checkout";
+  if (name === "oa:checkout") return "Started a checkout";
   const depth = SCROLL_DEPTH.exec(name);
   return depth ? `Scrolled ${depth[1]}%` : null;
 }

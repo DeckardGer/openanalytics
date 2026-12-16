@@ -11,7 +11,7 @@ import Link from "next/link";
 import * as React from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { UserAvatar as GeneratedAvatar } from "@/components/ui/user-avatar";
-import { UserMenuUsage } from "@seam/slots";
+import { accountTabs, UserMenuUsage } from "@seam/slots";
 import { cn } from "@/lib/utils";
 
 /**
@@ -85,6 +85,8 @@ export function UserMenu({
 }: UserMenuProps) {
   const [open, setOpen] = React.useState(false);
   const [hovered, setHovered] = React.useState<string | null>(null);
+  // Whether the Account screen has a Billing tab for the menu to lead to.
+  const hasBillingTab = accountTabs.some((tab) => tab.id === "billing");
   const rootRef = React.useRef<HTMLDivElement>(null);
 
   const close = React.useCallback(() => {
@@ -193,17 +195,22 @@ export function UserMenu({
               <Settings02Icon className="relative size-4 text-white/50" />
             </Link>
 
-            <Link
-              href="/dashboard/account?tab=billing"
-              role="menuitem"
-              onClick={close}
-              onMouseEnter={() => setHovered("billing")}
-              className={itemClass}
-            >
-              {hovered === "billing" && <Highlight />}
-              <span className="relative flex-1 font-medium">Billing</span>
-              <CreditCardIcon className="relative size-4 text-white/50" />
-            </Link>
+            {/* Only where the Account screen has a Billing tab to land on:
+                the hosted build contributes it through the same slot, and a
+                self-hosted install has none (account-board.tsx). */}
+            {hasBillingTab ? (
+              <Link
+                href="/dashboard/account?tab=billing"
+                role="menuitem"
+                onClick={close}
+                onMouseEnter={() => setHovered("billing")}
+                className={itemClass}
+              >
+                {hovered === "billing" && <Highlight />}
+                <span className="relative flex-1 font-medium">Billing</span>
+                <CreditCardIcon className="relative size-4 text-white/50" />
+              </Link>
+            ) : null}
 
             {/* Contact left the menu (2026-08-09): the tab bar's Feedback face
                 and the landing's contact page cover it. Docs ships with the

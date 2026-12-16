@@ -99,6 +99,38 @@ function rowMoney(row: RevenueTransaction) {
   return row.net;
 }
 
+/**
+ * A trial's start: the zero-value order a provider writes when a trial
+ * begins. Not money and not a sale, so its row says what it is instead of
+ * "€0.00 Charge · paid".
+ */
+function isTrialStart(row: RevenueTransaction): boolean {
+  return row.object_kind === "charge" && row.purchase_kind === "trial";
+}
+
+/**
+ * What a row is about, in words. A refund or a dispute has no product of its
+ * own: it borrows the refunded charge's when that charge is in the list, and
+ * otherwise says only what it is. Never the provider's object id, which is a
+ * raw UUID to a reader; it stays on the row's tooltip for looking it up at
+ * the provider.
+ */
+function rowTitle(
+  row: RevenueTransaction,
+  charges: ReadonlyMap<string, RevenueTransaction>
+): string {
+  const own = row.product_name?.trim() || null;
+  if (row.object_kind === "charge") return own ?? "Payment";
+  const parent =
+    row.parent_object_id !== null ? charges.get(row.parent_object_id) : undefined;
+  const product = own ?? (parent?.product_name?.trim() || null);
+  const kind = KIND_COPY[row.object_kind];
+  if (product === null) return kind;
+  return row.object_kind === "refund"
+    ? `Refund of ${product}`
+    : `Dispute on ${product}`;
+}
+
 /** A touch's source, in the sources report's own convention. */
 function touchSource(touch: RevenueTouch): string {
   if (touch.utm_campaign !== "") return touch.utm_campaign;
@@ -243,6 +275,17 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
     []
   );
 
+  // The charges on screen, by id, so a refund can name what it refunded.
+  const charges = React.useMemo(
+    () =>
+      new Map(
+        page.items
+          .filter((row) => row.object_kind === "charge")
+          .map((row) => [row.object_id, row])
+      ),
+    [page.items]
+  );
+
   if (status === "error" && error) {
     return (
       <RevenueReadError error={error} onRetry={() => void load(null)} />
@@ -269,6 +312,7 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
             key={`${row.object_id}-${row.object_kind}`}
             onOpen={() => setActive(row)}
             row={row}
+            title={rowTitle(row, charges)}
           />
         ))}
       </ul>
@@ -299,12 +343,15 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
 
 function TransactionRow({
   row,
+  title,
   onOpen,
 }: {
   row: RevenueTransaction;
+  title: string;
   onOpen: () => void;
 }) {
   const money = rowMoney(row);
+  const trial = isTrialStart(row);
   // `confidence: 'none'` is a normal row, not an error — it counts in every
   // total. It simply has no journey to open, because no exact signal tied the
   // payment to a visit and no IP or time-proximity guess exists by policy.
@@ -314,12 +361,18 @@ function TransactionRow({
     <li className="flex items-center gap-3 py-2.5">
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
-          <span className="text-sm font-medium tabular-nums">
-            {formatMoney(money.amount_minor, money.currency)}
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {KIND_COPY[row.object_kind]} · {statusLabel(row.status)}
-          </span>
+          {trial ? (
+            <span className="text-sm font-medium">Trial started</span>
+          ) : (
+            <>
+              <span className="text-sm font-medium tabular-nums">
+                {formatMoney(money.amount_minor, money.currency)}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {KIND_COPY[row.object_kind]} · {statusLabel(row.status)}
+              </span>
+            </>
+          )}
           {/* A provider test-mode object must never read as real money. */}
           {!row.livemode ? (
             <Badge size="sm" variant="warning">
@@ -336,8 +389,11 @@ function TransactionRow({
             </Badge>
           ) : null}
         </span>
-        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-          {row.product_name ?? row.object_id}
+        <span
+          className="mt-0.5 block truncate text-xs text-muted-foreground"
+          title={row.object_id}
+        >
+          {title}
           {" · "}
           {new Date(row.occurred_at).toLocaleString()}
         </span>
@@ -432,10 +488,15 @@ function JourneyDialog({
           <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
             <div>
               <p className="text-base font-medium tabular-nums tracking-tight">
-                {formatMoney(money.amount_minor, money.currency)}
+                {isTrialStart(transaction)
+                  ? "Trial started"
+                  : formatMoney(money.amount_minor, money.currency)}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {KIND_COPY[transaction.object_kind]} ·{" "}
+                {isTrialStart(transaction)
+                  ? "Trial"
+                  : KIND_COPY[transaction.object_kind]}{" "}
+                ·{" "}
                 {new Date(transaction.occurred_at).toLocaleString()}
               </p>
               {/* The buyer's profile, when the charge matched a visitor:

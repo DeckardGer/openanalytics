@@ -1,10 +1,34 @@
 "use client";
 
-import { ArrowDown01Icon, Cancel01Icon, FilterIcon } from "hugeicons-react";
+import { ArrowUpDownIcon, Cancel01Icon, FilterIcon } from "hugeicons-react";
 import * as React from "react";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { Button } from "@/components/ui/button";
+import {
+  Combobox,
+  ComboboxCollection,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxGroupLabel,
+  ComboboxItem,
+  ComboboxLabel,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxPrimitive,
+  ComboboxTrigger,
+} from "@/components/ui/combobox";
+import { Input } from "@/components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectPrimitive,
+  SelectTrigger,
+  SelectValue,
+  selectTriggerIconClassName,
+  selectTriggerVariants,
+} from "@/components/ui/select";
 import {
   CHANNELS,
   DIMENSION_GROUPS,
@@ -42,9 +66,11 @@ function fixedValues(dimension: FilterDimension): readonly string[] {
  * viewed, an event with a property. It writes the same clauses into the same
  * chip row, so the two are one filter set with two doors.
  *
- * The form is plain controls on purpose. The house Select portals its popup
- * and this already lives in one, so the two selects are native ones with the
- * funnel editor's chevron, the way that editor does it for the same reason.
+ * The two pickers are the app's own, like the menus around them: "Filter by"
+ * is a searchable list, because nineteen dimensions are more than a glance,
+ * and "Condition" the house select. Both portal their lists over this
+ * popover, which Base UI treats as one nested set, so a pick inside them is
+ * not a click outside it.
  */
 
 const fieldClass =
@@ -104,34 +130,115 @@ function meaning(dimension: FilterDimension, operator: FilterOperator): string {
   );
 }
 
-function NativeSelect({
-  children,
-  label,
-  onChange,
+const pickerLabelClass = "text-xs font-medium text-muted-foreground";
+/** The pickers stand as tall as the value field beside them. */
+const pickerTriggerClass = "min-h-9 sm:min-h-9 cursor-pointer";
+
+type DimensionGroup = { value: string; items: FilterDimension[] };
+
+/**
+ * "Filter by": the house combobox as a searchable select. The trigger shows
+ * the dimension; the list opens with a search field on top, and what is typed
+ * narrows the nineteen to the ones whose name has it, under the heading each
+ * belongs to.
+ */
+function DimensionPicker({
+  groups,
   value,
+  onChange,
 }: {
-  children: React.ReactNode;
-  label: string;
-  onChange: (value: string) => void;
-  value: string;
+  groups: DimensionGroup[];
+  value: FilterDimension;
+  onChange: (value: FilterDimension) => void;
 }) {
   return (
-    <label className="flex min-w-0 flex-1 flex-col gap-1.5">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      <span className="relative">
-        <select
-          className={cn(fieldClass, "cursor-pointer appearance-none pr-8")}
-          onChange={(event) => onChange(event.target.value)}
-          value={value}
+    <Combobox<FilterDimension>
+      autoHighlight
+      itemToStringLabel={(entry) => DIMENSION_LABEL[entry]}
+      items={groups}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+      value={value}
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <ComboboxLabel className={pickerLabelClass}>Filter by</ComboboxLabel>
+        <ComboboxTrigger
+          className={cn(selectTriggerVariants(), "min-w-0", pickerTriggerClass)}
         >
-          {children}
-        </select>
-        <ArrowDown01Icon
-          aria-hidden="true"
-          className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/70"
-        />
-      </span>
-    </label>
+          <span className="flex-1 truncate">{DIMENSION_LABEL[value]}</span>
+          <ArrowUpDownIcon
+            aria-hidden="true"
+            className={selectTriggerIconClassName}
+          />
+        </ComboboxTrigger>
+      </div>
+      <ComboboxPopup aria-label="Filter by" className="w-60">
+        <div className="border-b border-border p-1.5">
+          <ComboboxPrimitive.Input
+            aria-label="Search filters"
+            placeholder="Search filters"
+            render={<Input nativeInput size="sm" />}
+          />
+        </div>
+        <ComboboxEmpty>No filter matches that.</ComboboxEmpty>
+        <ComboboxList>
+          {(group: DimensionGroup) => (
+            <ComboboxGroup items={group.items} key={group.value}>
+              <ComboboxGroupLabel>{group.value}</ComboboxGroupLabel>
+              <ComboboxCollection>
+                {(entry: FilterDimension) => (
+                  <ComboboxItem key={entry} value={entry}>
+                    {DIMENSION_LABEL[entry]}
+                  </ComboboxItem>
+                )}
+              </ComboboxCollection>
+            </ComboboxGroup>
+          )}
+        </ComboboxList>
+      </ComboboxPopup>
+    </Combobox>
+  );
+}
+
+/** "Condition": the house select over the operators a dimension takes. */
+function OperatorPicker({
+  dimension,
+  value,
+  onChange,
+}: {
+  dimension: FilterDimension;
+  value: FilterOperator;
+  onChange: (value: FilterOperator) => void;
+}) {
+  const items = operatorsFor(dimension).map((entry) => ({
+    value: entry,
+    label: operatorLabel(dimension, entry),
+  }));
+  return (
+    <Select<FilterOperator>
+      items={items}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+      value={value}
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <SelectPrimitive.Label className={pickerLabelClass}>
+          Condition
+        </SelectPrimitive.Label>
+        <SelectTrigger className={cn("min-w-0", pickerTriggerClass)}>
+          <SelectValue />
+        </SelectTrigger>
+      </div>
+      <SelectPopup>
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }
 
@@ -221,32 +328,19 @@ function FilterForm({ onAdded }: { onAdded: () => void }) {
       }}
     >
       <div className="flex gap-2">
-        <NativeSelect
-          label="Filter by"
-          onChange={(next) => pickDimension(next as FilterDimension)}
+        <DimensionPicker
+          groups={groups.map((group) => ({
+            value: group.label,
+            items: [...group.dimensions],
+          }))}
+          onChange={pickDimension}
           value={dimension}
-        >
-          {groups.map((group) => (
-            <optgroup key={group.label} label={group.label}>
-              {group.dimensions.map((entry) => (
-                <option key={entry} value={entry}>
-                  {DIMENSION_LABEL[entry]}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </NativeSelect>
-        <NativeSelect
-          label="Condition"
-          onChange={(next) => setOperator(next as FilterOperator)}
+        />
+        <OperatorPicker
+          dimension={dimension}
+          onChange={setOperator}
           value={operator}
-        >
-          {operatorsFor(dimension).map((entry) => (
-            <option key={entry} value={entry}>
-              {operatorLabel(dimension, entry)}
-            </option>
-          ))}
-        </NativeSelect>
+        />
       </div>
 
       {isFixedValueDimension(dimension) ? (

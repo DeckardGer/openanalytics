@@ -1,8 +1,22 @@
 "use client";
 
-import { ArrowDown01Icon, Cancel01Icon } from "hugeicons-react";
+import { ArrowUpDownIcon, Cancel01Icon } from "hugeicons-react";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxPrimitive,
+  ComboboxTrigger,
+} from "@/components/ui/combobox";
+import { Input } from "@/components/ui/input";
+import {
+  selectTriggerIconClassName,
+  selectTriggerVariants,
+} from "@/components/ui/select";
 import type { ErrorPresentation } from "@/lib/api";
 import {
   EXCLUSION_LIMITS,
@@ -23,7 +37,7 @@ import { cn } from "@/lib/utils";
  * Four lists, one editor each, built like the mention terms editor: chips you
  * can remove, a field and an Add button under them, and the reason a value
  * was refused under the field it was typed into. Countries are picked from a
- * list rather than typed, so there is nothing to get wrong.
+ * searchable list rather than typed, so there is nothing to get wrong.
  */
 
 const inputClass =
@@ -306,10 +320,11 @@ function ExclusionList({
 }
 
 /**
- * A native select of every country by name: choosing one adds it. Native
- * because it brings type-to-find, the platform's own list on a phone and a
- * keyboard model nobody has to learn, and a panel that clips its overflow
- * cannot host a floating list anyway.
+ * Every country by name, in the app's own searchable list: choosing one adds
+ * it. The trigger is an "add" button rather than a field, so it never holds
+ * what was added; the chips above do. Typing in the list's search narrows the
+ * names, a country already listed shows but cannot be picked again, and the
+ * list portals over the panel, so the panel's clipping does not cut it off.
  */
 function CountryPicker({
   id,
@@ -327,36 +342,60 @@ function CountryPicker({
   onPick: (code: string) => void;
 }) {
   const options = exclusionCountryOptions();
+  const names = React.useMemo(
+    () => new Map(options.map((option) => [option.code, option.name])),
+    [options]
+  );
+  const codes = React.useMemo(() => options.map((option) => option.code), [options]);
   return (
-    <div className="relative flex">
-      <select
+    <Combobox<string>
+      autoHighlight
+      disabled={busy || full}
+      itemToStringLabel={(code) => names.get(code) ?? code}
+      items={codes}
+      onValueChange={(code) => {
+        if (code !== null && !values.includes(code)) onPick(code);
+      }}
+      value={null}
+    >
+      <ComboboxTrigger
         aria-labelledby={`${id}-label`}
-        className={cn(inputClass, "cursor-pointer appearance-none pr-9")}
-        disabled={busy || full}
+        className={cn(
+          selectTriggerVariants(),
+          "min-h-9 min-w-0 cursor-pointer bg-white sm:min-h-9"
+        )}
         id={`${id}-input`}
-        onChange={(event) => {
-          if (event.target.value !== "") onPick(event.target.value);
-        }}
-        value=""
       >
-        <option disabled value="">
+        <span className="flex-1 truncate text-muted-foreground">
           {full ? `${limit} of ${limit}` : "Add a country…"}
-        </option>
-        {options.map((option) => (
-          <option
-            disabled={values.includes(option.code)}
-            key={option.code}
-            value={option.code}
-          >
-            {option.name}
-          </option>
-        ))}
-      </select>
-      <ArrowDown01Icon
-        aria-hidden="true"
-        className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-      />
-    </div>
+        </span>
+        <ArrowUpDownIcon
+          aria-hidden="true"
+          className={selectTriggerIconClassName}
+        />
+      </ComboboxTrigger>
+      <ComboboxPopup aria-labelledby={`${id}-label`} className="w-72">
+        <div className="border-b border-border p-1.5">
+          <ComboboxPrimitive.Input
+            aria-label="Search countries"
+            placeholder="Search countries"
+            render={<Input nativeInput size="sm" />}
+          />
+        </div>
+        <ComboboxEmpty>No country matches that.</ComboboxEmpty>
+        <ComboboxList>
+          {(code: string) => (
+            <ComboboxItem
+              disabled={values.includes(code)}
+              key={code}
+              value={code}
+            >
+              {names.get(code) ?? code}
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxPopup>
+    </Combobox>
   );
 }
 

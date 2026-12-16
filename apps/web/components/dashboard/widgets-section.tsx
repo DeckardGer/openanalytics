@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ArrowDown01Icon,
   DashboardSquare01Icon,
   PencilEdit02Icon,
   PlusSignIcon,
@@ -16,6 +15,14 @@ import { WidgetPreview } from "@/components/dashboard/widget-preview";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectPrimitive,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { SkeletonBar, SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { Switch } from "@/components/ui/switch";
 import { INTERVALS } from "@/components/dashboard/interval-context";
@@ -131,6 +138,18 @@ const surfaceLabel = (key: WidgetSurface) =>
 /** The dashboard's own interval labels, verbatim — same keys, same windows. */
 const rangeLabel = (key: WidgetRange) =>
   INTERVALS.find((interval) => interval.key === key)?.label ?? key;
+
+/** The editor's two pickers' options, as the house select takes them. */
+const SURFACE_ITEMS = SURFACES.map((option) => ({
+  value: option.key,
+  label: option.label,
+}));
+const RANGE_ITEMS = INTERVALS.map((interval) => ({
+  value: interval.key as WidgetRange,
+  label: interval.label,
+}));
+/** As tall as the editor's text fields, on the same white. */
+const editorSelectClass = "min-h-9 cursor-pointer bg-white sm:min-h-9";
 
 const WIDGET_CAP = 50;
 
@@ -586,7 +605,7 @@ const inputClass =
 /** The editor's stations. `confirm-delete` and `paste` are terminal asides. */
 type EditorStep = "form" | "confirm-delete" | "paste";
 
-function WidgetEditor({
+export function WidgetEditor({
   def,
   site,
   reportingZone,
@@ -827,36 +846,32 @@ function WidgetEditor({
       {step === "form" ? (
         <div className="flex flex-col gap-3 p-4">
           {def === null ? (
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-muted-foreground">
-                What it shows
-              </span>
-              <span className="relative">
-                <select
-                  className={cn(
-                    inputClass,
-                    "cursor-pointer appearance-none pr-8"
-                  )}
-                  onChange={(event) =>
-                    setSurface(event.target.value as WidgetSurface)
-                  }
-                  value={surface}
-                >
-                  {SURFACES.map((option) => (
-                    <option key={option.key} value={option.key}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <ArrowDown01Icon
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/70"
-                />
-              </span>
-              <span className="text-xs leading-5 text-muted-foreground">
-                {SURFACES.find((option) => option.key === surface)?.hint}
-              </span>
-            </label>
+            <Select<WidgetSurface>
+              items={SURFACE_ITEMS}
+              onValueChange={(next) => {
+                if (next !== null) setSurface(next);
+              }}
+              value={surface}
+            >
+              <div className="flex flex-col gap-1.5">
+                <SelectPrimitive.Label className="text-xs font-medium text-muted-foreground">
+                  What it shows
+                </SelectPrimitive.Label>
+                <SelectTrigger className={editorSelectClass}>
+                  <SelectValue />
+                </SelectTrigger>
+                <span className="text-xs leading-5 text-muted-foreground">
+                  {SURFACES.find((option) => option.key === surface)?.hint}
+                </span>
+              </div>
+              <SelectPopup>
+                {SURFACE_ITEMS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           ) : (
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-muted-foreground">
@@ -878,38 +893,34 @@ function WidgetEditor({
           )}
 
           {isRealtime ? null : (
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-muted-foreground">
-                Window
-              </span>
-              <span className="relative">
-                <select
-                  className={cn(
-                    inputClass,
-                    "cursor-pointer appearance-none pr-8"
-                  )}
-                  onChange={(event) =>
-                    setRange(event.target.value as WidgetRange)
-                  }
-                  value={range}
-                >
-                  {INTERVALS.map((interval) => (
-                    <option key={interval.key} value={interval.key}>
-                      {interval.label}
-                    </option>
-                  ))}
-                </select>
-                <ArrowDown01Icon
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/70"
-                />
-              </span>
-              <span className="text-xs leading-5 text-muted-foreground">
-                A widget has no viewer whose clock could be asked, so days are
-                cut in <span className="font-medium">{zone}</span>, the
-                site&apos;s reporting timezone.
-              </span>
-            </label>
+            <Select<WidgetRange>
+              items={RANGE_ITEMS}
+              onValueChange={(next) => {
+                if (next !== null) setRange(next);
+              }}
+              value={range}
+            >
+              <div className="flex flex-col gap-1.5">
+                <SelectPrimitive.Label className="text-xs font-medium text-muted-foreground">
+                  Window
+                </SelectPrimitive.Label>
+                <SelectTrigger className={editorSelectClass}>
+                  <SelectValue />
+                </SelectTrigger>
+                <span className="text-xs leading-5 text-muted-foreground">
+                  A widget has no viewer whose clock could be asked, so days are
+                  cut in <span className="font-medium">{zone}</span>, the
+                  site&apos;s reporting timezone.
+                </span>
+              </div>
+              <SelectPopup>
+                {RANGE_ITEMS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           )}
 
           {isBreakdown ? (

@@ -32,9 +32,18 @@ export const VISITOR_TYPE_LABEL: Record<VisitorType, string> = {
   unknown: "Unknown",
 };
 
-/** The ⓘ beside the card's title: the definition, in the card's own words. */
+/**
+ * The ⓘ beside the card's title: the definition, in the card's own words.
+ *
+ * The second-last sentence is there because the card and the Visitors figure
+ * count different things on purpose: the card, every visitor with a visit
+ * starting in the range, a visit with no page view included (a custom event,
+ * a sign-in or a payment alone); the Visitors figure, everyone who viewed a
+ * page in the range, in a visit that may have started before it. Under
+ * "Visitor type is Returning" the two then differ by a few, either way.
+ */
 export const NEW_VS_RETURNING_CAVEAT =
-  "New: their first visit ever starts in this range. Returning: they visited before it. Only a cookie-mode visitor or a signed-in user can be recognised; everyone else is Unknown, never guessed. At most 92 days.";
+  "New: their first visit ever starts in this range. Returning: they visited before it. Only a cookie-mode visitor or a signed-in user can be recognised; everyone else is Unknown, never guessed. Counted from visits that start in the range, a visit with no page view included, while Visitors counts who viewed a page, so a row and Visitors under its filter can differ by a few. At most 92 days.";
 
 export type VisitorTypeRow = {
   type: VisitorType;

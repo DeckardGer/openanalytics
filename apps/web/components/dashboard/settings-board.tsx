@@ -26,6 +26,7 @@ import {
 import { IngestSettingsPanels } from "@/components/dashboard/exclusions-panel";
 import { ImportSection } from "@/components/dashboard/import-section";
 import { IntegrationsSection } from "@/components/dashboard/integrations-section";
+import { ReportingCurrencySelect } from "@/components/dashboard/reporting-currency-select";
 import {
   PublicDashboardSection,
   PublicDashboardSkeleton,
@@ -61,12 +62,7 @@ import {
   trackerSnippet,
   type SiteSummary,
 } from "@/lib/api";
-import {
-  ADDITIONAL_REPORTING_CURRENCIES,
-  currencyName,
-  ECB_REFERENCE_CURRENCIES,
-  isEcbConvertible,
-} from "@/lib/currencies";
+import { isEcbConvertible } from "@/lib/currencies";
 import { MOCK_KEYS, mockSiteBySlug } from "@/lib/mock";
 import { useAction, useApi } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
@@ -822,37 +818,18 @@ function General({
               but it is the only field here that restates stored history, and
               the copy under it changes with the choice rather than sitting
               still. */}
-          <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium">Reporting currency</span>
-            <select
-              className={cn(inputClass, "cursor-pointer appearance-none pr-8")}
+          <div className="flex flex-col gap-1.5">
+            <ReportingCurrencySelect
               disabled={!canEdit}
-              onChange={(event) => setCurrency(event.target.value)}
+              onChange={setCurrency}
               value={currency}
-            >
-              {/* Two groups because they mean different things, not because
-                  fifty options want dividing. */}
-              <optgroup label="Converted daily">
-                {ECB_REFERENCE_CURRENCIES.map((code) => (
-                  <option key={code} value={code}>
-                    {code} - {currencyName(code)}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Settlement only (no conversion)">
-                {ADDITIONAL_REPORTING_CURRENCIES.map((code) => (
-                  <option key={code} value={code}>
-                    {code} - {currencyName(code)}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
+            />
             <span className="text-xs leading-5 text-muted-foreground">
               {isEcbConvertible(currency)
                 ? "What revenue is reported in. Payments taken in other currencies are converted at the European Central Bank's daily reference rate."
                 : `${currency} is a settlement currency the ECB does not publish a rate for. It is accepted, but until a wider rate source lands, payments taken in any other currency stay uncounted in your totals rather than being converted: shown separately, never silently dropped.`}
             </span>
-          </label>
+          </div>
 
           {/* Reporting timezone (ADR-0044, ADR-0079 D5) — the currency's
               opposite number: one says what the figures are denominated in and

@@ -127,17 +127,40 @@ export function MostValuableTrafficCard() {
   // Never for a site with no provider, nor for a non-owner, whose summary is
   // a 403. `null` while the summary is in flight: the last answer holds then,
   // so changing the range does not fold the card away and back.
+  //
+  // Any other failure decides nothing either. A shed or failed summary is not
+  // a site without a provider, so the card is never folded away for one: a
+  // card already drawn stays, and one not yet drawn shows its frame with the
+  // summary's error and a way to ask again.
+  const refused =
+    summary.status === "error" &&
+    (summary.error.kind === "forbidden" || summary.error.kind === "not_found");
   const decided =
     summary.status === "ready"
       ? summary.data.meta.revenue?.connection_status === "connected" ||
         summary.data.meta.revenue?.connection_status === "degraded"
-      : summary.status === "error"
+      : refused
         ? false
         : null;
   const [shown, setShown] = React.useState(false);
   if (decided !== null && decided !== shown) setShown(decided);
-  if (!(decided ?? shown)) return null;
-  return <MostValuableTrafficCardBody />;
+  if (decided ?? shown) return <MostValuableTrafficCardBody />;
+  if (summary.status === "error" && !refused) {
+    return (
+      <SquircleCard
+        hideSeeAll
+        icon={<AnalyticsUpIcon aria-hidden="true" />}
+        title="Most valuable traffic"
+      >
+        <ApiErrorPanel
+          className="h-full gap-1 px-4 py-2 [&_p]:text-xs [&_p]:leading-5"
+          error={summary.error}
+          onRetry={summary.retry}
+        />
+      </SquircleCard>
+    );
+  }
+  return null;
 }
 
 function MostValuableTrafficCardBody() {

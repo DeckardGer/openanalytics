@@ -4,7 +4,7 @@ import { CoinsDollarIcon, Search01Icon, UserCheck01Icon } from "hugeicons-react"
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import * as React from "react";
-import { anonName } from "@/components/dashboard/anon-identity";
+import { anonNames } from "@/components/dashboard/anon-identity";
 import { relativeTime } from "@/components/dashboard/data-state";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import {
@@ -170,6 +170,8 @@ export function VisitorsBoard() {
   const busy = busyKey === key;
 
   const page = pages?.key === key ? pages.page : null;
+  // Two different visitors on the list never wear one name.
+  const names = anonNames((page?.items ?? []).map((row) => row.visitor));
   const failure = error?.key === key ? error.error : null;
 
   if (site.phase === "error") {
@@ -338,6 +340,7 @@ export function VisitorsBoard() {
             <VisitorRow
               href={profileHref(slug, row.visitor, row.identity_context)}
               key={row.visitor}
+              name={names.get(row.visitor) ?? ""}
               row={row}
               showRevenue={isOwner}
             />
@@ -362,10 +365,12 @@ export function VisitorsBoard() {
 
 function VisitorRow({
   row,
+  name,
   href,
   showRevenue,
 }: {
   row: VisitorSearchRow;
+  name: string;
   href: string;
   showRevenue: boolean;
 }) {
@@ -376,7 +381,7 @@ function VisitorRow({
         href={href}
       >
         <UserAvatar seed={row.visitor} size={24} />
-        <span className="min-w-0 shrink-0 text-sm font-medium">{anonName(row.visitor)}</span>
+        <span className="min-w-0 shrink-0 text-sm font-medium">{name}</span>
         {row.identified ? (
           <UserCheck01Icon
             aria-label="Signed in"

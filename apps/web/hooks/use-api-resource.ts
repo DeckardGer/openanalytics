@@ -21,13 +21,43 @@ type Settled<T> =
   | { status: "ready"; data: T }
   | { status: "error"; error: ErrorPresentation };
 
+/** How long a retryable failure waits before its one automatic second ask. */
+export const AUTO_RETRY_DELAY_MS = 1_500;
+
+export type ApiResourceOptions = {
+  /**
+   * Ask once more, after `AUTO_RETRY_DELAY_MS`, when a read fails with an
+   * error the contract calls retryable (a shed `503`, a rate limit), before
+   * the failure is shown. Once per request, never a loop: a gateway shedding
+   * load is not helped by every card asking again and again. The state stays
+   * `loading` while it waits, so a failure the second ask cures never shows.
+   */
+  autoRetry?: boolean;
+};
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true }
+    );
+  });
+}
+
 /**
  * `load` must be stable — wrap it in `useCallback` at the call site, or the
  * request refires on every render.
  */
 export function useApiResource<T>(
-  load: (signal: AbortSignal) => Promise<T>
+  load: (signal: AbortSignal) => Promise<T>,
+  options: ApiResourceOptions = {}
 ): ApiResource<T> {
+  const autoRetry = options.autoRetry === true;
   const router = useRouter();
   const [attempt, setAttempt] = React.useState(0);
   // The dashboard-wide refresh pulse: part of the request identity, so a
@@ -49,7 +79,16 @@ export function useApiResource<T>(
   React.useEffect(() => {
     const controller = new AbortController();
 
-    token.load(controller.signal).then(
+    const first = token.load(controller.signal);
+    const answer = autoRetry
+      ? first.catch(async (error: unknown) => {
+          if (controller.signal.aborted || !presentError(error).retryable) throw error;
+          await wait(AUTO_RETRY_DELAY_MS, controller.signal);
+          return token.load(controller.signal);
+        })
+      : first;
+
+    answer.then(
       (data) => {
         if (controller.signal.aborted) return;
         setSettled({ token, result: { status: "ready", data } });
@@ -68,7 +107,7 @@ export function useApiResource<T>(
     );
 
     return () => controller.abort();
-  }, [token, router]);
+  }, [token, router, autoRetry]);
 
   const retry = React.useCallback(() => setAttempt((n) => n + 1), []);
 

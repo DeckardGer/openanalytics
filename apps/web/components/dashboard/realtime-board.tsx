@@ -16,7 +16,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import * as React from "react";
 import { Favicon } from "@/components/dashboard/site-favicon";
-import { anonName } from "@/components/dashboard/anon-identity";
+import { anonName, anonNames } from "@/components/dashboard/anon-identity";
 import { timeAgo, useClockBucket } from "@/components/dashboard/realtime-clock";
 import { RealtimeConnectionBanner } from "@/components/dashboard/realtime-status";
 import { JourneyEntryRow } from "@/components/dashboard/revenue-transactions";
@@ -520,7 +520,13 @@ export function RealtimeBoard() {
       });
     }
     past.sort((a, b) => a.secondsAgo - b.secondsAgo);
-    return [...present, ...past];
+    // Two different visitors on the board never wear one name.
+    const all = [...present, ...past];
+    const names = anonNames(all.map((visitor) => visitor.hash));
+    return all.map((visitor) => ({
+      ...visitor,
+      name: names.get(visitor.hash) ?? visitor.name,
+    }));
   }, [snapshot, feed, recentItems, nowS]);
   const online = visitors.filter((visitor) => visitor.online);
   const earlier = visitors.filter((visitor) => !visitor.online);

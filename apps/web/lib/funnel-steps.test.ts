@@ -53,4 +53,14 @@ describe("funnel steps in the editor", () => {
       "plan_selected · plan=yearly"
     )
   })
+
+  it("labels the tracker's own events in words, never as their oa: name", () => {
+    expect(stepLabel("oa:purchase")).toBe("Returned from a checkout")
+    expect(stepLabel("oa:checkout")).toBe("Started a checkout")
+    expect(stepLabel("oa:outbound_link")).toBe("Outbound link click")
+    expect(stepLabel("oa:scroll_50")).toBe("Scrolled 50%")
+    expect(stepLabel('{"event":"oa:outbound_link","where":{"host":"github.com"}}')).toBe(
+      "Outbound link click · host=github.com"
+    )
+  })
 })

@@ -1,8 +1,11 @@
-import { createElement } from "react"
+// @vitest-environment happy-dom
+import { createElement, useState } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import type { ExclusionLists } from "@/lib/exclusions"
+import { allByRole, byRole, click, mount, typeInto, unmountAll } from "@/lib/testing/dom"
+
+import { EXCLUSION_LIMITS, exclusionCountryOptions, type ExclusionLists } from "@/lib/exclusions"
 import { ExclusionsForm, ExclusionsViewerNotice } from "./exclusions-form"
 
 const lists = (overrides: Partial<ExclusionLists> = {}): ExclusionLists => ({
@@ -36,7 +39,9 @@ describe("the exclusions block", () => {
     expect(html).toContain('aria-label="Remove staging.example.com"')
     // A country reads as its name, and the picker will not offer it twice.
     expect(html).toContain('aria-label="Remove Germany"')
-    expect(html).toMatch(/<option disabled="" value="DE">Germany<\/option>/)
+    // Countries are picked from the app's own searchable list, not typed.
+    expect(html).toMatch(/<button[^>]*id="exclusions-countries-input"/)
+    expect(html).toContain("Add a country…")
     expect(html).toContain(
       "Visits from these addresses aren&#x27;t counted. Use it for your office or your own devices."
     )
@@ -70,5 +75,80 @@ describe("the exclusions block", () => {
     const html = renderToStaticMarkup(createElement(ExclusionsViewerNotice))
     expect(html).toContain("Only an owner or admin can see and change the lists.")
     expect(html).not.toContain("<input")
+  })
+})
+
+describe("the country picker", () => {
+  afterEach(() => unmountAll())
+
+  function Harness({
+    onChange,
+    initial = ["DE"],
+  }: {
+    onChange: (next: ExclusionLists) => void
+    initial?: string[]
+  }) {
+    const [value, setValue] = useState(lists({ countries: initial }))
+    return createElement(ExclusionsForm, {
+      busy: false,
+      canEdit: true,
+      countryActive: true,
+      error: null,
+      exclusions: value,
+      onChange: (next: ExclusionLists) => {
+        setValue(next)
+        onChange(next)
+      },
+    })
+  }
+
+  const picker = () => byRole("combobox", "Countries")
+  const search = () => byRole("combobox", "Search countries") as HTMLInputElement
+
+  it("is the app's own list, named by its block, with no native select", () => {
+    mount(createElement(Harness, { onChange: () => {} }))
+    expect(document.querySelector("select")).toBeNull()
+    expect(picker().tagName).toBe("BUTTON")
+    expect(picker().textContent).toContain("Add a country…")
+  })
+
+  it("finds a country by what is typed and adds it", async () => {
+    const onChange = vi.fn()
+    mount(createElement(Harness, { onChange }))
+    await click(picker())
+    await typeInto(search(), "nether")
+    // Anywhere in the name, not only its start.
+    expect(allByRole("option").map((option) => option.textContent?.trim())).toEqual([
+      "Caribbean Netherlands",
+      "Netherlands",
+    ])
+    await click(byRole("option", "Netherlands"))
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ countries: ["DE", "NL"] }))
+    // The picker is an "add" button: it does not hold what was added.
+    expect(picker().textContent).toContain("Add a country…")
+    expect(byRole("button", "Remove Netherlands")).toBeTruthy()
+  })
+
+  it("offers a country already on the list, but not to pick again", async () => {
+    const onChange = vi.fn()
+    mount(createElement(Harness, { onChange }))
+    await click(picker())
+    await typeInto(search(), "germ")
+    const germany = byRole("option", "Germany")
+    expect(germany.getAttribute("aria-disabled")).toBe("true")
+    await click(germany)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("closes once the list is full, and says so", () => {
+    const limit = EXCLUSION_LIMITS.countries
+    const codes = exclusionCountryOptions()
+      .slice(0, limit)
+      .map((option) => option.code)
+    mount(createElement(Harness, { onChange: () => {}, initial: codes }))
+    expect(picker().textContent).toContain(`${limit} of ${limit}`)
+    const closed =
+      picker().hasAttribute("disabled") || picker().getAttribute("aria-disabled") === "true"
+    expect(closed).toBe(true)
   })
 })

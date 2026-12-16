@@ -4,8 +4,9 @@ import * as React from "react";
 import { NoteGlyph } from "@/components/dashboard/chart-marker-glyphs";
 import { PlusIcon } from "@/components/icons/hugeicons";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { DateField } from "@/components/ui/date-field";
 import { Textarea } from "@/components/ui/textarea";
+import { TimeField } from "@/components/ui/time-field";
 import type { ChartNote } from "@/lib/api";
 import {
   fromZonedInput,
@@ -15,6 +16,7 @@ import {
   noteTextProblem,
   toZonedInput,
 } from "@/lib/chart-notes";
+import { parseTime, todayIn } from "@/lib/date-time-field";
 import { cn } from "@/lib/utils";
 
 /**
@@ -70,7 +72,15 @@ export function NoteForm({
 }) {
   const id = `${FORM_ID_PREFIX}-${React.useId()}`;
   const [initialWhen] = React.useState(() => toZonedInput(initialAtMs, timeZone));
-  const [when, setWhen] = React.useState(initialWhen);
+  // The day and the time are two fields now, the app's own rather than the
+  // browser's `datetime-local`; together they make the same wall-clock
+  // value it held ("2026-07-11T12:00"), read on the chart's zone as before.
+  const [day, setDay] = React.useState(() => initialWhen.slice(0, 10));
+  const [time, setTime] = React.useState(() => initialWhen.slice(11));
+  // The calendar marks today on the chart's clock, read once as the form opens.
+  const [today] = React.useState(() => todayIn(Date.now(), timeZone));
+  const typedTime = parseTime(time);
+  const when = typedTime === null ? "" : `${day}T${typedTime}`;
   const [text, setText] = React.useState(initialText);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -122,16 +132,18 @@ export function NoteForm({
           </label>
           <span className="truncate text-muted-foreground">{timeZone}</span>
         </div>
-        <Input
-          aria-invalid={atMs === null || undefined}
-          id={`${id}-when`}
-          onChange={(event) => setWhen(event.target.value)}
-          required
-          size="sm"
-          step={60}
-          type="datetime-local"
-          value={when}
-        />
+        <div className="flex gap-1.5">
+          <DateField
+            className="flex-1"
+            id={`${id}-when`}
+            label="Date"
+            onChange={setDay}
+            size="sm"
+            today={today}
+            value={day}
+          />
+          <TimeField label="Time" onChange={setTime} size="sm" value={time} />
+        </div>
       </div>
       <div className="flex flex-col gap-1">
         <div className="flex items-baseline justify-between gap-2 text-xs">

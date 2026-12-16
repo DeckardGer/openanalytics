@@ -1195,6 +1195,13 @@ Found in review of the release candidate, in features this release adds.
   connected, where it read both fact tables every minute and wrote its state
   every five. The first sale alert after connecting can be five minutes late;
   nothing in between is skipped.
+- **The dashboard's dropdowns and date pickers are its own.** The eight native
+  selects (the filter builder, funnel window, alert sensitivity and summary
+  hour, reporting currency, widget surface and window, excluded countries)
+  are the house select, and Filter by and the country picker are searchable.
+  A chart note's time and an import's cutover day are picked in the app's
+  calendar, with a typed 24-hour time for the note. The values stored are
+  the same; nothing to do by hand.
 
 - **The overview chart's refunds and notes look like the rest of it.** A day
   with refunds is one revenue bar: the kept revenue solid, the refunded part
@@ -1324,6 +1331,33 @@ Found in review of the release candidate, in features this release adds.
   (967,958 rows read before on 200k events, 200,000 after, the same answer).
 - **A projected batch of subscriptions or invoices is marked in one
   statement** instead of up to 500.
+- **A failed read no longer makes a dashboard card disappear.** The
+  Subscriptions card and "Most valuable traffic" hid themselves on any failed
+  read, so a shed `503` looked like a site with no subscriptions or no
+  provider. They now keep their frame with the error and Try again; the
+  Subscriptions card asks a retryable failure again once by itself first. A
+  `403` or `404` still hides them.
+- **The transaction list says what a row is.** A trial's zero-value start
+  order read "€0.00 Charge · paid"; it reads "Trial started". A refund row
+  showed the provider's object id; it names the refunded product when that
+  charge is in the list ("Refund of …") and says "Refund" when it is not.
+- **Funnel steps name the tracker's own events in words.** A step on
+  `oa:purchase` read as its reserved name; it reads "Returned from a
+  checkout", as in a visitor profile, and `oa:checkout`, `oa:outbound_link`
+  and `oa:scroll_*` likewise, in the readings and the editor's suggestions.
+- **The account menu has no Billing row on a self-hosted install.** It led to
+  an Account tab that only the hosted build has; the row now shows only where
+  that tab exists.
+- **Two visitors in one list no longer share a generated name.** The names
+  were 256 (16 adjectives by 16 animals), so a list of fifty nearly always
+  held a pair; they are now 4,096, and two visitors who still share one in a
+  list each get a short tag from their own id ("Wandering Ibis · K3"). Names
+  stay fixed per visitor id, but every visitor's name changes once with this
+  release.
+- **"New vs returning" says how it counts.** Its rows count visitors with a
+  visit starting in the range, a visit with no page view included, while
+  Visitors counts who viewed a page, so "Returning 700" can sit beside 698
+  Visitors under that filter. The ⓘ now says so; the numbers are unchanged.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 

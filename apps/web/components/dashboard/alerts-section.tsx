@@ -12,6 +12,14 @@ import { BellIcon, CircleDashedIcon } from "@/components/icons/hugeicons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectPrimitive,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { SkeletonBar, SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { Switch } from "@/components/ui/switch";
 import { useApiResource } from "@/hooks/use-api-resource";
@@ -682,7 +690,21 @@ function Check({
   );
 }
 
-function RuleEditor({
+const SENSITIVITY_ITEMS = [
+  { value: "low", label: "Low — 3× or a third" },
+  { value: "medium", label: "Medium — 2× or half" },
+  { value: "high", label: "High — 1.5× or 60%" },
+];
+
+const HOUR_ITEMS = Array.from({ length: 24 }, (_, hour) => ({
+  value: hour,
+  label: `${String(hour).padStart(2, "0")}:00`,
+}));
+
+/** A rule's house select, as tall as the number fields in the same rows. */
+const ruleSelectClass = "min-h-9 w-auto cursor-pointer bg-white sm:min-h-9";
+
+export function RuleEditor({
   rule,
   channels,
   busy,
@@ -702,6 +724,7 @@ function RuleEditor({
   const [eventsText, setEventsText] = React.useState(
     Array.isArray(settings["events"]) ? (settings["events"] as string[]).join(", ") : ""
   );
+  const hourZoneId = React.useId();
   const set = (key: string, value: unknown) => setSettings((prev) => ({ ...prev, [key]: value }));
   const bool = (key: string) => settings[key] === true;
   const num = (key: string, fallback: number) =>
@@ -754,18 +777,27 @@ function RuleEditor({
             <Check checked={bool("spikes")} label="Spikes" onChange={(v) => set("spikes", v)} />
             <Check checked={bool("drops")} label="Drops" onChange={(v) => set("drops", v)} />
           </div>
-          <label className="flex flex-wrap items-center gap-2 text-sm">
-            Sensitivity
-            <select
-              className={cn(inputClass, "w-auto")}
-              onChange={(event) => set("sensitivity", event.target.value)}
-              value={String(settings["sensitivity"] ?? "medium")}
-            >
-              <option value="low">Low — 3× or a third</option>
-              <option value="medium">Medium — 2× or half</option>
-              <option value="high">High — 1.5× or 60%</option>
-            </select>
-          </label>
+          <Select<string>
+            items={SENSITIVITY_ITEMS}
+            onValueChange={(next) => {
+              if (next !== null) set("sensitivity", next);
+            }}
+            value={String(settings["sensitivity"] ?? "medium")}
+          >
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <SelectPrimitive.Label>Sensitivity</SelectPrimitive.Label>
+              <SelectTrigger className={ruleSelectClass}>
+                <SelectValue />
+              </SelectTrigger>
+            </div>
+            <SelectPopup>
+              {SENSITIVITY_ITEMS.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
           <label className="flex flex-wrap items-center gap-2 text-sm">
             Only from
             <input
@@ -828,21 +860,34 @@ function RuleEditor({
             <Check checked={bool("daily")} label="Daily" onChange={(v) => set("daily", v)} />
             <Check checked={bool("weekly")} label="Weekly (Mondays)" onChange={(v) => set("weekly", v)} />
           </div>
-          <label className="flex flex-wrap items-center gap-2 text-sm">
-            At
-            <select
-              className={cn(inputClass, "w-auto")}
-              onChange={(event) => set("hour", Number(event.target.value))}
-              value={num("hour", 8)}
+          <Select<number>
+            items={HOUR_ITEMS}
+            onValueChange={(next) => {
+              if (next !== null) set("hour", next);
+            }}
+            value={num("hour", 8)}
+          >
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <SelectPrimitive.Label>At</SelectPrimitive.Label>
+              <SelectTrigger
+                aria-describedby={hourZoneId}
+                className={cn(ruleSelectClass, "min-w-24")}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <span id={hourZoneId}>in the site’s reporting timezone</span>
+            </div>
+            <SelectPopup
+              alignItemWithTrigger={false}
+              className="max-h-[min(20rem,var(--available-height))]"
             >
-              {Array.from({ length: 24 }, (_, hour) => (
-                <option key={hour} value={hour}>
-                  {String(hour).padStart(2, "0")}:00
-                </option>
+              {HOUR_ITEMS.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
               ))}
-            </select>
-            in the site’s reporting timezone
-          </label>
+            </SelectPopup>
+          </Select>
         </div>
       ) : null}
 

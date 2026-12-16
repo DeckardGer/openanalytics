@@ -135,6 +135,23 @@ export function ComboboxInput({
   );
 }
 
+/**
+ * Names the trigger, for a combobox whose search field is inside its popup
+ * (the searchable-select pattern) rather than being the control itself.
+ */
+export function ComboboxLabel({
+  className,
+  ...props
+}: ComboboxPrimitive.Label.Props): React.ReactElement {
+  return (
+    <ComboboxPrimitive.Label
+      className={className}
+      data-slot="combobox-label"
+      {...props}
+    />
+  );
+}
+
 export function ComboboxTrigger({
   className,
   children,
@@ -151,6 +168,7 @@ export function ComboboxTrigger({
   );
 }
 
+/** Over the z-[60] modals a field can sit in, like `SelectPopup`. */
 export function ComboboxPopup({
   className,
   children,
@@ -178,7 +196,7 @@ export function ComboboxPopup({
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}
-        className="z-50 select-none"
+        className="z-[70] select-none"
         data-slot="combobox-positioner"
         side={side}
         sideOffset={sideOffset}

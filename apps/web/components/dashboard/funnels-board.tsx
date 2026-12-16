@@ -2,7 +2,6 @@
 
 import { Funnel } from "@nivo/funnel";
 import {
-  ArrowDown01Icon,
   ArrowRight01Icon,
   Cancel01Icon,
   File01Icon,
@@ -17,6 +16,14 @@ import { createPortal } from "react-dom";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { FlowDialog } from "@/components/dashboard/flow-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectPrimitive,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   SkeletonBar,
   SkeletonReveal,
@@ -39,6 +46,7 @@ import {
 } from "@/lib/api";
 import { describeClause } from "@/lib/analytics-filters";
 import { formatMoney } from "@/lib/currencies";
+import { trackerEventLabel } from "@/lib/outbound-links";
 import {
   editableStep,
   parseWhere,
@@ -916,13 +924,28 @@ function suggestionsFor(
     .slice(0, 8);
 }
 
+/**
+ * One suggestion. A tracker event reads in words first, with the reserved
+ * name it is stored as beside it, so picking one is not a guess.
+ */
+function SuggestionText({ value, event }: { value: string; event: boolean }) {
+  const label = event ? trackerEventLabel(value) : null;
+  if (label === null) return <>{value}</>;
+  return (
+    <>
+      <span className="text-foreground/80">{label}</span>
+      <span className="text-muted-foreground/60"> · {value}</span>
+    </>
+  );
+}
+
 /** Where the suggestion list anchors — under the focused input. */
 function anchorRect(element: HTMLInputElement) {
   const rect = element.getBoundingClientRect();
   return { left: rect.left, top: rect.bottom + 4, width: rect.width };
 }
 
-function FunnelEditor({
+export function FunnelEditor({
   def,
   siteId,
   onClose,
@@ -949,6 +972,12 @@ function FunnelEditor({
   const [scope, setScope] = React.useState<FunnelScope>(
     def?.scope ?? "visitor"
   );
+  const windowItems = [
+    ...(WINDOW_OPTIONS.some((option) => option.ms === windowMs)
+      ? []
+      : [{ ms: windowMs, label: windowLabel(windowMs) }]),
+    ...WINDOW_OPTIONS,
+  ].map((option) => ({ value: option.ms, label: option.label }));
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [step, setStep] = React.useState<1 | 2>(1);
@@ -1249,6 +1278,13 @@ function FunnelEditor({
                       }
                       value={row.value}
                     />
+                    {/* The tracker's own events are stored by their reserved
+                        name, which the input keeps; the words sit beside it. */}
+                    {row.kind === "event" && trackerEventLabel(row.value.trim()) ? (
+                      <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                        {trackerEventLabel(row.value.trim())}
+                      </span>
+                    ) : null}
                     {row.kind === "event" ? (
                       <input
                         aria-label={`Step ${index + 1} properties`}
@@ -1335,7 +1371,10 @@ function FunnelEditor({
                         }}
                         type="button"
                       >
-                        {value}
+                        <SuggestionText
+                          event={activeStep.kind === "event"}
+                          value={value}
+                        />
                       </button>
                     ))}
                   </div>
@@ -1347,34 +1386,33 @@ function FunnelEditor({
       ) : (
         <div className="flex flex-col gap-3 p-4">
           <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-muted-foreground">
-                Window
-              </span>
-              {/* Native select on purpose: the house Select portals its
-                  popup at z-50, under this modal's z-[60]. The chevron is
-                  ours because `appearance-none` removed the platform's. */}
-              <span className="relative">
-                <select
-                  className={cn(
-                    editorInputClass,
-                    "cursor-pointer appearance-none pr-8"
-                  )}
-                  onChange={(event) => setWindowMs(Number(event.target.value))}
-                  value={windowMs}
-                >
-                  {WINDOW_OPTIONS.map((option) => (
-                    <option key={option.ms} value={option.ms}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <ArrowDown01Icon
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/70"
-                />
-              </span>
-            </label>
+            {/* The house select, whose list positions at z-[70], over this
+                modal's z-[60]. A stored window the list does not offer (one
+                written through the API) joins it, so opening the editor
+                never changes it. */}
+            <Select<number>
+              items={windowItems}
+              onValueChange={(next) => {
+                if (next !== null) setWindowMs(next);
+              }}
+              value={windowMs}
+            >
+              <div className="flex flex-col gap-1.5">
+                <SelectPrimitive.Label className="text-xs font-medium text-muted-foreground">
+                  Window
+                </SelectPrimitive.Label>
+                <SelectTrigger className="min-h-9 cursor-pointer bg-white sm:min-h-9">
+                  <SelectValue />
+                </SelectTrigger>
+              </div>
+              <SelectPopup>
+                {windowItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-muted-foreground">
                 Count by

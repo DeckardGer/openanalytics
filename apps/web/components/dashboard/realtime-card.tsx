@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import { useParams } from "next/navigation";
 import * as React from "react";
-import { anonName } from "@/components/dashboard/anon-identity";
+import { anonNames } from "@/components/dashboard/anon-identity";
 import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import {
   secondsSince,
@@ -224,6 +224,10 @@ export function RealtimeCard() {
         .slice(0, 5),
     [present]
   );
+  const names = React.useMemo(
+    () => anonNames(latest.map((visitor) => visitor.visitor)),
+    [latest]
+  );
 
   if (snapshot === null) {
     // No data yet: connecting, first reconnect, or access already lost. The
@@ -262,7 +266,7 @@ export function RealtimeCard() {
                   <div className="flex items-center gap-2.5 px-5 py-1.5">
                     <UserAvatar seed={visitor.visitor} size={20} />
                     <span className="shrink-0 text-sm font-medium">
-                      {anonName(visitor.visitor)}
+                      {names.get(visitor.visitor)}
                     </span>
                     {/* Mono, because it is a path: the same treatment the
                         Realtime board and the revenue card give one. */}
