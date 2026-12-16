@@ -983,6 +983,7 @@ function deliveryWorld(
     enqueueEmail: async (email, key) => {
       if (options.enqueueFails) throw options.enqueueFails
       emails.push({ email, key })
+      return true
     },
     replaceSecret: async (channelId) => {
       secrets.push({ channelId })

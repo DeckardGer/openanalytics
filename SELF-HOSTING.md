@@ -868,6 +868,12 @@ services by hand:
 - **gateway before api.** The api sends a field on every gateway query that an
   older gateway rejects outright, so an api-first deploy breaks analytics reads
   for the length of the window; gateway-first has no window at all.
+- **the worker with the migrations.** A site deletion is completed only by a
+  worker that knows every table the migrated database holds, so between the
+  migrations and the new worker starting no site deletion finishes. They are
+  still accepted and worked, and the new worker redoes whatever an older one
+  could not have done; do not leave an old worker running against a migrated
+  database for longer than the upgrade takes.
 - **ClickHouse needs a recreate, not a restart**, whenever its users or grants
   change. `docker compose restart` re-runs the entrypoint with the container's
   _original_ environment, so the new value silently never arrives:
@@ -1279,8 +1285,13 @@ subscription, so MRR does too. Payments are unaffected by all of this: they
 are the order's own amount after discounts and before tax.
 
 **An existing Polar connection after the upgrade** labels payments from its
-next sync onwards, and for the orders inside the sync window. To label the
-whole history and load every existing subscription, disconnect Polar and
+next sync onwards. The orders it already holds are read again once, by the
+upgraded worker, back to the oldest subscription order that could be affected
+— within an hour of the worker starting, and only for a site that has such
+orders. The worker records that on the connection when its own walk finishes,
+so a worker from before the upgrade that happens to pick the job up does not
+count and the walk is simply asked for again. To load every existing
+subscription as well, disconnect Polar and
 connect it again with a token that has the three scopes: a disconnect keeps
 the revenue history, and the new connection runs the full backfill
 (subscriptions since the account began, orders for the backfill window). The
@@ -1973,6 +1984,14 @@ draining — usually a ClickHouse credential or a missing grant on a new table.
 `CLICKHOUSE_MAINTENANCE_USER` and `CLICKHOUSE_MAINTENANCE_PASSWORD`, and the
 `oa_maintenance` user must exist in ClickHouse — which needs a container
 recreate, not a restart.
+
+The other cause is a worker older than the database. From 0.12.0 the database
+refuses to mark a site deleted for a worker that does not know every table a
+deletion has to empty: the worker's log shows `OA003` and "cannot be completed
+by this build". Nothing is lost and nothing is reported erased — upgrade the
+worker and the deletion finishes on its own. A deletion left like that for
+about an hour is given up on (`JOB_MAX_ATTEMPTS`); the site stays in
+`deleting`, and deleting it again resumes the same deletion.
 
 **An excluded IP address is still counted.** IP exclusions match the address
 the collector reads from `X-Real-IP`, the same one geo uses. If every visitor

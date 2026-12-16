@@ -15,7 +15,6 @@ import {
   type AlertEvent,
 } from '@openanalytics/domain'
 import {
-  EMAIL_OUTBOX_TOPIC,
   alertEmailRefJson,
   type AlertEmailRef,
   type AlertWebhookSender,
@@ -24,7 +23,7 @@ import {
 import type { Logger, Metrics } from '@openanalytics/observability'
 import {
   claimNextAlertDelivery,
-  enqueueOutbox,
+  enqueueAlertEmail,
   listAlertEmailRecipients,
   reclaimExpiredAlertDeliveries,
   replaceAlertChannelSecret,
@@ -106,7 +105,8 @@ export interface AlertsDeliveryStore {
     channelCooldownUntil?: Date
   }): Promise<boolean>
   recipients(siteId: string): Promise<AlertEmailRecipient[]>
-  enqueueEmail(email: AlertEmailToQueue, idempotencyKey: string): Promise<void>
+  /** False when nothing was queued because the site is being deleted. */
+  enqueueEmail(email: AlertEmailToQueue, idempotencyKey: string): Promise<boolean>
   replaceSecret(channelId: string, stored: string, keyVersion: string): Promise<void>
   coolBotDown(botId: string, until: Date, now: Date): Promise<void>
 }
@@ -126,9 +126,11 @@ export function createAlertsDeliveryStore(db: Database): AlertsDeliveryStore {
       }),
     settle: (input) => settleAlertDelivery(db, input),
     recipients: (siteId) => listAlertEmailRecipients(db, siteId),
-    enqueueEmail: async (email, idempotencyKey) => {
-      await enqueueOutbox(db, {
-        topic: EMAIL_OUTBOX_TOPIC,
+    // Fenced on the site: a rendered message is not left in the outbox of a
+    // site whose deletion has started (`enqueueAlertEmail`).
+    enqueueEmail: (email, idempotencyKey) =>
+      enqueueAlertEmail(db, {
+        siteId: email.ref.siteId,
         // No address: the email drain reads it when it sends.
         payload: {
           kind: 'alert',
@@ -139,8 +141,7 @@ export function createAlertsDeliveryStore(db: Database): AlertsDeliveryStore {
           alert: alertEmailRefJson(email.ref),
         },
         idempotencyKey,
-      })
-    },
+      }),
     replaceSecret: (channelId, stored, keyVersion) =>
       replaceAlertChannelSecret(db, { channelId, stored, keyVersion }),
     coolBotDown: (botId, until, now) => setTelegramBotCooldown(db, { botId, until, now }),
@@ -300,7 +301,7 @@ async function send(deps: AlertsDeliveryDeps, delivery: ClaimedAlertDelivery): P
       for (const recipient of recipients) {
         const owner = recipient.role === 'owner'
         const rendered = renderAlertEmail(compose(owner))
-        await deps.store.enqueueEmail(
+        const queued = await deps.store.enqueueEmail(
           {
             ref: {
               deliveryId: delivery.id,
@@ -317,6 +318,10 @@ async function send(deps: AlertsDeliveryDeps, delivery: ClaimedAlertDelivery): P
           // Stable per (delivery, member): a reclaimed delivery queues nothing twice.
           `alert:${delivery.id}:${recipient.memberId}`,
         )
+        // The site's deletion started after this delivery was claimed. Nothing
+        // was queued for this recipient and nothing will be for the rest; what
+        // an earlier recipient got queued goes with the site's purge.
+        if (!queued) return { kind: 'suppressed', error: 'site_deleting' }
       }
       return { kind: 'queued', recipients: recipients.length }
     }

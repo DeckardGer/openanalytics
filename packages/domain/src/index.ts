@@ -529,6 +529,7 @@ export {
   registerDeletionExtension,
   SITE_DELETION_PHASES,
   SITE_DELETION_TARGETS,
+  SITE_DELETION_VOCABULARY,
   isAccountDeletionPhase,
   isSiteDeletionPhase,
   type AccountDeletionPhase,
