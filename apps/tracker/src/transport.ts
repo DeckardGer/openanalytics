@@ -46,38 +46,6 @@ export function endpoint(base: string, path: string): string {
   return base.replace(/\/+$/, '') + path
 }
 
-/** Split a run of events into batches inside both contract limits. */
-function chunk(events: readonly TrackerEvent[], serialize: (batch: TrackerEvent[]) => string) {
-  const batches: TrackerEvent[][] = []
-  let current: TrackerEvent[] = []
-
-  for (const event of events) {
-    current.push(event)
-    if (current.length >= MAX_EVENTS_PER_BATCH) {
-      batches.push(current)
-      current = []
-    }
-  }
-  if (current.length > 0) batches.push(current)
-
-  // Byte limit second: one oversized batch is halved until it fits, so a single
-  // large event cannot wedge the queue.
-  const sized: TrackerEvent[][] = []
-  const stack = batches.reverse()
-  while (stack.length > 0) {
-    const batch = stack.pop()
-    if (!batch || batch.length === 0) continue
-    if (batch.length === 1 || serialize(batch).length <= MAX_BATCH_BYTES) {
-      sized.push(batch)
-      continue
-    }
-    const middle = Math.ceil(batch.length / 2)
-    stack.push(batch.slice(middle), batch.slice(0, middle))
-  }
-
-  return sized
-}
-
 export function createTransport(deps: TransportDeps) {
   const eventsUrl = endpoint(deps.collectorUrl, '/v1/events')
   const heartbeatUrl = endpoint(deps.collectorUrl, '/v1/realtime/heartbeat')
@@ -99,9 +67,6 @@ export function createTransport(deps: TransportDeps) {
       client_visitor_id: visitorId,
       ...fields,
     })
-
-  const body = (events: readonly TrackerEvent[], visitorId?: string): string =>
-    envelope({ context: deps.context, events }, visitorId)
 
   const requeue = (events: readonly TrackerEvent[], reason: string): void => {
     deps.queue.push(events, deps.now())
@@ -171,11 +136,21 @@ export function createTransport(deps: TransportDeps) {
     // Retry records deliberately carry no visitor token or permission.
     // Send them separately so a subsequent grant cannot identify them.
     const send = (pending: TrackerEvent[], id?: string) => {
-      const serialize = (events: TrackerEvent[]) => body(events, id)
-      for (const batch of chunk(pending, serialize)) {
-        const payload = serialize(batch)
-        if (options.beacon === true) sendBeacon(payload, batch)
-        else void post(payload, batch)
+      // Reuse the payload we measured. Each slice starts with at most 100
+      // events, so even the largest needs at most seven halvings. Visit the
+      // left half first to keep send order.
+      const deliver = (events: TrackerEvent[]): void => {
+        const payload = envelope({ context: deps.context, events }, id)
+        if (events.length > 1 && payload.length > MAX_BATCH_BYTES) {
+          const middle = Math.ceil(events.length / 2)
+          deliver(events.slice(0, middle))
+          deliver(events.slice(middle))
+        } else if (options.beacon === true) sendBeacon(payload, events)
+        else void post(payload, events)
+      }
+      const count = pending.length
+      for (let i = 0; i < count; i += MAX_EVENTS_PER_BATCH) {
+        deliver(pending.slice(i, i + MAX_EVENTS_PER_BATCH))
       }
     }
     const queued = deps.queue.take(deps.now())

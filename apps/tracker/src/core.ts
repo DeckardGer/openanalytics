@@ -341,6 +341,10 @@ export function createTracker(options: TrackerOptions): Tracker {
   // hint would be stripped before it), then go once per id.
   // id → the event name while it waits, '' once sent.
   const links: Record<string, string> = {}
+  const discardPendingLinks = (): void => {
+    // Preserve the once-per-id marker for conversions already sent.
+    for (const id in links) if (links[id]) delete links[id]
+  }
   const sendLinks = (): void => {
     if (config.attributedRevenue)
       for (const id in links) {
@@ -369,6 +373,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     // A UUID's length and alphabet; the matcher compares the whole id anyway.
     const checkout =
       options.autoPurchase !== false &&
+      !blocked() &&
       /[?&]checkout_id=([\da-f-]{36})(&|$)/.exec(win.location?.search ?? '')
     if (checkout) link('oa:purchase', checkout[1] as string)
 
@@ -622,8 +627,11 @@ export function createTracker(options: TrackerOptions): Tracker {
     },
 
     checkoutRef() {
-      ref ||= 'oa_' + uuidV7()
-      link('oa:checkout', ref)
+      // Keep the public reference stable, but only its creation can link it.
+      if (!ref) {
+        ref = 'oa_' + uuidV7()
+        if (!blocked()) link('oa:checkout', ref)
+      }
       return ref
     },
 
@@ -631,7 +639,10 @@ export function createTracker(options: TrackerOptions): Tracker {
 
     consent(state) {
       privacy.setConsent(state)
-      if (state !== 'granted') visitorConsent(false)
+      if (state !== 'granted') {
+        discardPendingLinks()
+        visitorConsent(false)
+      }
     },
 
     visitorConsent,
@@ -648,7 +659,8 @@ export function createTracker(options: TrackerOptions): Tracker {
       else if (config.heartbeatIntervalSeconds !== previousInterval) heartbeat.restart()
       else heartbeat.start()
       resume()
-      sendLinks()
+      if (blocked()) discardPendingLinks()
+      else sendLinks()
     },
 
     flush: () => transport.flush(),

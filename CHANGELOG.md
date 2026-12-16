@@ -1203,6 +1203,14 @@ Found in review of the release candidate, in features this release adds.
   `docs/crawlers/openanalytics-crawlers.ts` sent only the path; it now sends
   the URL without its query string. A sender that posts a bare `path` gets no
   hostname exclusion.
+- **Checkout linking respects consent at the time of checkout.** Granting
+  consent later cannot replay an earlier confirmation page or checkout
+  reference. Withdrawing consent drops links still waiting for site settings.
+- **Completed scroll goals no longer cancel a site's own timer** when a
+  single-page app changes routes or the tracker stops.
+- **Scroll tracking does less work.** Depth checks share one document height
+  per frame and stop at 100%. New scroll goals are found in inserted elements
+  without rescanning the page.
 
 - **Deleting a site removes its alert emails** from the shared outbox,
   queued and sent, and an alert in flight when the deletion starts queues
