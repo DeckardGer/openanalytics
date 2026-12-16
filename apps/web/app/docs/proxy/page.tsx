@@ -138,11 +138,14 @@ export default function ProxyDocsPage() {
         <p>
           In Settings, Installation, under <b>Serve through your own domain</b>,
           choose <b>Create proxy key</b>. It is a Server ingest key named
-          &ldquo;{PROXY_KEY_NAME}&rdquo; (<Code>oa_ik_…</Code>), shown once.
-          Store it as the secret <Code>{PROXY_KEY_ENV}</Code> wherever the
-          proxy runs. Any of the site&apos;s Server ingest keys works; a
-          separate one lets you revoke the proxy without touching your
-          server events.
+          &ldquo;{PROXY_KEY_NAME}&rdquo; (<Code>oa_ik_…</Code>) with the{" "}
+          <Code>ingest:proxy</Code> grant, shown once. Store it as the secret{" "}
+          <Code>{PROXY_KEY_ENV}</Code> wherever the proxy runs. It vouches for
+          the addresses your proxy forwards and does nothing else: the
+          collector&apos;s server routes refuse it, so a copy that leaks from
+          your edge platform cannot send a single event. A Server ingest key
+          with the full <Code>ingest:write</Code> grant also works, but a
+          proxy has no use for the rest of it.
         </p>
         <DocNote>
           The key never goes in your HTML. It lets its holder state a

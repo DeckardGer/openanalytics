@@ -1180,8 +1180,13 @@ export {
 export {
   INGEST_SCOPE,
   INGEST_SCOPES,
+  PROXY_INGEST_SCOPE,
   SERVER_INGEST_KEY_TYPE,
+  SERVER_INGEST_SCOPES,
+  canVouchForProxy,
   hasIngestScope,
+  ingestScopesFrom,
+  isIngestScope,
   type IngestScope,
 } from './server-ingest.ts'
 

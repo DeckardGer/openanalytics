@@ -49,6 +49,10 @@ const NOW = new Date('2026-12-15T12:00:00.000Z')
 const TRACKING_KEY = 'oa_pk_testkey_000000'
 const PROXY_KEY = 'oa_ik_proxykey_0000000000000000000000000000000000'
 const OTHER_SITE_KEY = 'oa_ik_othersite_000000000000000000000000000000000'
+/** A key minted for the proxy alone: `ingest:proxy`, not `ingest:write`. */
+const PROXY_ONLY_KEY = 'oa_ik_proxyonly_000000000000000000000000000000000'
+/** A server key whose row grants nothing a proxy can use. */
+const NO_GRANT_KEY = 'oa_ik_nogrant_00000000000000000000000000000000000'
 const IDENTITY_KEY = { keyVersion: 1, secret: 'identity-secret-for-tests-0000' }
 
 /** The address the proxy connects from, as the fronting Caddy asserts it. */
@@ -195,10 +199,22 @@ function harness(
                     ...resolved,
                     config: siteConfig(options.keyConfig),
                     keyId: 'key-proxy',
+                    keyScopes: ['ingest:write'],
                   }
                 }
+                if (key === PROXY_ONLY_KEY) {
+                  return { ...resolved, keyId: 'key-proxy-only', keyScopes: ['ingest:proxy'] }
+                }
+                if (key === NO_GRANT_KEY) {
+                  return { ...resolved, keyId: 'key-none', keyScopes: [] }
+                }
                 if (key === OTHER_SITE_KEY) {
-                  return { ...resolved, config: siteConfig({ siteId: 'site-2' }), keyId: 'key-2' }
+                  return {
+                    ...resolved,
+                    config: siteConfig({ siteId: 'site-2' }),
+                    keyId: 'key-2',
+                    keyScopes: ['ingest:proxy'],
+                  }
                 }
                 return null
               },
@@ -365,6 +381,13 @@ describe('first-party proxy — a forwarded address the site vouches for', () =>
     expect(h.realtime.touches[0]?.visitorId).toBe(visitorOf(VISITOR_IP))
   })
 
+  it('takes a proxy-only key, the least a proxy needs', async () => {
+    const h = harness()
+    await h.post('/v1/events', batch(), proxied(VISITOR_IP, PROXY_ONLY_KEY))
+    expect(h.events()[0]?.anonymous_id).toBe(visitorOf(VISITOR_IP))
+    expect(proxyOutcomes(h)).toEqual(['trusted'])
+  })
+
   it('accepts an IPv6 visitor', async () => {
     const h = harness()
     await h.post('/v1/events', batch(), proxied('2001:db8::7'))
@@ -446,6 +469,13 @@ describe('first-party proxy — anything less is the connecting address', () => 
   it('ignores it under a key past its expiry, even while a cache holds it', async () => {
     const h = harness({ keyConfig: { keyExpiresAt: new Date(NOW.getTime() - 1_000) } })
     await h.post('/v1/events', batch(), proxied())
+    expect(h.events()[0]?.anonymous_id).toBe(visitorOf(PROXY_IP))
+    expect(proxyOutcomes(h)).toEqual(['rejected'])
+  })
+
+  it('ignores it under a server key whose row grants neither ingest scope', async () => {
+    const h = harness()
+    await h.post('/v1/events', batch(), proxied(VISITOR_IP, NO_GRANT_KEY))
     expect(h.events()[0]?.anonymous_id).toBe(visitorOf(PROXY_IP))
     expect(proxyOutcomes(h)).toEqual(['rejected'])
   })

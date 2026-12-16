@@ -11126,7 +11126,8 @@ export interface components {
              *     an ingest identifier and is rejected on every read endpoint by type,
              *     before scopes are ever consulted.
              *
-             *     `["ingest:write"]` for a `server_ingest` key, always.
+             *     `["ingest:write"]` or `["ingest:proxy"]` for a `server_ingest`
+             *     key — its one grant.
              */
             scopes: (components["schemas"]["ApiKeyScope"] | components["schemas"]["IngestScope"])[] | null;
             /** @description Non-secret display prefix; never the full private secret. */
@@ -11238,8 +11239,13 @@ export interface components {
              * @description Scopes for a `private_read` key. Omitted, the key is minted with
              *     `["site:read"]` — the minimum scope, which is what §20 asks for.
              *     Rejected with `VALIDATION_FAILED` on a `tracking_write` key, which
-             *     has no scopes to grant, and on a `server_ingest` key, whose one
-             *     grant (`ingest:write`) is its type and is not a choice.
+             *     has no scopes to grant.
+             *
+             *     On a `server_ingest` key, exactly one `IngestScope`: omitted or
+             *     `["ingest:write"]` for a key that posts to `/v1/server/*`, or
+             *     `["ingest:proxy"]` for a first-party proxy's key, which only
+             *     vouches for a forwarded address. Anything else, both included, is
+             *     `VALIDATION_FAILED`.
              *
              *     `realtime:read` and `revenue:read` are `ReadScope`s that no key may
              *     hold and are `VALIDATION_FAILED` here (`code: not_available_to_keys`),
@@ -11247,7 +11253,7 @@ export interface components {
              *     never honour is a lie told once at mint time and read forever
              *     afterwards on the keys page (ADR-0043, D5).
              */
-            scopes?: components["schemas"]["ApiKeyScope"][];
+            scopes?: (components["schemas"]["ApiKeyScope"] | components["schemas"]["IngestScope"])[];
             /**
              * @description Who will hold this key's secret. Omitted, `user` — the value that
              *     revokes the key when its holder leaves the site.
@@ -12690,12 +12696,21 @@ export interface components {
             visitors: number;
         };
         /**
-         * @description The one grant a `server_ingest` key carries: it may send to
-         *     `/v1/server/events` and `/v1/server/crawler-hits` on the collector. It
-         *     reads nothing, on any endpoint.
+         * @description The one grant a `server_ingest` key carries, one per key. It reads
+         *     nothing, on any endpoint, either way.
+         *
+         *     `ingest:write` may send to `/v1/server/events` and
+         *     `/v1/server/crawler-hits` on the collector, and may vouch for a
+         *     first-party proxy.
+         *
+         *     `ingest:proxy` may only vouch for a first-party proxy: sent in
+         *     `X-OA-Proxy-Key` beside a forwarded `X-OA-Client-IP` on the browser
+         *     routes. `/v1/server/*` refuses it with `403` (`reason: proxy_only_key`),
+         *     so the key installed wherever the proxy runs cannot post an event of
+         *     its own.
          * @enum {string}
          */
-        IngestScope: "ingest:write";
+        IngestScope: "ingest:write" | "ingest:proxy";
         /**
          * @description An idempotency id of the caller's choosing: a UUID, an order number, a
          *     request id. Scoped to the site.
@@ -16509,6 +16524,20 @@ export interface components {
          *     unknown, revoked or expired key all answer alike.
          */
         ServerIngestUnauthenticated: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
+         * @description The key is live, but its grant is `ingest:proxy` (`FORBIDDEN`,
+         *     `details.reason: proxy_only_key`): it vouches for a first-party
+         *     proxy's forwarded address on the browser routes and posts nothing
+         *     here. Nothing from the request is enqueued.
+         */
+        ServerIngestProxyOnlyKey: {
             headers: {
                 [name: string]: unknown;
             };
@@ -22373,6 +22402,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["ServerIngestUnauthenticated"];
+            403: components["responses"]["ServerIngestProxyOnlyKey"];
             404: components["responses"]["SiteNotFound"];
             409: components["responses"]["ServerIngestConflict"];
             413: components["responses"]["ServerIngestTooLarge"];
@@ -22407,6 +22437,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["ServerIngestUnauthenticated"];
+            403: components["responses"]["ServerIngestProxyOnlyKey"];
             404: components["responses"]["SiteNotFound"];
             409: components["responses"]["ServerIngestConflict"];
             413: components["responses"]["ServerIngestTooLarge"];

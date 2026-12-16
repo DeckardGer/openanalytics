@@ -24,8 +24,21 @@ Releases before 0.6.0 have their notes on the
 - **The collector believes a proxy's forwarded visitor address under a key of
   the same site.** `X-OA-Client-IP` is used for geo, rate limits, the
   cookieless visitor hash and IP exclusions only with a live `server_ingest`
-  key of that site in `X-OA-Proxy-Key`; otherwise the connecting address is
-  used as before. New metric `collector_proxy_forwarded{outcome}`.
+  key of that site in `X-OA-Proxy-Key`, and only when the address is one bare
+  IP, used in its canonical spelling; otherwise the connecting address is used
+  as before. New metric `collector_proxy_forwarded{outcome}`.
+- **A proxy-only key grant, `ingest:proxy`.** A `server_ingest` key can be
+  minted with `scopes: ["ingest:proxy"]` (the Installation tab does), which
+  vouches for a proxy and nothing else: `/v1/server/events` and
+  `/v1/server/crawler-hits` answer it with `403` (`proxy_only_key`). Keys
+  minted before keep `ingest:write`, unchanged.
+- **The proxy snippets send the key only where it is read, and only to the
+  collector.** Each forwards its four paths with one method each, sends the
+  key and visitor address only with the two ingest POSTs, verifies the
+  collector's certificate (nginx: `proxy_ssl_verify on`), never follows a
+  redirect, bounds the request body at the collector's batch limit and
+  forwards and returns only allowlisted headers. They are printed only for a
+  configured https collector.
 - **A CI smoke test checks every tracker URL against the real blocklists** —
   EasyList, EasyPrivacy, uBlock Origin's filters and privacy list, AdGuard
   Tracking Protection, as the list sets uBlock Origin, Adblock Plus and AdGuard

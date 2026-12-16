@@ -1,5 +1,5 @@
 import { FIRST_PARTY_PROXY } from '@openanalytics/contracts'
-import { canonicalIpAddress } from '@openanalytics/domain'
+import { INGEST_SCOPES, canVouchForProxy, canonicalIpAddress } from '@openanalytics/domain'
 import type { Context } from 'hono'
 import { trustForwardedAddress } from './client-identity.ts'
 import type { CollectorDeps } from './deps.ts'
@@ -20,7 +20,9 @@ import { COLLECTOR_METRICS } from './metrics.ts'
  * `X-OA-Proxy-Key`. The address is believed when, and only when:
  *
  * 1. the key resolves as a live `server_ingest` key — unrevoked, unexpired,
- *    through the same cached resolver `/v1/server/*` authenticates with;
+ *    through the same cached resolver `/v1/server/*` authenticates with —
+ *    whose grant is `ingest:proxy` (minted for exactly this, and refused on
+ *    `/v1/server/*`) or `ingest:write`;
  * 2. it belongs to the site the request's tracking key resolved to — a key for
  *    site A vouches for nothing on site B;
  * 3. the address parses as one bare IPv4 or IPv6 address — not a list, not a
@@ -38,10 +40,11 @@ import { COLLECTOR_METRICS } from './metrics.ts'
  * nobody who lacks the key can choose an address — the per-address limiter,
  * the visitor hash and the exclusions stay as hard to steer as they were.
  *
- * The key confers no more than a `server_ingest` key already does: that key
- * may post events for any visitor address on `/v1/server/events`. Holding it
- * here lets a site state, for a browser request it relays, the one fact the
- * relay hides. A trusted proxy is still judged by the site-wide per-minute
+ * The key confers no more than an `ingest:write` key already does: that key
+ * may post events for any visitor address on `/v1/server/events`. A proxy's
+ * own key is minted with less — `ingest:proxy` — so the credential installed
+ * at the edge can state, for a browser request it relays, the one fact the
+ * relay hides, and cannot post a single event of its own. A trusted proxy is still judged by the site-wide per-minute
  * ceiling and the daily ceiling, which no forwarded address can move.
  *
  * Neither the key nor the address is logged, labelled or returned. The metric
@@ -116,6 +119,11 @@ async function decide(
     return outcome('unverifiable')
   }
   if (resolved === null || resolved.config.siteId !== input.siteId) return outcome('rejected')
+  // `ingest:proxy` is the grant minted for this; `ingest:write` vouches too,
+  // since it can already state any address on `/v1/server/*`.
+  // A store that reports no grant is read as `ingest:write`, the one every key
+  // had before `ingest:proxy` existed; the Postgres store always reports it.
+  if (!canVouchForProxy(resolved.keyScopes ?? INGEST_SCOPES)) return outcome('rejected')
   // A cache may hold a key past its expiry for the length of its TTL; the
   // expiry itself travels with the entry, so it is checked here, every time.
   const expiresAt = resolved.config.keyExpiresAt

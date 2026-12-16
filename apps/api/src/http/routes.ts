@@ -4,7 +4,9 @@ import {
   API_KEY_HOLDERS,
   KEY_SCOPES,
   MINIMUM_READ_SCOPE,
+  SERVER_INGEST_SCOPES,
   isApiKeyHolder,
+  isIngestScope,
   isKeyEligibleScope,
   isReadScope,
   isRecentReauth,
@@ -17,6 +19,7 @@ import {
   SITE_DOMAIN_MAX_COUNT,
   type ApiKeyHolder,
   type AssistantConfig,
+  type IngestScope,
   type ReadScope,
   type RevenueAdapterRegistry,
   type ServiceEnv,
@@ -400,13 +403,6 @@ function publicSurfaceFlagsFrom(body: Record<string, unknown>): PublicSurfaceFla
  */
 function parseRequestedScopes(raw: unknown, type: ApiKeyType): ReadScope[] | undefined {
   if (raw === undefined) return undefined
-  if (type === 'server_ingest') {
-    // Its one grant is its type (migration 0054). Accepting a `scopes` array
-    // here, even the right one, would suggest there is a choice to make.
-    validationFailed('A server ingest key always carries ingest:write and nothing else', [
-      { field: 'scopes', code: 'not_applicable' },
-    ])
-  }
   if (type !== 'private_read') {
     validationFailed('A tracking key carries no scopes', [
       { field: 'scopes', code: 'not_applicable' },
@@ -433,6 +429,26 @@ function parseRequestedScopes(raw: unknown, type: ApiKeyType): ReadScope[] | und
   // key has by construction, and a key granted `analytics:read` alone would not
   // be able to read the site context its own analytics numbers belong to.
   return [...new Set<ReadScope>([MINIMUM_READ_SCOPE, ...(raw as ReadScope[])])]
+}
+
+/**
+ * The one grant of a `server_ingest` key, or `undefined` for the default
+ * (`ingest:write`).
+ *
+ * Exactly one scope, and one of the two: `ingest:write` posts to
+ * `/v1/server/*`; `ingest:proxy` only vouches for a first-party proxy's
+ * forwarded address, so the key installed at the edge cannot post an event of
+ * its own. Both at once is refused rather than read as the wider one: an owner
+ * who asked for both meant something, and the row holds one grant.
+ */
+function parseRequestedIngestScope(raw: unknown): IngestScope | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw) || raw.length !== 1 || !isIngestScope(raw[0])) {
+    validationFailed('A server ingest key carries exactly one of ingest:write or ingest:proxy', [
+      { field: 'scopes', code: 'invalid', allowed: [...SERVER_INGEST_SCOPES] },
+    ])
+  }
+  return raw[0] as IngestScope
 }
 
 /**
@@ -1352,7 +1368,10 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
         )
       }
       const name = typeof body['name'] === 'string' ? (body['name'] as string) : undefined
-      const scopes = parseRequestedScopes(body['scopes'], type)
+      const scopes =
+        type === 'server_ingest' ? undefined : parseRequestedScopes(body['scopes'], type)
+      const ingestScope =
+        type === 'server_ingest' ? parseRequestedIngestScope(body['scopes']) : undefined
       const heldBy = parseRequestedHolder(body['held_by'], type)
       const created = await createApiKey(db, {
         siteId,
@@ -1360,6 +1379,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
         createdByUserId: actor.id,
         ...(name === undefined ? {} : { name }),
         ...(scopes === undefined ? {} : { scopes }),
+        ...(ingestScope === undefined ? {} : { ingestScope }),
         ...(heldBy === undefined ? {} : { heldBy }),
       })
       return c.json(

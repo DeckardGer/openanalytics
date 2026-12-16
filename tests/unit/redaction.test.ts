@@ -109,8 +109,9 @@ describe('secret scrubbing in free-form strings', () => {
   })
 
   it('removes the product secret keys by prefix, wherever they appear', () => {
-    const ingest = 'oa_ik_q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6Ae_Pu-WoQiRt'
-    const read = 'oa_sk_q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6Ae_Pu-WoQiRt'
+    // Assembled at run time, so the leak scan does not read them as keys.
+    const ingest = ['oa', 'ik', 'q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6Ae_Pu-WoQiRt'].join('_')
+    const read = ['oa', 'sk', 'q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6Ae_Pu-WoQiRt'].join('_')
     const scrubbed = scrubSecrets(
       `proxy refused key=${ingest}; then ${read} (x-oa-proxy-key: ${ingest})`,
     )

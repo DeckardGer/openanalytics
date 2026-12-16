@@ -30,10 +30,11 @@ import { cn } from "@/lib/utils";
  *
  * Three things a site owner needs, in the order they need them: a path on
  * their domain, a key their proxy proves itself with, and the code for their
- * platform. The key is an ordinary `server_ingest` key — the collector accepts
- * a forwarded visitor address only under a key of the same site — minted here
- * under a fixed name so the panel can tell whether one already exists, and
- * shown exactly once, masked until asked, like every secret key.
+ * platform. The key is a `server_ingest` key with the narrower `ingest:proxy`
+ * grant — the collector accepts a forwarded visitor address only under a key
+ * of the same site, and `/v1/server/*` refuses this one, so a key leaked from
+ * the edge cannot post events — shown exactly once, masked until asked, like
+ * every secret key.
  *
  * The prefix is not stored anywhere: it is only what the snippets are printed
  * with. The tracker learns it from the tag's `data-collector`.
@@ -120,7 +121,7 @@ export function FirstPartyProxyPanel({
   const proxyKeys = [...keys, ...localKeys].filter(
     (entry) =>
       entry.type === "server_ingest" &&
-      entry.name === PROXY_KEY_NAME &&
+      entry.scopes?.includes("ingest:proxy") === true &&
       entry.revoked_at === null
   );
 
@@ -129,6 +130,7 @@ export function FirstPartyProxyPanel({
       const created = await apiKeys.create(siteId, {
         type: "server_ingest",
         name: PROXY_KEY_NAME,
+        scopes: ["ingest:proxy"],
       });
       setMinted(created.raw_token);
       setRevealed(false);
@@ -144,7 +146,7 @@ export function FirstPartyProxyPanel({
         name: PROXY_KEY_NAME,
         key_prefix: raw.slice(0, 12),
         public_token: null,
-        scopes: ["ingest:write"],
+        scopes: ["ingest:proxy"],
         held_by: "site",
         rotation_required_at: null,
         created_at: new Date().toISOString(),
@@ -258,10 +260,12 @@ export function FirstPartyProxyPanel({
                 ) : null}
               </div>
               <Note>
-                A secret server key named &ldquo;{PROXY_KEY_NAME}&rdquo;. The
-                collector trusts a forwarded address only when it arrives with
-                a key of this site; without one, every visitor behind your
-                proxy counts as one. Revoke old keys on the API tab.
+                A secret key named &ldquo;{PROXY_KEY_NAME}&rdquo;, good for one
+                thing: the collector trusts a forwarded address only when it
+                arrives with a key of this site, and this key can do nothing
+                else &mdash; it cannot send events of its own. Without one,
+                every visitor behind your proxy counts as one. Revoke old keys
+                on the API tab.
               </Note>
               {mint.error ? (
                 <p className="text-xs leading-5 text-destructive-foreground">

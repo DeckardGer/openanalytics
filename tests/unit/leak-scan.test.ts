@@ -32,8 +32,13 @@ function scan(content: string): { status: number | null; output: string } {
   return { status: result.status, output: `${result.stdout}${result.stderr}` }
 }
 
-/** The shape `generateToken` mints: the scheme and 32 random bytes, base64url. */
-const MINTED_INGEST_KEY = 'oa_ik_q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6Ae_Pu-WoQiRt'
+/**
+ * The shape `generateToken` mints: the scheme and 32 random bytes, base64url.
+ * Assembled at run time, so this file is not itself a finding of the scan.
+ */
+const BODY = 'q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6Ae_Pu-WoQiRt'
+const key = (scheme: 'pk' | 'sk' | 'ik') => ['oa', scheme, BODY].join('_')
+const MINTED_INGEST_KEY = key('ik')
 
 describe('leak-scan', () => {
   it('passes a tree with no credential in it', () => {
@@ -49,8 +54,8 @@ describe('leak-scan', () => {
   })
 
   it('still catches a site key and a read key', () => {
-    expect(scan('key: oa_pk_q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6A\n').status).toBe(1)
-    expect(scan('key: oa_sk_q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6A\n').status).toBe(1)
+    expect(scan(`key: ${key('pk')}\n`).status).toBe(1)
+    expect(scan(`key: ${key('sk')}\n`).status).toBe(1)
   })
 
   it('lets the placeholder the proxy docs print through', () => {

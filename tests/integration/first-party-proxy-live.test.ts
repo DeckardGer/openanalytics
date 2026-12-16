@@ -12,6 +12,8 @@ import {
   createDatabase,
   createPool,
   createSiteWithOwner,
+  hasLiveServerIngestKey,
+  listApiKeys,
   newId,
   revokeApiKey,
   type Database,
@@ -213,7 +215,26 @@ describeIfPostgres('first-party proxy keys against a live Postgres', () => {
       const last = queue.stream.at(-1)
       return persistedEventSchema.parse(JSON.parse(last?.payload ?? '{}'))
     }
-    return { send, logs, metrics }
+    /** A server-route post under `token`, as a backend would send one. */
+    const postServer = async (token: string) => {
+      const response = await app.request('/v1/server/events', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          events: [
+            {
+              event_id: `evt-${newId()}`,
+              type: 'page_view',
+              url: 'https://www.example.com/',
+              ip: VISITOR_IP,
+              user_agent: CHROME,
+            },
+          ],
+        }),
+      })
+      return { status: response.status, queued: queue.stream.length }
+    }
+    return { send, postServer, logs, metrics }
   }
 
   const visitorOf = (siteId: string, ip: string) =>
@@ -238,6 +259,59 @@ describeIfPostgres('first-party proxy keys against a live Postgres', () => {
     const event = await send(trackingKey, proxyKey.rawToken)
     expect(event.anonymous_id).toBe(visitorOf(siteId, VISITOR_IP))
     expect(logs.join('\n')).not.toContain(proxyKey.rawToken)
+  })
+
+  it('trusts a proxy-only key, which the server routes refuse', async () => {
+    const { siteId, trackingKey } = await site()
+    const proxyKey = await createApiKey(db, {
+      siteId,
+      type: 'server_ingest',
+      name: 'First-party proxy',
+      ingestScope: 'ingest:proxy',
+      createdByUserId: userId,
+    })
+    const { send, postServer } = collector()
+
+    expect((await send(trackingKey, proxyKey.rawToken)).anonymous_id).toBe(
+      visitorOf(siteId, VISITOR_IP),
+    )
+    const queuedBefore = (await postServer(proxyKey.rawToken)).queued
+    const refused = await postServer(proxyKey.rawToken)
+    expect(refused.status).toBe(403)
+    expect(refused.queued).toBe(queuedBefore)
+
+    // The row states the grant it has, and the keys list shows it.
+    const listed = (await listApiKeys(db, siteId)).find((key) => key.id === proxyKey.id)
+    expect(listed?.scopes).toEqual(['ingest:proxy'])
+  })
+
+  it('still lets an ingest:write key post, and vouch', async () => {
+    const { siteId, trackingKey } = await site()
+    const writeKey = await createApiKey(db, {
+      siteId,
+      type: 'server_ingest',
+      createdByUserId: userId,
+    })
+    const { send, postServer } = collector()
+    expect((await send(trackingKey, writeKey.rawToken)).anonymous_id).toBe(
+      visitorOf(siteId, VISITOR_IP),
+    )
+    expect((await postServer(writeKey.rawToken)).status).toBe(202)
+  })
+
+  it('does not count a proxy-only key as a reason to fetch crawler ranges', async () => {
+    // Only meaningful while no other test's write key is live in this schema.
+    await pool.query(`UPDATE api_keys SET revoked_at = now() WHERE type = 'server_ingest'`)
+    const { siteId } = await site()
+    await createApiKey(db, {
+      siteId,
+      type: 'server_ingest',
+      ingestScope: 'ingest:proxy',
+      createdByUserId: userId,
+    })
+    expect(await hasLiveServerIngestKey(db)).toBe(false)
+    await createApiKey(db, { siteId, type: 'server_ingest', createdByUserId: userId })
+    expect(await hasLiveServerIngestKey(db)).toBe(true)
   })
 
   it('does not trust a key minted for another site', async () => {

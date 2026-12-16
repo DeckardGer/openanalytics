@@ -911,7 +911,13 @@ collector host like any browser — except one rule an operator should know:
 
 **The forwarded address is believed only under a key of the same site.** The
 proxy sends the visitor's address in `X-OA-Client-IP` and one of the site's
-`server_ingest` keys in `X-OA-Proxy-Key`. The collector uses the forwarded
+`server_ingest` keys in `X-OA-Proxy-Key` — minted from Settings › Installation
+with the `ingest:proxy` grant, which vouches here and is refused on
+`/v1/server/*`, so a key leaked from wherever the proxy runs cannot post
+events. (An `ingest:write` key vouches too.) The proxy sends the key and the
+address only with the event batch and the heartbeat, talks only to the
+collector's https origin with its certificate verified, and never follows a
+redirect. The collector uses the forwarded
 address for geo, the rate limits, the cookieless visitor hash and the IP
 exclusions only when that key is live, unexpired and belongs to the site the
 tracking key resolved to, and the address is one bare IP — no port, brackets
@@ -1365,9 +1371,11 @@ events, AI crawlers), and the drop-in senders are in
 `Authorization: Bearer`. An owner mints one under Settings → API keys. It is a
 third key type beside the tracking key and the read key: stored hashed, shown
 once, accepted on these two routes and, in `X-OA-Proxy-Key`, as the proof a
-first-party proxy sends (below) — nowhere else. The public tracking key
-is not accepted here, because these routes let the caller forward a visitor's
-address and user agent.
+first-party proxy sends (below) — nowhere else. Its grant is one of two:
+`ingest:write`, the default, for these routes; or `ingest:proxy`, which only
+vouches for a first-party proxy and is refused here with `403`
+(`proxy_only_key`). The public tracking key is not accepted here, because these
+routes let the caller forward a visitor's address and user agent.
 
 **The forwarded address is never stored or logged.** On the events route it is
 used in memory for the country, the site's IP exclusions and the anonymous
