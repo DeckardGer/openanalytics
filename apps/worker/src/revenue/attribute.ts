@@ -15,6 +15,7 @@ import {
   type RevenueMatchedVia,
   type SessionTouchpoint,
   type StoredRevenueAttribution,
+  type SubscriptionAnchor,
 } from '@openanalytics/domain'
 import type { Logger, Metrics } from '@openanalytics/observability'
 import {
@@ -246,6 +247,7 @@ export async function attributeRevenueOnce(
     conversion_event: 0,
     client_reference: 0,
     customer_identity: 0,
+    subscription: 0,
     none: 0,
   }
   if (discovered.length === 0) {
@@ -289,6 +291,7 @@ const NO_MATCHES: Readonly<Record<RevenueMatchedVia, number>> = {
   conversion_event: 0,
   client_reference: 0,
   customer_identity: 0,
+  subscription: 0,
   none: 0,
 }
 
@@ -622,6 +625,7 @@ export async function attributeSite(
       charge.orderId,
       charge.checkoutSessionId,
       charge.objectId,
+      charge.checkoutReference ?? '',
     ])
     const conversions = await deps.store.readConversionSignals({
       siteId,
@@ -663,7 +667,8 @@ export async function attributeSite(
         charge.customerIdentityUserHash !== '' ||
         signalledOrderIds.has(charge.orderId) ||
         signalledOrderIds.has(charge.checkoutSessionId) ||
-        signalledOrderIds.has(charge.objectId)
+        signalledOrderIds.has(charge.objectId) ||
+        signalledOrderIds.has(charge.checkoutReference ?? '')
       if (!matchable) continue
 
       if (charge.occurredAtMs < oldestMatchableMs) oldestMatchableMs = charge.occurredAtMs
@@ -684,6 +689,25 @@ export async function attributeSite(
             toMs: newestMatchableMs,
             userIds,
             anonymousIds,
+          })
+
+    // --- The subscription anchors -----------------------------------------
+    //
+    // A renewal inherits the attribution of its subscription's earliest
+    // matched payment (`inheritFromSubscription` in the planner). A payment
+    // inside this horizon anchors in-plan; this read supplies the ones that
+    // occurred before it, which for a monthly subscription is every renewal
+    // after the first month. Bounded by the subscriptions in the horizon.
+    const subscriptionIds = [
+      ...new Set(charges.map((charge) => charge.subscriptionId ?? '').filter((id) => id !== '')),
+    ]
+    const anchorRows =
+      subscriptionIds.length === 0
+        ? []
+        : await deps.store.readSubscriptionAnchors({
+            siteId,
+            beforeMs: horizon.fromMs,
+            subscriptionIds,
           })
 
     // --- The pure planner -------------------------------------------------
@@ -710,6 +734,10 @@ export async function attributeSite(
         entryPagePath: session.entryPagePath,
       })),
       stored: stored.map(toStoredAttribution),
+      subscriptionAnchors: anchorRows.map((row): SubscriptionAnchor => ({
+        ...toStoredAttribution(row),
+        subscriptionId: row.subscriptionId,
+      })),
       windowDays,
     })
 
@@ -846,6 +874,8 @@ function toAttributableCharge(input: {
     status: string
     orderId: string
     checkoutSessionId: string
+    checkoutReference: string
+    subscriptionId: string
     externalUserHash: string
   }
   hint: RevenueMatchHintRow | null
@@ -875,6 +905,8 @@ function toAttributableCharge(input: {
       fact.checkoutSessionId !== '' ? fact.checkoutSessionId : (hint?.checkoutSessionId ?? ''),
     clientReferenceUserHash,
     customerIdentityUserHash: '',
+    subscriptionId: fact.subscriptionId,
+    checkoutReference: fact.checkoutReference,
   }
 }
 

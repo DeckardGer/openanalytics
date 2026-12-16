@@ -723,4 +723,146 @@ describeIfClickHouse('revenue attribution (ClickHouse 0017)', () => {
       expect(signals).toHaveLength(2)
     })
   })
+
+  describe('the subscription anchor read (Polar linking)', () => {
+    const insertRevenueEvents = async (rows: readonly Record<string, unknown>[]): Promise<void> => {
+      await client.insert({
+        table: 'revenue_events',
+        values: rows.map((row) => ({
+          provider: 'polar',
+          object_kind: 'charge',
+          version: 1,
+          status: 'succeeded',
+          currency: 'usd',
+          ...row,
+        })),
+        format: 'JSONEachRow',
+        clickhouse_settings: { insert_deduplication_token: randomUUID() },
+      })
+    }
+
+    it('has the checkout_reference column (0034), empty by default', async () => {
+      const siteId = randomUUID()
+      await insertRevenueEvents([
+        { site_id: siteId, object_id: 'ord_a', occurred_at: '2026-05-01 10:00:00.000' },
+      ])
+      const rows = await queryRows<{ checkout_reference: string }>(
+        `SELECT checkout_reference FROM revenue_events WHERE site_id = '${siteId}'`,
+      )
+      expect(rows).toEqual([{ checkout_reference: '' }])
+    })
+
+    it('returns only directly matched charges of the named subscriptions, before the bound', async () => {
+      const siteId = randomUUID()
+      await insertRevenueEvents([
+        // The anchor: matched by its own signal.
+        {
+          site_id: siteId,
+          object_id: 'ord_first',
+          subscription_id: 'sub_1',
+          occurred_at: '2026-05-01 10:00:00.000',
+        },
+        // Same subscription, but matched nothing.
+        {
+          site_id: siteId,
+          object_id: 'ord_none',
+          subscription_id: 'sub_1',
+          occurred_at: '2026-04-01 10:00:00.000',
+        },
+        // Same subscription, but inherited: never an anchor.
+        {
+          site_id: siteId,
+          object_id: 'ord_inherited',
+          subscription_id: 'sub_1',
+          occurred_at: '2026-06-01 10:00:00.000',
+        },
+        // Matched, but after the bound.
+        {
+          site_id: siteId,
+          object_id: 'ord_late',
+          subscription_id: 'sub_1',
+          occurred_at: '2026-07-15 10:00:00.000',
+        },
+        // Matched, another subscription nobody asked about.
+        {
+          site_id: siteId,
+          object_id: 'ord_other',
+          subscription_id: 'sub_9',
+          occurred_at: '2026-05-02 10:00:00.000',
+        },
+        // A refund of the subscription is not a charge.
+        {
+          site_id: siteId,
+          object_id: 'ref_1',
+          object_kind: 'refund',
+          subscription_id: 'sub_1',
+          occurred_at: '2026-05-03 10:00:00.000',
+        },
+      ])
+      const matched = {
+        matched_via: 'conversion_event',
+        confidence: 'exact',
+        visitor_id: 'anon_1',
+        identity_scope: 'anonymous_day',
+      }
+      await store.insertRows([
+        attributionRow({
+          site_id: siteId,
+          provider: 'polar',
+          object_id: 'ord_first',
+          occurred_at: '2026-05-01 10:00:00.000',
+          ...matched,
+          ft_referrer_domain: 'google.com',
+        }),
+        attributionRow({
+          site_id: siteId,
+          provider: 'polar',
+          object_id: 'ord_none',
+          occurred_at: '2026-04-01 10:00:00.000',
+        }),
+        attributionRow({
+          site_id: siteId,
+          provider: 'polar',
+          object_id: 'ord_inherited',
+          occurred_at: '2026-06-01 10:00:00.000',
+          ...matched,
+          matched_via: 'subscription',
+        }),
+        attributionRow({
+          site_id: siteId,
+          provider: 'polar',
+          object_id: 'ord_late',
+          occurred_at: '2026-07-15 10:00:00.000',
+          ...matched,
+        }),
+        attributionRow({
+          site_id: siteId,
+          provider: 'polar',
+          object_id: 'ord_other',
+          occurred_at: '2026-05-02 10:00:00.000',
+          ...matched,
+        }),
+        attributionRow({
+          site_id: siteId,
+          provider: 'polar',
+          object_id: 'ref_1',
+          occurred_at: '2026-05-03 10:00:00.000',
+          ...matched,
+        }),
+      ])
+
+      const anchors = await store.readSubscriptionAnchors({
+        siteId,
+        beforeMs: Date.parse('2026-07-01T00:00:00.000Z'),
+        subscriptionIds: ['sub_1'],
+      })
+
+      expect(anchors.map((row) => [row.objectId, row.subscriptionId])).toEqual([
+        ['ord_first', 'sub_1'],
+      ])
+      expect(anchors[0]!.matchedVia).toBe('conversion_event')
+      expect(anchors[0]!.ftReferrerDomain).toBe('google.com')
+      expect(anchors[0]!.occurredAtMs).toBe(Date.parse('2026-05-01T10:00:00.000Z'))
+    })
+  })
 })

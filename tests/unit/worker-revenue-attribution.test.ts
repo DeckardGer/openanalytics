@@ -84,7 +84,9 @@ const KEY: IdentityKey = { keyVersion: 1, secret: 'test-identity-secret-00000000
 interface Recorded {
   readonly factReads: { siteId: string; fromMs: number; toMs: number }[]
   readonly touchpointReads: { siteId: string; fromMs: number; toMs: number }[]
-  readonly inserted: { siteId: string; objectId: string; version: number }[]
+  readonly inserted: { siteId: string; objectId: string; version: number; matchedVia?: string }[]
+  /** The subscription-anchor reads, so the bound they were asked with is checkable. */
+  readonly anchorReads: { siteId: string; beforeMs: number; subscriptionIds: readonly string[] }[]
   /** CP5: the rollup step's own reads and swaps, on the shared claim. */
   readonly rollupReads: { siteId: string; unit: string; loMs: number; hiMs: number }[]
   readonly rollupWrites: { unit: string; rows: number }[]
@@ -98,6 +100,7 @@ interface FakeCharge {
   orderId: string
   occurredAtMs?: number
   externalUserHash?: string
+  subscriptionId?: string
 }
 
 interface FakeConversion {
@@ -117,6 +120,8 @@ function fakes(
     extraFacts?: Record<string, ('refund' | 'dispute')[]>
     /** Session facts the touchpoint read answers with, for the hash-join signals. */
     sessions?: { sessionId: string; sessionStartMs: number; userId: string }[]
+    /** What the subscription-anchor read answers with. */
+    anchors?: Record<string, unknown>[]
   } = {},
 ) {
   const recorded: Recorded = {
@@ -127,6 +132,7 @@ function fakes(
     rollupWrites: [],
     rollupGenerations: [],
     conversionReads: 0,
+    anchorReads: [],
   }
 
   const facts = {
@@ -175,6 +181,8 @@ function fakes(
           parentObjectId: '',
           orderId: row.orderId,
           checkoutSessionId: '',
+          checkoutReference: '',
+          subscriptionId: row.subscriptionId ?? '',
           customerHash: '',
           externalUserHash: row.externalUserHash ?? '',
         })),
@@ -187,7 +195,9 @@ function fakes(
   }
 
   const store = {
-    async insertRows(rows: { site_id: string; object_id: string; version: number }[]) {
+    async insertRows(
+      rows: { site_id: string; object_id: string; version: number; matched_via: string }[],
+    ) {
       if (options.failInsertFor && rows.some((row) => row.site_id === options.failInsertFor)) {
         throw new Error('clickhouse unreachable')
       }
@@ -196,11 +206,20 @@ function fakes(
           siteId: row.site_id,
           objectId: row.object_id,
           version: row.version,
+          matchedVia: row.matched_via,
         })
       }
       return { token: 'tok' }
     },
     readStoredAttributions: async () => [],
+    async readSubscriptionAnchors(input: {
+      siteId: string
+      beforeMs: number
+      subscriptionIds: readonly string[]
+    }) {
+      recorded.anchorReads.push(input)
+      return options.anchors ?? []
+    },
     readConversionSignals: async () => {
       recorded.conversionReads += 1
       return options.conversions ?? []
@@ -943,6 +962,7 @@ describe("the site's own switch (ADR-0064 D4a, extended)", () => {
       conversion_event: 0,
       client_reference: 0,
       customer_identity: 0,
+      subscription: 0,
       none: 0,
     })
 
@@ -995,5 +1015,76 @@ describe("the site's own switch (ADR-0064 D4a, extended)", () => {
     )
 
     expect(built.recorded.inserted).toEqual([])
+  })
+})
+
+describe('subscription renewals (Polar linking)', () => {
+  const anchorRow = (overrides: Record<string, unknown> = {}) => ({
+    objectId: 'ord_first',
+    provider: 'stripe',
+    version: 3,
+    occurredAtMs: NOW - 200 * DAY,
+    modelVersion: 1,
+    windowDays: 30,
+    matchedVia: 'conversion_event',
+    confidence: 'exact',
+    identityScope: 'anonymous_day',
+    visitorId: 'anon-1',
+    userId: '',
+    ftSessionId: 's1',
+    ftSessionStartMs: NOW - 201 * DAY,
+    ftReferrerDomain: 'google.com',
+    ftUtmSource: 'google',
+    ftUtmMedium: 'cpc',
+    ftUtmCampaign: 'launch',
+    ftUtmContent: '',
+    ftUtmTerm: '',
+    ftEntryPage: '/',
+    ltSessionId: 's1',
+    ltSessionStartMs: NOW - 201 * DAY,
+    ltReferrerDomain: 'google.com',
+    ltUtmSource: 'google',
+    ltUtmMedium: 'cpc',
+    ltUtmCampaign: 'launch',
+    ltUtmContent: '',
+    ltUtmTerm: '',
+    ltEntryPage: '/',
+    touchpointCount: 1,
+    journeyTruncated: 0,
+    journey: '[]',
+    subscriptionId: 'sub_1',
+    ...overrides,
+  })
+
+  it('asks for the anchors of the horizon’s subscriptions, before the horizon, and inherits', async () => {
+    const built = fakes({
+      charges: {
+        [SITE_A]: [{ objectId: 'ord_renew', orderId: 'ord_renew', subscriptionId: 'sub_1' }],
+      },
+      anchors: [anchorRow()],
+    })
+    const context = deps({ _fakes: built })
+
+    await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+
+    expect(built.recorded.anchorReads).toHaveLength(1)
+    const read = built.recorded.anchorReads[0]!
+    expect(read.subscriptionIds).toEqual(['sub_1'])
+    // The horizon's own floor: payments inside it anchor in the plan.
+    expect(read.beforeMs).toBe(NOW - 30 * DAY - LATENESS_MS)
+    expect(built.recorded.inserted).toEqual([
+      expect.objectContaining({ objectId: 'ord_renew', matchedVia: 'subscription' }),
+    ])
+  })
+
+  it('does not read anchors when no charge in the horizon belongs to a subscription', async () => {
+    const built = fakes()
+    const context = deps({ _fakes: built })
+    await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+    expect(built.recorded.anchorReads).toHaveLength(0)
   })
 })

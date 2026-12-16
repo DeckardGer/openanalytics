@@ -180,6 +180,7 @@ export {
   type RevenueAttributionsStoreOptions,
   type SessionTouchpointRow,
   type StoredAttributionRow,
+  type SubscriptionAnchorRow,
 } from './revenue-attributions.ts'
 
 export {

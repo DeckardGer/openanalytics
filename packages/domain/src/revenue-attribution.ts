@@ -41,6 +41,21 @@ import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
  *    customer email — through the same derivation:
  *    `confidence = 'linked'`, `matched_via = 'customer_identity'`.
  *
+ * Signal 1 also accepts the charge's **checkout reference** — the `oa_`-prefixed
+ * UUID `oa.checkoutRef()` handed the site, which the site put in the checkout's
+ * metadata and the tracker recorded against the visitor in an `oa:checkout`
+ * conversion. The join is the same exact join, so it is `conversion_event` and
+ * `exact`; it is what links a payment whose buyer never reached the success page.
+ *
+ * ## A subscription keeps the visitor who started it
+ *
+ * A later payment of a subscription — a renewal, a plan change — takes the
+ * attribution of the subscription's earliest directly matched payment, with
+ * `matched_via = 'subscription'` and that payment's confidence. A renewal has no
+ * checkout of its own and lands outside any 30-day window, and when it does
+ * match on its own the revenue still belongs to what acquired the subscriber.
+ * See `inheritFromSubscription`.
+ *
  * The two hashes arrive already derived, because the derivation needs
  * `ANONYMOUS_IDENTITY_SECRET` and this package stays pure and secret-free. The
  * worker holds the key (ADR-0033 D6 amendment) and hashes on the way in.
@@ -147,7 +162,7 @@ export const REVENUE_JOURNEY_MAX_TOUCHPOINTS = 50
 const MS_PER_DAY = 86_400_000
 
 export type RevenueMatchedVia =
-  'conversion_event' | 'client_reference' | 'customer_identity' | 'none'
+  'conversion_event' | 'client_reference' | 'customer_identity' | 'subscription' | 'none'
 
 export type RevenueMatchConfidence = 'exact' | 'linked' | 'none'
 
@@ -183,6 +198,27 @@ export interface AttributableCharge {
    * 3. Effectively always empty in CP4; see the module header.
    */
   readonly customerIdentityUserHash: string
+  /**
+   * The provider's subscription this charge paid, or empty. A later payment of
+   * a subscription takes the attribution of its earliest matched payment; see
+   * `inheritFromSubscription`.
+   */
+  readonly subscriptionId?: string
+  /**
+   * The reference the site gave the checkout from `oa.checkoutRef()` (an
+   * `oa_`-prefixed UUID read from the checkout's metadata), or empty. One more
+   * id a conversion event may name, tried after the three D6 lists.
+   */
+  readonly checkoutReference?: string
+}
+
+/**
+ * The attribution a subscription's later payments inherit: the stored, directly
+ * matched attribution of its earliest payment that occurred before this pass's
+ * horizon (the worker reads it; payments inside the horizon anchor in-plan).
+ */
+export interface SubscriptionAnchor extends StoredRevenueAttribution {
+  readonly subscriptionId: string
 }
 
 /** A `conversion` event that named an order (D6 signal 1). */
@@ -283,6 +319,8 @@ export interface RevenueAttributionPlanInput {
   readonly conversions: readonly ConversionSignal[]
   readonly sessions: readonly SessionTouchpoint[]
   readonly stored: readonly StoredRevenueAttribution[]
+  /** One per `(provider, subscription)`; see `SubscriptionAnchor`. */
+  readonly subscriptionAnchors?: readonly SubscriptionAnchor[]
   readonly windowDays?: number
   readonly maxTouchpoints?: number
 }
@@ -524,11 +562,12 @@ export function planRevenueAttributions(
     conversion_event: 0,
     client_reference: 0,
     customer_identity: 0,
+    subscription: 0,
     none: 0,
   }
 
-  for (const charge of input.charges) {
-    const computed = attributeCharge({
+  const direct = input.charges.map((charge) =>
+    attributeCharge({
       charge,
       ownsJourney: journeyOwners.has(charge.objectId),
       conversionsByOrder,
@@ -538,6 +577,16 @@ export function planRevenueAttributions(
       windowMs,
       maxTouchpoints,
       version,
+    }),
+  )
+  const anchors = subscriptionAnchors(input.charges, direct, input.subscriptionAnchors ?? [])
+
+  for (const [index, charge] of input.charges.entries()) {
+    const computed = inheritFromSubscription({
+      charge,
+      own: direct[index] as ComputedRevenueAttribution,
+      ownsJourney: journeyOwners.has(charge.objectId),
+      anchors,
     })
     matchedVia[computed.matchedVia] += 1
 
@@ -551,6 +600,96 @@ export function planRevenueAttributions(
     version,
     changed: attributions.length,
     matchedVia,
+  }
+}
+
+/** The anchor's key: subscription ids are only unique within a provider. */
+function subscriptionKey(provider: string, subscriptionId: string): string {
+  return `${provider}\n${subscriptionId}`
+}
+
+/** Strictly earlier by `(occurred_at, object_id)`, the order the anchor rule uses. */
+function isEarlier(
+  a: { occurredAtMs: number; objectId: string },
+  b: { occurredAtMs: number; objectId: string },
+): boolean {
+  if (a.occurredAtMs !== b.occurredAtMs) return a.occurredAtMs < b.occurredAtMs
+  return a.objectId < b.objectId
+}
+
+/**
+ * Each subscription's anchor: its earliest DIRECTLY matched payment.
+ *
+ * Two sources. The worker's stored anchors all occurred before this pass's
+ * horizon, so when one exists it is the earliest and wins. Otherwise the
+ * earliest payment in this pass whose own signals matched it. Only direct
+ * matches anchor, never an inherited one, so there is no chain to follow and
+ * the answer cannot depend on the order the charges were read in.
+ */
+function subscriptionAnchors(
+  charges: readonly AttributableCharge[],
+  direct: readonly ComputedRevenueAttribution[],
+  stored: readonly SubscriptionAnchor[],
+): Map<string, RevenueAttributionFingerprint & { objectId: string }> {
+  const anchors = new Map<string, RevenueAttributionFingerprint & { objectId: string }>()
+  const offer = (key: string, candidate: RevenueAttributionFingerprint & { objectId: string }) => {
+    const incumbent = anchors.get(key)
+    if (incumbent === undefined || isEarlier(candidate, incumbent)) anchors.set(key, candidate)
+  }
+  for (const anchor of stored) {
+    if (anchor.subscriptionId === '' || anchor.confidence === 'none') continue
+    if (anchor.matchedVia === 'subscription' || anchor.matchedVia === 'none') continue
+    offer(subscriptionKey(anchor.provider, anchor.subscriptionId), anchor)
+  }
+  for (const [index, charge] of charges.entries()) {
+    const own = direct[index]
+    const subscriptionId = charge.subscriptionId ?? ''
+    if (own === undefined || subscriptionId === '' || own.confidence === 'none') continue
+    offer(subscriptionKey(charge.provider, subscriptionId), own)
+  }
+  return anchors
+}
+
+/**
+ * A later payment of a subscription takes its anchor's attribution.
+ *
+ * A renewal has no checkout of its own and lands weeks or years after the
+ * visit, outside the 30-day window, so on its own it would match nothing — and
+ * when it does match (the subscriber came back and is identified), the revenue
+ * still belongs to what acquired them. So any payment of a subscription that
+ * is not its anchor gets the anchor's visitor, identity scope, confidence,
+ * touches and journey, with `matched_via = 'subscription'` saying where they
+ * came from. A plan change is a payment of the same subscription and inherits
+ * the same way.
+ *
+ * Not for a charge that may not own a journey (a failed attempt, the loser of
+ * its order's tie-break): those stay unmatched, as they would on their own.
+ */
+function inheritFromSubscription(input: {
+  charge: AttributableCharge
+  own: ComputedRevenueAttribution
+  ownsJourney: boolean
+  anchors: Map<string, RevenueAttributionFingerprint & { objectId: string }>
+}): ComputedRevenueAttribution {
+  const { charge, own } = input
+  const subscriptionId = charge.subscriptionId ?? ''
+  if (subscriptionId === '' || !input.ownsJourney) return own
+  const anchor = input.anchors.get(subscriptionKey(charge.provider, subscriptionId))
+  if (anchor === undefined || anchor.objectId === charge.objectId) return own
+  if (!isEarlier(anchor, charge)) return own
+
+  return {
+    ...own,
+    matchedVia: 'subscription',
+    confidence: anchor.confidence,
+    identityScope: anchor.identityScope,
+    visitorId: anchor.visitorId,
+    userId: anchor.userId,
+    firstTouch: anchor.firstTouch,
+    lastTouch: anchor.lastTouch,
+    touchpointCount: anchor.touchpointCount,
+    journeyTruncated: anchor.journeyTruncated,
+    journey: anchor.journey,
   }
 }
 
@@ -595,7 +734,12 @@ function attributeCharge(input: {
   // All three ids the recipe allows are tried, in the order D6 lists them:
   // the PaymentIntent the site most likely has on its success page, then the
   // Checkout Session, then the charge id itself.
-  for (const candidate of [charge.orderId, charge.checkoutSessionId, charge.objectId]) {
+  for (const candidate of [
+    charge.orderId,
+    charge.checkoutSessionId,
+    charge.objectId,
+    charge.checkoutReference ?? '',
+  ]) {
     if (candidate === '') continue
     const signal = input.conversionsByOrder.get(candidate)
     if (signal === undefined) continue
