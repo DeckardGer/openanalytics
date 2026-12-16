@@ -186,12 +186,16 @@ export interface CrawlerRangeRefreshLoop {
 /**
  * How often the loop looks, as distinct from how often it fetches.
  *
- * The first `server_ingest` key may be minted an hour after the worker boots,
- * and its owner should not wait a day for a verdict. So the loop wakes hourly,
- * and fetches when a day has passed since the last pass that ran — or at once
- * when none has.
+ * The first `server_ingest` key may be minted any time after the worker
+ * boots, and a crawler hit is judged once, at ingest, by the ranges the
+ * collector holds then — the address is never kept, so a hit stored `unknown`
+ * because no list had arrived yet stays `unknown`. So until a pass has run the
+ * loop asks every minute whether a key exists (one indexed `LIMIT 1`), and
+ * fetches as soon as one does. After that it wakes hourly and fetches when a
+ * day has passed since the last pass that ran.
  */
 const CHECK_INTERVAL_MS = 60 * 60 * 1000
+const FIRST_KEY_CHECK_INTERVAL_MS = 60 * 1000
 
 export function startCrawlerRangeRefresh(deps: CrawlerRangeRefreshDeps): CrawlerRangeRefreshLoop {
   const intervalMs = deps.intervalMs ?? CRAWLER_RANGE_REFRESH_INTERVAL_MS
@@ -215,15 +219,29 @@ export function startCrawlerRangeRefresh(deps: CrawlerRangeRefreshDeps): Crawler
   }
 
   // Deferred off the boot path, like the ECB loop: twenty slow hosts must not
-  // delay the health endpoint binding.
-  setImmediate(() => void tick())
-  const timer = setInterval(() => void tick(), Math.min(CHECK_INTERVAL_MS, intervalMs))
-  timer.unref()
+  // delay the health endpoint binding. Each wake is scheduled after the last
+  // one finishes, at the short interval until a pass has run.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const schedule = (delayMs: number): void => {
+    if (stopped) return
+    timer = setTimeout(() => {
+      void tick().finally(() => {
+        schedule(
+          Math.min(
+            lastRanAtMs === null ? FIRST_KEY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS,
+            intervalMs,
+          ),
+        )
+      })
+    }, delayMs)
+    timer.unref()
+  }
+  schedule(0)
 
   return {
     async stop() {
       stopped = true
-      clearInterval(timer)
+      clearTimeout(timer)
       while (running) {
         await new Promise((resolve) => setTimeout(resolve, 20))
       }

@@ -1746,7 +1746,10 @@ The hosts are `openai.com`, `claude.com`, `www.perplexity.ai`,
 `amzndevresources.com`, `mistral.ai`, `duckduckgo.com` and
 `index.commoncrawl.org`; allow outbound HTTPS to them from the worker if your
 network restricts egress. With no ingest key on the install it fetches
-nothing. A list that cannot be refreshed keeps serving for a week and then
+nothing. The first fetch starts within a minute of the install's first server
+ingest key and reaches the collector within half a minute of finishing; a hit
+received before then is recorded `unknown`, and stays so, because its address
+was never kept to judge it again. A list that cannot be refreshed keeps serving for a week and then
 stops being used, at which point that vendor's hits are recorded `unknown`
 rather than `unverified`.
 

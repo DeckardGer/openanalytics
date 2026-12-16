@@ -1206,6 +1206,12 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **Crawler hits are verified from the first minutes of a fresh install.**
+  The worker fetched the vendors' address ranges up to an hour after the
+  first server ingest key was created, and the collector reloaded them up to
+  five minutes later; every crawler hit in between was recorded `unknown`
+  for good. The worker now notices the first key within a minute, and a
+  collector holding no ranges looks again every 30 seconds.
 - **Revenue by source names a source once.** `facebook.com` and
   `l.facebook.com`, or `reddit.com` and `old.reddit.com`, were two rows both
   labelled Facebook or Reddit, each with part of the money. Revenue by source
