@@ -123,9 +123,10 @@ export function isEventFilterDimension(value: unknown): value is EventFilterDime
  * classify to it before the gateway is asked (`resolveChannelFilters`).
  *
  * `visitor_type` is absent for a related reason: it is not stored either. It
- * is one value per session all the same — new, returning or unknown, over the
- * range being read (`visitor-type.ts`) — and the gateway answers it from the
- * per-visitor first-seen record rather than from a column.
+ * is one value per VISITOR — new, returning or unknown, over the range being
+ * read (`visitor-type.ts`) — which every session of that visitor in the range
+ * carries, and the gateway answers it from the per-visitor first-seen record
+ * rather than from a column.
  */
 export const SESSION_FILTER_COLUMNS = {
   referrer_domain: 'referrer_domain',
@@ -693,8 +694,9 @@ export interface FilterSubject {
   readonly attributes: Readonly<Partial<Record<SessionColumnDimension, string>>>
   readonly events: readonly FilterSubjectEvent[]
   /**
-   * The session's visitor type over the range being read, as
-   * `classifyVisitorType` answers it. Absent reads as `unknown`.
+   * The type of the session's visitor over the range being read, as
+   * `classifyVisitor` answers it from all of that visitor's sessions in the
+   * range. Absent reads as `unknown`.
    */
   readonly visitorType?: VisitorType | undefined
 }

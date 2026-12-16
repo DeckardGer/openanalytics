@@ -31,10 +31,31 @@ describe('analytics.visitor_types', () => {
     expect(operation.sql).not.toMatch(/\bFINAL\b/)
   })
 
-  it('scopes both tables to the site', () => {
+  it('scopes every scan of both tables to the site', () => {
     expect(operation.requiresSiteScope).toBe(true)
-    expect(operation.sql).toContain('fsx.site_id = {site_id:UUID}')
-    expect(operation.sql).toContain('fsw.site_id = {site_id:UUID}')
+    // The first-seen record three times (the plain filter, the identities
+    // with a retraction, and the version sort for those), the window's facts
+    // for their identities, and the facts being counted.
+    for (const alias of ['fsx', 'fsy', 'fsz', 'fsw', 'sfv']) {
+      expect(operation.sql, alias).toContain(`${alias}.site_id = {site_id:UUID}`)
+    }
+  })
+
+  it('takes the latest row of the record first and drops a retraction afterwards', () => {
+    // The contract of migration 0034, where a retraction exists...
+    expect(operation.sql).toContain('LIMIT 1 BY fsy.site_id, fsy.identity_hash, fsy.session_id')
+    expect(operation.sql).toMatch(/\) AS fsc\s+WHERE fsc\.retracted = 0/)
+    // ...and a plain filter only for an identity that has none.
+    expect(operation.sql).toMatch(/AND fsx\.retracted = 0[\s\S]+AND fsx\.identity_hash NOT IN \(/)
+    expect(operation.sql).toContain('AND fsz.retracted = 1')
+  })
+
+  it('types a visitor once, over every live session they have in the window', () => {
+    expect(operation.sql).toContain(
+      'multiIf(max(cur.seen_before) = 1, 2, max(cur.recognised) = 1, 1, 0) AS kind',
+    )
+    expect(operation.sql).toContain('GROUP BY visitor')
+    expect(operation.sql).toContain(' AS first_visits')
   })
 
   it('returns one row and is capped at the fact scan’s 92 days', () => {
@@ -111,16 +132,83 @@ describe('the visitor_type filter slot', () => {
     ).toThrow()
   })
 
-  it('gates the first-seen lookup in every statement that carries the slot', () => {
+  it('gates every scan of the lookup in every statement that carries the slot', () => {
     const carriers = [...QUERY_OPERATIONS.values()].filter((operation) =>
       operation.sql.includes('{vt_on:UInt8}'),
     )
     expect(carriers.length).toBeGreaterThan(20)
     for (const operation of carriers) {
-      // Both scans of the lookup: the first-seen table and the window's facts.
+      // Per slot: the window's facts twice (their identities, and the
+      // returning visitors among them) and the first-seen record four times
+      // (the filter, the version sort, and the retracted identities each of
+      // those two names).
       const gates = operation.sql.match(/AND \{vt_on:UInt8\} = 1/g) ?? []
-      expect(gates.length, operation.id).toBeGreaterThanOrEqual(2)
-      expect(gates.length % 2, operation.id).toBe(0)
+      expect(gates.length, operation.id).toBeGreaterThanOrEqual(6)
+      expect(gates.length % 6, operation.id).toBe(0)
+      // And nothing of the lookup is left ungated, unless the statement
+      // reports the type itself.
+      if (!operation.id.endsWith('visitor_types')) {
+        const scans =
+          operation.sql.match(
+            /FROM (visitor_first_seen AS fs[xyz]|session_facts_versions AS fs[wr])/g,
+          ) ?? []
+        expect(scans.length, operation.id).toBe(gates.length)
+      }
+    }
+  })
+
+  it('is in every statement that selects sessions by the filter slots', () => {
+    // A selection built without the slot does not fail. It ignores
+    // `visitor_type` and answers as if the clause were not there, so the
+    // omission is refused here, by name.
+    const selecting = [...QUERY_OPERATIONS.values()].filter((operation) =>
+      operation.sql.includes('{s1_on:UInt8}'),
+    )
+    expect(selecting.length).toBeGreaterThan(20)
+    for (const operation of selecting) {
+      expect(operation.sql.includes('{vt_on:UInt8}'), operation.id).toBe(true)
+    }
+  })
+
+  it('classifies by visitor, from the window’s returning visitors', () => {
+    const operation = findOperation('analytics.filtered_sessions_hour')!
+    expect(operation.sql).toContain('sipHash128(sfv.visitor_id) IN (')
+    expect(operation.sql).toContain('SELECT fsv.visitor')
+    // The returning visitors are taken from current, live sessions.
+    expect(operation.sql).toContain('LIMIT 1 BY fsr.site_id, fsr.session_id')
+    expect(operation.sql).toMatch(/WHERE fsv\.retracted = 0\s+AND fsv\.seen_before = 1/)
+  })
+})
+
+describe('admission', () => {
+  const returning = { dimension: 'visitor_type', operator: 'is', values: ['returning'] }
+  const country = { dimension: 'country', operator: 'is', values: ['US'] }
+  const classOf = (id: string, input: Record<string, unknown>) =>
+    findOperation(id)!.admissionClass(bind(id, input))
+
+  it('classes the split as a visitor lookup, filtered or not', () => {
+    expect(classOf('analytics.visitor_types', RANGE)).toBe('visitor_lookup')
+    expect(classOf('analytics.filtered_visitor_types', { ...RANGE, filters: [country] })).toBe(
+      'visitor_lookup',
+    )
+  })
+
+  it('classes a filtered read by whether its filters name a visitor type', () => {
+    const input = (filters: unknown[]) => ({ ...RANGE, timezone: 'UTC', filters })
+    expect(classOf('analytics.filtered_sessions_hour', input([country]))).toBeNull()
+    expect(classOf('analytics.filtered_sessions_hour', input([country, returning]))).toBe(
+      'visitor_lookup',
+    )
+  })
+
+  it('leaves every other read to the door limit', () => {
+    const others = [...QUERY_OPERATIONS.values()].filter(
+      (operation) =>
+        !operation.sql.includes('{vt_on:UInt8}') && !operation.id.endsWith('visitor_types'),
+    )
+    expect(others.length).toBeGreaterThan(20)
+    for (const operation of others) {
+      expect(operation.admissionClass({}), operation.id).toBeNull()
     }
   })
 })

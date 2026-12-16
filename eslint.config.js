@@ -98,6 +98,7 @@ export default tseslint.config(
       // wildcard, so a long-running module cannot acquire the exemption by
       // being moved next to one.
       'apps/worker/src/revenue/seed-15m-reroll.ts',
+      'apps/worker/src/sessions/backfill-first-seen.ts',
       'packages/*/src/cli.ts',
       'packages/domain/src/policy.ts',
       'packages/domain/src/analytics-query.ts',

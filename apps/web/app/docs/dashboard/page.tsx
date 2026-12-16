@@ -205,7 +205,8 @@ export default function DashboardDocsPage() {
           items={[
             "A visitor with a cookie who signs up is not a new visitor that day: the cookie was here before. A known user on a new browser is not new either: the account was. Someone browsing signed out on a second device is that device's cookie until they sign in there.",
             "Each row is a filter. Click Returning to see what returning visitors read, where they came from and how they convert; Alt-click to leave them out. The Filter button has the same choice under Visitor type.",
-            "Hover a row for its visits, how many were engaged and the pages per visit. A new visitor has exactly one first visit in the range, so first visits equal new visitors.",
+            "A visitor has one type over the range, whatever else is filtered, and every one of their visits carries it. So the row you click and the list it opens are the same visitors and the same visits: someone who signed in on a known browser and again on a new one is one returning visitor with two visits, in both places.",
+            "Hover a row for its visits, how many were engaged and the pages per visit. A new visitor has exactly one first visit in the range, so with no other filter first visits equal new visitors. Another filter can keep a later visit and leave the first one out.",
             "The three rows add up to the visitors who began a visit in the range. That is counted per visit, so it can sit slightly off the Visitors tile, which counts ids with a pageview.",
             "It covers at most 92 days, with or without filters, and live data only: imported days carry no visits.",
           ]}

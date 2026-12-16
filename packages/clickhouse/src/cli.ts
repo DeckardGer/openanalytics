@@ -10,7 +10,6 @@ import {
   type BackfillLedgerName,
 } from './backfill-ledger.ts'
 import { backfillEventProperties } from './backfill-event-properties.ts'
-import { backfillFirstSeen } from './backfill-first-seen.ts'
 import { backfillSessionRollups15m } from './backfill-sessions-15m.ts'
 import { createClient } from '@clickhouse/client'
 import { migrateClickHouse } from './migrate.ts'
@@ -20,7 +19,6 @@ import { migrateClickHouse } from './migrate.ts'
  * `pnpm run migrate:clickhouse backfill-15m [--dry-run] [--if-needed] [--sessions] [--settle-seconds N] [--accept-site <uuid>]...`
  * `pnpm run migrate:clickhouse ledger [record <name> <detail-json>]`
  * `pnpm run migrate:clickhouse backfill-event-properties [--dry-run] [--days N]`
- * `pnpm run migrate:clickhouse backfill-first-seen [--dry-run] [--site <uuid>]...`
  *
  * Uses the dedicated migration credential. Docs snapshot 02 §5: the ingest user
  * may only insert and the query-gateway user may only read; neither can alter
@@ -60,13 +58,10 @@ import { migrateClickHouse } from './migrate.ts'
  * live bucket. Safe beside a running worker and idempotent. Exit 0 done
  * (including nothing to fill), 1 any failure.
  *
- * `backfill-first-seen` is the history half of migration 0034: it fills
- * `visitor_first_seen` — what new and returning visitors are read from — from
- * the stored session facts, one statement per site (`--site` names the sites,
- * default all). It writes only an identity the table lacks or holds later, so
- * a second run writes nothing, and the stored value is a minimum, so it is
- * safe beside a running worker. The self-hosted migrate container runs it on
- * every start. Exit 0 done (including nothing to fill), 1 any failure.
+ * The history half of migration 0034 (`visitor_first_seen`) is NOT here. It has
+ * to ask Postgres which sites are being deleted and hold each site's finalizer
+ * lease while it writes, and this command has ClickHouse only, so it lives with
+ * the worker: `node apps/worker/dist/sessions/backfill-first-seen.js`.
  */
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -173,28 +168,10 @@ if (args[0] === 'ledger') {
     process.exit(1)
   }
 } else if (args[0] === 'backfill-first-seen') {
-  const sites = optionValues('--site')
-  if (sites.some((site) => !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(site))) {
-    process.stderr.write('--site takes a site UUID\n')
-    process.exit(64)
-  }
-  try {
-    const result = await backfillFirstSeen({
-      url,
-      username,
-      password,
-      database,
-      logger,
-      dryRun,
-      ...(sites.length === 0 ? {} : { sites }),
-    })
-    logger.info('backfill_first_seen_finished', { store: 'clickhouse', ...result })
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-  } catch (err) {
-    logger.error('backfill_first_seen_failed', { store: 'clickhouse', retryable: false, err })
-    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`)
-    process.exit(1)
-  }
+  process.stderr.write(
+    'backfill-first-seen needs Postgres as well: run node apps/worker/dist/sessions/backfill-first-seen.js\n',
+  )
+  process.exit(64)
 } else if (args[0] === 'backfill-15m') {
   const settle = optionValues('--settle-seconds')[0]
   const settleSeconds = settle === undefined ? undefined : Number(settle)

@@ -119,6 +119,21 @@ import { z } from 'zod'
  * continues it. A stitched session's resolved identity is the `user_id` (the
  * visitor *is* that user for the whole visit) and it is flagged `identityStitched`.
  *
+ * **A stitched prefix can change hands, and a session's start can move LATER.**
+ * Identified sessions absorb in start order, so the prefix goes to the
+ * EARLIEST identified session that continues it. When two accounts sign in on
+ * one anonymous id inside the window — a shared device, or one person with two
+ * accounts — and the earlier sign-in is the one that arrives late, a recompute
+ * takes the prefix from the account that held it and gives it to the other.
+ * The session that keeps the prefix keeps its id (its earliest event did not
+ * move) and changes its `user_id`, and the account that lost it is left with a
+ * session starting at its own sign-in, later than before. Nothing downstream
+ * may therefore assume that the earliest session start ever recorded for a
+ * user is still theirs: the per-visitor first-seen record (ClickHouse
+ * migration 0034) is retractable for exactly this reason, and the finalizer
+ * writes a tombstone before such a session changes owner
+ * (`apps/worker/src/sessions/plan.ts`).
+ *
  * ### `session_id` stability, and why the finalizer needs retraction
  *
  * The canonical `session_id` is a hash of `(site, earliest event id)` — stable
@@ -128,7 +143,8 @@ import { z } from 'zod'
  * *earlier* event (an offline flush older than the current first) changes the
  * earliest event and mints a new id; (b) the bridge or stitch merges two spans a
  * prior finalizer run already wrote under two ids, so one id survives and the
- * other must disappear. In both, a stale id's last version would otherwise linger
+ * other must disappear. (A third case keeps the id and changes what it means:
+ * the stitched prefix changing hands, above.) In both, a stale id's last version would otherwise linger
  * as "current" and double-count a finalized range. `session_facts_versions`
  * carries a `retracted` flag for exactly this: the finalizer writes a
  * higher-version `retracted = 1` tombstone for any stored id absent from the

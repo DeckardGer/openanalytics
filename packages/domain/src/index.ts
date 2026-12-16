@@ -463,6 +463,7 @@ export {
 
 export {
   VISITOR_TYPES,
+  classifyVisitor,
   classifyVisitorType,
   isVisitorType,
   stableVisitorIdentities,

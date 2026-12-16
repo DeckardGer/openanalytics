@@ -1,8 +1,12 @@
 -- Per-visitor first seen: what "new" and "returning" are read from.
 --
--- One row per (site, stable identity), holding the earliest session start any
--- session carrying that identity ever had. A stable identity is one that does
--- not rotate:
+-- One row per (site, stable identity, session): a statement that this version
+-- of this session was carried by this identity and began at this instant. A
+-- visitor's first seen is the earliest start among the sessions that carry
+-- their identity NOW, which is the minimum over the latest row of each
+-- (identity, session) pair, tombstones dropped.
+--
+-- A stable identity is one that does not rotate:
 --
 --   * a cookie-mode visitor id, which is an anonymous id with the `v_` prefix
 --     (packages/domain/src/anonymous-identity.ts, STABLE_VISITOR_PREFIX)
@@ -14,79 +18,117 @@
 -- are reported as unknown by every read, never guessed.
 --
 -- A session that carries both (a cookie visitor who is signed in) writes two
--- rows, one per identity, with the same start. That is the identity map: the
--- reader takes a session's visitor as returning when EITHER of its identities
--- was seen before the range, so a cookie visitor who identifies later is not a
--- new visitor on the day they sign in, and a known user on a new browser is
--- not a new visitor either.
+-- rows, one per identity. That is the identity map: the reader takes a
+-- session's visitor as returning when EITHER of its identities has a session
+-- before the range, so a cookie visitor who identifies later is not a new
+-- visitor on the day they sign in, and a known user on a new browser is not a
+-- new visitor either.
 --
--- ## Why this one may be a materialized view over the session facts
+-- ## Why not one row per identity holding a minimum
 --
--- 0013 forbids deriving session and bounce numbers from an incremental view,
--- because a late event must be able to UNDO what an earlier version said. The
--- minimum of a start time has no such problem, for a reason worth spelling out
--- since it is the whole correctness argument:
+-- The first version of this table was that: an AggregatingMergeTree keyed
+-- (site, identity) with min(session_start). Its argument was that a session's
+-- start only ever moves earlier, so a minimum can never be wrong. The argument
+-- is false, and the sessionizer says so itself: the identity stitch gives an
+-- anonymous prefix to the EARLIEST identified session that continues it
+-- (packages/domain/src/session.ts), so a sign-in that arrives late but
+-- happened sooner takes the prefix from the account that held it. That
+-- account's session now starts at its own sign-in, LATER than the record said,
+-- and a minimum cannot go back up. The live table then disagreed with a
+-- rebuild from the facts, for ever.
 --
---   * events are append-only, so a recompute only ever adds events to a
---     session. A late earlier event, a midnight bridge, an identity stitch and
---     a moved 24-hour cap all move a session's start EARLIER or leave it
---     alone, and the minimum follows
---   * an identity a version carried was carried by a real event of that
---     session, and no later version takes the event away
---   * the view reads `retracted = 0` only, so a tombstone writes nothing. The
---     versions a tombstone supersedes were written already and stay counted,
---     which is correct: a retracted session id is a session that was merged or
---     re-keyed, and its events (and so its visitor, at that time or earlier)
---     are in the session that replaced it
---   * `min` is idempotent, so a retried insert, a replayed batch and a second
---     backfill all leave the same value. There is no seam between the view and
---     the backfill, and the backfill may run beside a live worker
+-- So what an identity is owed is retractable, per session:
 --
--- What a view cannot do is forget: a site deletion purges this table by site
--- like every other target (packages/domain/src/deletion.ts), and a rebuild is
--- a delete of the site's rows followed by the backfill.
+--   * a live fact version writes `retracted = 0` for each stable identity it
+--     carries, at the session's version
+--   * a tombstone writes `retracted = 1` for each stable identity it carries,
+--     and a tombstone carries what the version it replaced carried
+--   * the engine keeps the highest version per (site, identity, session), and
+--     a reader takes the highest version first and drops `retracted = 1`
+--     afterwards -- the read contract of 0013, on a smaller key
+--
+-- ## The write contract this adds to session_facts_versions
+--
+-- A view sees the row being inserted and nothing else, so it cannot know which
+-- identity the PREVIOUS version of a session carried. One case needs that: a
+-- session keeping its id while its user changes, which is exactly the stitch
+-- above (the id hashes the earliest event, and the prefix's earliest event did
+-- not move). So the writer is asked for one thing, and the finalizer does it
+-- (apps/worker/src/sessions/plan.ts): a version that drops a stable identity
+-- its predecessor carried is preceded by a tombstone of the predecessor, one
+-- version below it, in the same insert. The tombstone retracts every identity
+-- the session had, and the new version restores the ones it kept.
+--
+-- A writer that forgets leaves a stale row, which a read would count. The
+-- history fill below is a reconcile and repairs it, and
+-- tests/migration/session-finalizer.test.ts holds the finalizer to it by
+-- comparing the live answer with a rebuild.
+--
+-- ## Why the rows agree with a rebuild
+--
+-- Every row is stamped with the version of the fact it was derived from, so
+-- the table is last-writer-wins on the fact version and the order rows arrive
+-- in does not matter: the view, a retried insert, a replayed batch and the
+-- history fill all write the same row for the same fact version, and a lower
+-- version arriving late changes nothing. A rebuild writes the current
+-- version's rows and no others, and the live table's highest rows are those.
+--
+-- `session_start` is repeated on every row. It is a function of the session
+-- id -- both come from the session's earliest event -- so every version of a
+-- pair holds the same value. Readers still take it from the latest version.
 --
 -- ## Engine and key
 --
--- AggregatingMergeTree with SimpleAggregateFunction(min): the stored value is a
--- plain DateTime64, so a reader can filter `first_seen < range start` on the
--- column before any merge has run -- any part holding an earlier value proves
--- the minimum is earlier. That is read-before-merge correct by construction
--- (ADR-0005) and needs neither FINAL nor a -Merge combinator.
+-- ReplacingMergeTree(version), keyed (site, identity, session). Merges only
+-- reclaim superseded versions and are never the correctness mechanism: a
+-- reader selects the latest version itself, in key order, so it is right
+-- before any merge has run (ADR-0005) and needs no FINAL.
 --
--- Not partitioned: the key has no time in it, and a partition by first seen
--- would stop two parts of one visitor from ever merging once a late session
--- moved the value across a month boundary.
+-- The identity is stored as its 128-bit sipHash, not as the string. A reader
+-- only ever asks whether an identity is in a set, a 64-character hash is four
+-- times the bytes of a sixteen-byte one in the key and in every set built from
+-- it, and nothing ever needs to get from this table back to a visitor.
+--
+-- Not partitioned: the key has no time in it, and every read is by identity.
 --
 -- History is a separate, explicit step, as this directory's rules require:
--- `node packages/clickhouse/dist/cli.js backfill-first-seen` fills it from the
--- stored session facts. The self-hosted migrate container runs it with
--- `--if-needed` on every start.
+-- `node apps/worker/dist/sessions/backfill-first-seen.js` fills it from the
+-- stored session facts, one site at a time under that site's finalizer lease.
+-- The self-hosted migrate container runs it with `--if-needed`, which reads
+-- the backfill ledger and does nothing once a fill of this model completed.
 --
 -- Note on style: no comment in a migration file may contain a semicolon.
 
 CREATE TABLE IF NOT EXISTS visitor_first_seen
 (
-  site_id     UUID,
-  -- A cookie visitor id (`v_` + hex) or an identify() user hash. Never a
-  -- cookieless daily id.
-  identity    String,
-  -- Earliest `session_start` of any session version that carried `identity`.
-  first_seen  SimpleAggregateFunction(min, DateTime64(3, 'UTC'))
+  site_id        UUID,
+  -- sipHash128 of a cookie visitor id (`v_` + hex) or of an identify() user
+  -- hash. Never of a cookieless daily id.
+  identity_hash  FixedString(16),
+  -- The session that carried the identity (session_facts_versions.session_id).
+  session_id     String,
+  -- The version of the session fact this row was derived from.
+  version        UInt64,
+  -- That session's start. The same on every version of a pair.
+  session_start  DateTime64(3, 'UTC'),
+  -- 1 when the fact version was a tombstone: the session no longer vouches
+  -- for the identity. Filtered AFTER the latest-version selection, never before.
+  retracted      UInt8
 )
-ENGINE = AggregatingMergeTree
-ORDER BY (site_id, identity)
+ENGINE = ReplacingMergeTree(version)
+ORDER BY (site_id, identity_hash, session_id)
 SETTINGS non_replicated_deduplication_window = 1000;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS visitor_first_seen_mv TO visitor_first_seen AS
 SELECT
   site_id,
-  arrayJoin(arrayConcat(
+  sipHash128(arrayJoin(arrayConcat(
     if(startsWith(anonymous_id, 'v_'), [anonymous_id], emptyArrayString()),
     if(user_id != '', [user_id], emptyArrayString())
-  ))                      AS identity,
-  min(session_start)      AS first_seen
+  )))                     AS identity_hash,
+  session_id,
+  version,
+  session_start,
+  retracted
 FROM session_facts_versions
-WHERE retracted = 0
-  AND (startsWith(anonymous_id, 'v_') OR user_id != '')
-GROUP BY site_id, identity;
+WHERE startsWith(anonymous_id, 'v_') OR user_id != '';

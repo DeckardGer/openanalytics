@@ -210,15 +210,17 @@ export const DELETION_CLICKHOUSE_TARGETS = [
   // Per-visitor first seen (ClickHouse migration 0034): what new and
   // returning visitors are read from.
   //
-  // One row per stable identity -- a cookie visitor id or an identify() hash
-  // -- with the start of that visitor's first session. Site-scoped, so the
-  // existing delete-by-site statement covers it unchanged. A target in its own
-  // right, and of all the derived tables the one that most needs to be: it is
-  // fed by a view over `session_facts_versions` and a minimum cannot be
-  // recomputed downward, so purging the facts would leave every visitor
-  // pseudonym a site ever saw, with the day each first came, in a table
-  // nothing else points at. Listed as a literal, per this list's standing
-  // rule.
+  // One row per stable identity -- a cookie visitor id or an identify() hash,
+  // as a hash -- and session that carried it, with that session's start.
+  // Site-scoped, so the existing delete-by-site statement covers it
+  // unchanged. A target in its own right, and of all the derived tables the
+  // one that most needs to be: it is fed by a view over
+  // `session_facts_versions`, and nothing reads the facts back out of it, so
+  // purging the facts would leave a row for every visit of every recognisable
+  // visitor a site ever had, in a table nothing else points at. Its history
+  // fill is fenced against a deletion for the same reason
+  // (`packages/clickhouse/src/backfill-first-seen.ts`). Listed as a literal,
+  // per this list's standing rule.
   'visitor_first_seen',
 ] as const
 export type DeletionClickhouseTarget = (typeof DELETION_CLICKHOUSE_TARGETS)[number]

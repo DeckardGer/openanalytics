@@ -1720,7 +1720,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -1933,7 +1933,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -2144,7 +2144,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -2521,7 +2521,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -2730,7 +2730,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -2924,7 +2924,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3118,7 +3118,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3305,7 +3305,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3497,7 +3497,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3691,7 +3691,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3891,7 +3891,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -4106,7 +4106,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -4376,7 +4376,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -5221,7 +5221,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -5405,7 +5405,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -5597,7 +5597,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -5889,7 +5889,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6070,7 +6070,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6244,7 +6244,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6409,7 +6409,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6570,7 +6570,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6739,7 +6739,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6921,7 +6921,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -7131,7 +7131,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -7305,7 +7305,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -7461,17 +7461,31 @@ export interface paths {
          *
          *     ## What is counted
          *
-         *     `types` counts each visitor once, under the strongest type any of
-         *     their sessions in the range has (returning over new over unknown), so
-         *     `new + returning + unknown` is the distinct visitors with a session
-         *     that began in the range. That is a count over sessions, so it can
-         *     differ slightly from the overview's `visitors`, which counts identities
-         *     with a page view in the range.
+         *     A type belongs to a visitor, and a visitor has one over a range: it
+         *     is decided over ALL of their sessions that began in the range
+         *     (returning when any of them carries an identity seen before it), and
+         *     every one of those sessions carries it. `filters` select which
+         *     sessions are counted and never change a visitor's type, so a visitor
+         *     does not become new because a filter hid the session that shows they
+         *     came back. The `visitor_type` filter on every other read uses the same
+         *     classification: the sessions behind `visitor_type is returning` are
+         *     the `types.returning.sessions` of this read under the same other
+         *     filters.
          *
-         *     `visits` is the per-session reading of the same row: a new visitor has
-         *     exactly one first-ever session and it is in the range by definition,
-         *     so `first` equals `types.new.visitors` and `repeat` is every other
-         *     session of a recognised visitor.
+         *     `types` counts each visitor once, so `new + returning + unknown` is
+         *     the distinct visitors with a selected session that began in the range.
+         *     That is a count over sessions, so it can differ slightly from the
+         *     overview's `visitors`, which counts identities with a page view in the
+         *     range.
+         *
+         *     `visits` is the per-session reading of the same row. A new visitor has
+         *     exactly one first-ever session, and it began in the range by
+         *     definition. With no `filters` every one of them is counted, so `first`
+         *     equals `types.new.visitors`. With `filters` it can be lower: a filter
+         *     can select a new visitor's later session and not their first, and then
+         *     that visitor is counted under `new` with no first visit among the
+         *     selected sessions. `repeat` is every other selected session of a
+         *     recognised visitor.
          *
          *     ## Limits
          *
@@ -7548,7 +7562,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -13539,7 +13553,7 @@ export interface components {
              *     from before a switch was counted under the mode in force then.
              */
             visitor_identity: components["schemas"]["VisitorIdentity"];
-            /** @description Each visitor once, under the strongest type of their sessions in the range. */
+            /** @description Each visitor once, under the one type they have over the range. */
             types: {
                 new: components["schemas"]["VisitorTypeCounts"];
                 returning: components["schemas"]["VisitorTypeCounts"];
@@ -13549,8 +13563,10 @@ export interface components {
             visits: {
                 /**
                  * Format: int64
-                 * @description Sessions that are their visitor's first ever. One per new
-                 *     visitor, so it equals `types.new.visitors`.
+                 * @description Selected sessions that are their visitor's first ever. At
+                 *     most one per new visitor: equal to `types.new.visitors` with
+                 *     no `filters`, and lower when a filter left a new visitor's
+                 *     first session out.
                  */
                 first: number;
                 /**
@@ -17477,7 +17493,7 @@ export interface components {
          *     | `city` | City name. Empty for sessions finalized before the column existed. |
          *     | `device_type`, `browser`, `os` | As the devices report spells them. |
          *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-         *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+         *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
          *
          *     There is no region dimension: the pipeline resolves a country and a
          *     city and stores nothing in between.
@@ -19656,7 +19672,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -19869,7 +19885,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -20080,7 +20096,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -20481,7 +20497,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -20696,7 +20712,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -20891,7 +20907,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -21086,7 +21102,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -21279,7 +21295,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -21472,7 +21488,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -21667,7 +21683,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -21864,7 +21880,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -22064,7 +22080,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -22335,7 +22351,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -23381,7 +23397,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -23568,7 +23584,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -23753,7 +23769,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24050,7 +24066,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24239,7 +24255,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24408,7 +24424,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24577,7 +24593,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24746,7 +24762,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24917,7 +24933,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -25091,7 +25107,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -25294,7 +25310,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -25461,7 +25477,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -25644,7 +25660,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
-                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. A visitor has one type over a range, decided over all of their sessions in it and not by the other clauses, so every session of a returning visitor is selected by `is returning`. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.

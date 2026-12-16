@@ -1905,6 +1905,7 @@ export class AnalyticsService {
       pageviews: num(row[`${type}_pageviews`]),
     })
     const types = { new: counts('new'), returning: counts('returning'), unknown: counts('unknown') }
+    const firstVisits = num(row['first_visits'])
 
     return {
       meta: this.#meta({
@@ -1920,12 +1921,15 @@ export class AnalyticsService {
       }),
       visitor_identity: req.visitorIdentity,
       types,
-      // A new visitor has exactly one first-ever session and it began in the
-      // range, by the definition of new. Every other session of a recognised
-      // visitor is a repeat.
+      // A new visitor has exactly one first-ever session, and it began in the
+      // range by the definition of new. Whether it is among the SELECTED
+      // sessions is another matter: a filter can keep a new visitor's second
+      // session and drop their first, so the gateway counts the first visits
+      // itself rather than this assuming one per new visitor. Every other
+      // session of a recognised visitor is a repeat.
       visits: {
-        first: types.new.visitors,
-        repeat: types.new.sessions + types.returning.sessions - types.new.visitors,
+        first: firstVisits,
+        repeat: types.new.sessions + types.returning.sessions - firstVisits,
         unknown: types.unknown.sessions,
       },
     }

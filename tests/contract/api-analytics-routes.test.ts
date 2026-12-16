@@ -176,6 +176,9 @@ function buildApp(hasSession: boolean) {
             unknown_sessions: '7',
             unknown_engaged_sessions: '2',
             unknown_pageviews: '9',
+            // With no filter every new visitor's first visit is among the
+            // sessions counted. Under a filter some are not.
+            first_visits: operation === 'analytics.visitor_types' ? '30' : '24',
           },
         ]
       } else if (operation === 'analytics.filtered_outbound_links') {
@@ -580,6 +583,20 @@ describe('analytics read authorization', () => {
         from: '2026-07-16T00:00:00.000Z',
         to: '2026-07-23T00:00:00.000Z',
       })
+    })
+
+    it('counts first visits as the gateway found them, not one per new visitor', async () => {
+      // A filter can keep a new visitor's second session and drop their
+      // first. Thirty new visitors, and the first visit of only twenty-four of
+      // them is among the selected sessions: 24 first, and 36 + 25 - 24 repeat.
+      const filters = encodeURIComponent(
+        JSON.stringify([{ dimension: 'country', operator: 'is', values: ['DE'] }]),
+      )
+      const res = await authorized().fetch(new Request(typesUrl(`&filters=${filters}`)))
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as Record<string, unknown>
+      expect(body['visits']).toEqual({ first: 24, repeat: 37, unknown: 7 })
+      expect((body['types'] as { new: { visitors: number } }).new.visitors).toBe(30)
     })
 
     it('says when the site is cookieless, which is why the range is mostly unknown', async () => {

@@ -2,6 +2,7 @@ import {
   FILTER_DIMENSIONS,
   STABLE_VISITOR_PREFIX,
   VISITOR_TYPES,
+  classifyVisitor,
   classifyVisitorType,
   operatorsFor,
   parseAnalyticsFilters,
@@ -162,5 +163,24 @@ describe('the types a filter set leaves selectable', () => {
         { dimension: 'visitor_type', operator: 'is_not', values: ['new'] },
       ]),
     ).toEqual([])
+  })
+})
+
+describe('a visitor has one type', () => {
+  it('is returning when any of their sessions in the window is', () => {
+    // An account that signed in on a known cookie and again on a new browser:
+    // by itself the second session knows nobody, and the visitor still came back.
+    expect(classifyVisitor(['returning', 'new'])).toBe('returning')
+    expect(classifyVisitor(['new', 'returning', 'new'])).toBe('returning')
+  })
+
+  it('is new when they can be recognised and no session was seen before', () => {
+    expect(classifyVisitor(['new', 'new'])).toBe('new')
+  })
+
+  it('is unknown only when no session can say', () => {
+    expect(classifyVisitor(['unknown'])).toBe('unknown')
+    expect(classifyVisitor(['unknown', 'new'])).toBe('new')
+    expect(classifyVisitor([])).toBe('unknown')
   })
 })

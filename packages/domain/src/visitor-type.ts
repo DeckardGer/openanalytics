@@ -15,6 +15,18 @@ import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
  * (ClickHouse migration 0034), not from the range, so the answer does not
  * depend on how far back the range reaches.
  *
+ * ## A type belongs to a visitor
+ *
+ * A visitor -- the resolved identity every visitor count uses, the user hash
+ * when there is one and the anonymous id otherwise -- has ONE type over a
+ * range, and every one of their sessions in the range carries it. It is
+ * decided over all of the visitor's sessions in the range and by nothing
+ * else: not by which session is being looked at, and not by whatever other
+ * filter is set. So "returning visitors" on a card and the sessions behind a
+ * `visitor_type is returning` filter are the same people and the same
+ * sessions, and a visitor does not change type when a filter hides the
+ * session that proves it (`classifyVisitor`).
+ *
  * ## Who can be recognised
  *
  * Only a **stable identity** carries across days:
@@ -67,7 +79,9 @@ export function stableVisitorIdentities(session: {
 }
 
 /**
- * The type of one session's visitor over a range — the rule, executable.
+ * What ONE session says about its visitor over a range — the first half of
+ * the rule, executable. The visitor's type is `classifyVisitor` over what all
+ * of their sessions in the range say.
  *
  * `firstSeenMs` answers for one identity, `undefined` when none is on record.
  * An identity with no record cannot have been seen before the range, so the
@@ -84,4 +98,27 @@ export function classifyVisitorType(input: {
     return firstSeen !== undefined && firstSeen < input.rangeFromMs
   })
   return seenBefore ? 'returning' : 'new'
+}
+
+const VISITOR_TYPE_STRENGTH: Record<VisitorType, number> = { unknown: 0, new: 1, returning: 2 }
+
+/**
+ * A visitor's type over a range, from what each of their sessions in the
+ * range says (`classifyVisitorType`): the strongest of them, returning over
+ * new over unknown.
+ *
+ * Sessions of one visitor can disagree in exactly one way that matters. An
+ * account signs in for the first time in the range on a cookie that was here
+ * before, and again on a browser that was not: the second session, by itself,
+ * knows nobody, and the visitor did come back. New against unknown cannot
+ * disagree in practice -- a visitor is one user hash or one anonymous id, and
+ * that id is stable on every session or on none -- and the order is given
+ * anyway so the function is total.
+ */
+export function classifyVisitor(sessionTypes: readonly VisitorType[]): VisitorType {
+  let strongest: VisitorType = 'unknown'
+  for (const type of sessionTypes) {
+    if (VISITOR_TYPE_STRENGTH[type] > VISITOR_TYPE_STRENGTH[strongest]) strongest = type
+  }
+  return strongest
 }

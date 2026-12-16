@@ -122,7 +122,20 @@ export interface QueryOperation {
   readonly cacheProfile: 'default' | 'finalized'
   /** Validates untrusted input and produces the ClickHouse parameter map. */
   bindParams(input: unknown): Readonly<Record<string, QueryParameterValue>>
+  /**
+   * The admission class a bound request of this operation runs under, or null
+   * for the ordinary door limit alone.
+   *
+   * `visitor_lookup` is a read that classifies visitors as new or returning:
+   * the split itself, and any filtered statement whose filter set names
+   * `visitor_type`. It is the one family that reads a second table and holds
+   * sets the size of the window's visitors, so the gateway lets only a few of
+   * them run at once (`QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY`).
+   */
+  admissionClass(parameters: Readonly<Record<string, QueryParameterValue>>): AdmissionClass | null
 }
+
+export type AdmissionClass = 'visitor_lookup'
 
 function placeholdersOf(sql: string): Set<string> {
   return new Set(Array.from(sql.matchAll(PLACEHOLDER), (match) => match[1] as string))
@@ -145,6 +158,12 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
    * and timeout ("dynamic funnels are computed over the session/event facts").
    */
   allowRawEvents?: boolean
+  /**
+   * The admission class of every request of this operation. Leave it unset for
+   * a filtered statement: one that carries the `visitor_type` slot is classed
+   * per request, by whether the slot was switched on (`{vt_on}`).
+   */
+  admission?: AdmissionClass
   bind: (params: z.infer<TSchema>) => Record<string, QueryParameterValue>
 }): QueryOperation {
   const placeholders = placeholdersOf(definition.sql)
@@ -187,6 +206,10 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
     maxRows: definition.maxRows,
     cacheable: definition.cacheable ?? true,
     cacheProfile: definition.cacheProfile ?? 'default',
+    admissionClass(parameters) {
+      if (definition.admission !== undefined) return definition.admission
+      return placeholders.has('vt_on') && parameters['vt_on'] === 1 ? 'visitor_lookup' : null
+    },
     bindParams(input: unknown) {
       const parsed = definition.params.safeParse(input ?? {})
       if (!parsed.success) {
@@ -5321,32 +5344,59 @@ function eventSlotConjuncts(alias: string, indent: string): string {
 // Visitor type: new, returning, unknown.
 //
 // The definition is the domain's (`visitor-type.ts`): over `[from, to)` a
-// visitor is NEW when their first session ever starts inside the range,
-// RETURNING when they had a session before `from`, and UNKNOWN when their
-// identity rotates daily (a cookieless anonymous id) and cannot say.
+// visitor is RETURNING when any stable identity they carried in the window had
+// a session before `from`, NEW when they can be recognised and none did, and
+// UNKNOWN when their identity rotates daily (a cookieless anonymous id) and
+// cannot say.
 //
-// "First session ever" is not something a range of session facts can answer,
-// so it is read from `visitor_first_seen` (migration 0034): one row per stable
-// identity with the earliest session start it was ever carried by.
+// ## One classification, by visitor
 //
-// ## A set, not a join
+// A type belongs to a VISITOR -- `visitor_id`, the resolved identity every
+// visitor count here uses -- and never to a session. There is one rule: a
+// visitor is returning when any live session of theirs in the window carries
+// an identity seen before the range. The `visitor_type` filter slot of every
+// filtered statement reads it as the set of the window's returning visitors
+// (`returningVisitorsSql`), and the split's card computes the same thing in
+// its own grouping (`VISITOR_KIND`). So a card row and the list its click
+// opens are the same visitors and the same sessions.
 //
-// The only thing a read needs from that table is one bit per identity: was it
-// seen before the range. So the statement builds the SET of identities first
-// seen before `from` and asks `IN` of it, the way an event-scoped filter slot
-// asks about hints. That keeps the fact scan the ordered, streaming `LIMIT 1
-// BY` it is everywhere else — a join would have to hold a row per session —
-// and it makes the per-part value enough: `first_seen` is a plain column
-// (`SimpleAggregateFunction(min)`), and any stored part holding a value before
-// `from` proves the minimum is before `from`, merged or not. No FINAL, no
-// -Merge.
+// It was not always so. The card typed a visitor by the strongest of their
+// sessions while the filter typed each session by itself, and an account that
+// signed in on a known cookie and again on a new browser was a returning
+// visitor with two sessions on the card and one session behind the click.
 //
-// The set is cut to the identities the scanned sessions carry, so its size is
-// the window's visitors and not every visitor the site ever had. And it holds
-// a 128-bit hash of each identity rather than the identity: an identity is a
-// 64-character hash already, and sixteen bytes a member instead of sixty-six
-// is most of what this read costs in memory on a site with many visitors
-// (measured on 1.2M sessions over 92 days: 408 MB with the strings).
+// The classification is made over the whole window and takes no notice of the
+// other clauses of a filter set. A visitor does not stop being a returning
+// visitor because the session that proves it was in another country.
+//
+// ## Where "before the range" is read
+//
+// Not from a range of session facts, which cannot know what came earlier, but
+// from `visitor_first_seen` (migration 0034): one row per (identity, session),
+// last version wins, tombstones dropped after. An identity was seen before the
+// range when one of its current rows starts before `from`.
+//
+// ## Sets, not joins
+//
+// Each step asks one bit and is an `IN` over a set of 128-bit hashes:
+//
+//   1. the identities the window's sessions carry
+//   2. of those, the ones with a session before the range
+//   3. the visitors of the window's sessions that carry one of (2)
+//
+// That keeps the fact scan the ordered, streaming `LIMIT 1 BY` it is
+// everywhere else, and every set is bounded by the window's visitors, never
+// by the site's history.
+//
+// What it costs, measured rather than hoped (1.2M sessions in a 92-day window,
+// a record of 4.2M rows): step 2 names `visitor_first_seen`'s sort key, but
+// the key is a hash and hashes are spread evenly, so any window with more
+// identities than the table has granules touches all of them. It is a scan of
+// three narrow columns of the site's rows, about 0.2 s there, whatever the
+// range. The memory is the sets: about 110 bytes a member for (1), because
+// that one is also what the key is searched with, and 400 MB for the whole
+// statement at 92 days. Which is why these reads have their own admission
+// class (`admissionClass`): a few at a time, not sixteen.
 //
 // ## Either identity
 //
@@ -5354,7 +5404,8 @@ function eventSlotConjuncts(alias: string, indent: string): string {
 // identify() hash, and its visitor is returning when EITHER is in the set:
 // the cookie visitor who signs up today was here before, and so was the known
 // user on a new browser. A daily anonymous id is never offered to the set at
-// all, so it cannot match by accident.
+// all, so it cannot match by accident. The hop is one: through the identities
+// a visitor's own sessions carry.
 // ---------------------------------------------------------------------------
 
 /** The stable identities of the fact row aliased `alias`, as an array. */
@@ -5367,95 +5418,284 @@ function stableIdentitiesExpr(alias: string): string {
 }
 
 /**
- * The identities seen before the range, among those the window's sessions
- * carry. `windowFrom` and `rangeFrom` are placeholders, because an events read
- * scans sessions from a session cap before the range it classifies against.
+ * Who made the session aliased `alias`: a 128-bit hash of `visitor_id`.
  *
- * `gate`, when given, is a `{…:UInt8} = 1` conjunct repeated in both scans, so
- * a statement that carries the lookup and was not asked for it opens neither
- * table.
+ * Hashed on the row it is read from, so the identity itself never travels
+ * through the version sort or sits in a set or a grouping.
  */
-function seenBeforeRangeSql(options: {
-  windowFrom: string
-  rangeFrom: string
-  gate?: string
-  indent: string
-}): string {
-  const gate = options.gate === undefined ? [] : [`  AND ${options.gate}`]
+function visitorKeyExpr(alias: string): string {
+  return `sipHash128(${alias}.visitor_id)`
+}
+
+/**
+ * Where a visitor-type classification looks.
+ *
+ * - `windowFrom`: a placeholder for the start of the sessions being
+ *   classified. The window always ends at `{to:String}`.
+ * - `rangeFrom`: a placeholder for the instant "before the range" means. Not
+ *   always `windowFrom`: an events read scans sessions from a session cap
+ *   before the range it reports, and a visitor whose first session is in that
+ *   cap was seen before the range.
+ * - `gate`: a `{…:UInt8} = 1` conjunct repeated in every scan, so a statement
+ *   that carries the lookup and was not asked for it opens no table.
+ */
+export interface VisitorTypeWindow {
+  readonly windowFrom: string
+  readonly rangeFrom: string
+  readonly gate?: string
+}
+
+/** The window every filtered statement classifies over, bound by `bindFilters`. */
+export const FILTERED_VISITOR_TYPE_WINDOW: VisitorTypeWindow = {
+  windowFrom: '{session_from:String}',
+  rangeFrom: '{vt_from:String}',
+  gate: '{vt_on:UInt8} = 1',
+}
+
+/** The same window for a statement that reports the type itself, asked or not. */
+const UNGATED_FILTERED_WINDOW: VisitorTypeWindow = {
+  windowFrom: FILTERED_VISITOR_TYPE_WINDOW.windowFrom,
+  rangeFrom: FILTERED_VISITOR_TYPE_WINDOW.rangeFrom,
+}
+
+/** The identities the window's sessions carry, hashed: step 1 of the section above. */
+function windowIdentitiesSql(window: VisitorTypeWindow): string {
+  const gate = window.gate === undefined ? [] : [`AND ${window.gate}`]
   return [
-    'SELECT sipHash128(fsx.identity)',
+    `SELECT sipHash128(arrayJoin(${stableIdentitiesExpr('fsw')}))`,
+    'FROM session_facts_versions AS fsw',
+    'WHERE fsw.site_id = {site_id:UUID}',
+    ...gate.map((line) => `  ${line}`),
+    `  AND fsw.session_start >= toDateTime64(${window.windowFrom}, 3, 'UTC')`,
+    "  AND fsw.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+  ].join('\n')
+}
+
+/**
+ * The identities seen before the range, among those the window's sessions
+ * carry: steps 1 and 2 of the section above.
+ *
+ * The window scan takes every stored version of a window session, superseded
+ * and retracted ones included. That only offers the lookup more identities to
+ * find nothing for; which sessions count is decided by the caller.
+ *
+ * ## Two branches, one answer
+ *
+ * The read contract of migration 0034 is 0013's: the latest row of each
+ * (identity, session) first, `retracted` and the start tested after. Done
+ * literally that is a version sort over every session the window's visitors
+ * ever had, and its `LIMIT 1 BY` remembers every pair it passes -- on 1.2M
+ * sessions of a 92-day window it was most of the statement.
+ *
+ * It is only needed where a retraction exists. Rows of one (identity,
+ * session) pair differ in nothing but version and `retracted`: the start is a
+ * function of the session id. So for an identity with NO retracted row at
+ * all, every row is live at its latest version, and "has a live row before
+ * the range" is a plain filter with no sort and nothing remembered. So:
+ *
+ *   - identities with no retracted row take the filter
+ *   - identities with one (`fsz`: a tombstone, or a session that changed
+ *     owner) take the contract literally. They are few: a retraction is
+ *     written when a session id dies, not when a session is updated
+ *
+ * `tests/migration/visitor-first-seen.test.ts` reads both ways and compares.
+ */
+function seenBeforeRangeSql(window: VisitorTypeWindow): string {
+  const gate = window.gate === undefined ? [] : [`AND ${window.gate}`]
+  const inWindow = ['AND IDENTITY IN (', indentSql(windowIdentitiesSql(window), '  '), ')']
+  // The site's identities that have a retracted row somewhere. Neither this
+  // nor the second branch is cut to the window, on a measurement: the set of
+  // a window's identities is the most expensive thing this lookup builds
+  // (about 110 bytes a member, because it is also what the sort key is
+  // searched with), building it twice was a quarter of the statement's
+  // memory, and this reads one byte-wide column and keeps the few rows that
+  // match. An identity outside the window that the second branch then
+  // returns is in nobody's session, so it changes no answer.
+  const retracted = [
+    'SELECT fsz.identity_hash',
+    'FROM visitor_first_seen AS fsz',
+    'WHERE fsz.site_id = {site_id:UUID}',
+    ...gate.map((line) => `  ${line}`),
+    '  AND fsz.retracted = 1',
+  ]
+  return [
+    'SELECT fsx.identity_hash AS identity_hash',
     'FROM visitor_first_seen AS fsx',
     'WHERE fsx.site_id = {site_id:UUID}',
-    ...gate,
-    `  AND fsx.first_seen < toDateTime64(${options.rangeFrom}, 3, 'UTC')`,
-    '  AND sipHash128(fsx.identity) IN (',
-    `    SELECT sipHash128(arrayJoin(${stableIdentitiesExpr('fsw')}))`,
-    '    FROM session_facts_versions AS fsw',
-    '    WHERE fsw.site_id = {site_id:UUID}',
     ...gate.map((line) => `  ${line}`),
-    `      AND fsw.session_start >= toDateTime64(${options.windowFrom}, 3, 'UTC')`,
-    "      AND fsw.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+    ...inWindow.map((line) => `  ${line.replace('IDENTITY', 'fsx.identity_hash')}`),
+    '  AND fsx.retracted = 0',
+    `  AND fsx.session_start < toDateTime64(${window.rangeFrom}, 3, 'UTC')`,
+    '  AND fsx.identity_hash NOT IN (',
+    ...retracted.map((line) => `    ${line}`),
     '  )',
-  ]
-    .map((line) => `${options.indent}${line}`)
-    .join('\n')
+    'UNION ALL',
+    'SELECT fsc.identity_hash AS identity_hash',
+    'FROM (',
+    '  SELECT',
+    '    fsy.identity_hash AS identity_hash,',
+    '    fsy.session_start AS session_start,',
+    '    fsy.retracted AS retracted',
+    '  FROM visitor_first_seen AS fsy',
+    '  WHERE fsy.site_id = {site_id:UUID}',
+    ...gate.map((line) => `    ${line}`),
+    '    AND fsy.identity_hash IN (',
+    ...retracted.map((line) => `      ${line}`),
+    '    )',
+    '  ORDER BY fsy.site_id, fsy.identity_hash, fsy.session_id, fsy.version DESC',
+    '  LIMIT 1 BY fsy.site_id, fsy.identity_hash, fsy.session_id',
+    ') AS fsc',
+    'WHERE fsc.retracted = 0',
+    `  AND fsc.session_start < toDateTime64(${window.rangeFrom}, 3, 'UTC')`,
+  ].join('\n')
+}
+
+/**
+ * Whether the fact row aliased `alias` carries an identity seen before the
+ * range: 1 or 0. What ONE session says about its visitor, and the only place
+ * that is spelled; a visitor is returning when any live session of theirs in
+ * the window says 1 (`returningVisitorsSql`, and the split's own grouping).
+ */
+function sessionSeenBeforeExpr(alias: string, window: VisitorTypeWindow, indent: string): string {
+  return [
+    `${indent}toUInt8(arrayExists(identity -> sipHash128(identity) IN (`,
+    indentSql(seenBeforeRangeSql(window), `${indent}  `),
+    `${indent}), ${stableIdentitiesExpr(alias)}))`,
+  ].join('\n')
+}
+
+/** Whether the fact row's visitor can be recognised from one day to the next: 1 or 0. */
+function recognisedExpr(alias: string): string {
+  return `toUInt8(${alias}.user_id != '' OR startsWith(${alias}.anonymous_id, '${STABLE_VISITOR_PREFIX}'))`
+}
+
+/**
+ * THE classification: the window's returning visitors, as a set of visitor
+ * keys (`visitorKeyExpr`). Step 3 of the section above.
+ *
+ * A visitor is in it when a current, live session of theirs in the window
+ * carries an identity seen before the range. Every other visitor of the
+ * window is new or unknown, and which of the two is a property of the visitor
+ * id itself (`visitorTypeExpr`).
+ *
+ * Deliberately blind to every filter but the window: see the section above.
+ */
+function returningVisitorsSql(window: VisitorTypeWindow): string {
+  const gate = window.gate === undefined ? [] : [`AND ${window.gate}`]
+  return [
+    'SELECT fsv.visitor',
+    'FROM (',
+    '  SELECT',
+    `    ${visitorKeyExpr('fsr')} AS visitor,`,
+    `${sessionSeenBeforeExpr('fsr', window, '    ')} AS seen_before,`,
+    '    fsr.retracted AS retracted',
+    '  FROM session_facts_versions AS fsr',
+    '  WHERE fsr.site_id = {site_id:UUID}',
+    ...gate.map((line) => `    ${line}`),
+    `    AND fsr.session_start >= toDateTime64(${window.windowFrom}, 3, 'UTC')`,
+    "    AND fsr.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+    '  ORDER BY fsr.site_id, fsr.session_id, fsr.version DESC',
+    '  LIMIT 1 BY fsr.site_id, fsr.session_id',
+    ') AS fsv',
+    'WHERE fsv.retracted = 0',
+    '  AND fsv.seen_before = 1',
+  ].join('\n')
 }
 
 /**
  * The visitor type of the fact row aliased `alias`: one of `VISITOR_TYPES`.
  *
+ * The type of the row's VISITOR, read from the one classification. A visitor
+ * outside the returning set is new when they can be recognised and unknown
+ * when they cannot, and that is the same for every session of a visitor id:
+ * an identified visitor's id is their user hash, and an anonymous visitor's id
+ * is the anonymous id, cookie or daily, of every session they have.
+ *
  * Evaluated on the row it is read from, like a filter slot's verdict, so it
  * rides the `LIMIT 1 BY` and the latest version's answer is the one that
  * survives.
  */
-function visitorTypeExpr(
-  alias: string,
-  seenBefore: { windowFrom: string; rangeFrom: string; gate?: string },
-  indent: string,
-): string {
+export function visitorTypeExpr(alias: string, window: VisitorTypeWindow, indent: string): string {
   return [
     `${indent}multiIf(`,
-    `${indent}  arrayExists(identity -> sipHash128(identity) IN (`,
-    seenBeforeRangeSql({ ...seenBefore, indent: `${indent}    ` }),
-    `${indent}  ), ${stableIdentitiesExpr(alias)}), 'returning',`,
-    `${indent}  ${alias}.user_id != '' OR startsWith(${alias}.anonymous_id, '${STABLE_VISITOR_PREFIX}'), 'new',`,
+    `${indent}  ${visitorKeyExpr(alias)} IN (`,
+    indentSql(returningVisitorsSql(window), `${indent}    `),
+    `${indent}  ), 'returning',`,
+    `${indent}  ${recognisedExpr(alias)} = 1, 'new',`,
     `${indent}  'unknown')`,
   ].join('\n')
 }
 
 /**
- * Who made the session, for a read that counts visitors by type: a 128-bit
- * hash of `visitor_id`, the resolved identity every visitor count here uses.
- *
- * Hashed on the row it is read from, so the identity itself never travels
- * through the version sort or sits in the grouping: three 64-character
- * columns riding the `LIMIT 1 BY` were half of this read's memory.
- */
-const VISITOR_KEY = 'sipHash128(sfv.visitor_id)'
-
-/**
- * The `visitor_type` filter's own slot.
+ * The `visitor_type` filter's own slot: one conjunct for a session selection.
  *
  * Not one of the session slots, because it is not a column: its value is the
  * expression above. And one slot is enough however the clauses were written —
  * a type is one of three names, so `is` and `is_not` clauses reduce to one
- * allowed list (`visitorTypeSelection`) before they are bound. `{vt_on} = 1`
- * sits inside both of the lookup's scans, so a filter set that does not name
- * the dimension never opens `visitor_first_seen`.
+ * allowed list (`visitorTypeSelection`) before they are bound. The window's
+ * gate sits inside every scan of the lookup, so a filter set that does not
+ * name the dimension opens neither `visitor_first_seen` nor a second pass over
+ * the facts.
+ *
+ * ## Using it from another selection
+ *
+ * Any statement that selects sessions from `session_facts_versions` with the
+ * filter slots can take this one too. `bindFilters` already binds what it
+ * reads -- `{vt_on}`, `{vt_vals}` and `{vt_from}`, the last being the start of
+ * the range -- for every caller, whether or not the set names a visitor type.
+ * A selection needs two things:
+ *
+ *   1. this conjunct beside `sessionSlotConjuncts` and `eventSlotConjuncts`,
+ *      on the same fact alias -- or `sessionFilterConjuncts`, which is the
+ *      three together and is what `filteredSessionsSql` uses, so a selection
+ *      built on it can never miss a slot added later
+ *   2. a `window` saying which sessions are classified: `windowFrom` is the
+ *      placeholder the selection's own session scan starts at. The default is
+ *      `{session_from:String}`. A selection that scans from somewhere else --
+ *      a revenue read's payment visits open at its own reach, a month before
+ *      the range -- passes that placeholder, with
+ *      `FILTERED_VISITOR_TYPE_WINDOW`'s `rangeFrom` and `gate` unchanged:
+ *
+ *        sessionFilterConjuncts('sfv', '      ', {
+ *          ...FILTERED_VISITOR_TYPE_WINDOW,
+ *          windowFrom: '{rv_from:String}',
+ *        })
+ *
+ * The meaning carries over unchanged: the visitor of a selected session is
+ * returning when an identity they carried in that window had a session before
+ * the range's `from`. A selection that leaves the slot out does not fail; it
+ * silently ignores `visitor_type`, which is the bug this paragraph exists to
+ * prevent. `tests/unit/query-gateway-visitor-types.test.ts` walks every
+ * operation taking `filters` and fails on one whose statement lacks the slot.
  */
-function visitorTypeSlotConjunct(alias: string, indent: string): string {
+export function visitorTypeSlotConjunct(
+  alias: string,
+  indent: string,
+  window: VisitorTypeWindow = FILTERED_VISITOR_TYPE_WINDOW,
+): string {
   return [
     `${indent}AND ({vt_on:UInt8} = 0 OR has(JSONExtract({vt_vals:String}, 'Array(String)'),`,
-    visitorTypeExpr(
-      alias,
-      {
-        windowFrom: '{session_from:String}',
-        rangeFrom: '{vt_from:String}',
-        gate: '{vt_on:UInt8} = 1',
-      },
-      `${indent}  `,
-    ),
+    visitorTypeExpr(alias, window, `${indent}  `),
     `${indent}))`,
+  ].join('\n')
+}
+
+/**
+ * Every filter slot of a session selection: the session clauses, the visitor
+ * type, and the event-scoped clauses, as conjuncts on the fact row `alias`.
+ *
+ * The one thing to call from a statement that builds its own selection. See
+ * `visitorTypeSlotConjunct` for `window`.
+ */
+export function sessionFilterConjuncts(
+  alias: string,
+  indent: string,
+  window: VisitorTypeWindow = FILTERED_VISITOR_TYPE_WINDOW,
+): string {
+  return [
+    sessionSlotConjuncts(alias, indent),
+    visitorTypeSlotConjunct(alias, indent, window),
+    eventSlotConjuncts(alias, indent),
   ].join('\n')
 }
 
@@ -5517,17 +5757,34 @@ function indentSql(sql: string, indent: string): string {
  * false), and a read that counts SESSIONS takes the measures as well.
  */
 function filteredSessionsSql(
-  measures: boolean | readonly string[],
-  options: { visitorType?: boolean } = {},
+  measures: boolean,
+  columns: readonly string[] = [],
+  options: {
+    /**
+     * Also yield, for the split: who made each session (`visitor`,
+     * `visitorKeyExpr`), whether it carries an identity seen before the range
+     * (`seen_before`) and whether its visitor can be recognised at all
+     * (`recognised`).
+     */
+    visitorType?: boolean
+    /**
+     * Yield every live session of the window with its verdict as `selected`
+     * (0 or 1), instead of only the selected ones. The split needs the
+     * sessions a filter left out too, to say whether a visitor's first visit
+     * is among the ones it kept.
+     */
+    keepUnselected?: boolean
+  } = {},
 ): string {
-  const extra = measures === true ? SESSION_MEASURE_COLUMNS : measures === false ? [] : measures
-  // What the visitor-type split needs of a session: who made it, hashed where
-  // it is read (`VISITOR_KEY`), and the type.
+  const extra = [...(measures ? SESSION_MEASURE_COLUMNS : []), ...columns]
   const visitorType =
     options.visitorType === true
       ? [
-          `    ${VISITOR_KEY} AS visitor,`,
-          `${visitorTypeExpr('sfv', { windowFrom: '{session_from:String}', rangeFrom: '{vt_from:String}' }, '    ')} AS visitor_type,`,
+          `    ${visitorKeyExpr('sfv')} AS visitor,`,
+          // Ungated: the split reports the type whether or not the filter set
+          // names one.
+          `${sessionSeenBeforeExpr('sfv', UNGATED_FILTERED_WINDOW, '    ')} AS seen_before,`,
+          `    ${recognisedExpr('sfv')} AS recognised,`,
         ]
       : []
   return [
@@ -5536,8 +5793,13 @@ function filteredSessionsSql(
     '  cur.session_id AS session_id,',
     ...extra.map((column) => `  cur.${column} AS ${column},`),
     ...(options.visitorType === true
-      ? ['  cur.visitor AS visitor,', '  cur.visitor_type AS visitor_type,']
+      ? [
+          '  cur.visitor AS visitor,',
+          '  cur.seen_before AS seen_before,',
+          '  cur.recognised AS recognised,',
+        ]
       : []),
+    ...(options.keepUnselected === true ? ['  cur.pass AS selected,'] : []),
     '  cur.session_hints AS session_hints',
     'FROM (',
     '  SELECT',
@@ -5554,9 +5816,7 @@ function filteredSessionsSql(
     ...visitorType,
     '    toUInt8(',
     '      1 = 1',
-    sessionSlotConjuncts('sfv', '      '),
-    visitorTypeSlotConjunct('sfv', '      '),
-    eventSlotConjuncts('sfv', '      '),
+    sessionFilterConjuncts('sfv', '      '),
     '    ) AS pass,',
     '    sfv.retracted AS retracted',
     '  FROM session_facts_versions AS sfv',
@@ -5567,7 +5827,7 @@ function filteredSessionsSql(
     '  LIMIT 1 BY sfv.site_id, sfv.session_id',
     ') AS cur',
     'WHERE cur.retracted = 0',
-    '  AND cur.pass = 1',
+    ...(options.keepUnselected === true ? [] : ['  AND cur.pass = 1']),
   ].join('\n')
 }
 
@@ -6261,31 +6521,31 @@ const filteredSessionOperations: readonly QueryOperation[] = [
 // ---------------------------------------------------------------------------
 // The new / returning split of a range.
 //
-// One row: per visitor type, the visitors of that type with a session that
-// began in the range, and what their sessions amounted to. Read from the
+// One row: per visitor type, the visitors of that type with a selected session
+// that began in the range, and what those sessions amounted to. Read from the
 // session facts — the latest version per session, `retracted = 0` afterwards,
-// as every fact read here does — with each session typed by
-// `visitorTypeExpr`.
+// as every fact read here does.
 //
 // ## A visitor is typed once
 //
-// The measures are grouped by visitor — `visitor_id`, the resolved identity
-// every other visitor count uses, as `VISITOR_KEY` — and a visitor takes the strongest type any of their
-// sessions has: returning over new over unknown. That only matters for the
-// one case where sessions of one visitor can disagree — an account that signs
-// in for the first time in the range on a cookie that was here before, and
-// again on a browser that was not — and there the visitor did come back.
-//
-// So `new + returning + unknown` is the number of distinct visitors with a
-// session starting in the range, each counted once.
+// The measures are grouped by visitor, and a visitor's type is decided there,
+// over every live session they have in the window (`VISITOR_KIND`) -- not
+// only the selected ones. So `new + returning + unknown` is the number of
+// distinct visitors with a selected session starting in the range, each
+// counted once -- and it is the same number, of the same people, that the
+// `visitor_type` filter selects when a row is clicked.
 //
 // ## Sessions, and the first visit
 //
-// `*_sessions` are the sessions made by visitors of that type. A new visitor
-// has exactly one first-ever session and it is in the range by definition, so
-// "first visits" is `new_visitors` and "repeat visits" is every other session
-// of a recognised visitor: the per-session reading falls out of this one row,
-// and the api reports it.
+// `*_sessions` are the selected sessions made by visitors of that type.
+//
+// `first_visits` is how many of them are a visitor's first session EVER. A
+// new visitor has exactly one, and it began in the range by the definition of
+// new, so with no filter it is `new_visitors`. With one it is not: a filter
+// can keep a new visitor's second session and drop their first, and then that
+// visitor has no first visit among the selected sessions. So the grouping
+// reads every live session of the window, selected or not, and asks of each
+// new visitor whether the earliest of them was selected.
 //
 // ## Bounds
 //
@@ -6293,20 +6553,44 @@ const filteredSessionOperations: readonly QueryOperation[] = [
 // filter is set, and it is refused by name past it.
 // ---------------------------------------------------------------------------
 
-const VISITOR_TYPE_RANK =
-  "multiIf(cur.visitor_type = 'returning', 2, cur.visitor_type = 'new', 1, 0)"
+/**
+ * A visitor's type from their sessions, as a rank: 2 returning, 1 new,
+ * 0 unknown. THE classification again, and the same one: a visitor is
+ * returning when any live session of theirs in the window carries an identity
+ * seen before the range.
+ *
+ * `returningVisitorsSql` answers that as a set, with a pass over the window of
+ * its own, because a filtered statement tests one session at a time. The split
+ * does not need the set: it already reads every live session of the window,
+ * selected or not, and groups them by visitor, so the same question is this
+ * `max` over the same per-session bit (`sessionSeenBeforeExpr`) -- one pass
+ * over the facts fewer, on the heaviest statement of the family.
+ *
+ * Two spellings of one rule can drift, so they are held together from outside:
+ * `tests/migration/visitor-first-seen.test.ts` reads every card row and the
+ * list behind it, under every filter it knows, and requires the same visitors
+ * and the same sessions.
+ */
+const VISITOR_KIND = 'multiIf(max(cur.seen_before) = 1, 2, max(cur.recognised) = 1, 1, 0)'
 
 function visitorTypeMeasures(): string {
   const ranks: Record<(typeof VISITOR_TYPES)[number], number> = { unknown: 0, new: 1, returning: 2 }
-  return VISITOR_TYPES.flatMap((type) => [
-    `  countIf(v.kind = ${ranks[type]}) AS ${type}_visitors`,
-    `  sumIf(v.sessions, v.kind = ${ranks[type]}) AS ${type}_sessions`,
-    `  sumIf(v.engaged_sessions, v.kind = ${ranks[type]}) AS ${type}_engaged_sessions`,
-    `  sumIf(v.pageviews, v.kind = ${ranks[type]}) AS ${type}_pageviews`,
-  ]).join(',\n')
+  return [
+    ...VISITOR_TYPES.flatMap((type) => [
+      `  countIf(v.kind = ${ranks[type]} AND v.sessions > 0) AS ${type}_visitors`,
+      `  sumIf(v.sessions, v.kind = ${ranks[type]}) AS ${type}_sessions`,
+      `  sumIf(v.engaged_sessions, v.kind = ${ranks[type]}) AS ${type}_engaged_sessions`,
+      `  sumIf(v.pageviews, v.kind = ${ranks[type]}) AS ${type}_pageviews`,
+    ]),
+    `  countIf(v.kind = ${ranks.new} AND v.first_selected = 1) AS first_visits`,
+  ].join(',\n')
 }
 
-/** The split over `sessions`, a subquery yielding one typed row per session. */
+/**
+ * The split over `sessions`: a subquery yielding one row per live session of
+ * the window with `visitor`, `seen_before`, `recognised`, `engaged`,
+ * `pageviews`, `session_start` and `selected`.
+ */
 function visitorTypesSql(sessions: string): string {
   return [
     'SELECT',
@@ -6314,10 +6598,18 @@ function visitorTypesSql(sessions: string): string {
     'FROM (',
     '  SELECT',
     '    cur.visitor AS visitor,',
-    `    max(${VISITOR_TYPE_RANK}) AS kind,`,
-    '    count() AS sessions,',
-    '    countIf(cur.engaged = 1) AS engaged_sessions,',
-    '    sum(cur.pageviews) AS pageviews',
+    `    ${VISITOR_KIND} AS kind,`,
+    '    countIf(cur.selected = 1) AS sessions,',
+    '    countIf(cur.selected = 1 AND cur.engaged = 1) AS engaged_sessions,',
+    '    sumIf(cur.pageviews, cur.selected = 1) AS pageviews,',
+    // Whether the visitor's earliest session of the window was selected:
+    // the earliest SELECTED start is the earliest start. Two minimums rather
+    // than an `argMin` over (start, session id), which carried a 32-character
+    // id per session through the grouping and was a quarter of the
+    // statement's memory. Two sessions of one visitor starting in the same
+    // millisecond count as one first visit when either was selected.
+    '    toUInt8(countIf(cur.selected = 1) > 0',
+    '      AND minIf(cur.session_start, cur.selected = 1) = min(cur.session_start)) AS first_selected',
     '  FROM (',
     indentSql(sessions, '    '),
     '  ) AS cur',
@@ -6326,19 +6618,24 @@ function visitorTypesSql(sessions: string): string {
   ].join('\n')
 }
 
-/** Every live session that began in the range, typed. No filter. */
+/** Every live session that began in the range, typed. No filter: all selected. */
 const TYPED_SESSIONS = [
   'SELECT',
   '  latest.visitor AS visitor,',
   '  latest.engaged AS engaged,',
   '  latest.pageviews AS pageviews,',
-  '  latest.visitor_type AS visitor_type',
+  '  latest.session_start AS session_start,',
+  '  latest.seen_before AS seen_before,',
+  '  latest.recognised AS recognised,',
+  '  1 AS selected',
   'FROM (',
   '  SELECT',
-  `    ${VISITOR_KEY} AS visitor,`,
+  `    ${visitorKeyExpr('sfv')} AS visitor,`,
+  '    sfv.session_start AS session_start,',
   '    sfv.engaged AS engaged,',
   '    sfv.pageviews AS pageviews,',
-  `${visitorTypeExpr('sfv', { windowFrom: '{from:String}', rangeFrom: '{from:String}' }, '    ')} AS visitor_type,`,
+  `${sessionSeenBeforeExpr('sfv', { windowFrom: '{from:String}', rangeFrom: '{from:String}' }, '    ')} AS seen_before,`,
+  `    ${recognisedExpr('sfv')} AS recognised,`,
   '    sfv.retracted AS retracted',
   '  FROM session_facts_versions AS sfv',
   '  WHERE sfv.site_id = {site_id:UUID}',
@@ -6355,6 +6652,7 @@ const visitorTypesOperation = defineOperation({
   summary:
     'New, returning and unknown visitors of a range, with their sessions (session facts + visitor_first_seen).',
   requiresSiteScope: true,
+  admission: 'visitor_lookup',
   params: rangeParamsSchema({
     maxRangeMs: FILTERED_MAX_SPAN_MS,
     alignment: 'quarter',
@@ -6376,13 +6674,19 @@ const filteredVisitorTypesOperation = defineOperation({
     'New, returning and unknown visitors among the sessions a filter set selects, with their sessions.',
   requiresSiteScope: true,
   allowRawEvents: true,
+  admission: 'visitor_lookup',
   params: filteredParamsSchema({
     maxRangeMs: FILTERED_MAX_SPAN_MS,
     alignment: 'quarter',
     withTimezone: false,
     withLimit: false,
   }),
-  sql: visitorTypesSql(filteredSessionsSql(['engaged', 'pageviews'], { visitorType: true })),
+  sql: visitorTypesSql(
+    filteredSessionsSql(false, ['engaged', 'pageviews', 'session_start'], {
+      visitorType: true,
+      keepUnselected: true,
+    }),
+  ),
   maxRows: 1,
   bind: (params: Record<string, unknown>) => ({
     site_id: params['site_id'] as string,

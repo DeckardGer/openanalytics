@@ -3,10 +3,17 @@ import { createClient, type ClickHouseClient } from '@clickhouse/client'
 /**
  * The history-fill ledger of ClickHouse migration 0028.
  *
- * Evidence, never a decision input: every fill that writes here is
- * state-seeking on its own (it computes what is missing from the tables
- * themselves), so nothing reads this to decide whether to run. See the
- * migration's header for why the migration writes no row itself.
+ * Evidence, and with one exception never a decision input: every fill that
+ * writes here is state-seeking on its own (it computes what is missing from
+ * the tables themselves), so nothing reads this to decide whether to run. See
+ * the migration's header for why the migration writes no row itself.
+ *
+ * The exception is `visitor_first_seen`. Its fill is state-seeking too, but
+ * seeking the state means reading every site's session history, which is not
+ * something to do on every start of the migrate container. So its `--if-needed`
+ * mode reads its own latest row and stops when a fill of the current model
+ * completed (`firstSeenFillRecorded`). Run without the flag it ignores the
+ * ledger, like the others.
  */
 
 export const BACKFILL_LEDGER_TABLE = 'backfill_ledger'

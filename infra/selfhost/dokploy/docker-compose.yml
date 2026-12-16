@@ -323,7 +323,7 @@ services:
         node packages/postgres/dist/cli.js && node packages/clickhouse/dist/cli.js || exit 1
         node packages/clickhouse/dist/cli.js backfill-15m --if-needed || echo 'oa-migrate: history fill backfill-15m failed; the stack starts anyway and the next start retries it' >&2
         node packages/clickhouse/dist/cli.js backfill-15m --sessions --if-needed || echo 'oa-migrate: history fill backfill-15m --sessions failed; the stack starts anyway and the next start retries it' >&2
-        node packages/clickhouse/dist/cli.js backfill-first-seen || echo 'oa-migrate: history fill backfill-first-seen failed; the stack starts anyway and the next start retries it' >&2
+        node apps/worker/dist/sessions/backfill-first-seen.js --if-needed || echo 'oa-migrate: history fill backfill-first-seen failed or has a site left; the stack starts anyway and the next start retries it' >&2
         node apps/worker/dist/revenue/seed-15m-reroll.js --if-needed || echo 'oa-migrate: history fill seed-15m-reroll failed; the stack starts anyway and the next start retries it' >&2
     environment:
       ENVIRONMENT: production
