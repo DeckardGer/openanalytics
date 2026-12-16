@@ -1,4 +1,5 @@
 import {
+  isNewConversion,
   planSubscriptionLifecycle,
   purchaseKindFor,
   subscriptionChangesBetween,
@@ -769,5 +770,115 @@ describe('fetchSubscription', () => {
       ok: false,
       reason: 'unauthorized',
     })
+  })
+})
+
+describe('a trial is two orders, and neither is what its billing reason says', () => {
+  // https://polar.sh/docs/features/subscriptions/trials: checkout collects a
+  // payment method without charging it, and Polar charges it when the trial
+  // ends. The order at the start is a paid order of zero with
+  // `subscription_create`; the charge at the end is `subscription_cycle`.
+  const TRIAL_START = '2026-07-01T10:00:00Z'
+  const TRIAL_END = '2026-07-15T10:00:00Z'
+  const trialing = (overrides: Record<string, unknown> = {}) => ({
+    id: 'sub_polar_1',
+    status: 'active',
+    recurring_interval: 'month',
+    recurring_interval_count: 1,
+    trial_start: TRIAL_START,
+    trial_end: TRIAL_END,
+    ...overrides,
+  })
+  const hintOf = (order: Record<string, unknown>) => {
+    const [hint] = normalizeOne(polarEvent('order.paid', order)).invoiceHints ?? []
+    if (!hint) throw new Error('no invoice hint')
+    return hint
+  }
+  const kindOf = (order: Record<string, unknown>) => {
+    const hint = hintOf(order)
+    return purchaseKindFor({
+      billingReason: hint.billingReason,
+      subscriptionId: hint.subscriptionId,
+    })
+  }
+  const trialOrder = (overrides: Record<string, unknown> = {}) =>
+    polarOrder({
+      id: 'ord_trial',
+      billing_reason: 'subscription_create',
+      subscription_id: 'sub_polar_1',
+      created_at: TRIAL_START,
+      net_amount: 0,
+      total_amount: 0,
+      subscription: trialing({ status: 'trialing' }),
+      ...overrides,
+    })
+  const cycleOrder = (createdAt: string, overrides: Record<string, unknown> = {}) =>
+    polarOrder({
+      id: 'ord_cycle',
+      billing_reason: 'subscription_cycle',
+      subscription_id: 'sub_polar_1',
+      created_at: createdAt,
+      net_amount: 2900,
+      subscription: trialing(),
+      ...overrides,
+    })
+
+  it('labels the zero-value order at the trial start `trial`, not a new conversion', () => {
+    expect(hintOf(trialOrder()).billingReason).toBe('subscription_trial_start')
+    expect(kindOf(trialOrder())).toBe('trial')
+    expect(isNewConversion('trial')).toBe(false)
+  })
+
+  it('still reads the trial start that way after the subscription has moved on', () => {
+    // A re-list months later expands the subscription as it is NOW.
+    expect(kindOf(trialOrder({ subscription: trialing({ status: 'active' }) }))).toBe('trial')
+    expect(kindOf(trialOrder({ subscription: trialing({ status: 'canceled' }) }))).toBe('trial')
+  })
+
+  it('trial expiry: the start order is the only order, and nothing is ever a conversion', () => {
+    // The trial ran out with nothing to charge. There is no second order.
+    expect(kindOf(trialOrder({ subscription: trialing({ status: 'trial_ended' }) }))).toBe('trial')
+  })
+
+  it('trial conversion: promotes the first paid cycle to `new`', () => {
+    expect(hintOf(cycleOrder(TRIAL_END)).billingReason).toBe('subscription_trial_conversion')
+    expect(kindOf(cycleOrder(TRIAL_END))).toBe('new')
+    // Created by a scheduler a little after, or a moment before, the trial's end.
+    expect(kindOf(cycleOrder('2026-07-15T10:07:00Z'))).toBe('new')
+    expect(kindOf(cycleOrder('2026-07-15T09:30:00Z'))).toBe('new')
+    // A card-less trial converted from the customer portal days later.
+    expect(kindOf(cycleOrder('2026-07-24T08:00:00Z'))).toBe('new')
+  })
+
+  it('ordinary renewals: every later cycle of a subscription that had a trial stays a renewal', () => {
+    // The second cycle, one interval after the trial ended.
+    expect(kindOf(cycleOrder('2026-08-15T10:00:00Z'))).toBe('renewal')
+    // Years later, which is what a partial import of an old subscription
+    // shows first: its earliest KNOWN cycle is not its first.
+    expect(kindOf(cycleOrder('2028-03-15T10:00:00Z'))).toBe('renewal')
+    // A weekly plan's second cycle falls inside 15 days and is still a renewal.
+    const weekly = { subscription: trialing({ recurring_interval: 'week' }) }
+    expect(kindOf(cycleOrder('2026-07-15T10:00:00Z', weekly))).toBe('new')
+    expect(kindOf(cycleOrder('2026-07-22T10:00:00Z', weekly))).toBe('renewal')
+  })
+
+  it('leaves a subscription with no trial exactly as Polar words it', () => {
+    const plain = { subscription: trialing({ trial_start: null, trial_end: null }) }
+    // A free first period that is not a trial is still the first invoice.
+    expect(kindOf(trialOrder(plain))).toBe('new')
+    expect(kindOf(cycleOrder(TRIAL_END, plain))).toBe('renewal')
+    // An order that does not expand its subscription at all.
+    expect(kindOf(cycleOrder(TRIAL_END, { subscription: undefined }))).toBe('renewal')
+    // A paid first invoice of a subscription with a trial in its past.
+    expect(kindOf(trialOrder({ net_amount: 2900 }))).toBe('new')
+    // A zero-value cycle (a 100% discount) is not a conversion.
+    expect(kindOf(cycleOrder(TRIAL_END, { net_amount: 0 }))).toBe('renewal')
+  })
+
+  it('keeps the trial order a charge, so the visit that started the trial anchors the subscription', () => {
+    const [observation] = normalizeOne(polarEvent('order.paid', trialOrder())).observations
+    expect(observation?.objectKind).toBe('charge')
+    expect(observation?.normalized.gross_minor).toBe(0)
+    expect(observation?.normalized.subscription_id).toBe('sub_polar_1')
   })
 })

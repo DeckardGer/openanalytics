@@ -10377,8 +10377,9 @@ export interface paths {
          *     and the end of the range, and what moved in between: new, expansion,
          *     contraction and churned MRR, started and ended subscriptions, trials and
          *     scheduled cancellations. Plus the range's charges split by **purchase
-         *     kind** (`new`, `renewal`, `plan_change`, `one_off`), read from the
-         *     provider's invoice billing reason.
+         *     kind** (`new`, `renewal`, `plan_change`, `one_off`, `trial`), read from
+         *     the provider's invoice billing reason. A trial's zero-value start order
+         *     is `trial`, and the first paid cycle after it is `new`.
          *
          *     **MRR is list price, normalized to a month.** A yearly price is divided
          *     by twelve, once per subscription, rounded half-up to the minor unit.
@@ -10736,11 +10737,12 @@ export interface paths {
          *     **Renewals count as revenue, not as orders.** Each charge gets a
          *     purchase kind from the subscription invoice join (the one
          *     `/revenue/subscriptions/summary` uses): `new`, `renewal`,
-         *     `plan_change` or `one_off`. `revenue_minor` sums the reporting-currency
+         *     `plan_change`, `one_off` or `trial`. `revenue_minor` sums the reporting-currency
          *     gross of every converted charge, renewals and plan changes included,
          *     and `recurring_revenue_minor` is the renewal and plan-change part of
          *     it. `orders`, `buyers` and so `conversion_rate` count conversions only:
-         *     a charge that started a subscription or was a one-off purchase. A
+         *     a charge that started PAYING for a subscription or was a one-off purchase
+         *     (a trial's zero-value start order is neither). A
          *     charge whose invoice is not known yet reads as a one-off until it is.
          *     A charge with no usable exchange rate counts in `unconverted_orders`
          *     (any kind) and never as zero revenue. Failed and canceled charges are
@@ -16227,13 +16229,17 @@ export interface components {
             unconverted_subscriptions: number;
         };
         /**
-         * @description What a charge paid for, from the invoice's billing reason. `new` is a
-         *     subscription's first invoice, `renewal` a later cycle, `plan_change` a
+         * @description What a charge paid for, from the invoice's billing reason. `new` is the
+         *     first PAYMENT of a subscription (its first invoice, or the first paid
+         *     cycle after a trial), `renewal` a later cycle, `plan_change` a
          *     proration or update invoice, and `one_off` a charge with no subscription
          *     invoice (a one-time purchase, or a charge whose invoice has not arrived).
+         *     `trial` is the zero-value order a provider writes when a trial starts:
+         *     it is not revenue and not a conversion, and it is listed so the trial's
+         *     start is visible beside the payment that later converts it.
          * @enum {string}
          */
-        SubscriptionPurchaseKind: "new" | "renewal" | "plan_change" | "one_off";
+        SubscriptionPurchaseKind: "new" | "renewal" | "plan_change" | "one_off" | "trial";
         SubscriptionPurchaseKindRow: {
             purchase_kind: components["schemas"]["SubscriptionPurchaseKind"];
             /** Format: int64 */
@@ -16399,7 +16405,8 @@ export interface components {
             confidence: components["schemas"]["RevenueMatchConfidence"];
             /**
              * @description For a charge, what it paid for (Perier fork, gap 7): `new`,
-             *     `renewal`, `plan_change` or `one_off`, from the provider's invoice.
+             *     `renewal`, `plan_change`, `one_off` or `trial`, from the provider's
+             *     invoice.
              *     Null on a refund or a dispute, which have no purchase of their own.
              */
             purchase_kind: components["schemas"]["SubscriptionPurchaseKind"] | null;

@@ -510,6 +510,7 @@ const PREVIEW = 3;
 const PURCHASE_LABEL: Partial<Record<NonNullable<RevenueTransaction["purchase_kind"]>, string>> = {
   renewal: "Renewal",
   plan_change: "Plan change",
+  trial: "Trial started",
 };
 
 function BucketPopover({

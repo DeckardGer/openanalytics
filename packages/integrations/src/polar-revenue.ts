@@ -1,5 +1,7 @@
 import {
   REVENUE_SYNC_RESOURCE_KINDS,
+  TRIAL_CONVERSION_BILLING_REASON,
+  TRIAL_START_BILLING_REASON,
   isSubscriptionInterval,
   revenueObservationHash,
   type RevenueAdapter,
@@ -570,12 +572,87 @@ function normalizeOrderHint(object: Record<string, unknown>): RevenueInvoiceHint
   return {
     invoiceId: orderId,
     subscriptionId: referenceId(object['subscription_id'], object['subscription']),
-    billingReason: asString(object['billing_reason']) ?? '',
+    billingReason: orderBillingReason(object, created),
     orderId,
     chargeId: orderId,
     customerId: referenceId(object['customer_id'], object['customer']),
     occurredAt: created,
   }
+}
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+
+/** One billing interval, at its shortest (a month is 28 days here on purpose). */
+const INTERVAL_FLOOR_MS: Readonly<Record<string, number>> = {
+  day: DAY_MS,
+  week: 7 * DAY_MS,
+  month: 28 * DAY_MS,
+  year: 365 * DAY_MS,
+}
+
+/**
+ * How long after a trial ends its first paid cycle may be created.
+ *
+ * At the trial's end in the ordinary case. A trial with no payment method
+ * waits in `trial_ended` for the customer to add one, and Polar revokes it 14
+ * days after the trial ended, so a conversion can come that late and no later.
+ */
+const TRIAL_CONVERSION_GRACE_MS = 15 * DAY_MS
+
+/**
+ * An order's billing reason, with a trial's two orders told apart.
+ *
+ * Polar's own word, except in two cases the word gets wrong for a trial (see
+ * `TRIAL_START_BILLING_REASON`). Both are decided from this one order and the
+ * subscription it expands, nothing else, so the answer cannot depend on which
+ * other orders have been imported:
+ *
+ * - **The trial start.** `subscription_create`, a net amount of zero, and a
+ *   subscription whose trial ends after the order was created. A free first
+ *   period that is not a trial (a 100% discount, a free product) has no
+ *   `trial_end` and stays `subscription_create`.
+ * - **The trial's first paid cycle.** `subscription_cycle`, an amount above
+ *   zero, and created in the window that starts when the trial ends and is
+ *   shorter than one billing interval (and than the 15 days a card-less trial
+ *   can wait). One interval is the bound that matters: the SECOND cycle is
+ *   created a whole interval after the trial ended, so it is never inside it,
+ *   and a renewal years into a subscription that once had a trial is nowhere
+ *   near. That is the protection for a history that was imported in part: an
+ *   old subscription's cycles are never promoted just because its first
+ *   orders are missing.
+ *
+ * A subscription the order does not expand, or one with no trial dates, keeps
+ * Polar's word. So does a day-interval subscription's late card-less
+ * conversion, which the one-interval bound gives up on rather than risk
+ * calling the second day's renewal a conversion.
+ */
+function orderBillingReason(object: Record<string, unknown>, created: Date): string {
+  const reason = asString(object['billing_reason']) ?? ''
+  const subscription = asRecord(object['subscription'])
+  const trialEnd = isoToDate(subscription?.['trial_end'])
+  if (subscription === null || trialEnd === null) return reason
+  const net = asInteger(object['net_amount'])
+  if (net === null) return reason
+
+  if (reason === 'subscription_create') {
+    return net === 0 && trialEnd.getTime() > created.getTime() ? TRIAL_START_BILLING_REASON : reason
+  }
+  if (reason === 'subscription_cycle' && net > 0) {
+    const interval = asString(subscription['recurring_interval']) ?? ''
+    const count = asInteger(subscription['recurring_interval_count']) ?? 1
+    const oneInterval = (INTERVAL_FLOOR_MS[interval] ?? DAY_MS) * Math.max(1, count)
+    const sinceTrialEnd = created.getTime() - trialEnd.getTime()
+    // An hour of slack before: the cycle is created by a scheduler and the
+    // two clocks are not one clock.
+    if (
+      sinceTrialEnd >= -HOUR_MS &&
+      sinceTrialEnd < Math.min(oneInterval, TRIAL_CONVERSION_GRACE_MS)
+    ) {
+      return TRIAL_CONVERSION_BILLING_REASON
+    }
+  }
+  return reason
 }
 
 // --- Subscriptions -----------------------------------------------------------
