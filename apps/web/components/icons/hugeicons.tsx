@@ -7,6 +7,7 @@ import {
   ArrowRight02Icon as HugeArrowRightIcon,
   BellIcon as HugeBellIcon,
   BubbleChatIcon as HugeMessageSquareTextIcon,
+  Calendar03Icon as HugeCalendarIcon,
   Cancel01Icon as HugeXIcon,
   CheckmarkCircle01Icon as HugeCheckCircleIcon,
   ChevronDoubleCloseIcon as HugeChevronDoubleCloseIcon,
@@ -95,6 +96,7 @@ export const ActivityIcon = createIcon(HugeActivityIcon as IconSvgElement);
 export const AnalyticsIcon = createIcon(HugeAnalyticsIcon as IconSvgElement);
 export const ArrowRightIcon = createIcon(HugeArrowRightIcon as IconSvgElement);
 export const BellIcon = createIcon(HugeBellIcon as IconSvgElement);
+export const CalendarIcon = createIcon(HugeCalendarIcon as IconSvgElement);
 export const CheckCircle2Icon = createIcon(
   HugeCheckCircleIcon as IconSvgElement,
 );
