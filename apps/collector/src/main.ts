@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server'
+import { loadVerifyKey } from '@openanalytics/auth/service-signature'
 import { createServiceMetrics } from '@openanalytics/observability'
 import { createDatabase, createPool } from '@openanalytics/postgres'
 import {
@@ -9,6 +10,7 @@ import {
 } from '@openanalytics/redis'
 import { bootstrapService } from './bootstrap.ts'
 import { createApp } from './app.ts'
+import { createIdentifyLookupApp, type IdentifyLookupOptions } from './identify-lookup.ts'
 import type { CollectorDeps } from './deps.ts'
 import { createFallbackLimiter } from './fallback-limiter.ts'
 import { createGeoLookupFromFile } from './geoip.ts'
@@ -211,6 +213,30 @@ if (trackerScript === undefined) {
   })
 }
 
+// The api's identify() lookup for visitor search (`identify-lookup.ts`): the
+// identity key it already holds, and the public half of the api's signing key.
+// A bad key is a configuration error worth refusing loudly at boot, the way
+// the gateway refuses one.
+let identifyLookup: IdentifyLookupOptions | undefined
+if (env.ANONYMOUS_IDENTITY_SECRET && env.QUERY_SIGNING_PUBLIC_KEY) {
+  identifyLookup = {
+    identityKey: {
+      secret: env.ANONYMOUS_IDENTITY_SECRET,
+      keyVersion: env.ANONYMOUS_IDENTITY_KEY_VERSION,
+    },
+    verifyKey: loadVerifyKey(env.QUERY_SIGNING_PUBLIC_KEY),
+    audience: env.IDENTIFY_LOOKUP_AUDIENCE ?? `identify-lookup:${env.ENVIRONMENT}`,
+    ...(env.QUERY_SIGNING_KEY_ID ? { keyId: env.QUERY_SIGNING_KEY_ID } : {}),
+  }
+  logger.info('identify_lookup_mounted')
+} else {
+  logger.info('identify_lookup_unmounted', {
+    // Which half is missing, never its value.
+    identity_key: env.ANONYMOUS_IDENTITY_SECRET !== undefined,
+    verify_key: env.QUERY_SIGNING_PUBLIC_KEY !== undefined,
+  })
+}
+
 const app = createApp({
   env,
   logger,
@@ -227,8 +253,31 @@ const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   logger.info('service_started', { port: info.port })
 })
 
+// The identify() lookup's own listener: a port no blueprint publishes and no
+// ingress routes to, so the route is reachable from the api on the internal
+// network and from nowhere else. Sharing the public port would put it behind
+// every proxy rule that forwards "everything else" to the collector.
+if (identifyLookup !== undefined && env.IDENTIFY_LOOKUP_PORT === env.PORT) {
+  throw new Error('IDENTIFY_LOOKUP_PORT must differ from PORT: the lookup is never public')
+}
+const internalServer =
+  identifyLookup === undefined
+    ? null
+    : serve(
+        {
+          fetch: createIdentifyLookupApp({ service, logger, metrics, lookup: identifyLookup })
+            .fetch,
+          port: env.IDENTIFY_LOOKUP_PORT,
+          ...(env.IDENTIFY_LOOKUP_HOSTNAME ? { hostname: env.IDENTIFY_LOOKUP_HOSTNAME } : {}),
+        },
+        (info) => {
+          logger.info('identify_lookup_listening', { port: info.port })
+        },
+      )
+
 function shutdown(signal: string): void {
   logger.info('service_stopping', { signal })
+  internalServer?.close()
   server.close(() => {
     void Promise.allSettled([
       // First, so the final counters reach the last push before the sockets go.

@@ -31,6 +31,14 @@ const POINTER = { runId: '9f0f6f2e-6b32-4f0b-9e0a-6d1f0f6c2b41', cutoverDate: '2
 const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
   'analytics.visitor_trail': { visitor: 'v1' },
   'analytics.visitor_revenue_entries': { visitor: 'v1' },
+  // Visitor search and profiles: the profile reads take the identity set the
+  // `visitor_identity` read resolved; the filtered search takes a filter set.
+  'analytics.visitor_identity': { visitor: 'v1' },
+  'analytics.visitor_profile': { visitors: ['v1', 'v2'] },
+  'analytics.visitor_timeline': { visitors: ['v1'] },
+  'analytics.visitor_search_filtered': {
+    filters: [{ dimension: 'country', operator: 'is', values: ['NL'] }],
+  },
   'analytics.funnel_visitor': { steps: ['/a', '/b'], window_ms: 1_000 },
   'analytics.funnel_session': { steps: ['/a', '/b'], window_ms: 1_000 },
   // The revenue transactions keyset (CP5). The first page binds the range's
@@ -142,6 +150,10 @@ const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
  */
 const SUBJECT_ONLY: Readonly<Record<string, Record<string, unknown>>> = {
   'analytics.freshness': {},
+  // A visitor's money is lifetime value: keyed by their identity keys, no range.
+  'analytics.visitor_lifetime_revenue': { keys: ['v1', 'uh1'] },
+  'analytics.visitor_payments': { keys: ['v1', 'uh1'] },
+  'analytics.visitor_subscriptions': { keys: ['v1', 'uh1'] },
   'analytics.revenue_transaction_journey': { object_id: 'ch_1' },
   // Google Search Console (ClickHouse 0032): Pacific days, not instants, and
   // the connection's property. The comparison read names its keys.

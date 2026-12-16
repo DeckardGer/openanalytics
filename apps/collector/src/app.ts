@@ -127,5 +127,11 @@ export function createApp(deps: AppDeps) {
 
   app.route(`/${API_VERSION}`, v1)
 
+  // Nothing internal is ever served here. The api's identify() lookup has a
+  // listener of its own (`identify-lookup.ts`, `IDENTIFY_LOOKUP_PORT`),
+  // because every ingress routes this one's whole host; this refusal keeps a
+  // future mount from quietly becoming public.
+  app.all('/internal/*', (c) => c.notFound())
+
   return app
 }

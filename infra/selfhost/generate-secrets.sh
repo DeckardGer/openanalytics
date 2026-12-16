@@ -325,6 +325,11 @@ HEADER
 	printf '\n  gateway:\n    environment:\n'
 	emit_key QUERY_SIGNING_PUBLIC_KEY "$KEYDIR/query.public.pem"
 
+	# The same public half, for the collector's identify() lookup (visitor
+	# search by the site's own user id).
+	printf '\n  collector:\n    environment:\n'
+	emit_key QUERY_SIGNING_PUBLIC_KEY "$KEYDIR/query.public.pem"
+
 	printf '\n  realtime:\n    environment:\n'
 	emit_key REALTIME_TOKEN_VERIFY_KEY "$KEYDIR/realtime.public.pem"
 } >docker-compose.override.yml

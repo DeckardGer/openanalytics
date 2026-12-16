@@ -52,6 +52,8 @@ import {
   type MoneyEntryInput,
   type SessionMeasures,
   type SessionMetrics,
+  propertiesForOutput,
+  propertyEntryForOutput,
   type VisitorType,
 } from '@openanalytics/domain'
 import type { AnalyticsGateway } from '../gateway-client.ts'
@@ -102,6 +104,14 @@ import {
   lifetimeValueTotals,
 } from './lifetime-value.ts'
 import { encodeRevenueCursor, type RevenueCursor } from './revenue-cursor.ts'
+import type { IdentifyHasher } from '../identify-lookup.ts'
+import {
+  searchVisitors,
+  visitorProfile,
+  type VisitorProfileInput,
+  type VisitorReadDeps,
+  type VisitorSearchInput,
+} from './visitor-profiles.ts'
 import {
   searchConsoleLandingPages,
   searchConsoleReport,
@@ -489,17 +499,49 @@ export interface AnalyticsServiceOptions {
    * quiet site stale, but it never calls a stalled pipeline healthy.
    */
   readonly pipelineHeartbeat?: () => Promise<PipelineHeartbeat | null>
+  /**
+   * The collector's identify() lookup, for visitor search by the site's own
+   * user id (`../identify-lookup.ts`). Absent, that one search answers
+   * "unavailable" and the rest of visitor search works.
+   */
+  readonly identifyHasher?: IdentifyHasher
 }
 
 export class AnalyticsService {
   readonly #gateway: AnalyticsGateway
   readonly #now: () => Date
   readonly #pipelineHeartbeat: (() => Promise<PipelineHeartbeat | null>) | undefined
+  readonly #identifyHasher: IdentifyHasher | undefined
 
   constructor(gateway: AnalyticsGateway, options: AnalyticsServiceOptions = {}) {
     this.#gateway = gateway
     this.#now = options.now ?? (() => new Date())
     this.#pipelineHeartbeat = options.pipelineHeartbeat
+    this.#identifyHasher = options.identifyHasher
+  }
+
+  /** What the visitor search and profile reads need from this service. */
+  #visitorDeps(): VisitorReadDeps {
+    return {
+      gateway: this.#gateway,
+      now: this.#now,
+      freshness: (siteId, cacheEpoch) => this.#freshness(siteId, cacheEpoch, null),
+      gatewayFilters: (siteId, filters, range, cacheEpoch) =>
+        this.#gatewayFilters(siteId, filters, range, cacheEpoch),
+      identifyHasher: this.#identifyHasher,
+    }
+  }
+
+  /** Visitor search (`./visitor-profiles.ts`). */
+  async visitorSearch(req: VisitorSearchInput): Promise<Schemas['VisitorSearchResponse']> {
+    return searchVisitors(this.#visitorDeps(), req)
+  }
+
+  /** One visitor's profile (`./visitor-profiles.ts`). */
+  async visitorProfile(
+    req: VisitorProfileInput,
+  ): Promise<Schemas['AnalyticsVisitorProfileResponse']> {
+    return visitorProfile(this.#visitorDeps(), req)
   }
 
   /**
@@ -1731,13 +1773,24 @@ export class AnalyticsService {
     const byKey = new Map<string, Schemas['CustomEventPropertyBreakdown']>()
     for (const row of result.rows) {
       const key = str(row['property_key'])
+      // The output policy (`propertiesForOutput`'s rule, per row): a linking
+      // hint's key is never listed, nor a checkout reference under any key.
+      // The `other` row has no value of its own; its key decides.
+      const isOther = num(row['is_other']) === 1
+      if (
+        !propertyEntryForOutput(key, isOther ? '' : str(row['property_value']), {
+          allowedKeys: req.allowedKeys,
+        })
+      ) {
+        continue
+      }
       let entry = byKey.get(key)
       if (entry === undefined) {
         entry = { key, values: [], other: null }
         byKey.set(key, entry)
       }
       const counts = { events: num(row['events']), visitors: num(row['visitors']) }
-      if (num(row['is_other']) === 1) entry.other = counts
+      if (isOther) entry.other = counts
       else entry.values.push({ value: str(row['property_value']), ...counts })
     }
     const properties = [...byKey.values()].sort(
@@ -4243,8 +4296,11 @@ function parseSampleProperties(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'string' || value === '') return null
   try {
     const parsed: unknown = JSON.parse(value)
+    // Through the output policy, stored rows included: the sample MVs keep
+    // the whole bag, `order_id` and checkout references with it, and those
+    // never reach a reader. The route narrows to a declared allowlist on top.
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
+      ? { ...propertiesForOutput(parsed as Record<string, unknown>) }
       : null
   } catch {
     return null

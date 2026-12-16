@@ -278,8 +278,19 @@ describe('operation registry', () => {
       'analytics.timeseries_minute',
       'analytics.timeseries_week',
       'analytics.timeseries_week_utc',
+      // Visitor search and profiles: search (plain and filtered), the
+      // identify() link set, the summary and timeline, and the owner-only
+      // money reads keyed by the visitor's identity keys.
+      'analytics.visitor_identity',
+      'analytics.visitor_lifetime_revenue',
+      'analytics.visitor_payments',
+      'analytics.visitor_profile',
       'analytics.visitor_revenue',
       'analytics.visitor_revenue_entries',
+      'analytics.visitor_search',
+      'analytics.visitor_search_filtered',
+      'analytics.visitor_subscriptions',
+      'analytics.visitor_timeline',
       'analytics.visitor_trail',
       // New and returning visitors of a range (ClickHouse migration 0035):
       // the session facts and `visitor_first_seen`, never the raw events.
@@ -308,6 +319,14 @@ describe('operation registry', () => {
       // subquery (ADR-0036 CP7): the identify() hashes an anonymous id paired
       // inside the window, which only events_raw can answer.
       'analytics.visitor_revenue_entries',
+      // Visitor search and profiles: per-visitor reads over a 92-day cap (the
+      // funnel's), row-capped and site-scoped, keyed on the anonymous id and
+      // the identify() links the identify rows themselves carry.
+      'analytics.visitor_search',
+      'analytics.visitor_search_filtered',
+      'analytics.visitor_identity',
+      'analytics.visitor_profile',
+      'analytics.visitor_timeline',
       // Perier fork: the custom events a buyer's identity fired
       // before their first charge. Range capped at 92 days, look-back window at
       // 30, custom events only, one row per event name.
@@ -1746,4 +1765,21 @@ describe('in-memory nonce store', () => {
     expect(await store.consume('n2', new Date(9_000))).toBe(true)
     expect(store.size).toBe(1)
   })
+})
+
+describe('visitor profile reads say when a cap cut them', () => {
+  // The gateway reports `truncated` when an operation returns more rows than
+  // `maxRows`, so a capped read must ask for one more than its cap — a LIMIT
+  // equal to the cap can never be seen to have been reached.
+  for (const id of [
+    'analytics.visitor_identity',
+    'analytics.visitor_timeline',
+    'analytics.visitor_payments',
+    'analytics.visitor_subscriptions',
+  ]) {
+    it(`${id} reads one row past its cap`, () => {
+      const operation = findOperation(id)!
+      expect(operation.sql).toMatch(new RegExp(`LIMIT ${operation.maxRows + 1}\\s*$`))
+    })
+  }
 })

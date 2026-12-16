@@ -12,6 +12,7 @@ import {
   type RealtimePresentVisitor,
 } from "@openanalytics/contracts";
 import { AnimatePresence, motion, type Variants } from "motion/react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import * as React from "react";
 import { Favicon } from "@/components/dashboard/site-favicon";
@@ -46,6 +47,7 @@ import {
 } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
 import { resolveReferrer } from "@/lib/referrers";
+import { profileHref } from "@/lib/visitor-profile";
 
 /**
  * The realtime page is just the list: one row per active anonymous visitor,
@@ -1090,9 +1092,19 @@ export function RealtimeBoard() {
                         className="flex flex-col items-center gap-5 bg-card px-6 pb-8 pt-14 text-center"
                       >
                         <UserAvatar seed={active.hash} size={64} />
-                        <p className="text-xl font-medium tracking-tight">
-                          {active.name}
-                        </p>
+                        <div className="flex flex-col items-center gap-1.5">
+                          <p className="text-xl font-medium tracking-tight">
+                            {active.name}
+                          </p>
+                          {/* the days-deep view of the same person: every
+                              session, event and goal, not just this window */}
+                          <Link
+                            className="text-xs font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+                            href={profileHref(slug, active.hash)}
+                          >
+                            Open profile
+                          </Link>
+                        </div>
 
                         {/* tech marks — icon-only, the tab bar's gliding
                             tooltip carries the labels */}

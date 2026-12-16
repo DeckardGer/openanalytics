@@ -134,6 +134,15 @@ export type VisitorSession = Schemas["VisitorSession"];
  * "no attributed revenue in this window". Render on presence; never probe.
  */
 export type VisitorRevenue = Schemas["VisitorRevenue"];
+export type VisitorSearchRequest = Schemas["VisitorSearchRequest"];
+export type VisitorSearchResponse = Schemas["VisitorSearchResponse"];
+export type VisitorSearchRow = Schemas["VisitorSearchRow"];
+export type VisitorSearchKind = NonNullable<VisitorSearchRequest["kind"]>;
+export type VisitorProfile = Schemas["AnalyticsVisitorProfileResponse"];
+export type VisitorProfileSession = Schemas["VisitorProfileSession"];
+export type VisitorTimelineEntry = Schemas["VisitorTimelineEntry"];
+export type VisitorPayment = Schemas["VisitorPayment"];
+export type VisitorSubscription = Schemas["VisitorSubscription"];
 export type Resolution = Schemas["Resolution"];
 export type UserPreferences = Schemas["UserPreferences"];
 export type ConnectedApp = Schemas["ConnectedApp"];
@@ -2111,6 +2120,40 @@ export function getVisitorTrail(
   });
   return api.get<AnalyticsVisitorResponse>(
     `/v1/sites/${encodeURIComponent(siteId)}/analytics/visitor?${query}`,
+    options
+  );
+}
+
+/**
+ * Visitor search: by the site's own `identify()` user id (sent in the body,
+ * hashed by the server, never put in a URL), by a visitor id or its start, or
+ * a browse of recent, identified or paying visitors. Keyset-paged.
+ */
+export function searchVisitors(
+  siteId: string,
+  body: VisitorSearchRequest
+): Promise<VisitorSearchResponse> {
+  return send<VisitorSearchResponse>(
+    "POST",
+    `/v1/sites/${encodeURIComponent(siteId)}/analytics/visitors/search`,
+    { body }
+  );
+}
+
+/**
+ * One visitor's profile over the last `days` days (1–92). `context` is a
+ * user-id search row's `identity_context`: the profile follows that user only.
+ */
+export function getVisitorProfile(
+  siteId: string,
+  input: { hash: string; days?: number; context?: string },
+  options?: RequestOptions
+): Promise<VisitorProfile> {
+  const query = new URLSearchParams({ hash: input.hash });
+  if (input.days !== undefined) query.set("days", String(input.days));
+  if (input.context !== undefined) query.set("context", input.context);
+  return api.get<VisitorProfile>(
+    `/v1/sites/${encodeURIComponent(siteId)}/analytics/visitor-profile?${query}`,
     options
   );
 }

@@ -11,6 +11,7 @@ import {
   MAX_FILTER_VALUE_LENGTH,
   OUTBOUND_LINKS_MAX_ROWS,
   parseAnalyticsFilters,
+  propertiesForOutput,
   REFERRER_PATHS_MAX_HOSTS,
   REFERRER_PATHS_MAX_PER_HOST,
   roleHasCapability,
@@ -22,9 +23,10 @@ import {
   getFinalizerState,
   readSiteIngestSettings,
   listEventDisplayNames,
+  listEventPropertyAllowlists,
   type Database,
 } from '@openanalytics/postgres'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import type {
   AnalyticsRequest,
   AnalyticsReportRequest,
@@ -37,7 +39,15 @@ import {
   parseCrawlerVerdicts,
   type CrawlerRequest,
 } from '../analytics/crawlers.ts'
+import {
+  parseProfileContext,
+  parseProfileDays,
+  parseSearchBody,
+  trailingDays,
+  type ParsedSearchBody,
+} from '../analytics/visitor-profiles.ts'
 import { requireAnalyticsAccess, siteMembership, type ApiVariables } from './middleware.ts'
+import type { RateLimiter } from './rate-limit.ts'
 
 /**
  * The authenticated analytics read surface (plan Milestone 7 items 5, 6, 9).
@@ -419,6 +429,57 @@ export function parseFunnel(
   return { scope: parsed.data.scope, steps: parsed.data.steps, windowMs: parsed.data.windowMs }
 }
 
+/**
+ * The visitor-search body, read without ever quoting it back: `user_id` is
+ * somebody's identifier, so a parse failure says what was wrong and not what
+ * was sent.
+ */
+export async function readSearchBody(request: Request): Promise<ParsedSearchBody> {
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    throw new ApiError('VALIDATION_FAILED', 'The body must be JSON', {
+      details: { issues: [{ path: '(root)', message: 'the body must be JSON' }] },
+    })
+  }
+  return parseSearchBody(body)
+}
+
+/**
+ * Person-level responses — one visitor's activity, a list of who did what —
+ * are never stored by a browser cache, a shared proxy or a CDN. Both doors.
+ */
+export function personLevelResponse(c: Context): void {
+  c.header('Cache-Control', 'private, no-store')
+}
+
+/**
+ * The visitor-profile query as the service takes it: the trailing range,
+ * the visitor, and the identity context a user-id search row handed out.
+ */
+export function visitorProfileQuery(query: Record<string, string | undefined>, now: Date) {
+  const context = parseProfileContext(query['context'])
+  return {
+    ...trailingDays(parseProfileDays(query['days']), now),
+    visitor: parseVisitorHash(query),
+    ...(context === undefined ? {} : { context }),
+  }
+}
+
+/** A parsed search body as the service takes it, its range ending `now`. */
+export function visitorSearchInput(body: ParsedSearchBody, now: Date) {
+  return {
+    ...trailingDays(body.days, now),
+    kind: body.kind,
+    ...(body.userId === undefined ? {} : { userId: body.userId }),
+    ...(body.visitor === undefined ? {} : { visitor: body.visitor }),
+    filters: parseFilters({ filters: body.filters }),
+    ...(body.cursor === undefined ? {} : { cursor: body.cursor }),
+    limit: body.limit,
+  }
+}
+
 /** The timezone parameter alone — the recent-visitor reads take no from/to. */
 export function parseTimezone(query: Record<string, string | undefined>): string {
   const timezone = timezoneSchema.safeParse(query['timezone'])
@@ -451,9 +512,10 @@ export async function customEventsWithLabels(
   service: AnalyticsService,
   req: AnalyticsReportRequest,
 ) {
-  const [report, labels] = await Promise.all([
+  const [report, labels, allowlists] = await Promise.all([
     service.customEvents(req),
     listEventDisplayNames(db, req.siteId),
+    listEventPropertyAllowlists(db, req.siteId),
   ])
 
   const byName = new Map(labels.map((label) => [label.eventName, label]))
@@ -463,6 +525,17 @@ export async function customEventsWithLabels(
       const label = byName.get(item.event_name)
       return {
         ...item,
+        // The service already dropped the linking hints; a definition that
+        // declares its properties narrows the sample to them as well, so the
+        // sample shows no key the breakdown beside it would not.
+        sample_properties:
+          item.sample_properties === null
+            ? null
+            : {
+                ...propertiesForOutput(item.sample_properties, {
+                  allowedKeys: allowlists.get(item.event_name) ?? null,
+                }),
+              },
         // Required-and-nullable, the ADR-0027 convention: `null` states "this
         // event has no dashboard definition", which is a fact a client renders
         // differently from "we did not look".
@@ -544,6 +617,8 @@ export function crawlerRequest(
 export function createAnalyticsRoutes(deps: {
   db: Database
   service: AnalyticsService
+  /** Per person: the search scans raw events and may call the collector. */
+  visitorSearchRateLimiter: RateLimiter
 }): Hono<Env> {
   const { db, service } = deps
   const app = new Hono<Env>()
@@ -801,6 +876,7 @@ export function createAnalyticsRoutes(deps: {
   // reachable from the public dashboard, which mounts its own narrow surface.
   app.get(`${base}/recent-visitors`, async (c) => {
     const { siteId, role } = c.get('membership')
+    personLevelResponse(c)
     const query = c.req.query()
     refuseFilters(query, 'The recent-visitor feed')
     const timezone = parseTimezone(query)
@@ -823,6 +899,7 @@ export function createAnalyticsRoutes(deps: {
 
   app.get(`${base}/visitor`, async (c) => {
     const { siteId, role } = c.get('membership')
+    personLevelResponse(c)
     const query = c.req.query()
     refuseFilters(query, 'A visitor trail')
     const timezone = parseTimezone(query)
@@ -836,6 +913,51 @@ export function createAnalyticsRoutes(deps: {
         timezone,
         visitor: parseVisitorHash(query),
         includeRevenue: roleHasCapability(role, 'revenue:read'),
+      }),
+    )
+  })
+
+  // Visitor search and profiles: per-visitor reads over days rather than
+  // hours. Any member reads them, as every per-visitor read on the dashboard;
+  // the money on them is owner-only (ADR-0036 CP7) and absent for anyone else.
+  // A POST because the body can carry the site's own user id, and a body is
+  // not an access-log line the way a query string is.
+  app.post(`${base}/visitors/search`, async (c) => {
+    const { siteId, role } = c.get('membership')
+    personLevelResponse(c)
+    // Before the body is read: a refused search costs nothing downstream.
+    const decision = deps.visitorSearchRateLimiter.check(`user:${c.get('user').id}`)
+    if (!decision.allowed) {
+      c.header('Retry-After', String(decision.retryAfterSeconds))
+      throw new ApiError('RATE_LIMITED', 'Too many visitor searches; try again shortly', {
+        details: { retry_after_seconds: decision.retryAfterSeconds },
+      })
+    }
+    return c.json(
+      await service.visitorSearch({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        ...visitorSearchInput(await readSearchBody(c.req.raw), new Date()),
+        includeRevenue: roleHasCapability(role, 'revenue:read'),
+      }),
+    )
+  })
+
+  app.get(`${base}/visitor-profile`, async (c) => {
+    const { siteId, role } = c.get('membership')
+    personLevelResponse(c)
+    const query = c.req.query()
+    refuseFilters(query, 'A visitor profile')
+    const profile = visitorProfileQuery(query, new Date())
+    const includeRevenue = roleHasCapability(role, 'revenue:read')
+    return c.json(
+      await service.visitorProfile({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        ...profile,
+        propertyAllowlists: await listEventPropertyAllowlists(db, siteId),
+        includeRevenue,
+        includeMoneyRows: includeRevenue,
       }),
     )
   })

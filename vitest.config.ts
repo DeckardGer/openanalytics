@@ -29,6 +29,9 @@ const alias = {
   '@openanalytics/postgres': resolvePath('./packages/postgres/src/index.ts'),
   '@openanalytics/clickhouse': resolvePath('./packages/clickhouse/src/index.ts'),
   '@openanalytics/redis': resolvePath('./packages/redis/src/index.ts'),
+  // Before the package root: the subpath the collector imports, so it is the
+  // wire-format module alone and never the session half of the package.
+  '@openanalytics/auth/service-signature': resolvePath('./packages/auth/src/service-signature.ts'),
   '@openanalytics/auth': resolvePath('./packages/auth/src/index.ts'),
   '@openanalytics/integrations': resolvePath('./packages/integrations/src/index.ts'),
   '@openanalytics/testkit': resolvePath('./packages/testkit/src/index.ts'),

@@ -1,0 +1,146 @@
+import { OPAQUE_ID_PROPERTY_KEYS } from './event-sanitize.ts'
+
+/**
+ * What a read may return of one event's properties.
+ *
+ * The ingest sanitizer keeps some keys on purpose that no reader should be
+ * shown: `order_id` is kept so the attribution matcher can join a conversion
+ * to a payment (`OPAQUE_ID_PROPERTY_KEYS`, ADR-0033 D6), and a checkout
+ * reference travels the same way. Those values are *linking hints* — each one
+ * ties a pseudonymous visitor to a record on a payment provider's side, which
+ * names a customer. Storing them is what attribution needs; returning them to
+ * a viewer, an `analytics:read` token or an assistant is not.
+ *
+ * So every read that returns per-event properties — a visitor profile's
+ * timeline, a custom event's sample properties, a property breakdown — puts
+ * them through this one function, at read time. Read time rather than ingest
+ * time because the rows already stored (and every row the matcher still
+ * needs) carry them, and a rule that only held for new rows would leave the
+ * history readable.
+ *
+ * The policy:
+ *
+ * 1. **Linking hints are dropped**, matched on the key case- and
+ *    spelling-insensitively (`orderId`, `Order-ID`, `internal_order_id`): the
+ *    ingest exemption list, checkout and payment ids, reference ids, and every
+ *    `oa_*` key (reserved for the tracker, and stripped at ingest since it was
+ *    reserved — older and server-sent rows may still carry one).
+ * 2. **A checkout-reference value is dropped under any key**: `oa_` and a
+ *    UUID is what `oa.checkoutRef()` mints, and it is a linking hint whatever
+ *    the property is called.
+ * 3. **A declared allowlist narrows further.** An event definition that
+ *    declares its properties (`property_schema`) decides which keys any read
+ *    shows; the hint rule still applies to a key it declares.
+ * 4. **Only scalars.** Strings, finite numbers and booleans, as the contract
+ *    types the bag. `null`, objects and arrays are not returned.
+ */
+
+/** Key endings that name a provider-side record, after normalization. */
+const LINKING_HINT_SUFFIXES: readonly string[] = [
+  ...OPAQUE_ID_PROPERTY_KEYS,
+  'order_ref',
+  'order_reference',
+  'order_number',
+  'checkout_id',
+  'checkout_ref',
+  'checkout_reference',
+  'checkout_session',
+  'checkout_session_id',
+  'client_reference',
+  'client_reference_id',
+  'reference_id',
+  'ref_id',
+  'payment_id',
+  'payment_intent',
+  'payment_intent_id',
+  'transaction_id',
+  'invoice_id',
+  'charge_id',
+  'subscription_id',
+  'customer_id',
+]
+
+/** `orderId`, `Order-ID`, ` order id ` → `order_id`. */
+function normalizeKey(key: string): string {
+  return key
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+}
+
+/** Whether a property key carries a linking hint and is never returned. */
+export function isLinkingHintPropertyKey(key: string): boolean {
+  const normalized = normalizeKey(key)
+  if (normalized.startsWith('oa_') || normalized === 'oa') return true
+  return LINKING_HINT_SUFFIXES.some(
+    (suffix) => normalized === suffix || normalized.endsWith(`_${suffix}`),
+  )
+}
+
+/** What `oa.checkoutRef()` mints: `oa_` and a UUID. */
+const CHECKOUT_REFERENCE_VALUE =
+  /^oa_[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i
+
+/** Keys that would write to an object's prototype rather than to the object. */
+const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+export type OutputPropertyValue = string | number | boolean
+
+export interface PropertyOutputOptions {
+  /**
+   * The keys the event's definition declares, or null/undefined when no
+   * allowlist applies (no definition, or one that declares no property).
+   */
+  readonly allowedKeys?: readonly string[] | null
+}
+
+/**
+ * One event's properties as a read may return them. Never throws; anything
+ * that is not a plain bag answers an empty one.
+ */
+export function propertiesForOutput(
+  properties: Readonly<Record<string, unknown>> | null | undefined,
+  options: PropertyOutputOptions = {},
+): Record<string, OutputPropertyValue> {
+  const out = Object.create(null) as Record<string, OutputPropertyValue>
+  if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+    return out
+  }
+  const allowed =
+    options.allowedKeys === null || options.allowedKeys === undefined
+      ? null
+      : new Set(options.allowedKeys)
+  for (const [key, value] of Object.entries(properties)) {
+    if (PROTOTYPE_KEYS.has(key)) continue
+    if (allowed !== null && !allowed.has(key)) continue
+    if (isLinkingHintPropertyKey(key)) continue
+    if (typeof value === 'string') {
+      if (CHECKOUT_REFERENCE_VALUE.test(value.trim())) continue
+      out[key] = value
+    } else if (typeof value === 'boolean') {
+      out[key] = value
+    } else if (typeof value === 'number' && Number.isFinite(value)) {
+      out[key] = value
+    }
+  }
+  return out
+}
+
+/**
+ * Whether one `(key, value)` of a property breakdown may be returned: the
+ * same rule, for reads that carry properties as rows rather than as a bag.
+ */
+export function propertyEntryForOutput(
+  key: string,
+  value: string,
+  options: PropertyOutputOptions = {},
+): boolean {
+  if (PROTOTYPE_KEYS.has(key)) return false
+  if (options.allowedKeys !== null && options.allowedKeys !== undefined) {
+    if (!options.allowedKeys.includes(key)) return false
+  }
+  if (isLinkingHintPropertyKey(key)) return false
+  return !CHECKOUT_REFERENCE_VALUE.test(value.trim())
+}

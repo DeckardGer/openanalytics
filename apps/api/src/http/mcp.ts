@@ -442,7 +442,7 @@ const CHART_NOTE_BODY_SCHEMA_UPDATE = {
  *
  * **The person-only reads** (`custom_events`, `custom_event_properties`,
  * `outbound_links`, `performance`, `funnel_results`, `recent_visitors`,
- * `visitor`) dispatch into `/v1/read/analytics/*` paths a
+ * `visitor`, `visitor_search`) dispatch into `/v1/read/analytics/*` paths a
  * private key cannot reach (`PERSON_ONLY_ANALYTICS_READS` in `read-key.ts`).
  * Every MCP caller is a person, so for this surface they are ordinary reads.
  * The visitor reads are pseudonymous rows, not customer rows: their route
@@ -764,25 +764,64 @@ const mcpTools: McpToolDefinition[] = [
   },
   {
     name: 'visitor',
-    title: 'Visitor Trail',
+    title: 'Visitor Profile',
     description:
-      'One visitor’s page-by-page trail over the same recent window: their sessions, newest first, each with its page views in order (path, title, referrer domain). Takes the `visitor` hash from a recent_visitors row. An unknown or expired hash returns an empty list, not an error. Provisional data. An owner whose grant includes revenue:read also gets the summed `revenue` marker; individual payment entries are not returned by any tool. Needs a person’s credential: a site API key is refused.',
-    path: '/read/analytics/visitor',
+      'One visitor’s profile over the last days (1 to 92, default 90): identity (whether they signed in with identify(), first and last seen, latest country, device, browser and OS — never an IP or a user id), acquisition (first referrer, utm tags, entry page and channel), every session newest first with its page views and events in order (tracker events such as scroll depth and outbound clicks come with a `label` in words), and the goals (conversions) they reached. Takes the `visitor` id from a recent_visitors or visitor_search row (and, from a user_id search row, its `identity_context` as `context`). "The visitor" includes every other anonymous id the same identify() user was seen under (`identity.linked_visitors`) — except when the id signed in as several users (`identity.ambiguous`, a shared device), which is never expanded unless `context` names the user. Event properties never include order, checkout, payment or reference ids. A cookieless id without identify() covers one UTC day only (`identity.id_kind` is `daily`). An unknown id answers `found: false`. An owner whose grant includes revenue:read also gets the lifetime `revenue` marker; individual payments are not returned by any tool. Needs a person’s credential: a site API key is refused.',
+    path: '/read/analytics/visitor-profile',
     params: [
       {
         name: 'hash',
-        description: 'The visitor hash, from a recent_visitors row.',
+        description: 'The visitor id, from a recent_visitors or visitor_search row.',
         required: true,
       },
       {
-        name: 'hours',
-        description: 'How many hours back to look, 1 to 24. Defaults to 2.',
+        name: 'days',
+        description: 'How many days back to look, 1 to 92. Defaults to 90.',
         required: false,
       },
-      TIMEZONE_PARAM,
+      {
+        name: 'context',
+        description:
+          'The `identity_context` of a visitor_search row found by user_id: the profile follows that user only.',
+        required: false,
+      },
     ],
     needsSite: true,
     scope: 'analytics:read',
+  },
+  {
+    name: 'visitor_search',
+    title: 'Visitor Search',
+    description:
+      'Find a site’s visitors, newest last-seen first, one row per anonymous visitor id with country, device, first and last seen, pageviews, sessions, events, conversions and whether they signed in. Search by `user_id` — the site’s own id for a person, exactly as the site passed it to identify(); it is hashed server-side, never stored or echoed, and every anonymous id that signed in as that user is returned — or by `visitor`, an anonymous id or its first 6+ characters. Or browse with `kind`: recent, identified (signed in), or revenue (has an attributed payment; owner-only). `days` is 1 to 92 (default 30), `limit` 1 to 100 (default 50); pass `next_cursor` back as `cursor` for the next page. `filters` takes the same JSON filter text as site_overview. Rows may carry a lifetime `revenue` marker for an owner whose grant includes revenue:read. Open one with the visitor tool. Needs a person’s credential: a site API key is refused.',
+    path: '/read/analytics/visitors/search',
+    // A POST although it is a read: `user_id` is somebody's identifier and
+    // belongs in a body, never in a URL that a log could keep.
+    method: 'POST',
+    params: [],
+    needsSite: true,
+    scope: 'analytics:read',
+    annotations: READ_ONLY,
+    bodySchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        user_id: {
+          type: 'string',
+          maxLength: 128,
+          description: 'The site’s own user id, as passed to identify(). Not with `visitor`.',
+        },
+        visitor: {
+          type: 'string',
+          description: 'An anonymous visitor id or its first 6+ characters. Not with `user_id`.',
+        },
+        kind: { type: 'string', enum: ['recent', 'identified', 'revenue'] },
+        days: { type: 'integer', minimum: 1, maximum: 92 },
+        filters: { type: 'string', description: 'Session filter JSON, as on site_overview.' },
+        cursor: { type: 'string', description: 'The previous page’s `next_cursor`.' },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+    },
   },
   {
     name: 'revenue_summary',

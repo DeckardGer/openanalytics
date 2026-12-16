@@ -1,0 +1,161 @@
+import { describe, expect, it } from "vitest";
+import {
+  acquisitionLabel,
+  idKindNote,
+  identityContextFrom,
+  profileHref,
+  searchBodyFor,
+  sessionSummary,
+} from "@/lib/visitor-profile";
+
+describe("searchBodyFor", () => {
+  it("puts the site's own user id in the body, trimmed, and nothing else that identifies", () => {
+    expect(
+      searchBodyFor({ mode: "user", query: "  ana@example.com ", kind: "recent", days: 30 })
+    ).toEqual({ ok: true, body: { user_id: "ana@example.com", kind: "recent", days: 30, limit: 50 } });
+  });
+
+  it("searches a visitor id by its start, and refuses one too short to mean anything", () => {
+    expect(
+      searchBodyFor({ mode: "visitor", query: "v_abc123", kind: "recent", days: 30 })
+    ).toEqual({ ok: true, body: { visitor: "v_abc123", kind: "recent", days: 30, limit: 50 } });
+    expect(searchBodyFor({ mode: "visitor", query: "v_ab", kind: "recent", days: 30 })).toEqual({
+      ok: false,
+      message: "Type at least 6 characters of a visitor ID.",
+    });
+  });
+
+  it("browses when the box is empty, carrying the kind, the filters and the cursor", () => {
+    expect(
+      searchBodyFor({
+        mode: "user",
+        query: "   ",
+        kind: "identified",
+        days: 7,
+        filters: '[{"dimension":"country","operator":"is","values":["NL"]}]',
+        cursor: "abc",
+      })
+    ).toEqual({
+      ok: true,
+      body: {
+        kind: "identified",
+        days: 7,
+        limit: 50,
+        filters: '[{"dimension":"country","operator":"is","values":["NL"]}]',
+        cursor: "abc",
+      },
+    });
+  });
+});
+
+describe("idKindNote", () => {
+  it("says a cookieless profile is one UTC day unless identify() linked more", () => {
+    expect(idKindNote("daily", 0)).toBe(
+      "Cookieless visitor: this ID changes at UTC midnight, so the profile covers one day of one browser."
+    );
+    expect(idKindNote("daily", 3)).toBe(
+      "Cookieless visitor, signed in: 3 more daily IDs are linked through identify() and included here."
+    );
+    expect(idKindNote("stable", 0)).toBe(
+      "Cookie visitor: the same browser across days, with consent."
+    );
+  });
+});
+
+describe("sessionSummary", () => {
+  it("counts pages and events and says how long the session lasted", () => {
+    expect(
+      sessionSummary({
+        session_id: "s",
+        started_at: "2026-07-23T14:00:00.000Z",
+        ended_at: "2026-07-23T14:12:30.000Z",
+        pageviews: 3,
+        entries: [
+          { type: "page_view" },
+          { type: "page_view" },
+          { type: "page_view" },
+          { type: "custom_event" },
+          { type: "identify" },
+        ] as never,
+      })
+    ).toBe("3 pages · 1 event · 13 min");
+    expect(
+      sessionSummary({
+        session_id: "s",
+        started_at: "2026-07-23T14:00:00.000Z",
+        ended_at: "2026-07-23T14:00:00.000Z",
+        pageviews: 1,
+        entries: [{ type: "page_view" }] as never,
+      })
+    ).toBe("1 page");
+  });
+});
+
+describe("acquisitionLabel and profileHref", () => {
+  it("names the first source with its channel, and direct as direct", () => {
+    expect(
+      acquisitionLabel({
+        first_touch_at: "2026-07-01T10:00:00.000Z",
+        referrer_domain: "google.com",
+        utm_source: "",
+        utm_medium: "",
+        utm_campaign: "",
+        entry_page: "/",
+        channel: "organic_search",
+      })
+    ).toBe("google.com · Organic search");
+    expect(
+      acquisitionLabel({
+        first_touch_at: "2026-07-01T10:00:00.000Z",
+        referrer_domain: "",
+        utm_source: "newsletter",
+        utm_medium: "email",
+        utm_campaign: "",
+        entry_page: "/",
+        channel: "email",
+      })
+    ).toBe("newsletter · Email");
+    expect(
+      acquisitionLabel({
+        first_touch_at: "2026-07-01T10:00:00.000Z",
+        referrer_domain: "",
+        utm_source: "",
+        utm_medium: "",
+        utm_campaign: "",
+        entry_page: "/",
+        channel: "direct",
+      })
+    ).toBe("Direct");
+  });
+
+  it("links a visitor's profile under the site's slug, encoded", () => {
+    expect(profileHref("my site", "v_a/b")).toBe("/dashboard/my%20site/visitors/v_a%2Fb");
+  });
+
+  it("carries a user-id search row's identity context, so the profile follows that user", () => {
+    const context = "c".repeat(64);
+    expect(profileHref("s", "v_1", context)).toBe(`/dashboard/s/visitors/v_1?context=${context}`);
+    expect(profileHref("s", "v_1", null)).toBe("/dashboard/s/visitors/v_1");
+  });
+});
+
+describe("identityContextFrom", () => {
+  it("takes only a well-formed context from the address", () => {
+    const context = "0123456789abcdef".repeat(4);
+    expect(identityContextFrom(context)).toBe(context);
+    for (const bad of [null, "", "abc", "Z".repeat(64), `${context}0`]) {
+      expect(identityContextFrom(bad)).toBeUndefined();
+    }
+  });
+});
+
+describe("searchBodyFor and the user id's length", () => {
+  it("refuses a user id longer than the tracker ever sends", () => {
+    expect(
+      searchBodyFor({ mode: "user", query: "u".repeat(129), kind: "recent", days: 30 })
+    ).toEqual({ ok: false, message: "A user ID is at most 128 characters." });
+    expect(
+      searchBodyFor({ mode: "user", query: "u".repeat(128), kind: "recent", days: 30 }).ok
+    ).toBe(true);
+  });
+});

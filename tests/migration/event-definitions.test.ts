@@ -9,6 +9,7 @@ import {
   getEventDefinition,
   getEventPropertyAllowlist,
   listDeletionTargets,
+  listEventPropertyAllowlists,
   listEventDefinitionVersions,
   listEventDefinitions,
   listPublishedRules,
@@ -680,6 +681,49 @@ describeIfPostgres('event definitions', () => {
       expect(
         await getEventPropertyAllowlist(db, { siteId: other, eventName: 'plan_selected' }),
       ).toBeNull()
+    })
+
+    it('is the same rule for every event of a site at once', async () => {
+      const siteId = await makeSite()
+      const { definition } = await createEventDefinition(db, {
+        siteId,
+        eventName: 'plan_selected',
+        content: content({ propertySchema: [{ key: 'plan', type: 'string' }] }),
+      })
+      await publishEventDefinition(db, {
+        id: definition.id,
+        siteId,
+        version: 1,
+        expectedPublishedVersion: null,
+      })
+      await saveEventDefinitionVersion(db, {
+        id: definition.id,
+        siteId,
+        content: content({
+          propertySchema: [
+            { key: 'plan', type: 'string' },
+            { key: 'trigger', type: 'string' },
+          ],
+        }),
+      })
+      await createEventDefinition(db, {
+        siteId,
+        eventName: 'draft_only',
+        content: content({ propertySchema: [{ key: 'step', type: 'number' }] }),
+      })
+      await createEventDefinition(db, {
+        siteId,
+        eventName: 'label_only',
+        content: content({ propertySchema: [], displayTemplate: null, rules: [] }),
+      })
+      const all = await listEventPropertyAllowlists(db, siteId)
+      expect(Object.fromEntries(all)).toEqual({ plan_selected: ['plan'], draft_only: ['step'] })
+      for (const name of ['plan_selected', 'draft_only', 'label_only']) {
+        expect(all.get(name) ?? null).toEqual(
+          await getEventPropertyAllowlist(db, { siteId, eventName: name }),
+        )
+      }
+      expect((await listEventPropertyAllowlists(db, await makeSite())).size).toBe(0)
     })
   })
 

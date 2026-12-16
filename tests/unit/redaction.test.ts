@@ -31,6 +31,35 @@ describe('log redaction', () => {
     expect(result['properties']).toBe(REDACTED)
   })
 
+  it('recognises the identify() lookup’s identifiers and signature headers', () => {
+    // The raw user id, under the key the lookup's body carries it in.
+    for (const key of ['external_user_id', 'externalUserId', 'EXTERNAL-USER-ID']) {
+      expect(isSensitiveKey(key), key).toBe(true)
+    }
+    // The body hash of a two-field body is a dictionary away from the user id;
+    // the nonce and audience travel with it. A search's hashed user ids and a
+    // profile's identity context are per-person pseudonyms.
+    for (const key of [
+      'x-oa-body-sha256',
+      'x-oa-nonce',
+      'x-oa-key-id',
+      'x-oa-audience',
+      'x-oa-issued-at',
+      'x-oa-expires-at',
+      'x-oa-signature',
+      'user_ids',
+      'identity_context',
+    ]) {
+      expect(isSensitiveKey(key), key).toBe(true)
+    }
+    const logged = redact({
+      headers: { 'x-oa-body-sha256': 'ab'.repeat(32), 'x-oa-nonce': 'n' },
+      body: { site_id: 's', external_user_id: 'ana@customer.example' },
+    })
+    expect(JSON.stringify(logged)).not.toContain('ana@customer.example')
+    expect(JSON.stringify(logged)).not.toContain('ab'.repeat(32))
+  })
+
   it('recognises IP fields', () => {
     expect(isSensitiveKey('ip')).toBe(true)
     expect(isSensitiveKey('ip_address')).toBe(true)

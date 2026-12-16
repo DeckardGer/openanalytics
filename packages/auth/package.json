@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./service-signature": {
+      "types": "./dist/service-signature.d.ts",
+      "default": "./dist/service-signature.js"
     }
   },
   "main": "./dist/index.js",

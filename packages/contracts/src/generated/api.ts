@@ -5379,6 +5379,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/read/analytics/visitors/search": {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find visitors by your own user id or a visitor id, or browse them. Session or OAuth.
+         * @description The same request and response as
+         *     `POST /v1/sites/{site_id}/analytics/visitors/search`. A `POST` because
+         *     `user_id` is the site's own identifier for a person, and a body is never
+         *     written to an access log the way a query string is.
+         *
+         *     A person's read, not a key's: a private key gets `403`, as on every
+         *     per-visitor read. `days`, default included, is held to this surface's
+         *     configured range ceiling (`READ_MAX_RANGE_DAYS`): past it is `400`
+         *     `RANGE_TOO_LARGE`.
+         *
+         *     `kind: revenue` and the rows' `revenue` marker need an **owner** whose
+         *     credential also carries `revenue:read` — the visitor reads' rule. Anyone
+         *     else asking for `kind: revenue` gets `403`; the marker is absent, never
+         *     zero.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        post: operations["readAnalyticsVisitorSearch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/read/analytics/visitor-profile": {
+        parameters: {
+            query: {
+                /**
+                 * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
+                 *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
+                 *     and daily by default. Consented cookie identities can persist across days.
+                 */
+                hash: components["parameters"]["VisitorHash"];
+                /**
+                 * @description How many days back a visitor profile reaches, ending now. Capped at the
+                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 */
+                days?: components["parameters"]["VisitorProfileDays"];
+                /**
+                 * @description A user-id search row's `identity_context`: the profile follows that
+                 *     user's `identify()` links only, even when the id was shared. Opaque.
+                 */
+                context?: components["parameters"]["VisitorIdentityContext"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One visitor's profile over the last days. Session or OAuth.
+         * @description The same response as `GET /v1/sites/{site_id}/analytics/visitor-profile`,
+         *     with the visitor reads' subtraction: **`payments` and `subscriptions`
+         *     are never served here.** They are row-level money, the transaction
+         *     journey's kind of data, and that stays off `/v1/read` for every
+         *     credential (ADR-0043 D15). The summed lifetime `revenue` marker follows
+         *     the rule `recent-visitors` gives: an owner whose credential carries
+         *     `revenue:read`, absent for anyone else.
+         *
+         *     A person's read, not a key's: a private key gets `403`. `days`,
+         *     default included, is held to this surface's configured range ceiling
+         *     (`READ_MAX_RANGE_DAYS`): past it is `400` `RANGE_TOO_LARGE`, and the
+         *     default of 90 needs a narrower `days` under a ceiling below 90.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsVisitorProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sites/{site_id}/members": {
         parameters: {
             query?: never;
@@ -8530,6 +8669,157 @@ export interface paths {
          *     renders. Absent, never zero or empty, for any other member.
          */
         get: operations["getAnalyticsVisitor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/analytics/visitors/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find visitors by your own user id or a visitor id, or browse them.
+         * @description One page of visitors seen in the last `days` days (1–92, default 30),
+         *     newest last-seen first, one row per anonymous visitor id — the id the
+         *     realtime board, the recent-visitor list and the transaction journey
+         *     already show.
+         *
+         *     **Finding someone.** At most one of:
+         *
+         *     - `user_id` — the site's own identifier for a person, exactly as the
+         *       site passed it to `identify()`. It is hashed with the same site-scoped
+         *       derivation the collector stored it under, and only the hash is ever
+         *       compared: the raw value is not stored, logged or echoed back. Every
+         *       anonymous id that identified as that user in the range is returned.
+         *       A user id hashed under an identity key that has since been rotated
+         *       away cannot be found.
+         *     - `visitor` — an anonymous visitor id, or its first 6 or more
+         *       characters.
+         *
+         *     **Browsing.** `kind` narrows the list: `recent` (everyone), `identified`
+         *     (visitors who called `identify()` in the range), or `revenue` (visitors
+         *     with at least one attributed charge, at any time — to the id itself,
+         *     or to its `identify()` user when the id signed in as only one).
+         *     `revenue` is owner-only: a member who may not see revenue gets `403`.
+         *
+         *     `filters` (the `AnalyticsFilters` grammar) narrows the list to the
+         *     visitors of the sessions the filter selects, and the counts on each row
+         *     to those sessions.
+         *
+         *     **Paging** is a keyset: pass `next_cursor` back as `cursor`. A row that
+         *     changes between pages (a visitor who comes back) can move; nothing is
+         *     skipped or repeated otherwise.
+         *
+         *     A cookieless visitor id lives for one UTC day, so a cookieless person is
+         *     one row per day unless they called `identify()`. Read from the event
+         *     facts at the leading edge of ingest, so the newest rows are provisional.
+         *
+         *     For a caller holding `revenue:read` (owner-only) each row may carry a
+         *     `revenue` marker — attributed revenue at any time, lifetime to date.
+         *     Absent, never zero, for anyone else. A row whose id signed in as more
+         *     than one user (a shared device) is never credited with any one
+         *     account's revenue, except the searched user's on a `user_id` search.
+         *
+         *     Searching is throttled per person: past the budget is `429` with
+         *     `Retry-After`. Responses are `Cache-Control: private, no-store`.
+         */
+        post: operations["searchAnalyticsVisitors"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/analytics/visitor-profile": {
+        parameters: {
+            query: {
+                /**
+                 * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
+                 *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
+                 *     and daily by default. Consented cookie identities can persist across days.
+                 */
+                hash: components["parameters"]["VisitorHash"];
+                /**
+                 * @description How many days back a visitor profile reaches, ending now. Capped at the
+                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 */
+                days?: components["parameters"]["VisitorProfileDays"];
+                /**
+                 * @description A user-id search row's `identity_context`: the profile follows that
+                 *     user's `identify()` links only, even when the id was shared. Opaque.
+                 */
+                context?: components["parameters"]["VisitorIdentityContext"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One visitor's profile — identity, acquisition, sessions, events, goals and money.
+         * @description Everything the site knows about one visitor over the last `days` days
+         *     (1–92, default 90): who (the generated name is the client's, drawn
+         *     from `visitor`), when, from where they first came, every session with
+         *     its pages and events, the goals they reached, and — for an owner — what
+         *     they paid.
+         *
+         *     **"The visitor" is the asked-for id plus every anonymous id the same
+         *     `identify()` user was seen under in the range** (`identity.linked_visitors`,
+         *     at most 49). That is what `identify()` is for: a signed-in person whose
+         *     cookieless id rotated every day is one profile.
+         *
+         *     **An id that signed in as more than one user is not one person** — a
+         *     shared device, or cookieless visitors behind one address.
+         *     `identity.ambiguous` is true, and the profile is not expanded through
+         *     any of its users: it is that id alone, and its money is only what is
+         *     attributed to the id itself. Opened with a user-id search row's
+         *     `identity_context` (`context`), the profile follows that one user's
+         *     links instead. A linked id that itself signed in as several users is
+         *     never part of a profile. Without `identify()`,
+         *     a cookieless visitor's profile is the one UTC day their id lived —
+         *     `identity.id_kind` says which kind of id this is, and the dashboard says
+         *     so. No IP address, city or raw user id is part of a profile.
+         *
+         *     **Acquisition** is the first page view of the profile in the range: its
+         *     referrer, tags, entry page and channel. For a cookieless visitor that is
+         *     the first page of their day, not necessarily of their life.
+         *
+         *     **Sessions** are the client-hinted sessions the visitor trail groups by,
+         *     newest first, each with its page views and events oldest first. The
+         *     timeline is capped at 1,000 entries; past that the *oldest* are dropped
+         *     and `truncation.timeline` is true. Tracker events (`oa:` names) carry a
+         *     `label` in words. An event's `properties` never include a linking hint
+         *     (`order_id`, checkout, payment and reference ids, `oa_*` keys), and an
+         *     event definition that declares its properties is an allowlist.
+         *
+         *     **Money** (`revenue`, `payments`, `subscriptions`) is served to an
+         *     **owner** only, and absent — never zero or empty — for any other
+         *     member. It is lifetime to date, not range-bound: every attributed
+         *     charge whose attribution names one of the profile's anonymous ids or
+         *     its `identify()` user. `revenue` sums every such converted charge, not
+         *     only the listed ones; `payments` is capped at 200 and
+         *     `subscriptions` at 50, each with its own `truncation` flag.
+         *     Unconverted charges are listed but stay out of the sum, as on the
+         *     visitor trail. Refunds have no visitor and are not netted.
+         *
+         *     Responses are `Cache-Control: private, no-store`.
+         *
+         *     An unknown id answers `200` with `found: false`. A deleted site is
+         *     `404` like every site read; its events are gone with it.
+         */
+        get: operations["getAnalyticsVisitorProfile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -15730,10 +16020,14 @@ export interface components {
              */
             sample_page_path?: string | null;
             /**
-             * @description That newest event's properties **as stored**: scalar values, at most
-             *     32 keys, already through the collector's redaction pass — which is
-             *     the only writer of the column, so there is no path by which an
-             *     unredacted value is in it (ADR-0038, D7).
+             * @description That newest event's properties: scalar values, at most 32 keys,
+             *     already through the collector's redaction pass — which is the only
+             *     writer of the column, so there is no path by which an unredacted
+             *     value is in it (ADR-0038, D7) — and then through the read-time
+             *     output policy: a linking hint (`order_id`, checkout, payment and
+             *     reference ids, `oa_*` keys, checkout references) is never
+             *     returned, stored rows included, and an event definition that
+             *     declares its properties is an allowlist.
              *
              *     It is one property bag per event name per range, never a per-visitor
              *     stream, and it carries no visitor, session or user identifier. `null`
@@ -15753,6 +16047,11 @@ export interface components {
             event_name: string;
             properties: components["schemas"]["CustomEventPropertyBreakdown"][];
         };
+        /**
+         * @description One property key's values. A linking-hint key (`order_id`, checkout,
+         *     payment and reference ids, `oa_*` keys) is never listed, and a
+         *     checkout-reference value is never listed under any key.
+         */
         CustomEventPropertyBreakdown: {
             key: string;
             values: components["schemas"]["CustomEventPropertyValue"][];
@@ -18287,6 +18586,303 @@ export interface components {
             revenue_events?: components["schemas"]["RevenueJourneyEntry"][];
         };
         /**
+         * @description At most one of `user_id` and `visitor`; neither browses. `kind`
+         *     narrows either. See `POST /v1/sites/{site_id}/analytics/visitors/search`.
+         */
+        VisitorSearchRequest: {
+            /**
+             * @description The site's own identifier for a person, exactly as the site passed
+             *     it to `identify()` (surrounding whitespace is ignored, as it is at
+             *     ingest). At most 128 characters after trimming, the tracker's own
+             *     limit. Hashed server-side and compared as a hash; never stored,
+             *     logged or returned.
+             */
+            user_id?: string;
+            /**
+             * @description An anonymous visitor id, or its first 6 or more characters,
+             *     counted after trimming surrounding whitespace.
+             */
+            visitor?: string;
+            /**
+             * @description `recent`: everyone. `identified`: visitors who called `identify()`
+             *     in the range. `revenue`: visitors with an attributed charge at any
+             *     time — owner-only (`403` for anyone else).
+             * @default recent
+             * @enum {string}
+             */
+            kind: "recent" | "identified" | "revenue";
+            /**
+             * @description How many days back the search reaches, ending now.
+             * @default 30
+             */
+            days: number;
+            /**
+             * @description A session filter set, the `AnalyticsFilters` grammar as the same
+             *     JSON text the query parameter takes.
+             */
+            filters?: string;
+            /** @description The previous page's `next_cursor`. Opaque. */
+            cursor?: string;
+            /** @default 50 */
+            limit: number;
+        };
+        /**
+         * @description Metadata for visitor search and profiles. They read the event facts
+         *     directly, as the recent-visitor reads do, so there is no rollup
+         *     resolution to report.
+         */
+        VisitorReadMeta: {
+            requested_range: components["schemas"]["DateRange"];
+            freshness: components["schemas"]["AnalyticsFreshness"];
+            /**
+             * @description True when a row cap was reached — a full search page, or on a
+             *     profile any of `truncation`'s caps. "There may be more behind
+             *     this."
+             */
+            truncated: boolean;
+            /**
+             * @description Always true: the newest events are read at the leading edge of
+             *     ingest, where late events can still arrive.
+             * @constant
+             */
+            provisional: true;
+        };
+        /**
+         * @description `stable`: a first-party cookie id the site's consent allowed (cookie
+         *     mode), the same browser across days. `daily`: a cookieless id, which
+         *     changes at UTC midnight — without `identify()` it is one day of one
+         *     browser, and that is all a profile of it can show.
+         * @enum {string}
+         */
+        VisitorIdKind: "stable" | "daily";
+        VisitorSearchRow: {
+            /** @description The anonymous visitor id — the profile's `hash`. */
+            visitor: string;
+            id_kind: components["schemas"]["VisitorIdKind"];
+            /**
+             * @description Whether this id called `identify()` in the range. The user id
+             *     itself, raw or hashed, is never returned.
+             */
+            identified: boolean;
+            /** @description Two-letter country code, or empty when geo is unknown. */
+            country: string;
+            device_type: string;
+            browser: string;
+            os: string;
+            first_seen: components["schemas"]["UtcInstant"];
+            last_seen: components["schemas"]["UtcInstant"];
+            pageviews: number;
+            sessions: number;
+            /** @description Custom events and conversions. */
+            events: number;
+            conversions: number;
+            /**
+             * @description Lifetime to date: attributed, converted charges at any time for this
+             *     id or its `identify()` user — the user only when the id signed in
+             *     as one (or the searched user, on a `user_id` search). Otherwise
+             *     `VisitorRevenue`'s rules — owner-only, a marker that is absent
+             *     (never zero) for anyone else.
+             */
+            revenue?: components["schemas"]["VisitorRevenue"];
+            /**
+             * @description On a `user_id` search: an opaque token naming the searched user.
+             *     Pass it as the profile's `context` so the profile follows that
+             *     user's links even when this id was shared with someone else. A
+             *     one-way digest — never the user id or its hash. Null on every
+             *     other search.
+             */
+            identity_context?: string | null;
+        };
+        VisitorSearchResponse: {
+            meta: components["schemas"]["VisitorReadMeta"];
+            items: components["schemas"]["VisitorSearchRow"][];
+            /** @description Pass back as `cursor` for the next page; null on the last one. */
+            next_cursor: string | null;
+        };
+        VisitorProfileIdentity: {
+            id_kind: components["schemas"]["VisitorIdKind"];
+            /** @description Whether any of the profile's ids called `identify()` in the range. */
+            identified: boolean;
+            /**
+             * @description The other anonymous ids the same `identify()` user was seen under in
+             *     the range, newest first. Their activity is part of this profile.
+             *     Empty when the id is `ambiguous` and no `context` named a user; an
+             *     id that itself signed in as several users is never listed.
+             */
+            linked_visitors: string[];
+            /**
+             * @description True when this id signed in as more than one of the site's users
+             *     in the range — a shared device, or cookieless visitors behind one
+             *     address. Its activity may be several people's.
+             */
+            ambiguous: boolean;
+            first_seen: components["schemas"]["UtcInstant"] | null;
+            last_seen: components["schemas"]["UtcInstant"] | null;
+            /** @description The latest known country code, or empty. */
+            country: string;
+            /** @description The latest known device, browser and OS — no versions, no IP. */
+            device_type: string;
+            browser: string;
+            os: string;
+        };
+        VisitorProfileActivity: {
+            pageviews: number;
+            sessions: number;
+            /** @description Custom events and conversions, tracker events included. */
+            events: number;
+            conversions: number;
+        };
+        /** @description The profile's first page view in the range, as a touch. */
+        VisitorAcquisition: {
+            first_touch_at: components["schemas"]["UtcInstant"];
+            /** @description Empty for a direct visit. */
+            referrer_domain: string;
+            utm_source: string;
+            utm_medium: string;
+            utm_campaign: string;
+            entry_page: string;
+            channel: components["schemas"]["SourceChannel"];
+        };
+        VisitorTimelineEntry: {
+            event_id: string;
+            occurred_at: components["schemas"]["UtcInstant"];
+            /**
+             * @description `identify` marks the moment the visitor signed in as one of the
+             *     site's users; which user is never part of the response.
+             * @enum {string}
+             */
+            type: "page_view" | "custom_event" | "conversion" | "identify";
+            /** @description The event name for a custom event or conversion; empty otherwise. */
+            name: string;
+            /**
+             * @description The entry in words: the page path for a page view, "Scrolled 50% of
+             *     the page" or "Clicked a link to example.com/x" for tracker events,
+             *     the name for the site's own events.
+             */
+            label: string;
+            page_path: string;
+            page_title: string;
+            referrer_domain: string;
+            /**
+             * @description A custom event's or conversion's properties, as sanitized at ingest
+             *     (strings, numbers and booleans), less any linking hint (`order_id`,
+             *     checkout, payment and reference ids, `oa_*` keys, checkout
+             *     references) and narrowed to the event definition's declared
+             *     properties when it declares any. Empty for other entries.
+             */
+            properties: {
+                [key: string]: string | number | boolean;
+            };
+        };
+        /**
+         * @description One client-hinted session, as the visitor trail groups them. Entries
+         *     with no hint are collected into one group with an empty `session_id`.
+         */
+        VisitorProfileSession: {
+            session_id: string;
+            started_at: components["schemas"]["UtcInstant"];
+            ended_at: components["schemas"]["UtcInstant"];
+            pageviews: number;
+            /** @description Oldest first. */
+            entries: components["schemas"]["VisitorTimelineEntry"][];
+        };
+        /** @description A conversion the visitor reached, with how often and when last. */
+        VisitorGoal: {
+            name: string;
+            count: number;
+            last_at: components["schemas"]["UtcInstant"];
+        };
+        /**
+         * @description One attributed charge. `object_id` opens the transaction's journey on
+         *     the dashboard. `session_id` is the attribution's **last-touch** session
+         *     — an approximation of where the payment happened, as on the visitor
+         *     trail.
+         */
+        VisitorPayment: {
+            object_id: string;
+            occurred_at: components["schemas"]["UtcInstant"];
+            status: string;
+            /** @description The charge's own currency (ISO 4217). */
+            currency: string;
+            /**
+             * Format: int64
+             * @description Gross, in `currency`'s minor unit.
+             */
+            amount_minor: number;
+            reporting_currency: string;
+            /**
+             * Format: int64
+             * @description Gross in the site's reporting currency; null when it could not be converted.
+             */
+            reporting_amount_minor: number | null;
+            product_name: string;
+            purchase_kind: components["schemas"]["SubscriptionPurchaseKind"];
+            session_id: string;
+        };
+        /** @description The current state of a subscription one of the visitor's charges paid for. */
+        VisitorSubscription: {
+            subscription_id: string;
+            /** @description The provider's latest status (`active`, `trialing`, `past_due`, `canceled`, …). */
+            status: string;
+            billing_interval: string;
+            started_at: components["schemas"]["UtcInstant"];
+            updated_at: components["schemas"]["UtcInstant"];
+            /**
+             * Format: int64
+             * @description Current monthly recurring revenue in the site's reporting currency; 0 once ended.
+             */
+            mrr_minor: number;
+            currency: string;
+        };
+        AnalyticsVisitorProfileResponse: {
+            meta: components["schemas"]["VisitorReadMeta"];
+            truncation: components["schemas"]["VisitorProfileTruncation"];
+            /** @description Echoed back. The dashboard draws the visitor's generated name from it. */
+            visitor: string;
+            /** @description False when no id of the profile has activity in the range. */
+            found: boolean;
+            identity: components["schemas"]["VisitorProfileIdentity"];
+            activity: components["schemas"]["VisitorProfileActivity"];
+            /** @description Null when the profile has no page view in the range. */
+            acquisition: components["schemas"]["VisitorAcquisition"] | null;
+            /** @description Newest session first. */
+            sessions: components["schemas"]["VisitorProfileSession"][];
+            /** @description Conversions reached in the range, most recent first. */
+            goals: components["schemas"]["VisitorGoal"][];
+            /**
+             * @description Lifetime value to date — attributed, converted charges at any time.
+             *     Owner-only; absent, never zero, for anyone else and when there is
+             *     nothing attributed.
+             */
+            revenue?: components["schemas"]["VisitorRevenue"];
+            /**
+             * @description Every attributed charge, newest first, at most 200
+             *     (`truncation.payments` says when there were more). Owner-only and
+             *     dashboard-only: absent on `/v1/read` and for any other member.
+             */
+            payments?: components["schemas"]["VisitorPayment"][];
+            /**
+             * @description The subscriptions behind every attributed charge — not only the
+             *     listed payments — at most 50 (`truncation.subscriptions`).
+             *     Owner-only and dashboard-only, like `payments`.
+             */
+            subscriptions?: components["schemas"]["VisitorSubscription"][];
+        };
+        /**
+         * @description Which of a profile's caps was reached, each on its own. `meta.truncated`
+         *     is true when any is.
+         */
+        VisitorProfileTruncation: {
+            /** @description More than 1,000 timeline entries; the oldest were dropped. */
+            timeline: boolean;
+            /** @description More linked ids than the profile spans (49). */
+            linked_visitors: boolean;
+            /** @description More than 200 attributed charges; the oldest are not listed. */
+            payments: boolean;
+            /** @description More than 50 subscriptions; the least recently updated are not listed. */
+            subscriptions: boolean;
+        };
+        /**
          * @description Where a mention was posted. `x` only for now; the column and this enum
          *     exist so other platforms can be added without a new resource.
          * @enum {string}
@@ -19789,6 +20385,16 @@ export interface components {
          *     and daily by default. Consented cookie identities can persist across days.
          */
         VisitorHash: string;
+        /**
+         * @description A user-id search row's `identity_context`: the profile follows that
+         *     user's `identify()` links only, even when the id was shared. Opaque.
+         */
+        VisitorIdentityContext: string;
+        /**
+         * @description How many days back a visitor profile reaches, ending now. Capped at the
+         *     funnel's 92 days: a profile reads the event facts per visitor.
+         */
+        VisitorProfileDays: number;
         /**
          * @description Ordered funnel steps, as repeated `steps=` parameters (2–8).
          *
@@ -25484,6 +26090,133 @@ export interface operations {
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
+    readAnalyticsVisitorSearch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisitorSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description One page of visitors, newest last-seen first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitorSearchResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    readAnalyticsVisitorProfile: {
+        parameters: {
+            query: {
+                /**
+                 * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
+                 *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
+                 *     and daily by default. Consented cookie identities can persist across days.
+                 */
+                hash: components["parameters"]["VisitorHash"];
+                /**
+                 * @description How many days back a visitor profile reaches, ending now. Capped at the
+                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 */
+                days?: components["parameters"]["VisitorProfileDays"];
+                /**
+                 * @description A user-id search row's `identity_context`: the profile follows that
+                 *     user's `identify()` links only, even when the id was shared. Opaque.
+                 */
+                context?: components["parameters"]["VisitorIdentityContext"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The visitor's profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsVisitorProfileResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     listSiteMembers: {
         parameters: {
             query?: never;
@@ -28732,6 +29465,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsVisitorResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    searchAnalyticsVisitors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisitorSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description One page of visitors, newest last-seen first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitorSearchResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
+    getAnalyticsVisitorProfile: {
+        parameters: {
+            query: {
+                /**
+                 * @description A `visitor` value taken from a `recent-visitors` row or a realtime feed
+                 *     event — always the D-102 anonymous hash (ADR-0036). Opaque, site-scoped
+                 *     and daily by default. Consented cookie identities can persist across days.
+                 */
+                hash: components["parameters"]["VisitorHash"];
+                /**
+                 * @description How many days back a visitor profile reaches, ending now. Capped at the
+                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 */
+                days?: components["parameters"]["VisitorProfileDays"];
+                /**
+                 * @description A user-id search row's `identity_context`: the profile follows that
+                 *     user's `identify()` links only, even when the id was shared. Opaque.
+                 */
+                context?: components["parameters"]["VisitorIdentityContext"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The visitor's profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsVisitorProfileResponse"];
                 };
             };
             400: components["responses"]["AnalyticsBadRange"];

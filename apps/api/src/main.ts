@@ -35,6 +35,7 @@ import { apiCloudExtension } from './cloud-extension.ts'
 import { AnalyticsService } from './analytics/service.ts'
 import { bootstrapService } from './bootstrap.ts'
 import { HttpAnalyticsGateway } from './gateway-client.ts'
+import { HttpIdentifyHasher, resolveIdentifyLookupUrl } from './identify-lookup.ts'
 import { SiteCardStatsReader } from './analytics/site-cards.ts'
 import { InProcessRateLimiter } from './http/rate-limit.ts'
 
@@ -100,10 +101,29 @@ if (env.QUERY_GATEWAY_URL && env.QUERY_SIGNING_PRIVATE_KEY && env.QUERY_SIGNING_
   // there; without it the service falls back to the old watermark-age rule,
   // which is conservative rather than wrong in the dangerous direction.
   const heartbeatDb = db
+  // Visitor search by the site's own user id hashes it on the collector, the
+  // service that holds the identity key (`identify-lookup.ts`), signed with the
+  // key the gateway hop already uses under an audience of its own. Only at an
+  // address the operator stated: the request carries a raw user id, so the
+  // public collector URL is never a fallback.
+  const lookupUrl = resolveIdentifyLookupUrl(env)
+  if (lookupUrl.url === null) {
+    logger.warn('identify_lookup_unconfigured', { reason: lookupUrl.reason })
+  }
+  const identifyHasher =
+    lookupUrl.url === null
+      ? undefined
+      : new HttpIdentifyHasher({
+          collectorUrl: lookupUrl.url,
+          privateKeyPem: env.QUERY_SIGNING_PRIVATE_KEY,
+          keyId: env.QUERY_SIGNING_KEY_ID,
+          audience: env.IDENTIFY_LOOKUP_AUDIENCE ?? `identify-lookup:${env.ENVIRONMENT}`,
+        })
   analytics = new AnalyticsService(gateway, {
     ...(heartbeatDb
       ? { pipelineHeartbeat: () => getWorkerHeartbeat(heartbeatDb, INGEST_PIPELINE_ID) }
       : {}),
+    ...(identifyHasher ? { identifyHasher } : {}),
   })
   // The sites-grid card figures (ADR-0080), over the same signed gateway. Built
   // only when the database is there too, because the revenue half asks Postgres
@@ -121,6 +141,7 @@ if (env.QUERY_GATEWAY_URL && env.QUERY_SIGNING_PRIVATE_KEY && env.QUERY_SIGNING_
   }
   logger.info('analytics_mounted', {
     pipeline_heartbeat: Boolean(heartbeatDb),
+    identify_lookup: Boolean(identifyHasher),
     site_cards: Boolean(siteCards),
   })
 } else {

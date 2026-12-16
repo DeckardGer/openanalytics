@@ -220,14 +220,18 @@ describe('the revenue tool rows (ADR-0049 D2)', () => {
     }
   })
 
-  it('names a visitor only in the two person-only visitor reads', () => {
-    // The visitor reads are pseudonymous rows (a rotating hash), not customer
-    // rows: the row-level revenue half stays out because the read route drops
-    // `revenue_events` (api-read-person-routes.test.ts). Any other path naming
-    // a visitor would be a read nobody has decided.
+  it('names a visitor only in the three person-only visitor reads', () => {
+    // The visitor reads are pseudonymous rows (an anonymous id), not customer
+    // rows: the row-level revenue half stays out because the read routes drop
+    // a profile's payments and subscriptions (api-visitor-profiles.test.ts).
+    // Any other path naming a visitor would be a read nobody has decided.
     expect(
       MCP_TOOLS.filter((entry) => entry.path.includes('visitor')).map((entry) => entry.path),
-    ).toEqual(['/read/analytics/recent-visitors', '/read/analytics/visitor'])
+    ).toEqual([
+      '/read/analytics/recent-visitors',
+      '/read/analytics/visitor-profile',
+      '/read/analytics/visitors/search',
+    ])
   })
 
   it('dispatches into the revenue route with the range, the site header and the site’s zone', () => {

@@ -116,6 +116,14 @@
 		}
 	}
 
+	# Nothing under /internal/ is public. The collector serves its one internal
+	# route — the api's signed identify() lookup — on a separate listener
+	# (port 8086) that this file never proxies to; this refusal is the second
+	# lock, so a future internal route on the public port is not public either.
+	handle /internal/* {
+		respond 404
+	}
+
 	handle {
 		reverse_proxy collector:8083 {
 			import client_identity_hygiene
