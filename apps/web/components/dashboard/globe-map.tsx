@@ -5,7 +5,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
-import { anonName } from "@/components/dashboard/anon-identity";
+import { anonNames } from "@/components/dashboard/anon-identity";
 import {
   setGlobeVisitor,
   type GlobeVisitor,
@@ -267,6 +267,8 @@ function VisitorMarkers({
     const perCountry = new Map<string, number>();
     const pinned: PinnedVisitor[] = [];
     let unplottable = 0;
+    // Two different visitors on the globe never wear one name.
+    const names = anonNames(present.map((row) => row.visitor));
     for (const row of present) {
       const country = row.country ?? "unknown";
       const centroid = countryCentroid(country);
@@ -283,7 +285,7 @@ function VisitorMarkers({
       const radius = index === 0 ? 0 : 1.5 * Math.sqrt(index);
       pinned.push({
         hash: row.visitor,
-        name: anonName(row.visitor),
+        name: names.get(row.visitor) ?? "",
         country,
         deviceType: row.device_type ?? "unknown",
         browser: row.browser,

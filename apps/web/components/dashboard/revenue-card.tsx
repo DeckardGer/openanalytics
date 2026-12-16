@@ -10,7 +10,7 @@ import {
   RevenueFilterNote,
   RevenueReadError,
 } from "@/components/dashboard/revenue-filter-note";
-import { anonName } from "@/components/dashboard/anon-identity";
+import { anonNames } from "@/components/dashboard/anon-identity";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useOverviewRevenueSummary } from "@/components/dashboard/overview-revenue-summary";
 import { relativeTime } from "@/components/dashboard/data-state";
@@ -296,6 +296,11 @@ function PayingVisitorsModal({
     };
   }, [slug]);
 
+  const names = React.useMemo(
+    () => anonNames((rows ?? []).map((visitor) => visitor.visitor)),
+    [rows]
+  );
+
   return (
     <SeeAllModal
       onClose={onClose}
@@ -322,7 +327,7 @@ function PayingVisitorsModal({
             >
               <UserAvatar seed={visitor.visitor} size={24} />
               <span className="min-w-0 shrink-0 text-sm font-medium">
-                {anonName(visitor.visitor)}
+                {names.get(visitor.visitor)}
               </span>
               <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
                 {visitor.pageviews > 0

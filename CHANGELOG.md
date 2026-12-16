@@ -1322,6 +1322,12 @@ Found in review of the release candidate, in features this release adds.
 - **The account menu has no Billing row on a self-hosted install.** It led to
   an Account tab that only the hosted build has; the row now shows only where
   that tab exists.
+- **Two visitors in one list no longer share a generated name.** The names
+  were 256 (16 adjectives by 16 animals), so a list of fifty nearly always
+  held a pair; they are now 4,096, and two visitors who still share one in a
+  list each get a short tag from their own id ("Wandering Ibis · K3"). Names
+  stay fixed per visitor id, but every visitor's name changes once with this
+  release.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
