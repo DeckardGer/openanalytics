@@ -188,9 +188,27 @@ export function deliveryErrorText(error: string | null): string {
       return "nobody opted in to email could receive it";
     case "email_failed":
       return "the mail relay did not accept it";
+    case "email_not_configured":
+      return "email is not set up on this install";
+    case "alerts_disabled":
+      return "alerts were switched off on this install";
     default:
       return error.replace(/_/g, " ");
   }
+}
+
+/**
+ * The line under "Email me" when email is not reaching anybody. The api cannot
+ * see the worker's mail settings, so this comes from what the last send
+ * reported: on an install with no mail relay that is `email_not_configured`,
+ * and the row says so instead of looking like it works.
+ */
+export function emailChannelWarning(channel: AlertChannel | null): string | null {
+  if (channel === null || channel.last_error === null) return null;
+  if (channel.last_error === "email_not_configured") {
+    return "Email is not set up on this install, so nothing is sent. The operator adds a mail relay under Account → Deployment.";
+  }
+  return `Last delivery failed: ${deliveryErrorText(channel.last_error)}`;
 }
 
 const people = (count: number): string => `${String(count)} ${count === 1 ? "person" : "people"}`;

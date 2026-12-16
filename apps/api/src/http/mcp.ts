@@ -972,7 +972,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'subscription_summary',
     title: 'Subscription Summary',
     description:
-      'Subscriptions for one site over a date range: MRR, paying (`active_*`) and trialing subscriptions at the start and end of the range, and what moved in between — new, expansion, contraction and churned MRR, started and ended subscriptions, trials started/converted/expired, cancellations scheduled and undone. `purchase_kinds` splits the range’s charges into new, renewal, plan_change and one_off. MRR is list price normalized to a month, an integer in the minor unit of `totals.currency`; a churn rate is churned_subscriptions / active_start, computed by you. Owner-only and the same `meta.revenue.connection_status` caveat as revenue_summary. Takes no filters: MRR is a running total over subscriptions that began long before a filter can check their visit. No subscription or customer identifiers are returned.',
+      'Subscriptions for one site over a date range: MRR, paying (`active_*`) and trialing subscriptions at the start and end of the range, and what moved in between — new, expansion, contraction and churned MRR, started and ended subscriptions, trials started/converted/expired, cancellations scheduled and undone. `purchase_kinds` splits the range’s charges into new, renewal, plan_change, one_off and trial (the zero-value order a provider writes when a trial starts: not revenue and not a conversion). MRR is list price normalized to a month, an integer in the minor unit of `totals.currency`; a churn rate is churned_subscriptions / active_start, computed by you. Owner-only and the same `meta.revenue.connection_status` caveat as revenue_summary. Takes no filters: MRR is a running total over subscriptions that began long before a filter can check their visit. No subscription or customer identifiers are returned.',
     path: '/read/revenue/subscriptions/summary',
     params: [...RANGE_PARAMS],
     needsSite: true,
@@ -1960,6 +1960,13 @@ export function createMcpRoutes(deps: McpRoutesDeps): Hono<Env> {
         const text = await response.text()
 
         deps.logger?.info('mcp_tool_called', { tool: tool.name, status: response.status })
+
+        // A person-level route marks its answer unstorable (`personLevelResponse`).
+        // The envelope carries that answer, so it carries the policy too.
+        const cacheControl = response.headers.get('cache-control')
+        if (cacheControl !== null && /\bno-store\b/iu.test(cacheControl)) {
+          c.header('Cache-Control', cacheControl)
+        }
 
         // A refusal comes back as tool content with `isError`, not as a
         // JSON-RPC error: the model has to *read* it — "you are not an owner of

@@ -6,6 +6,7 @@ import {
   canManageAlerts,
   channelSummary,
   deliveryStatusText,
+  emailChannelWarning,
   generateSigningSecret,
   ruleSummary,
 } from "./alerts";
@@ -158,6 +159,35 @@ describe("channels and deliveries", () => {
     );
     expect(deliveryStatusText({ ...base, status: "failed", error: "webhook_500" })).toBe(
       "Failed: the webhook answered 500"
+    );
+    // Email that went nowhere is never called sent.
+    expect(
+      deliveryStatusText({ ...email, status: "failed", error: "email_not_configured" })
+    ).toBe("Failed: email is not set up on this install");
+    expect(
+      deliveryStatusText({ ...email, status: "suppressed", error: "alerts_disabled" })
+    ).toBe("Not sent: alerts were switched off on this install");
+  });
+
+  it("warns on the email row when this install cannot send email", () => {
+    const channel = {
+      id: "c",
+      kind: "email" as const,
+      label: "Email",
+      enabled: true,
+      include_revenue: false,
+      detail: {},
+      last_delivered_at: null,
+      last_error: null as string | null,
+      created_at: "2026-12-01T00:00:00.000Z",
+    };
+    expect(emailChannelWarning(null)).toBeNull();
+    expect(emailChannelWarning(channel)).toBeNull();
+    expect(emailChannelWarning({ ...channel, last_error: "email_not_configured" })).toBe(
+      "Email is not set up on this install, so nothing is sent. The operator adds a mail relay under Account → Deployment."
+    );
+    expect(emailChannelWarning({ ...channel, last_error: "email_failed" })).toBe(
+      "Last delivery failed: the mail relay did not accept it"
     );
   });
 

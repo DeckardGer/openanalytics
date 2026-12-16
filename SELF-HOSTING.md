@@ -1496,7 +1496,13 @@ How it behaves:
 - **History** (every alert and each channel's delivery status) is in Settings
   → Alerts for 90 days, and readable over MCP as `alert_history`. Email shows
   **queued** until the mail transport has actually sent it, and then how many
-  of the people it was queued for it reached.
+  of the people it was queued for it reached. On an install with no mail
+  transport (no relay stored in Account → Deployment, no `RESEND_API_KEY` or
+  `SMTP_HOST` on the worker) an alert email is never reported sent: it ends
+  **failed** with `email_not_configured`, and the Email row under Settings →
+  Alerts says email is not set up. Telegram and webhooks do not need mail.
+  Alert email still in the outbox when `ALERTS_ENABLED=false` is set is not
+  sent either; it ends **not sent** with `alerts_disabled`.
 - **Revenue is owner-only.** Revenue alerts go to a Telegram chat or webhook
   only once an owner turns that channel's Revenue switch on, and by email only
   to owners. Admins see neither in the history, and an MCP client sees them

@@ -136,6 +136,14 @@ the dashboard under **Account** then **Deployment**, and a relay stored there
 wins over anything in the environment. Magic links work regardless of what is
 set here.
 
+The rest are optional, carry a default and need nothing unless you want a
+different one: `OA_ALERTS_ENABLED` (`false` turns alerts off on the api and the
+worker together), `OA_ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS` (`true` lets an
+alert webhook reach a LAN address) and `OA_QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY`
+(the gateway's new-vs-returning concurrency, default `2`). Email alerts need
+the mail relay above; without one, Telegram and webhook alerts still go out and
+email alerts are recorded as failed, never as sent.
+
 ## 4. Deploy
 
 The first deploy pulls nine images, about 2 GB, and downloads a 60 MB geo

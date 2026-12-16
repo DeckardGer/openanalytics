@@ -214,6 +214,7 @@ export {
   processEmailOutbox,
   toEmailMessage,
   type AlertEmailHooks,
+  type AlertEmailOutcome,
   type AlertEmailRef,
   type DueOutboxRow,
   type EmailOutboxPayload,

@@ -310,6 +310,34 @@ describe('authorization (revenue:read is owner-only)', () => {
     }
   })
 
+  it('marks the per-customer reads private and unstorable, and leaves the aggregates alone', async () => {
+    world.orderObjectRows = [
+      {
+        object_id: 'ch_1',
+        object_kind: 'charge',
+        occurred_at: '2026-07-20 10:00:00.000',
+        status: 'succeeded',
+        currency: 'eur',
+        gross_minor: '10000',
+        reporting_currency: 'usd',
+        reporting_gross_minor: '10800',
+        conversion_source: 'ecb',
+      },
+    ]
+    // A transaction list and a buyer's journey are about one person each:
+    // no browser cache, shared proxy or CDN may keep them.
+    for (const path of [
+      `/v1/sites/${SITE}/revenue/transactions?${RANGE}`,
+      `/v1/sites/${SITE}/revenue/transactions/ch_1/journey?${RANGE}`,
+    ]) {
+      const response = await get(path)
+      expect(response.status, path).toBe(200)
+      expect(response.headers.get('cache-control'), path).toBe('private, no-store')
+    }
+    const summary = await get(`/v1/sites/${SITE}/revenue/summary?${RANGE}`)
+    expect(summary.headers.get('cache-control')).not.toBe('private, no-store')
+  })
+
   it('refuses an admin with 403 while analytics stays open to them', async () => {
     world.membership = { role: 'admin', isBillingOwner: false }
     for (const path of paths) {

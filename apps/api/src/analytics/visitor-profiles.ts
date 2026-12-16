@@ -17,6 +17,7 @@ import {
 } from '@openanalytics/domain'
 import type { AnalyticsGateway } from '../gateway-client.ts'
 import { identifyLookupUnavailable, type IdentifyHasher } from '../identify-lookup.ts'
+import { purchaseKindOrNull } from './subscriptions.ts'
 
 /**
  * Visitor search and profiles: the api half.
@@ -563,7 +564,6 @@ function goalsOf(rows: readonly Record<string, unknown>[]): Schemas['VisitorGoal
 
 function paymentOf(row: Record<string, unknown>): Schemas['VisitorPayment'] {
   const converted = str(row['conversion_source']) !== 'unavailable'
-  const kind = str(row['purchase_kind'])
   return {
     object_id: str(row['object_id']),
     occurred_at: iso(row['occurred_at']),
@@ -573,8 +573,9 @@ function paymentOf(row: Record<string, unknown>): Schemas['VisitorPayment'] {
     reporting_currency: str(row['reporting_currency']),
     reporting_amount_minor: converted ? num(row['reporting_gross_minor']) : null,
     product_name: str(row['product_name']),
-    purchase_kind:
-      kind === 'new' || kind === 'renewal' || kind === 'plan_change' ? kind : 'one_off',
+    // The shared parser, so a kind the contract adds (a trial's start order)
+    // is named here too; '' and anything unknown read as a one-off.
+    purchase_kind: purchaseKindOrNull(row['purchase_kind']) ?? 'one_off',
     session_id: str(row['session_id']),
   }
 }

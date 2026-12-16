@@ -21,13 +21,14 @@ import { OPAQUE_ID_PROPERTY_KEYS } from './event-sanitize.ts'
  * The policy:
  *
  * 1. **Linking hints are dropped**, matched on the key case- and
- *    spelling-insensitively (`orderId`, `Order-ID`, `internal_order_id`): the
+ *    spelling-insensitively (`orderId`, `Order-ID`, `internal_order_id`,
+ *    `orderid`): the
  *    ingest exemption list, checkout and payment ids, reference ids, and every
  *    `oa_*` key (reserved for the tracker, and stripped at ingest since it was
  *    reserved — older and server-sent rows may still carry one).
  * 2. **A checkout-reference value is dropped under any key**: `oa_` and a
  *    UUID is what `oa.checkoutRef()` mints, and it is a linking hint whatever
- *    the property is called.
+ *    the property is called, alone or inside a longer value (a note, a URL).
  * 3. **A declared allowlist narrows further.** An event definition that
  *    declares its properties (`property_schema`) decides which keys any read
  *    shows; the hint rule still applies to a key it declares.
@@ -82,18 +83,39 @@ function normalizeKey(key: string): string {
     .replace(/^_+|_+$/g, '')
 }
 
+/** The suffixes with their separators removed: `orderid`, `checkoutsessionid`. */
+const COMPACT_LINKING_HINT_SUFFIXES: ReadonlySet<string> = new Set(
+  LINKING_HINT_SUFFIXES.map((suffix) => suffix.replace(/_/g, '')),
+)
+
 /** Whether a property key carries a linking hint and is never returned. */
 export function isLinkingHintPropertyKey(key: string): boolean {
   const normalized = normalizeKey(key)
   if (normalized.startsWith('oa_') || normalized === 'oa') return true
-  return LINKING_HINT_SUFFIXES.some(
-    (suffix) => normalized === suffix || normalized.endsWith(`_${suffix}`),
-  )
+  if (
+    LINKING_HINT_SUFFIXES.some(
+      (suffix) => normalized === suffix || normalized.endsWith(`_${suffix}`),
+    )
+  ) {
+    return true
+  }
+  // The same names run together (`orderid`, `internal_orderid`): any trailing
+  // run of whole words, joined, that spells one. Whole words, so `border_id`
+  // and `href_id` are not mistaken for `order_id` and `ref_id`.
+  const words = normalized.split('_')
+  for (let start = 0; start < words.length; start += 1) {
+    if (COMPACT_LINKING_HINT_SUFFIXES.has(words.slice(start).join(''))) return true
+  }
+  return false
 }
 
-/** What `oa.checkoutRef()` mints: `oa_` and a UUID. */
+/**
+ * What `oa.checkoutRef()` mints, `oa_` and a UUID, anywhere in a value: on its
+ * own, or inside a note or a thank-you URL. Not inside a longer word or hex
+ * run, which is something else.
+ */
 const CHECKOUT_REFERENCE_VALUE =
-  /^oa_[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i
+  /(?:^|[^a-z0-9])oa_[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}(?![0-9a-z])/i
 
 /** Whether a property value is a linking hint whatever its key is called. */
 export function isLinkingHintPropertyValue(value: string): boolean {

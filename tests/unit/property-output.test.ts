@@ -46,6 +46,26 @@ describe('isLinkingHintPropertyKey', () => {
     }
   })
 
+  it('names the same keys run together in lower case', () => {
+    for (const key of [
+      'orderid',
+      'ORDERID',
+      'checkoutid',
+      'checkoutsessionid',
+      'clientreferenceid',
+      'paymentintentid',
+      'transactionid',
+      'internal_orderid',
+      'shopCheckoutid',
+    ]) {
+      expect(isLinkingHintPropertyKey(key), key).toBe(true)
+    }
+    // A word that merely ends in the same letters is not one of them.
+    for (const key of ['border_id', 'recorder_id', 'href_id', 'orderidea', 'reorder']) {
+      expect(isLinkingHintPropertyKey(key), key).toBe(false)
+    }
+  })
+
   it('covers the ingest exemption list, so the two cannot drift', () => {
     for (const key of OPAQUE_ID_PROPERTY_KEYS) expect(isLinkingHintPropertyKey(key)).toBe(true)
   })
@@ -67,6 +87,25 @@ describe('propertiesForOutput', () => {
         empty: null,
       }),
     ).toEqual({ plan: 'pro', seats: 3, trial: false })
+  })
+
+  it('drops a value with a checkout reference anywhere in it', () => {
+    const ref = 'oa_0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'
+    expect(
+      propertiesForOutput({
+        note: `Paid, ref ${ref}`,
+        url: `https://shop.example/thanks?ref=${ref}&x=1`,
+        quoted: `"${ref}"`,
+        plan: 'pro',
+        // Not a reference: no `oa_` of its own, or more hex than a UUID.
+        boa: `boa_0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b`,
+        long: `${ref}ff`,
+      }),
+    ).toEqual({
+      plan: 'pro',
+      boa: 'boa_0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
+      long: `${ref}ff`,
+    })
   })
 
   it('applies a declared allowlist on top, and the hint rule still wins', () => {

@@ -5114,7 +5114,10 @@ const subscriptionOperations: readonly QueryOperation[] = [
 // over every invoice of the site), the customer was paying before the earliest
 // payment the install holds, so their real first purchase is unknown: they are
 // counted in `customers_before_history` and in no cohort or average. A charge
-// with no invoice reads as a one-off and counts.
+// with no invoice reads as a one-off and counts. A trial's start (purchase
+// kind `trial`, the zero-value order written before anyone pays) is no payment
+// at all: not a first payment, an order, a paying month or a guest payment, so
+// a trial started in March and converted in April is an April customer.
 //
 // ## Subscriptions
 //
@@ -5200,11 +5203,18 @@ function ltvCustomersSql(options: { withMoves: boolean; filtered?: boolean }): s
     '    p.provider AS provider,',
     '    p.payment_id AS payment_id,',
     '    p.payer AS payer,',
-    '    p.paid AS paid,',
+    // A trial's start is the zero-value order a provider writes before anyone
+    // has paid: it is no payment, so no first payment, order or acquisition.
+    // The trial's own conversion is the customer's first payment.
+    "    toUInt8(p.paid = 1 AND purchase_kind != 'trial') AS paid,",
     '    p.paid_at AS paid_at,',
     '    p.net_minor AS net_minor,',
-    '    p.unconverted AS unconverted,',
-    ...(moves ? ['    p.moves AS moves,'] : []),
+    "    if(purchase_kind = 'trial', 0, p.unconverted) AS unconverted,",
+    ...(moves
+      ? [
+          "    if(purchase_kind = 'trial', arrayMap(m -> tuple(m.1, m.2, toUInt8(0)), p.moves), p.moves) AS moves,",
+        ]
+      : []),
     `    ${purchaseKindExpr("if(p.paid = 1, 'charge', '')")} AS purchase_kind`,
     '  FROM (',
     '    SELECT',

@@ -498,6 +498,10 @@ services:
       REALTIME_CACHE_REDIS_URL: redis://:${SERVICE_PASSWORD_VALKEYREALTIME}@valkey-realtime:6379
       QUERY_SIGNING_KEY_ID: oa-selfhost-1
       QUERY_SIGNING_PUBLIC_KEY_FILE: /keys/query.public.pem
+      # How many new-vs-returning reads (the split, and any filter on
+      # visitor_type) may run at once; the rest wait their turn. Raise it on a
+      # ClickHouse larger than a couple of GB.
+      QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY: ${OA_QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY:-2}
     volumes:
       - keys-gateway:/keys:ro
     healthcheck: *node-healthcheck
@@ -535,6 +539,15 @@ services:
       # holds the identity key; the api calls its internal listener (8086) on
       # the internal network. Never the public collector URL.
       COLLECTOR_INTERNAL_URL: http://collector:8086
+      # IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL and IDENTIFY_LOOKUP_AUDIENCE stay unset:
+      # the lookup is internal, and the audience defaults the same on both sides.
+      # Alerts. One variable drives the api and the worker, so the two agree:
+      # `false` turns every alert off (the api only reports it), and webhooks
+      # to private or LAN addresses are refused unless the second is `true`.
+      # The Telegram bot is stored in Account then Deployment; the alternative,
+      # ALERTS_TELEGRAM_BOT_TOKEN, has no default and goes on both services.
+      ALERTS_ENABLED: ${OA_ALERTS_ENABLED:-true}
+      ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS: ${OA_ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS:-false}
       AUTH_TRUSTED_ORIGINS: ${SERVICE_URL_WEB}
       PRODUCT_NAME: Open Analytics
       AUTH_SECRET: ${SERVICE_BASE64_64_AUTHSECRET}
@@ -609,6 +622,9 @@ services:
       # proxy only ever routes this host to 8083, so 8086 is reachable from the
       # api on the internal network and from nowhere else.
       IDENTIFY_LOOKUP_PORT: 8086
+      # IDENTIFY_LOOKUP_HOSTNAME stays unset: the listener binds every
+      # interface, which a container on this network needs. So does
+      # IDENTIFY_LOOKUP_AUDIENCE, which defaults the same here and on the api.
     volumes:
       # A named volume rather than a bind mount, and it starts **empty**: this
       # platform has no checkout to mount from. So geo is null until somebody
@@ -698,6 +714,15 @@ services:
       CLICKHOUSE_INGEST_PASSWORD: ${SERVICE_PASSWORD_CHINGEST}
       CLICKHOUSE_MAINTENANCE_USER: oa_maintenance
       CLICKHOUSE_MAINTENANCE_PASSWORD: ${SERVICE_PASSWORD_CHMAINT}
+      # Alerts. One variable drives the api and the worker, so the two agree:
+      # `false` turns every alert off (the api only reports it), and webhooks
+      # to private or LAN addresses are refused unless the second is `true`.
+      # The Telegram bot is stored in Account then Deployment; the alternative,
+      # ALERTS_TELEGRAM_BOT_TOKEN, has no default and goes on both services.
+      # Email alerts need a mail transport; with none they are recorded as
+      # failed (email_not_configured), never as sent.
+      ALERTS_ENABLED: ${OA_ALERTS_ENABLED:-true}
+      ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS: ${OA_ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS:-false}
       # Alerts link to the dashboard with it (the api's APP_BASE_URL).
       APP_BASE_URL: ${SERVICE_URL_WEB}
       ANONYMOUS_IDENTITY_SECRET: ${SERVICE_BASE64_64_ANONIDENTITY}
