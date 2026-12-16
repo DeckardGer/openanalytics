@@ -39,6 +39,7 @@ import {
 } from "@/lib/api";
 import { describeClause } from "@/lib/analytics-filters";
 import { formatMoney } from "@/lib/currencies";
+import { trackerEventLabel } from "@/lib/outbound-links";
 import {
   editableStep,
   parseWhere,
@@ -916,6 +917,21 @@ function suggestionsFor(
     .slice(0, 8);
 }
 
+/**
+ * One suggestion. A tracker event reads in words first, with the reserved
+ * name it is stored as beside it, so picking one is not a guess.
+ */
+function SuggestionText({ value, event }: { value: string; event: boolean }) {
+  const label = event ? trackerEventLabel(value) : null;
+  if (label === null) return <>{value}</>;
+  return (
+    <>
+      <span className="text-foreground/80">{label}</span>
+      <span className="text-muted-foreground/60"> · {value}</span>
+    </>
+  );
+}
+
 /** Where the suggestion list anchors — under the focused input. */
 function anchorRect(element: HTMLInputElement) {
   const rect = element.getBoundingClientRect();
@@ -1249,6 +1265,13 @@ function FunnelEditor({
                       }
                       value={row.value}
                     />
+                    {/* The tracker's own events are stored by their reserved
+                        name, which the input keeps; the words sit beside it. */}
+                    {row.kind === "event" && trackerEventLabel(row.value.trim()) ? (
+                      <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                        {trackerEventLabel(row.value.trim())}
+                      </span>
+                    ) : null}
                     {row.kind === "event" ? (
                       <input
                         aria-label={`Step ${index + 1} properties`}
@@ -1335,7 +1358,10 @@ function FunnelEditor({
                         }}
                         type="button"
                       >
-                        {value}
+                        <SuggestionText
+                          event={activeStep.kind === "event"}
+                          value={value}
+                        />
                       </button>
                     ))}
                   </div>

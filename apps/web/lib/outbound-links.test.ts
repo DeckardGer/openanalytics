@@ -21,6 +21,11 @@ describe("trackerEventLabel", () => {
     expect(trackerEventLabel("oa:scroll_100")).toBe("Scrolled 100%");
   });
 
+  it("names the payment-linking signals as a visitor profile does", () => {
+    expect(trackerEventLabel("oa:purchase")).toBe("Returned from a checkout");
+    expect(trackerEventLabel("oa:checkout")).toBe("Started a checkout");
+  });
+
   it("leaves every other name alone", () => {
     expect(trackerEventLabel("pricing_seen")).toBeNull();
     expect(trackerEventLabel("oa:scroll_10")).toBeNull();

@@ -1315,6 +1315,10 @@ Found in review of the release candidate, in features this release adds.
   order read "€0.00 Charge · paid"; it reads "Trial started". A refund row
   showed the provider's object id; it names the refunded product when that
   charge is in the list ("Refund of …") and says "Refund" when it is not.
+- **Funnel steps name the tracker's own events in words.** A step on
+  `oa:purchase` read as its reserved name; it reads "Returned from a
+  checkout", as in a visitor profile, and `oa:checkout`, `oa:outbound_link`
+  and `oa:scroll_*` likewise, in the readings and the editor's suggestions.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 

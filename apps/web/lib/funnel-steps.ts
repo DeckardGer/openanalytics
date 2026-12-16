@@ -11,6 +11,8 @@
  * wildcard and no condition is stored exactly as before step kinds existed.
  */
 
+import { trackerEventLabel } from "./outbound-links";
+
 /** Most property conditions one event step may carry (the domain's bound). */
 export const MAX_STEP_CONDITIONS = 3;
 
@@ -120,11 +122,18 @@ export function storedStep(step: EditableStep): string {
     : JSON.stringify({ event: name, where });
 }
 
-/** A step as a short human label: the path or name, then its conditions. */
+/**
+ * A step as a short human label: the path or name, then its conditions. The
+ * tracker's own `oa:` events read in words ("Returned from a checkout"), not
+ * as the reserved name.
+ */
 export function stepLabel(raw: string): string {
   const parsed = parseObject(raw);
-  if (parsed === null) return raw;
+  if (parsed === null) {
+    return raw.startsWith("/") ? raw : (trackerEventLabel(raw) ?? raw);
+  }
   if ("page" in parsed) return parsed.page;
+  const name = trackerEventLabel(parsed.event) ?? parsed.event;
   const conditions = whereText(parsed.where);
-  return conditions === "" ? parsed.event : `${parsed.event} · ${conditions}`;
+  return conditions === "" ? name : `${name} · ${conditions}`;
 }
