@@ -817,7 +817,7 @@ export function OverviewChart({
       // No counterpart, no keys: the dashed line breaks there.
       ...previousFields(previous),
       // What the bars draw, so the primary axis is sized to them: a net bar
-      // with its refund outline on top.
+      // with its refunded part continuing on top.
       ...(revenueMain
         ? {
             [OVERVIEW_SERIES.revenueTop]: bucket

@@ -130,12 +130,70 @@ function useRevenueScale(model: RevenueModel, placement: RevenueAxisPlacement) {
 }
 
 const BAR_FILL = "var(--success)";
-const BAR_FILL_OPACITY = 0.22;
-/** As the chart's main series the bars carry the weight a traffic area does. */
-const PRIMARY_BAR_FILL_OPACITY = 0.55;
-const REFUND_STROKE = "var(--muted-foreground)";
+/**
+ * The bar's weight behind the traffic, and as the chart's main series (the
+ * Revenue tile pressed), where it carries the weight a traffic area does:
+ * the kept revenue's fill, the refunded part's lighter tint of the same
+ * green, and that part's dashed outline.
+ */
+const BAR_TONE = {
+  secondary: { fill: 0.22, refundFill: 0.07, refundStroke: 0.6 },
+  primary: { fill: 0.55, refundFill: 0.14, refundStroke: 0.85 },
+} as const;
 /** At most this wide, and never more than 60% of a bucket. */
 const MAX_BAR_WIDTH = 24;
+/** The bar's outer top corners. */
+const BAR_RADIUS = 2;
+/** A refunded part never shrinks below this, so its dashed top still shows. */
+const MIN_REFUND_HEIGHT = 3;
+
+const round = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * A bar's outline from `bottom` up to `top`, with only its top corners
+ * rounded, and left open along the bottom: a fill closes it, a stroke
+ * draws the sides and the top and never a line across the bar.
+ */
+function barOutline(x: number, width: number, top: number, bottom: number, radius: number): string {
+  const r = round(Math.max(0, Math.min(radius, width / 2, bottom - top)));
+  const [l, rt, t, b] = [round(x), round(x + width), round(top), round(bottom)];
+  if (r === 0) return `M${l},${b} V${t} H${rt} V${b}`;
+  return (
+    `M${l},${b} V${round(top + r)} A${r},${r} 0 0 1 ${round(x + r)},${t} ` +
+    `H${round(x + width - r)} A${r},${r} 0 0 1 ${rt},${round(top + r)} V${b}`
+  );
+}
+
+/**
+ * One bucket's bar as one shape in two parts: the kept (net) revenue as the
+ * solid bottom, standing on the baseline, and the refunded part continuing
+ * straight up from it. Only the bar's outer top corners are round, so the
+ * joint is square and the two read as one bar. A part that is not there is
+ * null: a day without refunds is all solid, a day refunded in full all
+ * refund. `netTop` at `baseline` means nothing was kept, `refundTop` at
+ * `netTop` nothing refunded.
+ */
+export function revenueBarShape({
+  x,
+  width,
+  baseline,
+  netTop,
+  refundTop,
+}: {
+  x: number;
+  width: number;
+  baseline: number;
+  netTop: number;
+  refundTop: number;
+}): { net: string | null; refund: string | null } {
+  const hasNet = netTop < baseline;
+  const hasRefund = refundTop < netTop;
+  const top = hasRefund ? Math.min(refundTop, netTop - MIN_REFUND_HEIGHT) : netTop;
+  return {
+    net: hasNet ? barOutline(x, width, netTop, baseline, hasRefund ? 0 : BAR_RADIUS) : null,
+    refund: hasRefund ? barOutline(x, width, top, netTop, BAR_RADIUS) : null,
+  };
+}
 
 const SERIES_PHASES = new Set(["revealing", "ready", "exitingReady"]);
 
@@ -156,8 +214,7 @@ export function RevenueBars({
   const { data, xAccessor, xScale, innerWidth, columnWidth, chartPhase } =
     useChartStable();
   const yScale = useRevenueScale(model, placement);
-  const fillOpacity =
-    placement === "primary" ? PRIMARY_BAR_FILL_OPACITY : BAR_FILL_OPACITY;
+  const tone = BAR_TONE[placement];
   if (!SERIES_PHASES.has(chartPhase) || model.buckets.size === 0) return null;
 
   const slot = columnWidth > 0 ? columnWidth : innerWidth;
@@ -175,43 +232,38 @@ export function RevenueBars({
         const date = xAccessor(point);
         const bucket = model.buckets.get(date.getTime());
         if (!bucket) return null;
-        // Negative net (refunds over charges) clamps at zero; the refund
-        // outline still shows what went back.
+        // Negative net (refunds over charges) clamps at zero; the refunded
+        // part still shows what went back.
         const net = Math.max(0, bucket.netMinor);
         const refund = Math.max(0, bucket.refundMinor);
         if (net === 0 && refund === 0) return null;
         const centre = xScale(date) ?? 0;
         // The plot runs edge to edge: keep the first and last bars whole.
         const x = Math.min(Math.max(centre - barWidth / 2, 0), innerWidth - barWidth);
-        const netTop = yScale(net) ?? baseline;
-        const refundTop = yScale(net + refund) ?? netTop;
+        // A kept amount too small for a pixel still shows as one.
+        const netTop = net > 0 ? Math.min(yScale(net) ?? baseline, baseline - 1) : baseline;
+        // A refund under a pixel still gets its dashed top.
+        const refundTop =
+          refund > 0 ? Math.min(yScale(net + refund) ?? netTop, netTop - MIN_REFUND_HEIGHT) : netTop;
+        const shape = revenueBarShape({ x, width: barWidth, baseline, netTop, refundTop });
         return (
-          <g key={bucket.startMs}>
-            {net > 0 ? (
-              <rect
-                fill={BAR_FILL}
-                fillOpacity={fillOpacity}
-                height={Math.max(1, baseline - netTop)}
-                rx={2}
-                width={barWidth}
-                x={x}
-                y={netTop}
-              />
+          <g data-revenue-bar="" key={bucket.startMs}>
+            {shape.net ? (
+              <path d={shape.net} fill={BAR_FILL} fillOpacity={tone.fill} />
             ) : null}
-            {refund > 0 ? (
-              // A refund is money that left: an outline, never a fill, so it
-              // can't be read as income.
-              <rect
-                fill="none"
-                height={Math.max(1, netTop - refundTop - 1)}
-                rx={2}
-                stroke={REFUND_STROKE}
+            {shape.refund ? (
+              // Money that went back: the same bar continuing up, in a light
+              // tint of its green behind a dashed outline, so it can't be
+              // read as income kept.
+              <path
+                d={shape.refund}
+                data-revenue-refund=""
+                fill={BAR_FILL}
+                fillOpacity={tone.refundFill}
+                stroke={BAR_FILL}
                 strokeDasharray="3 2"
-                strokeOpacity={0.7}
+                strokeOpacity={tone.refundStroke}
                 strokeWidth={1}
-                width={Math.max(1, barWidth - 1)}
-                x={x + 0.5}
-                y={refundTop + 0.5}
               />
             ) : null}
           </g>
