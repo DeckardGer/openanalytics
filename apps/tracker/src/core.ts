@@ -198,6 +198,14 @@ export interface Tracker {
    * site turned attributed revenue on (ADR-0064 D4a).
    */
   conversion(name: string, properties?: Record<string, unknown>): void
+  /**
+   * `oa.checkoutRef()` — a reference for a payment provider's checkout
+   * metadata (`oa_` + UUIDv7, one per page), recorded against this visitor as
+   * an `oa:checkout` conversion so the payment links even if the buyer never
+   * reaches the success page. Recorded only for a site with attributed revenue
+   * on, once its configuration says so; the reference is returned either way.
+   */
+  checkoutRef(): string
   /** Manual pageview, for frameworks that route in ways history patching misses. */
   pageview(): void
   consent(state: 'granted' | 'denied' | 'unknown'): void
@@ -320,10 +328,35 @@ export function createTracker(options: TrackerOptions): Tracker {
     transport.enqueue(event, options_)
   }
 
+  // Checkout linking: conversions whose `order_id` ties this visitor to a
+  // payment. They wait for a configuration with attributed revenue on (the
+  // hint would be stripped before it), then go once per id.
+  // id → the event name while it waits, '' once sent.
+  const links: Record<string, string> = {}
+  const sendLinks = (): void => {
+    if (config.attributedRevenue)
+      for (const id in links) {
+        const name = links[id]
+        links[id] = ''
+        if (name) emit('conversion', { name, properties: { order_id: id } })
+      }
+  }
+  const link = (name: string, id: string): void => {
+    if (links[id] === undefined) {
+      links[id] = name
+      sendLinks()
+    }
+  }
+  let ref = ''
+
   const emitPageview = (referrer: string): void => {
     const page = currentPage()
     if (!page) return
     lastPage = page
+    // Polar's success page: `checkout_id={CHECKOUT_ID}` on the URL.
+    // A UUID's length and alphabet; the matcher compares the whole id anyway.
+    const checkout = /[?&]checkout_id=([\da-f-]{36})(&|$)/.exec(win.location?.search ?? '')
+    if (checkout) link('oa:purchase', checkout[1] as string)
 
     emit(
       'page_view',
@@ -574,6 +607,12 @@ export function createTracker(options: TrackerOptions): Tracker {
       emit('conversion', { name, properties: sanitized })
     },
 
+    checkoutRef() {
+      ref ||= 'oa_' + uuidV7()
+      link('oa:checkout', ref)
+      return ref
+    },
+
     pageview: onRouteChange,
 
     consent(state) {
@@ -595,6 +634,7 @@ export function createTracker(options: TrackerOptions): Tracker {
       else if (config.heartbeatIntervalSeconds !== previousInterval) heartbeat.restart()
       else heartbeat.start()
       resume()
+      sendLinks()
     },
 
     flush: () => transport.flush(),

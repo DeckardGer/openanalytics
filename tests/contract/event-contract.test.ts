@@ -209,20 +209,23 @@ describe('the oa: event namespace', () => {
   })
 
   it('accepts the names the tracker emits, and no other name in it', () => {
-    // The tracker's own events (outbound links, scroll depth) live under `oa:`
-    // so that no site event can be mistaken for one; the collector holds the
-    // line for clients that are not the tracker.
+    // The tracker's own events (outbound links, scroll depth, the two
+    // checkout-linking conversions) live under `oa:` so that no site event can
+    // be mistaken for one; the collector holds the line for clients that are
+    // not the tracker.
     expect(TRACKER_EVENT_NAMES).toEqual([
       'oa:outbound_link',
       'oa:scroll_25',
       'oa:scroll_50',
       'oa:scroll_75',
       'oa:scroll_100',
+      'oa:purchase',
+      'oa:checkout',
     ])
     for (const name of TRACKER_EVENT_NAMES) {
       expect(clientEventSchema.safeParse(custom(name)).success).toBe(true)
     }
-    for (const name of ['oa:purchase', 'OA:outbound_link', 'Oa:scroll_50', 'oa:scroll_10']) {
+    for (const name of ['oa:refund', 'OA:outbound_link', 'Oa:scroll_50', 'oa:scroll_10']) {
       expect(clientEventSchema.safeParse(custom(name)).success).toBe(false)
       expect(clientEventSchema.safeParse(custom(name, 'conversion')).success).toBe(false)
     }
