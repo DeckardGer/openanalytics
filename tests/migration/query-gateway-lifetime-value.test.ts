@@ -809,6 +809,177 @@ describeIfClickHouse('lifetime value operations', () => {
     ])
   })
 
+  it('acquires a trial customer when they first pay, not when the trial starts', async () => {
+    // Polar writes a zero-value order when a trial starts (purchase kind
+    // `trial`) and the first real payment when it converts (`new`). The trial
+    // start is not a payment: a March trial that converts in April is an April
+    // customer with one order, and a guest's trial start is no guest payment.
+    const trialSite = randomUUID()
+    const t = { site_id: trialSite, provider: 'polar' }
+    await client.insert({
+      table: 'revenue_events',
+      format: 'JSONEachRow',
+      values: [
+        money({
+          ...t,
+          object_id: 'ord_t1',
+          customer_hash: 'cT',
+          occurred_at: '2026-03-25 00:00:00.000',
+        }),
+        money({
+          ...t,
+          object_id: 'ord_t2',
+          customer_hash: 'cT',
+          gross_minor: 3_000,
+          occurred_at: '2026-04-25 00:00:00.000',
+        }),
+        money({ ...t, object_id: 'ord_g1', occurred_at: '2026-03-26 00:00:00.000' }),
+      ],
+    })
+    await client.insert({
+      table: 'subscription_invoices',
+      format: 'JSONEachRow',
+      values: [
+        invoice({
+          ...t,
+          invoice_id: 'ord_t1',
+          purchase_kind: 'trial',
+          charge_id: 'ord_t1',
+          subscription_id: 'sub_t',
+          occurred_at: '2026-03-25 00:00:00.000',
+        }),
+        invoice({
+          ...t,
+          invoice_id: 'ord_t2',
+          purchase_kind: 'new',
+          charge_id: 'ord_t2',
+          subscription_id: 'sub_t',
+          occurred_at: '2026-04-25 00:00:00.000',
+        }),
+        invoice({
+          ...t,
+          invoice_id: 'ord_g1',
+          purchase_kind: 'trial',
+          charge_id: 'ord_g1',
+          subscription_id: 'sub_g',
+          occurred_at: '2026-03-26 00:00:00.000',
+        }),
+      ],
+    })
+    await client.insert({
+      table: 'subscription_lifecycle',
+      format: 'JSONEachRow',
+      values: [
+        lifecycle({
+          ...t,
+          subscription_id: 'sub_t',
+          customer_hash: 'cT',
+          kind: 'trial_started',
+          occurred_at: '2026-03-25 00:00:00.000',
+          trial_delta: 1,
+        }),
+        lifecycle({
+          ...t,
+          subscription_id: 'sub_t',
+          customer_hash: 'cT',
+          seq: 1,
+          kind: 'started',
+          occurred_at: '2026-04-25 00:00:00.000',
+          reporting_mrr_delta_minor: 3_000,
+          mrr_delta_minor: 3_000,
+          active_delta: 1,
+          trial_delta: -1,
+        }),
+      ],
+    })
+    // Both orders are credited to the visit that started the trial.
+    await client.insert({
+      table: 'revenue_attributions',
+      format: 'JSONEachRow',
+      values: ['ord_t1', 'ord_t2'].map((objectId, index) =>
+        attribution({
+          ...t,
+          object_id: objectId,
+          occurred_at: index === 0 ? '2026-03-25 00:00:00.000' : '2026-04-25 00:00:00.000',
+          visitor_id: 'vt',
+          ft_session_id: 's_t',
+          ft_session_start: '2026-03-24 00:00:00.000',
+          ft_referrer_domain: 'duckduckgo.com',
+        }),
+      ),
+    })
+
+    const summary = async (from: string, to: string) => {
+      const [row] = await run('analytics.lifetime_value_summary', {
+        site_id: trialSite,
+        from,
+        to,
+        as_of: AS_OF,
+      })
+      return {
+        customers: Number(row?.['customers']),
+        orders: Number(row?.['orders']),
+        repeat_customers: Number(row?.['repeat_customers']),
+        revenue_minor: Number(row?.['revenue_minor']),
+        lifetime_days_total: Number(row?.['lifetime_days_total']),
+        subscribers: Number(row?.['subscribers']),
+        mrr_minor: Number(row?.['mrr_minor']),
+        payments_without_customer: Number(row?.['payments_without_customer']),
+      }
+    }
+    expect(await summary(FROM, TO)).toEqual({
+      customers: 0,
+      orders: 0,
+      repeat_customers: 0,
+      revenue_minor: 0,
+      lifetime_days_total: 0,
+      subscribers: 0,
+      mrr_minor: 0,
+      payments_without_customer: 0,
+    })
+    expect(await summary(TO, '2026-05-01T00:00:00.000Z')).toEqual({
+      customers: 1,
+      orders: 1,
+      repeat_customers: 0,
+      revenue_minor: 3_000,
+      // Active: from the first payment on 25 April to the read instant.
+      lifetime_days_total: 67,
+      subscribers: 1,
+      mrr_minor: 3_000,
+      payments_without_customer: 0,
+    })
+
+    const acquisition = await run('analytics.lifetime_value_acquisition_referrer_domain', {
+      site_id: trialSite,
+      from: FROM,
+      to: '2026-05-01T00:00:00.000Z',
+      as_of: AS_OF,
+      limit: 10,
+    })
+    expect(
+      acquisition.map((row) => [Number(row['site_row']), row['value'], Number(row['customers'])]),
+    ).toEqual([
+      [1, null, 1],
+      [0, 'duckduckgo.com', 1],
+    ])
+
+    const cohorts = await run('analytics.lifetime_value_cohorts', {
+      site_id: trialSite,
+      from: FROM,
+      to: '2026-05-01T00:00:00.000Z',
+      as_of: AS_OF,
+      timezone: 'UTC',
+    })
+    expect(
+      cohorts.map((row) => [
+        row['cohort'],
+        Number(row['month_offset']),
+        Number(row['revenue_minor']),
+        Number(row['paying_customers']),
+      ]),
+    ).toEqual([['2026-04', 0, 3_000, 1]])
+  })
+
   it('refuses a range past the cap and an unaligned read instant', () => {
     const operation = findOperation('analytics.lifetime_value_summary')
     expect(() => operation?.bindParams({ ...range, from: '2010-01-01T00:00:00.000Z' })).toThrow()
