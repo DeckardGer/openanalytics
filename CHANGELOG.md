@@ -1319,6 +1319,9 @@ Found in review of the release candidate, in features this release adds.
   `oa:purchase` read as its reserved name; it reads "Returned from a
   checkout", as in a visitor profile, and `oa:checkout`, `oa:outbound_link`
   and `oa:scroll_*` likewise, in the readings and the editor's suggestions.
+- **The account menu has no Billing row on a self-hosted install.** It led to
+  an Account tab that only the hosted build has; the row now shows only where
+  that tab exists.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 

@@ -76,6 +76,9 @@ export default defineConfig({
         resolve: {
           alias: {
             '@': resolvePath('./apps/web'),
+            // The extension seam resolves to the product module, as it does in
+            // a tree without `components/cloud/` (apps/web/lib/seam/slots.tsx).
+            '@seam/slots': resolvePath('./apps/web/lib/seam/slots.tsx'),
             '@openanalytics/contracts': alias['@openanalytics/contracts'],
           },
         },
