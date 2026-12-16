@@ -17,6 +17,8 @@ export const BACKFILL_LEDGER_NAMES = [
   'revenue_15m_reroll',
   // The custom-event property rollups of 0030 (`backfill-event-properties`).
   'custom_event_properties',
+  // The per-visitor first seen of 0034 (`backfill-first-seen`).
+  'visitor_first_seen',
 ] as const
 export type BackfillLedgerName = (typeof BACKFILL_LEDGER_NAMES)[number]
 

@@ -31,6 +31,8 @@ const finalizerState = {
   } | null,
 }
 
+const visitorIdentity = { value: 'cookieless' as 'cookieless' | 'cookie' }
+
 vi.mock('@openanalytics/postgres', async (importOriginal) => {
   const actual = await importOriginal<typeof PostgresModule>()
   return {
@@ -39,6 +41,11 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     getSiteBasics: async () => siteBasics.value,
     getFinalizerState: async () => finalizerState.value,
     getEventPropertyAllowlist: async () => ['plan', 'trigger'],
+    readSiteIngestSettings: async () => ({
+      settings: { visitorIdentity: visitorIdentity.value },
+      exclusions: {},
+      configVersion: 1,
+    }),
   }
 })
 
@@ -151,6 +158,26 @@ function buildApp(hasSession: boolean) {
                 },
                 { destination: 'github.com', clicks: '1', visitors: '1' },
               ]
+      } else if (
+        operation === 'analytics.visitor_types' ||
+        operation === 'analytics.filtered_visitor_types'
+      ) {
+        rows = [
+          {
+            new_visitors: '30',
+            new_sessions: '36',
+            new_engaged_sessions: '20',
+            new_pageviews: '90',
+            returning_visitors: '12',
+            returning_sessions: '25',
+            returning_engaged_sessions: '19',
+            returning_pageviews: '80',
+            unknown_visitors: '7',
+            unknown_sessions: '7',
+            unknown_engaged_sessions: '2',
+            unknown_pageviews: '9',
+          },
+        ]
       } else if (operation === 'analytics.filtered_outbound_links') {
         rows = [{ destination: 'github.com', clicks: '2', visitors: '2' }]
       } else if (operation === 'analytics.referrer_paths') {
@@ -520,6 +547,93 @@ describe('analytics read authorization', () => {
       membership.value = null
       expect((await buildApp(true).fetch(new Request(outboundUrl()))).status).toBe(404)
       expect(gatewayCalls.filter((op) => op.includes('outbound'))).toEqual([])
+    })
+  })
+
+  describe('new and returning visitors', () => {
+    const typesUrl = (query = '', from = '2026-07-16T00:00:00.000Z') =>
+      `http://api.test/v1/sites/${SITE}/analytics/new-vs-returning?from=${from}&to=2026-07-23T00:00:00.000Z&timezone=UTC${query}`
+    const authorized = () => {
+      const app = buildApp(true)
+      membership.value = { role: 'viewer', isBillingOwner: false }
+      siteBasics.value = { siteId: SITE, slug: 's', name: 'S', status: 'active' }
+      visitorIdentity.value = 'cookie'
+      return app
+    }
+
+    it('splits the range by visitor type, and reads each session as a first or a repeat visit', async () => {
+      const res = await authorized().fetch(new Request(typesUrl()))
+
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as Record<string, unknown>
+      expect(body['types']).toEqual({
+        new: { visitors: 30, sessions: 36, engaged_sessions: 20, pageviews: 90 },
+        returning: { visitors: 12, sessions: 25, engaged_sessions: 19, pageviews: 80 },
+        unknown: { visitors: 7, sessions: 7, engaged_sessions: 2, pageviews: 9 },
+      })
+      // One first visit per new visitor; every other recognised session is a
+      // repeat (36 + 25 - 30).
+      expect(body['visits']).toEqual({ first: 30, repeat: 31, unknown: 7 })
+      expect(body['visitor_identity']).toBe('cookie')
+      expect(gatewayParams['analytics.visitor_types']).toEqual({
+        site_id: SITE,
+        from: '2026-07-16T00:00:00.000Z',
+        to: '2026-07-23T00:00:00.000Z',
+      })
+    })
+
+    it('says when the site is cookieless, which is why the range is mostly unknown', async () => {
+      const app = authorized()
+      visitorIdentity.value = 'cookieless'
+      const body = (await (await app.fetch(new Request(typesUrl()))).json()) as Record<
+        string,
+        unknown
+      >
+      expect(body['visitor_identity']).toBe('cookieless')
+    })
+
+    it('routes a filter set to the filtered split, the visitor_type clause included', async () => {
+      const filters = encodeURIComponent(
+        JSON.stringify([
+          { dimension: 'visitor_type', operator: 'is_not', values: ['unknown'] },
+          { dimension: 'country', operator: 'is', values: ['DE'] },
+        ]),
+      )
+      const res = await authorized().fetch(new Request(typesUrl(`&filters=${filters}`)))
+
+      expect(res.status).toBe(200)
+      expect(gatewayCalls).not.toContain('analytics.visitor_types')
+      expect(gatewayParams['analytics.filtered_visitor_types']).toMatchObject({
+        filters: [
+          { dimension: 'country', operator: 'is', values: ['DE'] },
+          { dimension: 'visitor_type', operator: 'is_not', values: ['unknown'] },
+        ],
+      })
+    })
+
+    it('refuses a range past 92 days by name, filtered or not, before any query', async () => {
+      const res = await authorized().fetch(new Request(typesUrl('', '2026-03-01T00:00:00.000Z')))
+
+      expect(res.status).toBe(400)
+      const body = (await res.json()) as {
+        error: { code: string; details: Record<string, unknown> }
+      }
+      expect(body.error.code).toBe('RANGE_TOO_LARGE')
+      expect(body.error.details['max_span_days']).toBe(92)
+      expect(gatewayCalls.filter((op) => op.includes('visitor_types'))).toEqual([])
+    })
+
+    it('refuses a visitor type that is not one, and stays behind membership', async () => {
+      const bad = encodeURIComponent(
+        JSON.stringify([{ dimension: 'visitor_type', operator: 'is', values: ['loyal'] }]),
+      )
+      const res = await authorized().fetch(new Request(typesUrl(`&filters=${bad}`)))
+      expect(res.status).toBe(400)
+      expect(gatewayCalls.filter((op) => op.includes('visitor_types'))).toEqual([])
+
+      membership.value = null
+      expect((await buildApp(true).fetch(new Request(typesUrl()))).status).toBe(404)
+      expect(gatewayCalls).toHaveLength(0)
     })
   })
 

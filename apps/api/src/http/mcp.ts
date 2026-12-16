@@ -217,12 +217,16 @@ const FILTERS_PARAM = {
     '("" is Direct), channel (paid, email, affiliate, ai, organic_search, social, ' +
     'referral, direct), utm_source, utm_medium, utm_campaign, utm_term, utm_content, ' +
     'country (ISO code), city, device_type, browser, os, entry_page, exit_page. ' +
+    'visitor_type (new, returning or unknown, over the range being read: new is a ' +
+    'visitor whose first session ever starts in the range, returning one who had a ' +
+    'session before it, unknown a cookieless visitor who cannot be recognised across ' +
+    'days). ' +
     'Event-scoped dimensions match what happened inside the session: page (a path it ' +
     'viewed), hostname (a host it viewed a page on), event (a custom event or ' +
     'conversion it fired, by name; add "where":{"key":"value"} for one property ' +
     'condition). ' +
     'Operators: is, is_not (exact, case-sensitive), contains, not_contains ' +
-    '(case-insensitive substring). channel takes is and is_not only. ' +
+    '(case-insensitive substring). channel and visitor_type take is and is_not only. ' +
     'Values within one clause are OR; clauses combine with AND. ' +
     'On an event-scoped dimension is means "at least once" and is_not means "never": ' +
     '{"dimension":"page","operator":"is_not","values":["/pricing"]} is the sessions ' +
@@ -590,6 +594,16 @@ const mcpTools: McpToolDefinition[] = [
     description:
       'Session counts and durations, with the finalizer watermark that says how much of the range can still be revised.',
     path: '/read/analytics/sessions',
+    params: [...RANGE_PARAMS, FILTERS_PARAM],
+    needsSite: true,
+    scope: 'analytics:read',
+  },
+  {
+    name: 'new_vs_returning',
+    title: 'New and Returning Visitors',
+    description:
+      'New, returning and unknown visitors of a range, each with its visitors, sessions, engaged sessions and page views, plus `visits` (first, repeat and unknown sessions). A visitor is new when their first session ever on the site starts inside the range and returning when they had a session before it. Only a stable identity can be recognised: a cookie-mode visitor or an identified user. A cookieless visitor rotates id every day and is reported as unknown, never guessed; `visitor_identity` says which mode the site is in, and on a cookieless site most visitors are unknown. At most 92 days. To see what one type did, pass {"dimension":"visitor_type","operator":"is","values":["returning"]} as a filter on any other read.',
+    path: '/read/analytics/new-vs-returning',
     params: [...RANGE_PARAMS, FILTERS_PARAM],
     needsSite: true,
     scope: 'analytics:read',

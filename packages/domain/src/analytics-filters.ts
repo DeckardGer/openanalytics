@@ -1,5 +1,6 @@
 import { propertyKeySchema } from '@openanalytics/contracts'
 import { CHANNELS, classifyChannel, isChannel, type Channel } from './channel.ts'
+import { VISITOR_TYPES, isVisitorType, type VisitorType } from './visitor-type.ts'
 
 /**
  * The dashboard filter grammar.
@@ -88,6 +89,9 @@ export const FILTER_DIMENSIONS = [
   'page',
   'hostname',
   'event',
+  // Last, and it stays last: a normalized set lists its clauses in this
+  // order, so appending keeps every earlier clause where it was.
+  'visitor_type',
 ] as const
 
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number]
@@ -117,6 +121,11 @@ export function isEventFilterDimension(value: unknown): value is EventFilterDime
  * classifier's answer for the session's entry `(referrer, utm_source,
  * utm_medium)` tuple, and a channel clause is resolved to the tuples that
  * classify to it before the gateway is asked (`resolveChannelFilters`).
+ *
+ * `visitor_type` is absent for a related reason: it is not stored either. It
+ * is one value per session all the same — new, returning or unknown, over the
+ * range being read (`visitor-type.ts`) — and the gateway answers it from the
+ * per-visitor first-seen record rather than from a column.
  */
 export const SESSION_FILTER_COLUMNS = {
   referrer_domain: 'referrer_domain',
@@ -153,11 +162,13 @@ export function isSubstringOperator(operator: FilterOperator): boolean {
 
 /**
  * The operators a dimension takes. Every dimension takes all four but
- * `channel`: a channel is one of eight fixed names, and a substring of a fixed
- * name is not a question.
+ * `channel` and `visitor_type`: each is one of a few fixed names, and a
+ * substring of a fixed name is not a question.
  */
 export function operatorsFor(dimension: FilterDimension): readonly FilterOperator[] {
-  return dimension === 'channel' ? ['is', 'is_not'] : FILTER_OPERATORS
+  return dimension === 'channel' || dimension === 'visitor_type'
+    ? ['is', 'is_not']
+    : FILTER_OPERATORS
 }
 
 /** One property condition on an `event` clause: the property's value as text. */
@@ -456,6 +467,14 @@ export function parseAnalyticsFilters(raw: string | undefined | null): FilterPar
           supported: CHANNELS,
         }
       }
+      if (dimension === 'visitor_type' && !isVisitorType(value)) {
+        return {
+          ok: false,
+          message: `unsupported visitor type: ${value}`,
+          dimension,
+          supported: VISITOR_TYPES,
+        }
+      }
       totalLength += value.length
       values.push(value)
     }
@@ -673,6 +692,11 @@ export interface FilterSubject {
   /** The session's stored value per session attribute; absent reads as `''`. */
   readonly attributes: Readonly<Partial<Record<SessionColumnDimension, string>>>
   readonly events: readonly FilterSubjectEvent[]
+  /**
+   * The session's visitor type over the range being read, as
+   * `classifyVisitorType` answers it. Absent reads as `unknown`.
+   */
+  readonly visitorType?: VisitorType | undefined
 }
 
 export interface FilterSubjectEvent {
@@ -752,6 +776,8 @@ export function sessionMatchesFilters(
         utmMedium: subject.attributes.utm_medium ?? '',
       })
       matched = filter.values.includes(channel)
+    } else if (filter.dimension === 'visitor_type') {
+      matched = filter.values.includes(subject.visitorType ?? 'unknown')
     } else {
       matched = filterValueMatches(
         filter.operator,
@@ -761,4 +787,38 @@ export function sessionMatchesFilters(
     }
     return negative ? !matched : matched
   })
+}
+
+// ---------------------------------------------------------------------------
+// Visitor type
+// ---------------------------------------------------------------------------
+
+/**
+ * The visitor types a filter set leaves selectable, or `null` when it names
+ * none and nothing has to be looked up.
+ *
+ * A type is one of three names, so however many `visitor_type` clauses a set
+ * carries they reduce to one allowed list: the `is` values (all three when
+ * there is no `is` clause) minus the `is_not` values. The gateway binds that
+ * list into one slot. An empty list is kept, not dropped: `is new` AND
+ * `is_not new` selects no session, which is the right answer.
+ */
+export function visitorTypeSelection(
+  filters: readonly {
+    readonly dimension: string
+    readonly operator: FilterOperator
+    readonly values: readonly string[]
+  }[],
+): readonly VisitorType[] | null {
+  const clauses = filters.filter((filter) => filter.dimension === 'visitor_type')
+  if (clauses.length === 0) return null
+  const positive = clauses.filter((clause) => !isNegativeOperator(clause.operator))
+  const excluded = clauses
+    .filter((clause) => isNegativeOperator(clause.operator))
+    .flatMap((clause) => clause.values)
+  // Two `is` clauses on a session attribute are one OR (the module header).
+  const included = positive.flatMap((clause) => clause.values)
+  return VISITOR_TYPES.filter(
+    (type) => (positive.length === 0 || included.includes(type)) && !excluded.includes(type),
+  )
 }

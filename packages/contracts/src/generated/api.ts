@@ -1720,6 +1720,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -1750,8 +1751,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -1932,6 +1933,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -1962,8 +1964,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -2142,6 +2144,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -2172,8 +2175,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -2518,6 +2521,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -2548,8 +2552,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -2726,6 +2730,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -2756,8 +2761,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -2919,6 +2924,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -2949,8 +2955,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -3112,6 +3118,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3142,8 +3149,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -3298,6 +3305,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3328,8 +3336,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -3446,6 +3454,198 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/read/analytics/new-vs-returning": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * New, returning and unknown visitors of a range.
+         * @description The dashboard's new-vs-returning read (`getAnalyticsNewVsReturning`), with
+         *     the same response, the same definition of new, returning and unknown,
+         *     and the same 92-day cap. Counts only: no visitor id is in it, so a
+         *     private key may read it.
+         *
+         *     Requires the `analytics:read` scope.
+         */
+        get: operations["readAnalyticsNewVsReturning"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/read/analytics/custom-events": {
         parameters: {
             query: {
@@ -3491,6 +3691,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3521,8 +3722,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -3690,6 +3891,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3720,8 +3922,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -3904,6 +4106,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -3934,8 +4137,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -4173,6 +4376,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -4203,8 +4407,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -5017,6 +5221,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -5047,8 +5252,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -5200,6 +5405,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -5230,8 +5436,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -5391,6 +5597,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -5421,8 +5628,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -5682,6 +5889,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -5712,8 +5920,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -5862,6 +6070,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -5892,8 +6101,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -6035,6 +6244,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6065,8 +6275,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -6199,6 +6409,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6229,8 +6440,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -6359,6 +6570,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6389,8 +6601,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -6527,6 +6739,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6557,8 +6770,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -6708,6 +6921,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6738,8 +6952,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -6917,6 +7131,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -6947,8 +7162,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -7047,6 +7262,233 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sites/{site_id}/analytics/new-vs-returning": {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * New, returning and unknown visitors of a range.
+         * @description How many of the range's visitors came for the first time and how many
+         *     came back, with what their sessions amounted to. The same split is a
+         *     filter on every other read: `visitor_type is new`.
+         *
+         *     ## The definition
+         *
+         *     Over the range `[from, to)`, a visitor with a session that began in
+         *     the range is:
+         *
+         *     - **new** when their first session ever on the site starts inside the
+         *       range;
+         *     - **returning** when they had a session that started before `from`;
+         *     - **unknown** when they cannot be recognised from one day to the
+         *       next.
+         *
+         *     "First session ever" is read from a per-visitor first-seen record, not
+         *     from the range, so the answer does not depend on how far back the
+         *     range reaches. It does depend on the range's start: the same visitor
+         *     is new in the month they arrived and returning in the week after.
+         *
+         *     ## Who can be recognised
+         *
+         *     Only a **stable identity** carries across days:
+         *
+         *     - a cookie-mode visitor (`visitor_identity: cookie` — the site derives
+         *       the visitor id from a first-party token rather than from the
+         *       address);
+         *     - an identified user (`identify()`), in either identity mode.
+         *
+         *     The default cookieless anonymous id is a hash that rotates every UTC
+         *     day, by design. Two days of one person are two ids, so those visitors
+         *     are reported as `unknown` and are **never guessed** to be new. On a
+         *     cookieless site nearly everyone is `unknown`, which is why the
+         *     response carries `visitor_identity`.
+         *
+         *     A session can carry both identities — a cookie visitor who is signed
+         *     in — and its visitor is returning when **either** was seen before the
+         *     range. A cookie visitor who signs up today is not a new visitor today,
+         *     and a known user on a new browser is not one either. A visitor
+         *     browsing signed out on a second device is that device's cookie, and
+         *     nothing more, until they sign in there.
+         *
+         *     Recognition starts when a stable identity is first seen: a visitor who
+         *     came only before the site turned cookie mode on is new on their first
+         *     visit after it.
+         *
+         *     ## What is counted
+         *
+         *     `types` counts each visitor once, under the strongest type any of
+         *     their sessions in the range has (returning over new over unknown), so
+         *     `new + returning + unknown` is the distinct visitors with a session
+         *     that began in the range. That is a count over sessions, so it can
+         *     differ slightly from the overview's `visitors`, which counts identities
+         *     with a page view in the range.
+         *
+         *     `visits` is the per-session reading of the same row: a new visitor has
+         *     exactly one first-ever session and it is in the range by definition,
+         *     so `first` equals `types.new.visitors` and `repeat` is every other
+         *     session of a recognised visitor.
+         *
+         *     ## Limits
+         *
+         *     Read from the session facts, with or without `filters`, so the range
+         *     is capped at **92 days** — a longer one is `RANGE_TOO_LARGE`. Live data
+         *     only: an imported day carries no sessions, and a range reaching one
+         *     comes back with `meta.partial: true`.
+         */
+        get: operations["getAnalyticsNewVsReturning"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sites/{site_id}/analytics/funnel": {
         parameters: {
             query: {
@@ -7106,6 +7548,7 @@ export interface paths {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -7136,8 +7579,8 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -7372,9 +7815,10 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -7435,9 +7879,10 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -7499,9 +7944,10 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -7579,9 +8025,10 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -7640,9 +8087,10 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -7707,9 +8155,10 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -7771,9 +8220,10 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -13048,6 +13498,73 @@ export interface components {
             /** @description Ranked by visitors, then clicks. */
             items: components["schemas"]["OutboundLinkRow"][];
         };
+        /**
+         * @description A visitor's type over a range: `new` when their first session ever
+         *     starts inside it, `returning` when they had a session before it,
+         *     `unknown` when their identity rotates daily (a cookieless anonymous
+         *     visitor) and cannot say.
+         * @enum {string}
+         */
+        VisitorType: "new" | "returning" | "unknown";
+        VisitorTypeCounts: {
+            /**
+             * Format: int64
+             * @description Distinct visitors of this type with a session that began in the range.
+             */
+            visitors: number;
+            /**
+             * Format: int64
+             * @description The sessions those visitors began in the range.
+             */
+            sessions: number;
+            /**
+             * Format: int64
+             * @description Of `sessions`, the engaged ones, by the rule the session read
+             *     uses. `sessions - engaged_sessions` is the bounces.
+             */
+            engaged_sessions: number;
+            /**
+             * Format: int64
+             * @description Page views inside `sessions`.
+             */
+            pageviews: number;
+        };
+        VisitorTypesResponse: {
+            meta: components["schemas"]["AnalyticsMeta"];
+            /**
+             * @description The site's identity mode **now**. `cookieless` is why most of the
+             *     range is `unknown`: only identified users can be recognised there,
+             *     and turning cookie mode on is what makes the rest recognisable
+             *     from then on. It describes the setting, not the range — a range
+             *     from before a switch was counted under the mode in force then.
+             */
+            visitor_identity: components["schemas"]["VisitorIdentity"];
+            /** @description Each visitor once, under the strongest type of their sessions in the range. */
+            types: {
+                new: components["schemas"]["VisitorTypeCounts"];
+                returning: components["schemas"]["VisitorTypeCounts"];
+                unknown: components["schemas"]["VisitorTypeCounts"];
+            };
+            /** @description The same sessions, read per session rather than per visitor. */
+            visits: {
+                /**
+                 * Format: int64
+                 * @description Sessions that are their visitor's first ever. One per new
+                 *     visitor, so it equals `types.new.visitors`.
+                 */
+                first: number;
+                /**
+                 * Format: int64
+                 * @description Every other session of a recognised visitor, new or returning.
+                 */
+                repeat: number;
+                /**
+                 * Format: int64
+                 * @description Sessions of visitors who cannot be recognised.
+                 */
+                unknown: number;
+            };
+        };
         GeographyRow: {
             country: string;
             city: string;
@@ -16960,6 +17477,7 @@ export interface components {
          *     | `city` | City name. Empty for sessions finalized before the column existed. |
          *     | `device_type`, `browser`, `os` | As the devices report spells them. |
          *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+         *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
          *
          *     There is no region dimension: the pipeline resolves a country and a
          *     city and stores nothing in between.
@@ -16990,8 +17508,8 @@ export interface components {
          *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
          *     | `not_contains` | Contains none of `values`. |
          *
-         *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-         *     earlier version used, are still read as `is`.
+         *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+         *     `in`, the names an earlier version used, are still read as `is`.
          *
          *     A value is always literal text. `%`, `_` and `*` are not wildcards.
          *
@@ -17075,9 +17593,10 @@ export interface components {
          *     | `device_type`, `browser`, `os` | `devices` |
          *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
          *
-         *     `city` and `event` are never accepted here: public geography hides a
-         *     city below a visitor threshold, which a city filter would read around,
-         *     and no public surface shows custom events.
+         *     `city`, `event` and `visitor_type` are never accepted here: public
+         *     geography hides a city below a visitor threshold, which a city filter
+         *     would read around, and no public surface shows custom events or new
+         *     and returning visitors.
          *
          *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
          * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -19137,6 +19656,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -19167,8 +19687,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -19349,6 +19869,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -19379,8 +19900,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -19559,6 +20080,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -19589,8 +20111,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -19959,6 +20481,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -19989,8 +20512,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -20173,6 +20696,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -20203,8 +20727,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -20367,6 +20891,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -20397,8 +20922,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -20561,6 +21086,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -20591,8 +21117,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -20753,6 +21279,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -20783,8 +21310,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -20902,6 +21429,199 @@ export interface operations {
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
+    readAnalyticsNewVsReturning: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: {
+                /**
+                 * @description Which site this request is about (ADR-0043, D3).
+                 *
+                 *     **Required with an OAuth token, refused with a private key**, and neither
+                 *     is a technicality:
+                 *
+                 *     - A token belongs to a *person* with several sites, so the request has to
+                 *       say which one. Omitted, `400 VALIDATION_FAILED` naming this header —
+                 *       there is no "your first site" default, because a CLI that silently
+                 *       reports on the wrong site is worse than one that asks.
+                 *     - A key *is* a site. Sending this with a key is `400 VALIDATION_FAILED`
+                 *       rather than being ignored: a caller that names a site is asserting
+                 *       something, and one that agrees by accident today would disagree
+                 *       tomorrow when somebody points the plugin at the wrong site.
+                 *
+                 *     The site is authorized **per request, from live membership**, not from a
+                 *     grant frozen at consent time. So a user removed from a site loses it on
+                 *     their very next request, with no token revocation and no new mechanism —
+                 *     and a site they were never in answers `SITE_NOT_FOUND`, the same answer a
+                 *     malformed id gets, so the two stay indistinguishable.
+                 *
+                 *     A header rather than a query parameter so it never mixes with the
+                 *     analytics parameters these routes already parse, and so the same URL
+                 *     means the same query for both credential kinds.
+                 */
+                "X-OA-Site"?: components["parameters"]["SiteSelector"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The range's visitors by type. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitorTypesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["MissingScopeOrSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     readAnalyticsCustomEvents: {
         parameters: {
             query: {
@@ -20947,6 +21667,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -20977,8 +21698,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -21143,6 +21864,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -21173,8 +21895,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -21342,6 +22064,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -21372,8 +22095,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -21612,6 +22335,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -21642,8 +22366,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -22657,6 +23381,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -22687,8 +23412,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -22843,6 +23568,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -22873,8 +23599,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -23027,6 +23753,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -23057,8 +23784,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -23323,6 +24050,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -23353,8 +24081,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -23511,6 +24239,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -23541,8 +24270,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -23679,6 +24408,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -23709,8 +24439,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -23847,6 +24577,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -23877,8 +24608,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -24015,6 +24746,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24045,8 +24777,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -24185,6 +24917,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24215,8 +24948,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -24358,6 +25091,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24388,8 +25122,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -24560,6 +25294,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24590,8 +25325,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -24683,6 +25418,173 @@ export interface operations {
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
+    getAnalyticsNewVsReturning: {
+        parameters: {
+            query: {
+                /** @description Half-open range start, ISO-8601 UTC. */
+                from: components["parameters"]["RangeFrom"];
+                /** @description Half-open range end (exclusive), ISO-8601 UTC. */
+                to: components["parameters"]["RangeTo"];
+                /** @description IANA timezone the calendar boundaries are expressed in. */
+                timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description A **session-scoped** filter set, as a URL-encoded JSON array of
+                 *     `{dimension, operator, values}`.
+                 *
+                 *     ## The grain rule, in one sentence
+                 *
+                 *     **A filter selects sessions, and the report then describes everything
+                 *     those sessions did.**
+                 *
+                 *     A visitor who arrives from YouTube and reads five pages shows five pages
+                 *     under `Source: youtube.com`, not one. Only the landing pageview carries
+                 *     the referrer, so filtering pageviews instead would report that YouTube
+                 *     sends people who bounce — the opposite of the truth. The same rule holds
+                 *     on every surface: this parameter means the same thing on the dashboard,
+                 *     on `/v1/read`, through MCP and on a public share.
+                 *
+                 *     ## Dimensions
+                 *
+                 *     The vocabulary is **closed**: an unknown dimension is a
+                 *     `VALIDATION_FAILED` naming it in `details.dimension` with the supported
+                 *     list in `details.supported`, never a silently ignored clause.
+                 *
+                 *     **Session attributes** — one value per session, the one its entry
+                 *     carried:
+                 *
+                 *     | Dimension | Compared against |
+                 *     | --- | --- |
+                 *     | `referrer_domain` | The entry referrer's host. `""` is Direct. |
+                 *     | `channel` | The channel of the entry `(referrer, utm_source, utm_medium)`, by the same classifier the sources report uses: `paid`, `email`, `affiliate`, `ai`, `organic_search`, `social`, `referral`, `direct`. |
+                 *     | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` | The entry URL's tag, as sent. `""` is untagged. |
+                 *     | `country` | ISO 3166-1 alpha-2 code. |
+                 *     | `city` | City name. Empty for sessions finalized before the column existed. |
+                 *     | `device_type`, `browser`, `os` | As the devices report spells them. |
+                 *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
+                 *
+                 *     There is no region dimension: the pipeline resolves a country and a
+                 *     city and stores nothing in between.
+                 *
+                 *     **Event-scoped dimensions** — matched against what happened inside the
+                 *     session:
+                 *
+                 *     | Dimension | Selects sessions that… |
+                 *     | --- | --- |
+                 *     | `page` | viewed a page with this path. |
+                 *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
+                 *
+                 *     An `event` clause may carry one property condition,
+                 *     `"where": {"plan": "pro"}`: the event must also have that property with
+                 *     exactly that value, compared as text the way a funnel step compares it
+                 *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     There is no separate goal dimension. A goal here is a custom event or a
+                 *     conversion, and `event` selects on either by name.
+                 *
+                 *     ## Operators
+                 *
+                 *     | Operator | Meaning |
+                 *     | --- | --- |
+                 *     | `is` | Equals one of `values`. Exact and case-sensitive. The default. |
+                 *     | `is_not` | Equals none of `values`. |
+                 *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
+                 *     | `not_contains` | Contains none of `values`. |
+                 *
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
+                 *
+                 *     A value is always literal text. `%`, `_` and `*` are not wildcards.
+                 *
+                 *     ## What a clause means on an event-scoped dimension
+                 *
+                 *     `page is /pricing` selects the sessions that viewed `/pricing` **at
+                 *     least once** — and the report then lists every page those sessions
+                 *     viewed, not only `/pricing`.
+                 *
+                 *     `page is_not /pricing` selects the sessions that **never** viewed
+                 *     `/pricing`. It does not mean "viewed some other page", which is nearly
+                 *     every session. `event is_not signup` is likewise the sessions that never
+                 *     fired `signup`, and `not_contains` follows the same rule.
+                 *
+                 *     A page or event that qualifies a session may fall just outside the
+                 *     requested range: a session is matched on everything it did, including
+                 *     up to 24 hours before the range for a session that began earlier and up
+                 *     to 24 hours after it for one still running at its end. What is
+                 *     *counted* is always the range.
+                 *
+                 *     ## Combination
+                 *
+                 *     Values within one clause are **OR**. Clauses are combined with **AND**,
+                 *     and there is no OR across clauses.
+                 *
+                 *     Two clauses on one dimension are both required — `page is /pricing` and
+                 *     `page is /signup` is a session that viewed both — with one exception: a
+                 *     session attribute has a single value, so two `is` clauses on one of them
+                 *     could match nothing, and they are merged into one OR instead. Two
+                 *     negative clauses on one dimension are merged too, because "neither" is
+                 *     the same answer either way.
+                 *
+                 *     ## Limits
+                 *
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
+                 *     `event` together. At most **20** values per clause (after merging),
+                 *     **256** characters per value, **4096** characters across all values. An
+                 *     empty value is accepted only with `is` / `is_not` on a session attribute.
+                 *
+                 *     ## What a filtered read costs and cannot do
+                 *
+                 *     A filtered read is answered from the event and session facts rather than
+                 *     from a rollup, so it is capped at **92 days** — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
+                 *     **live-only**: a staged provider day carries no session for a
+                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     comes back with `meta.partial: true`.
+                 *
+                 *     Events that carry no client session hint — a server-side SDK call, a
+                 *     widget write — belong to no session and are therefore outside every
+                 *     filtered read by construction, which is why a filtered total can sit
+                 *     below the unfiltered one by more than the filter alone explains.
+                 *
+                 *     A `channel` clause is resolved over the distinct sources of the range.
+                 *     A range with more than 1000 of them is `VALIDATION_FAILED` rather than
+                 *     an answer from the largest 1000.
+                 *
+                 *     A filter is never ignored. The reads that cannot apply one refuse it
+                 *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
+                 *     every revenue read, the recent-visitor feed and a visitor trail. The
+                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     Under a filter the custom-events report's `last_*` sample fields are
+                 *     `null`.
+                 * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
+                 */
+                filters?: components["parameters"]["AnalyticsFilters"];
+            };
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The range's visitors by type. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitorTypesResponse"];
+                };
+            };
+            400: components["responses"]["AnalyticsBadRange"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["SiteSuspended"];
+            404: components["responses"]["SiteNotFound"];
+            503: components["responses"]["AnalyticsUnavailable"];
+        };
+    };
     getAnalyticsFunnel: {
         parameters: {
             query: {
@@ -24742,6 +25644,7 @@ export interface operations {
                  *     | `city` | City name. Empty for sessions finalized before the column existed. |
                  *     | `device_type`, `browser`, `os` | As the devices report spells them. |
                  *     | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+                 *     | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
                  *
                  *     There is no region dimension: the pipeline resolves a country and a
                  *     city and stores nothing in between.
@@ -24772,8 +25675,8 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-                 *     earlier version used, are still read as `is`.
+                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
                  *
@@ -24971,9 +25874,10 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -25032,9 +25936,10 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -25097,9 +26002,10 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -25169,9 +26075,10 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -25230,9 +26137,10 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -25291,9 +26199,10 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]
@@ -25352,9 +26261,10 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city` and `event` are never accepted here: public geography hides a
-                 *     city below a visitor threshold, which a city filter would read around,
-                 *     and no public surface shows custom events.
+                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     geography hides a city below a visitor threshold, which a city filter
+                 *     would read around, and no public surface shows custom events or new
+                 *     and returning visitors.
                  *
                  *     Anything else is `400 VALIDATION_FAILED` naming the dimension.
                  * @example [{"dimension":"country","operator":"is","values":["US"]}]

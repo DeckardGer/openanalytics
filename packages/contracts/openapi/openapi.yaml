@@ -2317,6 +2317,47 @@ paths:
         '503':
           $ref: '#/components/responses/AnalyticsUnavailable'
 
+  /v1/read/analytics/new-vs-returning:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/AnalyticsFilters'
+    get:
+      operationId: readAnalyticsNewVsReturning
+      tags: [read-key]
+      summary: New, returning and unknown visitors of a range.
+      description: |
+        The dashboard's new-vs-returning read (`getAnalyticsNewVsReturning`), with
+        the same response, the same definition of new, returning and unknown,
+        and the same 92-day cap. Counts only: no visitor id is in it, so a
+        private key may read it.
+
+        Requires the `analytics:read` scope.
+      security:
+        - privateApiKey: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: The range's visitors by type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorTypesResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/read/analytics/custom-events:
     parameters:
       - $ref: '#/components/parameters/SiteSelector'
@@ -4092,6 +4133,102 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AnalyticsSessionsResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SiteSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/analytics/new-vs-returning:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/RangeFrom'
+      - $ref: '#/components/parameters/RangeTo'
+      - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/AnalyticsFilters'
+    get:
+      operationId: getAnalyticsNewVsReturning
+      tags: [analytics]
+      summary: New, returning and unknown visitors of a range.
+      description: |
+        How many of the range's visitors came for the first time and how many
+        came back, with what their sessions amounted to. The same split is a
+        filter on every other read: `visitor_type is new`.
+
+        ## The definition
+
+        Over the range `[from, to)`, a visitor with a session that began in
+        the range is:
+
+        - **new** when their first session ever on the site starts inside the
+          range;
+        - **returning** when they had a session that started before `from`;
+        - **unknown** when they cannot be recognised from one day to the
+          next.
+
+        "First session ever" is read from a per-visitor first-seen record, not
+        from the range, so the answer does not depend on how far back the
+        range reaches. It does depend on the range's start: the same visitor
+        is new in the month they arrived and returning in the week after.
+
+        ## Who can be recognised
+
+        Only a **stable identity** carries across days:
+
+        - a cookie-mode visitor (`visitor_identity: cookie` — the site derives
+          the visitor id from a first-party token rather than from the
+          address);
+        - an identified user (`identify()`), in either identity mode.
+
+        The default cookieless anonymous id is a hash that rotates every UTC
+        day, by design. Two days of one person are two ids, so those visitors
+        are reported as `unknown` and are **never guessed** to be new. On a
+        cookieless site nearly everyone is `unknown`, which is why the
+        response carries `visitor_identity`.
+
+        A session can carry both identities — a cookie visitor who is signed
+        in — and its visitor is returning when **either** was seen before the
+        range. A cookie visitor who signs up today is not a new visitor today,
+        and a known user on a new browser is not one either. A visitor
+        browsing signed out on a second device is that device's cookie, and
+        nothing more, until they sign in there.
+
+        Recognition starts when a stable identity is first seen: a visitor who
+        came only before the site turned cookie mode on is new on their first
+        visit after it.
+
+        ## What is counted
+
+        `types` counts each visitor once, under the strongest type any of
+        their sessions in the range has (returning over new over unknown), so
+        `new + returning + unknown` is the distinct visitors with a session
+        that began in the range. That is a count over sessions, so it can
+        differ slightly from the overview's `visitors`, which counts identities
+        with a page view in the range.
+
+        `visits` is the per-session reading of the same row: a new visitor has
+        exactly one first-ever session and it is in the range by definition,
+        so `first` equals `types.new.visitors` and `repeat` is every other
+        session of a recognised visitor.
+
+        ## Limits
+
+        Read from the session facts, with or without `filters`, so the range
+        is capped at **92 days** — a longer one is `RANGE_TOO_LARGE`. Live data
+        only: an imported day carries no sessions, and a range reaching one
+        comes back with `meta.partial: true`.
+      responses:
+        '200':
+          description: The range's visitors by type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorTypesResponse'
         '400':
           $ref: '#/components/responses/AnalyticsBadRange'
         '401':
@@ -12490,6 +12627,88 @@ components:
           items:
             $ref: '#/components/schemas/OutboundLinkRow'
 
+    VisitorType:
+      type: string
+      enum: [new, returning, unknown]
+      description: |
+        A visitor's type over a range: `new` when their first session ever
+        starts inside it, `returning` when they had a session before it,
+        `unknown` when their identity rotates daily (a cookieless anonymous
+        visitor) and cannot say.
+
+    VisitorTypeCounts:
+      type: object
+      additionalProperties: false
+      required: [visitors, sessions, engaged_sessions, pageviews]
+      properties:
+        visitors:
+          type: integer
+          format: int64
+          description: Distinct visitors of this type with a session that began in the range.
+        sessions:
+          type: integer
+          format: int64
+          description: The sessions those visitors began in the range.
+        engaged_sessions:
+          type: integer
+          format: int64
+          description: |
+            Of `sessions`, the engaged ones, by the rule the session read
+            uses. `sessions - engaged_sessions` is the bounces.
+        pageviews:
+          type: integer
+          format: int64
+          description: Page views inside `sessions`.
+
+    VisitorTypesResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, visitor_identity, types, visits]
+      properties:
+        meta:
+          $ref: '#/components/schemas/AnalyticsMeta'
+        visitor_identity:
+          allOf:
+            - $ref: '#/components/schemas/VisitorIdentity'
+          description: |
+            The site's identity mode **now**. `cookieless` is why most of the
+            range is `unknown`: only identified users can be recognised there,
+            and turning cookie mode on is what makes the rest recognisable
+            from then on. It describes the setting, not the range — a range
+            from before a switch was counted under the mode in force then.
+        types:
+          type: object
+          additionalProperties: false
+          required: [new, returning, unknown]
+          description: Each visitor once, under the strongest type of their sessions in the range.
+          properties:
+            new:
+              $ref: '#/components/schemas/VisitorTypeCounts'
+            returning:
+              $ref: '#/components/schemas/VisitorTypeCounts'
+            unknown:
+              $ref: '#/components/schemas/VisitorTypeCounts'
+        visits:
+          type: object
+          additionalProperties: false
+          required: [first, repeat, unknown]
+          description: The same sessions, read per session rather than per visitor.
+          properties:
+            first:
+              type: integer
+              format: int64
+              description: |
+                Sessions that are their visitor's first ever. One per new
+                visitor, so it equals `types.new.visitors`.
+            repeat:
+              type: integer
+              format: int64
+              description: Every other session of a recognised visitor, new or returning.
+            unknown:
+              type: integer
+              format: int64
+              description: Sessions of visitors who cannot be recognised.
+
     GeographyRow:
       type: object
       additionalProperties: false
@@ -18187,6 +18406,7 @@ components:
         | `city` | City name. Empty for sessions finalized before the column existed. |
         | `device_type`, `browser`, `os` | As the devices report spells them. |
         | `entry_page`, `exit_page` | The path of the session's first and last page view. |
+        | `visitor_type` | Whether the session's visitor is `new`, `returning` or `unknown` over the range being read, as `GET …/analytics/new-vs-returning` defines them. Not stored: it is relative to the range's `from`, so the same session can be a new visitor's in one range and a returning visitor's in a later one. A comparison period is classified against its own start. |
 
         There is no region dimension: the pipeline resolves a country and a
         city and stores nothing in between.
@@ -18217,8 +18437,8 @@ components:
         | `contains` | Contains one of `values` as a substring, case-insensitively. |
         | `not_contains` | Contains none of `values`. |
 
-        `channel` takes `is` and `is_not` only. `eq` and `in`, the names an
-        earlier version used, are still read as `is`.
+        `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+        `in`, the names an earlier version used, are still read as `is`.
 
         A value is always literal text. `%`, `_` and `*` are not wildcards.
 
@@ -18306,9 +18526,10 @@ components:
         | `device_type`, `browser`, `os` | `devices` |
         | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
 
-        `city` and `event` are never accepted here: public geography hides a
-        city below a visitor threshold, which a city filter would read around,
-        and no public surface shows custom events.
+        `city`, `event` and `visitor_type` are never accepted here: public
+        geography hides a city below a visitor threshold, which a city filter
+        would read around, and no public surface shows custom events or new
+        and returning visitors.
 
         Anything else is `400 VALIDATION_FAILED` naming the dimension.
       schema:

@@ -20,6 +20,7 @@ import {
 import {
   getEventPropertyAllowlist,
   getFinalizerState,
+  readSiteIngestSettings,
   listEventDisplayNames,
   type Database,
 } from '@openanalytics/postgres'
@@ -269,6 +270,18 @@ export function parseOutboundLinksQuery(query: Record<string, string | undefined
     }
   }
   return { host, limit }
+}
+
+/**
+ * The site's identity mode, for the reads that report it. A site with no
+ * settings row is on the default, which is cookieless.
+ */
+export async function siteVisitorIdentity(
+  db: Database,
+  siteId: string,
+): Promise<'cookieless' | 'cookie'> {
+  const stored = await readSiteIngestSettings(db, siteId)
+  return stored?.settings.visitorIdentity ?? 'cookieless'
 }
 
 export function parseLimit(query: Record<string, string | undefined>): number {
@@ -759,6 +772,26 @@ export function createAnalyticsRoutes(deps: {
         ...range,
         filters,
         finalizedThrough: state ? state.finalizedThrough : null,
+      }),
+    )
+  })
+
+  // New and returning visitors. The site's identity mode comes from Postgres
+  // and rides the response: on a cookieless site most of a range is `unknown`,
+  // and the mode is what says why.
+  app.get(`${base}/new-vs-returning`, async (c) => {
+    const { siteId } = c.get('membership')
+    const query = c.req.query()
+    const range = parseRange(query)
+    const filters = parseFilters(query)
+    return c.json(
+      await service.visitorTypes({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...range,
+        filters,
+        visitorIdentity: await siteVisitorIdentity(db, siteId),
       }),
     )
   })

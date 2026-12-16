@@ -17,12 +17,16 @@ import {
   RESOLVED_FILTER_DIMENSIONS,
   SESSION_FILTER_COLUMNS,
   SOURCE_TUPLE_DIMENSION,
+  STABLE_VISITOR_PREFIX,
+  VISITOR_TYPES,
   isEventFilterDimension,
   isNegativeOperator,
   isSubstringOperator,
   isUtcDayAligned,
   isUtcMinuteAligned,
   isUtcQuarterAligned,
+  isVisitorType,
+  visitorTypeSelection,
   LIFETIME_VALUE_COHORT_MAX_MONTHS,
   LIFETIME_VALUE_MAX_SPAN_DAYS,
   MAX_FUNNEL_STEP_CONDITIONS,
@@ -5313,6 +5317,148 @@ function eventSlotConjuncts(alias: string, indent: string): string {
   return lines.join('\n')
 }
 
+// ---------------------------------------------------------------------------
+// Visitor type: new, returning, unknown.
+//
+// The definition is the domain's (`visitor-type.ts`): over `[from, to)` a
+// visitor is NEW when their first session ever starts inside the range,
+// RETURNING when they had a session before `from`, and UNKNOWN when their
+// identity rotates daily (a cookieless anonymous id) and cannot say.
+//
+// "First session ever" is not something a range of session facts can answer,
+// so it is read from `visitor_first_seen` (migration 0034): one row per stable
+// identity with the earliest session start it was ever carried by.
+//
+// ## A set, not a join
+//
+// The only thing a read needs from that table is one bit per identity: was it
+// seen before the range. So the statement builds the SET of identities first
+// seen before `from` and asks `IN` of it, the way an event-scoped filter slot
+// asks about hints. That keeps the fact scan the ordered, streaming `LIMIT 1
+// BY` it is everywhere else — a join would have to hold a row per session —
+// and it makes the per-part value enough: `first_seen` is a plain column
+// (`SimpleAggregateFunction(min)`), and any stored part holding a value before
+// `from` proves the minimum is before `from`, merged or not. No FINAL, no
+// -Merge.
+//
+// The set is cut to the identities the scanned sessions carry, so its size is
+// the window's visitors and not every visitor the site ever had. And it holds
+// a 128-bit hash of each identity rather than the identity: an identity is a
+// 64-character hash already, and sixteen bytes a member instead of sixty-six
+// is most of what this read costs in memory on a site with many visitors
+// (measured on 1.2M sessions over 92 days: 408 MB with the strings).
+//
+// ## Either identity
+//
+// A session carries up to two stable identities, a cookie visitor id and an
+// identify() hash, and its visitor is returning when EITHER is in the set:
+// the cookie visitor who signs up today was here before, and so was the known
+// user on a new browser. A daily anonymous id is never offered to the set at
+// all, so it cannot match by accident.
+// ---------------------------------------------------------------------------
+
+/** The stable identities of the fact row aliased `alias`, as an array. */
+function stableIdentitiesExpr(alias: string): string {
+  return (
+    `arrayConcat(` +
+    `if(startsWith(${alias}.anonymous_id, '${STABLE_VISITOR_PREFIX}'), [${alias}.anonymous_id], emptyArrayString()), ` +
+    `if(${alias}.user_id != '', [${alias}.user_id], emptyArrayString()))`
+  )
+}
+
+/**
+ * The identities seen before the range, among those the window's sessions
+ * carry. `windowFrom` and `rangeFrom` are placeholders, because an events read
+ * scans sessions from a session cap before the range it classifies against.
+ *
+ * `gate`, when given, is a `{…:UInt8} = 1` conjunct repeated in both scans, so
+ * a statement that carries the lookup and was not asked for it opens neither
+ * table.
+ */
+function seenBeforeRangeSql(options: {
+  windowFrom: string
+  rangeFrom: string
+  gate?: string
+  indent: string
+}): string {
+  const gate = options.gate === undefined ? [] : [`  AND ${options.gate}`]
+  return [
+    'SELECT sipHash128(fsx.identity)',
+    'FROM visitor_first_seen AS fsx',
+    'WHERE fsx.site_id = {site_id:UUID}',
+    ...gate,
+    `  AND fsx.first_seen < toDateTime64(${options.rangeFrom}, 3, 'UTC')`,
+    '  AND sipHash128(fsx.identity) IN (',
+    `    SELECT sipHash128(arrayJoin(${stableIdentitiesExpr('fsw')}))`,
+    '    FROM session_facts_versions AS fsw',
+    '    WHERE fsw.site_id = {site_id:UUID}',
+    ...gate.map((line) => `  ${line}`),
+    `      AND fsw.session_start >= toDateTime64(${options.windowFrom}, 3, 'UTC')`,
+    "      AND fsw.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+    '  )',
+  ]
+    .map((line) => `${options.indent}${line}`)
+    .join('\n')
+}
+
+/**
+ * The visitor type of the fact row aliased `alias`: one of `VISITOR_TYPES`.
+ *
+ * Evaluated on the row it is read from, like a filter slot's verdict, so it
+ * rides the `LIMIT 1 BY` and the latest version's answer is the one that
+ * survives.
+ */
+function visitorTypeExpr(
+  alias: string,
+  seenBefore: { windowFrom: string; rangeFrom: string; gate?: string },
+  indent: string,
+): string {
+  return [
+    `${indent}multiIf(`,
+    `${indent}  arrayExists(identity -> sipHash128(identity) IN (`,
+    seenBeforeRangeSql({ ...seenBefore, indent: `${indent}    ` }),
+    `${indent}  ), ${stableIdentitiesExpr(alias)}), 'returning',`,
+    `${indent}  ${alias}.user_id != '' OR startsWith(${alias}.anonymous_id, '${STABLE_VISITOR_PREFIX}'), 'new',`,
+    `${indent}  'unknown')`,
+  ].join('\n')
+}
+
+/**
+ * Who made the session, for a read that counts visitors by type: a 128-bit
+ * hash of `visitor_id`, the resolved identity every visitor count here uses.
+ *
+ * Hashed on the row it is read from, so the identity itself never travels
+ * through the version sort or sits in the grouping: three 64-character
+ * columns riding the `LIMIT 1 BY` were half of this read's memory.
+ */
+const VISITOR_KEY = 'sipHash128(sfv.visitor_id)'
+
+/**
+ * The `visitor_type` filter's own slot.
+ *
+ * Not one of the session slots, because it is not a column: its value is the
+ * expression above. And one slot is enough however the clauses were written —
+ * a type is one of three names, so `is` and `is_not` clauses reduce to one
+ * allowed list (`visitorTypeSelection`) before they are bound. `{vt_on} = 1`
+ * sits inside both of the lookup's scans, so a filter set that does not name
+ * the dimension never opens `visitor_first_seen`.
+ */
+function visitorTypeSlotConjunct(alias: string, indent: string): string {
+  return [
+    `${indent}AND ({vt_on:UInt8} = 0 OR has(JSONExtract({vt_vals:String}, 'Array(String)'),`,
+    visitorTypeExpr(
+      alias,
+      {
+        windowFrom: '{session_from:String}',
+        rangeFrom: '{vt_from:String}',
+        gate: '{vt_on:UInt8} = 1',
+      },
+      `${indent}  `,
+    ),
+    `${indent}))`,
+  ].join('\n')
+}
+
 /** The session measures a read that counts SESSIONS takes from the fact row. */
 const SESSION_MEASURE_COLUMNS: readonly string[] = [
   'session_start',
@@ -5370,13 +5516,28 @@ function indentSql(sql: string, indent: string): string {
  * rule lives. A read that counts EVENTS takes only the hints (`measures`
  * false), and a read that counts SESSIONS takes the measures as well.
  */
-function filteredSessionsSql(measures: boolean): string {
-  const extra = measures ? SESSION_MEASURE_COLUMNS : []
+function filteredSessionsSql(
+  measures: boolean | readonly string[],
+  options: { visitorType?: boolean } = {},
+): string {
+  const extra = measures === true ? SESSION_MEASURE_COLUMNS : measures === false ? [] : measures
+  // What the visitor-type split needs of a session: who made it, hashed where
+  // it is read (`VISITOR_KEY`), and the type.
+  const visitorType =
+    options.visitorType === true
+      ? [
+          `    ${VISITOR_KEY} AS visitor,`,
+          `${visitorTypeExpr('sfv', { windowFrom: '{session_from:String}', rangeFrom: '{vt_from:String}' }, '    ')} AS visitor_type,`,
+        ]
+      : []
   return [
     'SELECT',
     '  cur.site_id AS site_id,',
     '  cur.session_id AS session_id,',
     ...extra.map((column) => `  cur.${column} AS ${column},`),
+    ...(options.visitorType === true
+      ? ['  cur.visitor AS visitor,', '  cur.visitor_type AS visitor_type,']
+      : []),
     '  cur.session_hints AS session_hints',
     'FROM (',
     '  SELECT',
@@ -5390,9 +5551,11 @@ function filteredSessionsSql(measures: boolean): string {
     // anonymous id.
     '    sfv.session_hints AS session_hints,',
     ...extra.map((column) => `    sfv.${column} AS ${column},`),
+    ...visitorType,
     '    toUInt8(',
     '      1 = 1',
     sessionSlotConjuncts('sfv', '      '),
+    visitorTypeSlotConjunct('sfv', '      '),
     eventSlotConjuncts('sfv', '      '),
     '    ) AS pass,',
     '    sfv.retracted AS retracted',
@@ -5518,6 +5681,22 @@ const filtersParamSchema = z
           message: `a filter takes between 1 and ${MAX_FILTER_VALUES} values`,
         })
       }
+      if (filter.dimension === 'visitor_type') {
+        if (isSubstringOperator(filter.operator)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [index, 'operator'],
+            message: 'visitor_type takes is and is_not only',
+          })
+        }
+        if (!filter.values.every(isVisitorType)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [index, 'values'],
+            message: `visitor_type is one of ${VISITOR_TYPES.join(', ')}`,
+          })
+        }
+      }
       if (filter.values.some((value) => value.length > MAX_FILTER_VALUE_LENGTH)) {
         ctx.addIssue({
           code: 'custom',
@@ -5619,13 +5798,23 @@ function bindFilters(
     population === 'events'
       ? shiftInstant(range.from, -SESSION_CAP_MS)
       : toClickHouseInstant(range.from)
-  const session = filters.filter((filter) => !isEventFilterDimension(filter.dimension))
+  const session = filters.filter(
+    (filter) => !isEventFilterDimension(filter.dimension) && filter.dimension !== 'visitor_type',
+  )
   const event = filters.filter((filter) => isEventFilterDimension(filter.dimension))
+  const visitorTypes = visitorTypeSelection(filters)
 
   const bound: Record<string, QueryParameterValue> = {
     session_from: sessionFrom,
     ev_from: sessionFrom,
     ev_to: shiftInstant(range.to, SESSION_CAP_MS),
+    // The visitor-type slot. A type is relative to the RANGE, never to the
+    // session window: an events read scans sessions from a session cap before
+    // `from`, and a visitor whose first session is in that cap was seen before
+    // the range.
+    vt_on: visitorTypes === null ? 0 : 1,
+    vt_vals: JSON.stringify(visitorTypes ?? []),
+    vt_from: toClickHouseInstant(range.from),
   }
   for (let k = 1; k <= SESSION_SLOT_COUNT; k += 1) {
     const filter = session[k - 1]
@@ -6067,6 +6256,144 @@ const filteredSessionOperations: readonly QueryOperation[] = [
     withTimezone: true,
     maxRows: 500,
   }),
+]
+
+// ---------------------------------------------------------------------------
+// The new / returning split of a range.
+//
+// One row: per visitor type, the visitors of that type with a session that
+// began in the range, and what their sessions amounted to. Read from the
+// session facts — the latest version per session, `retracted = 0` afterwards,
+// as every fact read here does — with each session typed by
+// `visitorTypeExpr`.
+//
+// ## A visitor is typed once
+//
+// The measures are grouped by visitor — `visitor_id`, the resolved identity
+// every other visitor count uses, as `VISITOR_KEY` — and a visitor takes the strongest type any of their
+// sessions has: returning over new over unknown. That only matters for the
+// one case where sessions of one visitor can disagree — an account that signs
+// in for the first time in the range on a cookie that was here before, and
+// again on a browser that was not — and there the visitor did come back.
+//
+// So `new + returning + unknown` is the number of distinct visitors with a
+// session starting in the range, each counted once.
+//
+// ## Sessions, and the first visit
+//
+// `*_sessions` are the sessions made by visitors of that type. A new visitor
+// has exactly one first-ever session and it is in the range by definition, so
+// "first visits" is `new_visitors` and "repeat visits" is every other session
+// of a recognised visitor: the per-session reading falls out of this one row,
+// and the api reports it.
+//
+// ## Bounds
+//
+// A fact scan, so it takes the filtered family's span cap whether or not a
+// filter is set, and it is refused by name past it.
+// ---------------------------------------------------------------------------
+
+const VISITOR_TYPE_RANK =
+  "multiIf(cur.visitor_type = 'returning', 2, cur.visitor_type = 'new', 1, 0)"
+
+function visitorTypeMeasures(): string {
+  const ranks: Record<(typeof VISITOR_TYPES)[number], number> = { unknown: 0, new: 1, returning: 2 }
+  return VISITOR_TYPES.flatMap((type) => [
+    `  countIf(v.kind = ${ranks[type]}) AS ${type}_visitors`,
+    `  sumIf(v.sessions, v.kind = ${ranks[type]}) AS ${type}_sessions`,
+    `  sumIf(v.engaged_sessions, v.kind = ${ranks[type]}) AS ${type}_engaged_sessions`,
+    `  sumIf(v.pageviews, v.kind = ${ranks[type]}) AS ${type}_pageviews`,
+  ]).join(',\n')
+}
+
+/** The split over `sessions`, a subquery yielding one typed row per session. */
+function visitorTypesSql(sessions: string): string {
+  return [
+    'SELECT',
+    visitorTypeMeasures(),
+    'FROM (',
+    '  SELECT',
+    '    cur.visitor AS visitor,',
+    `    max(${VISITOR_TYPE_RANK}) AS kind,`,
+    '    count() AS sessions,',
+    '    countIf(cur.engaged = 1) AS engaged_sessions,',
+    '    sum(cur.pageviews) AS pageviews',
+    '  FROM (',
+    indentSql(sessions, '    '),
+    '  ) AS cur',
+    '  GROUP BY visitor',
+    ') AS v',
+  ].join('\n')
+}
+
+/** Every live session that began in the range, typed. No filter. */
+const TYPED_SESSIONS = [
+  'SELECT',
+  '  latest.visitor AS visitor,',
+  '  latest.engaged AS engaged,',
+  '  latest.pageviews AS pageviews,',
+  '  latest.visitor_type AS visitor_type',
+  'FROM (',
+  '  SELECT',
+  `    ${VISITOR_KEY} AS visitor,`,
+  '    sfv.engaged AS engaged,',
+  '    sfv.pageviews AS pageviews,',
+  `${visitorTypeExpr('sfv', { windowFrom: '{from:String}', rangeFrom: '{from:String}' }, '    ')} AS visitor_type,`,
+  '    sfv.retracted AS retracted',
+  '  FROM session_facts_versions AS sfv',
+  '  WHERE sfv.site_id = {site_id:UUID}',
+  "    AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
+  "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+  '  ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC',
+  '  LIMIT 1 BY sfv.site_id, sfv.session_id',
+  ') AS latest',
+  'WHERE latest.retracted = 0',
+].join('\n')
+
+const visitorTypesOperation = defineOperation({
+  id: 'analytics.visitor_types',
+  summary:
+    'New, returning and unknown visitors of a range, with their sessions (session facts + visitor_first_seen).',
+  requiresSiteScope: true,
+  params: rangeParamsSchema({
+    maxRangeMs: FILTERED_MAX_SPAN_MS,
+    alignment: 'quarter',
+    withTimezone: false,
+    withLimit: false,
+  }),
+  sql: visitorTypesSql(TYPED_SESSIONS),
+  maxRows: 1,
+  bind: (params: Record<string, unknown>) => ({
+    site_id: params['site_id'] as string,
+    from: toClickHouseInstant(params['from'] as string),
+    to: toClickHouseInstant(params['to'] as string),
+  }),
+})
+
+const filteredVisitorTypesOperation = defineOperation({
+  id: 'analytics.filtered_visitor_types',
+  summary:
+    'New, returning and unknown visitors among the sessions a filter set selects, with their sessions.',
+  requiresSiteScope: true,
+  allowRawEvents: true,
+  params: filteredParamsSchema({
+    maxRangeMs: FILTERED_MAX_SPAN_MS,
+    alignment: 'quarter',
+    withTimezone: false,
+    withLimit: false,
+  }),
+  sql: visitorTypesSql(filteredSessionsSql(['engaged', 'pageviews'], { visitorType: true })),
+  maxRows: 1,
+  bind: (params: Record<string, unknown>) => ({
+    site_id: params['site_id'] as string,
+    to: toClickHouseInstant(params['to'] as string),
+    ...bindFilters(params['filters'] as readonly BoundFilter[], rangeOf(params), 'sessions'),
+  }),
+})
+
+const visitorTypeOperations: readonly QueryOperation[] = [
+  visitorTypesOperation,
+  filteredVisitorTypesOperation,
 ]
 
 /**
@@ -7041,6 +7368,7 @@ const OPERATIONS: readonly QueryOperation[] = [
   ...funnelOperations(),
   ...recentVisitorOperations,
   ...filteredOperations,
+  ...visitorTypeOperations,
   ...referrerPathOperations,
   ...outboundLinkOperations,
   ...revenueOperations,

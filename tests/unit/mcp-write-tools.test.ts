@@ -139,6 +139,7 @@ const EXPECTED_READ_TOOLS = [
   'geography',
   'devices',
   'sessions',
+  'new_vs_returning',
   'custom_events',
   'custom_event_properties',
   'outbound_links',
@@ -218,9 +219,10 @@ describe('the tool roster is pinned by name, not derived', () => {
     // `lifetime_value_cohorts`) and Google Search Console (`search_console`,
     // `search_console_landing_pages`) 51, the three AI crawler reads
     // (`ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`) 54, and
-    // the outbound-link destinations (`outbound_links`) 55.
-    expect(MCP_TOOLS).toHaveLength(55)
-    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(55)
+    // the outbound-link destinations (`outbound_links`) 55, and new and
+    // returning visitors (`new_vs_returning`) 56.
+    expect(MCP_TOOLS).toHaveLength(56)
+    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(56)
     // The five that were missing until the roster was pinned. Named
     // individually so a regression says which one went.
     for (const name of [
@@ -319,6 +321,8 @@ describe('the assistant sees the analytics and revenue reads, and nothing else',
         'geography',
         'devices',
         'sessions',
+        // New and returning visitors: counts by type, no person in them.
+        'new_vs_returning',
         'revenue_summary',
         'revenue_timeseries',
         'custom_events',

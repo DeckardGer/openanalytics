@@ -43,6 +43,12 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     resolveReadApiKey: async () => resolvedKey.value,
     getSiteBasics: async () => siteBasics.value,
     getFinalizerState: async () => finalizerState.value,
+    // The site's identity mode, which the visitor-types read reports.
+    readSiteIngestSettings: async () => ({
+      settings: { visitorIdentity: 'cookie' },
+      exclusions: {},
+      configVersion: 1,
+    }),
     getLiveTrackingToken: async () => liveTrackingToken.value,
     touchApiKeyUsage: async (_db: unknown, input: { id: string }) => {
       touches.push(input.id)
@@ -161,6 +167,8 @@ const ANALYTICS_READS = [
   'geography',
   'devices',
   'sessions',
+  // New and returning visitors: counts only, so a key reads it.
+  'new-vs-returning',
 ] as const
 
 beforeEach(() => {
