@@ -475,6 +475,9 @@ const PURCHASE_KIND: Record<VisitorPayment["purchase_kind"], string> = {
   renewal: "Renewal",
   plan_change: "Plan change",
   one_off: "One-off",
+  // The zero-value order a trial starts with (Polar): not a payment, listed
+  // so the trial shows beside the payment that later converts it.
+  trial: "Trial started",
 };
 
 function PaymentsSection({
