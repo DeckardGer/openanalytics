@@ -55,6 +55,13 @@ const storedFunnel = {
   updatedAt: new Date('2026-07-01T00:00:00.000Z'),
   archivedAt: null,
 }
+/** A funnel saved before a step could not compare against a linking hint. */
+const LEGACY_FUNNEL = '0190f0aa-2222-7222-8333-444455556666'
+const legacyFunnel = {
+  ...storedFunnel,
+  id: LEGACY_FUNNEL,
+  steps: ['/cart', '{"event":"purchase","where":{"order_id":"ord_10042"}}'],
+}
 const charges: string[] = []
 
 vi.mock('@openanalytics/postgres', async (importOriginal) => {
@@ -81,7 +88,13 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     getSiteBasics: async () => siteBasics.value,
     getFinalizerState: async () => null,
     getFunnel: async (_db: unknown, input: { id: string; siteId: string }) =>
-      input.id === STORED_FUNNEL && input.siteId === SITE ? storedFunnel : null,
+      input.siteId !== SITE
+        ? null
+        : input.id === STORED_FUNNEL
+          ? storedFunnel
+          : input.id === LEGACY_FUNNEL
+            ? legacyFunnel
+            : null,
     getEventPropertyAllowlist: async (_db: unknown, input: { eventName: string }) =>
       input.eventName === 'plan_selected' ? ['plan'] : null,
     listEventPropertyAllowlists: async () => new Map([['download', ['file']]]),
@@ -518,6 +531,57 @@ describe('funnels, stored or ad hoc', () => {
     const body = (await res.json()) as { error: { code: string; message: string } }
     expect(body.error.code).toBe('VALIDATION_FAILED')
     expect(body.error.message).toContain('not both')
+    expect(gatewayCalls).toHaveLength(0)
+  })
+
+  it('refuses a stored funnel whose step compares against a linking hint, before any read', async () => {
+    const app = buildApp()
+    const res = await get(
+      app,
+      `/v1/read/analytics/funnel?${RANGE}&funnel_id=${LEGACY_FUNNEL}`,
+      asToken(OAUTH_TOKEN),
+    )
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as {
+      error: { code: string; message: string; details: { issues: { message: string }[] } }
+    }
+    expect(body.error.code).toBe('VALIDATION_FAILED')
+    expect(body.error.message).toContain('stored funnel')
+    expect(body.error.details.issues[0]?.message).toMatch(/order_id is a linking hint/)
+    // The order number in the step is not repeated back.
+    expect(JSON.stringify(body)).not.toContain('ord_10042')
+    expect(gatewayCalls).toHaveLength(0)
+  })
+
+  it('refuses the same step given ad hoc, and the same condition in a filter', async () => {
+    const app = buildApp()
+    const step = encodeURIComponent('{"event":"purchase","where":{"order_id":"ord_10042"}}')
+    const adHoc = await get(
+      app,
+      `/v1/read/analytics/funnel?${RANGE}&steps=%2Fcart&steps=${step}&window_ms=86400000`,
+      asSession(),
+    )
+    expect(adHoc.status).toBe(400)
+    expect(JSON.stringify(await adHoc.json())).toMatch(/linking hint/)
+
+    const filters = encodeURIComponent(
+      JSON.stringify([
+        { dimension: 'event', values: ['purchase'], where: { order_id: 'ord_10042' } },
+      ]),
+    )
+    // The visitor list: the read where a known order number would otherwise
+    // leave exactly the visitor who placed it.
+    const filtered = await app.fetch(
+      new Request('http://api.test/v1/read/analytics/visitors/search', {
+        method: 'POST',
+        headers: { ...asSession(), 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'recent', filters: decodeURIComponent(filters) }),
+      }),
+    )
+    expect(filtered.status).toBe(400)
+    const refusal = JSON.stringify(await filtered.json())
+    expect(refusal).toMatch(/linking hint/)
+    expect(refusal).not.toContain('ord_10042')
     expect(gatewayCalls).toHaveLength(0)
   })
 

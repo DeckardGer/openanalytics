@@ -12,6 +12,8 @@ export {
 
 export {
   isLinkingHintPropertyKey,
+  isLinkingHintPropertyValue,
+  linkingHintPredicateRefusal,
   propertiesForOutput,
   propertyEntryForOutput,
   type OutputPropertyValue,

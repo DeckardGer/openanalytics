@@ -135,6 +135,55 @@ describe('the vocabulary', () => {
     expect(refused([{ dimension: 'event', values: ['signup'], where: { plan: 3 } }]).ok).toBe(false)
   })
 
+  /**
+   * Selecting on a linking hint is returning it. Output drops `order_id`, a
+   * checkout reference and their kin from every read
+   * (`propertiesForOutput`), because each ties a pseudonymous visitor to a
+   * record on a payment provider's side. A filter that may compare against
+   * them hands the same link back by membership: someone who knows an order
+   * number filters the visitor list on it and is left with the one visitor
+   * who placed that order.
+   */
+  it('refuses a property condition on a linking hint, by key or by value', () => {
+    const condition = (where: Record<string, string>) => [
+      { dimension: 'event', values: ['purchase'], where },
+    ]
+    for (const key of [
+      'order_id',
+      'orderId',
+      'Order-ID',
+      'internal_order_id',
+      'checkout_session_id',
+      'checkout_ref',
+      'client_reference_id',
+      'payment_intent',
+      'transaction_id',
+      'customer_id',
+      'subscription_id',
+    ]) {
+      const refusal = refused(condition({ [key]: 'ord_10042' }))
+      expect(refusal.ok, key).toBe(false)
+      expect(refusal.message, key).toMatch(/linking hint/)
+      expect(refusal.dimension).toBe('event')
+      // The refusal names the key and never repeats the value: the value is
+      // the reference, and a refusal is logged.
+      expect(refusal.message).not.toContain('ord_10042')
+    }
+
+    // A checkout reference is a linking hint under any key.
+    const reference = 'oa_3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77'
+    const byValue = refused(condition({ plan: reference }))
+    expect(byValue.ok).toBe(false)
+    expect(byValue.message).toMatch(/linking hint/)
+    expect(byValue.message).not.toContain(reference)
+    expect(refused(condition({ note: `  ${reference.toUpperCase()} ` })).ok).toBe(false)
+
+    // Ordinary properties, including ones that merely look id-like.
+    expect(accepted(condition({ plan: 'pro' }))).toHaveLength(1)
+    expect(accepted(condition({ product_id: 'sku_1' }))).toHaveLength(1)
+    expect(accepted(condition({ variant: 'oa_blue' }))).toHaveLength(1)
+  })
+
   it('refuses a field it does not know rather than ignoring it', () => {
     expect(refused([{ dimension: 'page', values: ['/a'], regex: true }]).message).toMatch(/regex/)
   })

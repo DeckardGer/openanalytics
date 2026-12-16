@@ -1863,8 +1863,12 @@ profile is one day of one browser, and the dashboard says so. Cookie mode
 carries an IP address, a city or a user id, and no event in it carries an
 order, checkout, payment or reference id: those properties are stored for
 attribution and dropped from every read — profiles, custom-event samples and
-property breakdowns alike. An event definition that declares its properties is
-an allowlist on all of them.
+property breakdowns alike. They cannot be selected on either: a filter's
+`where` condition or a funnel step that compares against one is refused with a
+`400` that names the property, on every read, so nobody who knows an order
+number can find its visitor by filtering for it. A funnel saved before 0.12.0
+with such a step answers the same `400` until the step is edited. An event
+definition that declares its properties is an allowlist on all of them.
 
 **Limits.** On `/v1/read` the visitor reads are held to `READ_MAX_RANGE_DAYS`
 like every other read, the default `days` included. On the dashboard, search is

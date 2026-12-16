@@ -1,5 +1,6 @@
 import { propertyKeySchema } from '@openanalytics/contracts'
 import { CHANNELS, classifyChannel, isChannel, type Channel } from './channel.ts'
+import { linkingHintPredicateRefusal } from './property-output.ts'
 import { VISITOR_TYPES, isVisitorType, type VisitorType } from './visitor-type.ts'
 
 /**
@@ -555,6 +556,11 @@ function parseWhere(
       dimension,
     }
   }
+  // Selection is output (`property-output.ts`): what no read returns, no
+  // filter compares against. Without this a person who may browse visitors
+  // and knows an order number finds its visitor by filtering on it.
+  const linking = linkingHintPredicateRefusal(key, value)
+  if (linking !== null) return { ok: false, message: `where: ${linking}`, dimension }
   return { ok: true, condition: { key, value } }
 }
 

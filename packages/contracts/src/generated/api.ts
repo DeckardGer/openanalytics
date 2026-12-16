@@ -2414,6 +2414,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -2629,6 +2640,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -2841,6 +2863,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -3221,6 +3254,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -3432,6 +3476,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -3627,6 +3682,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -3824,6 +3890,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -4012,6 +4089,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -4206,6 +4294,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -4402,6 +4501,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -4604,6 +4714,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -4821,6 +4942,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -5093,6 +5225,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -6083,6 +6226,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -6268,6 +6422,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -6462,6 +6627,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -6757,6 +6933,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -6940,6 +7127,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -7116,6 +7314,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -7283,6 +7492,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -7445,6 +7665,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -7616,6 +7847,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -7800,6 +8042,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -8013,6 +8266,17 @@ export interface paths {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -8188,6 +8452,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -8389,6 +8664,9 @@ export interface paths {
                  *     "where":{"plan":"yearly"}}` matches that custom event or conversion
                  *     when every listed property equals the given text (a number or boolean
                  *     compares as its JSON text), at most 3 conditions per step.
+                 *     A condition may not compare against a linking hint (an order,
+                 *     checkout, payment or reference id, or a checkout-reference value; see
+                 *     the `filters` parameter): such a step is a `VALIDATION_FAILED`.
                  */
                 steps: components["parameters"]["FunnelSteps"];
                 /** @description Conversion window in milliseconds; a unit's steps must fall within it. */
@@ -8447,6 +8725,17 @@ export interface paths {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -16261,6 +16550,9 @@ export interface components {
          *     "where":{"plan":"yearly"}}` matches that custom event or conversion
          *     when every listed property equals the given text (a number or boolean
          *     compares as its JSON text), at most 3 conditions per step.
+         *     A condition may not compare against a linking hint (an order,
+         *     checkout, payment or reference id, or a checkout-reference value; see
+         *     the `filters` parameter): such a step is a `VALIDATION_FAILED`.
          */
         FunnelStepKeys: string[];
         /**
@@ -20168,6 +20460,17 @@ export interface components {
          *     exactly that value, compared as text the way a funnel step compares it
          *     (a string as itself, a number or boolean as its JSON text).
          *
+         *     A condition may not compare against a **linking hint**: a property
+         *     whose key names an order, checkout, payment, invoice, subscription,
+         *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+         *     `client_reference_id`, …), or a value that is a checkout reference
+         *     (`oa_` and a UUID) under any key. Those properties are stored for
+         *     revenue attribution and returned by no read, and selecting on one
+         *     would return it by membership — the visitor list filtered on a known
+         *     order number is the visitor who placed that order. Such a clause is a
+         *     `VALIDATION_FAILED` that names the property and never repeats the
+         *     value, on every read that takes `filters`.
+         *
          *     There is no separate goal dimension. A goal here is a custom event or a
          *     conversion, and `event` selects on either by name.
          *
@@ -20434,6 +20737,9 @@ export interface components {
          *     "where":{"plan":"yearly"}}` matches that custom event or conversion
          *     when every listed property equals the given text (a number or boolean
          *     compares as its JSON text), at most 3 conditions per step.
+         *     A condition may not compare against a linking hint (an order,
+         *     checkout, payment or reference id, or a checkout-reference value; see
+         *     the `filters` parameter): such a step is a `VALIDATION_FAILED`.
          */
         FunnelSteps: string[];
         /** @description Conversion window in milliseconds; a unit's steps must fall within it. */
@@ -23151,6 +23457,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -23366,6 +23683,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -23578,6 +23906,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -23982,6 +24321,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -24199,6 +24549,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -24395,6 +24756,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -24593,6 +24965,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -24788,6 +25171,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -24982,6 +25376,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -25179,6 +25584,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -25378,6 +25794,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -25580,6 +26007,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -25853,6 +26291,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -27031,6 +27480,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -27220,6 +27680,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -27406,6 +27877,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -27706,6 +28188,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -27897,6 +28390,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -28067,6 +28571,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -28239,6 +28754,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -28409,6 +28935,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -28582,6 +29119,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -28758,6 +29306,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
@@ -28964,6 +29523,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -29133,6 +29703,17 @@ export interface operations {
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
                  *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
+                 *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
                  *
@@ -29259,6 +29840,9 @@ export interface operations {
                  *     "where":{"plan":"yearly"}}` matches that custom event or conversion
                  *     when every listed property equals the given text (a number or boolean
                  *     compares as its JSON text), at most 3 conditions per step.
+                 *     A condition may not compare against a linking hint (an order,
+                 *     checkout, payment or reference id, or a checkout-reference value; see
+                 *     the `filters` parameter): such a step is a `VALIDATION_FAILED`.
                  */
                 steps: components["parameters"]["FunnelSteps"];
                 /** @description Conversion window in milliseconds; a unit's steps must fall within it. */
@@ -29317,6 +29901,17 @@ export interface operations {
                  *     `"where": {"plan": "pro"}`: the event must also have that property with
                  *     exactly that value, compared as text the way a funnel step compares it
                  *     (a string as itself, a number or boolean as its JSON text).
+                 *
+                 *     A condition may not compare against a **linking hint**: a property
+                 *     whose key names an order, checkout, payment, invoice, subscription,
+                 *     customer or reference id (`order_id`, `orderId`, `checkout_session_id`,
+                 *     `client_reference_id`, …), or a value that is a checkout reference
+                 *     (`oa_` and a UUID) under any key. Those properties are stored for
+                 *     revenue attribution and returned by no read, and selecting on one
+                 *     would return it by membership — the visitor list filtered on a known
+                 *     order number is the visitor who placed that order. Such a clause is a
+                 *     `VALIDATION_FAILED` that names the property and never repeats the
+                 *     value, on every read that takes `filters`.
                  *
                  *     There is no separate goal dimension. A goal here is a custom event or a
                  *     conversion, and `event` selects on either by name.
