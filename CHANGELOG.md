@@ -1196,8 +1196,15 @@ Found in review of the release candidate, in features this release adds.
   every five. The first sale alert after connecting can be five minutes late;
   nothing in between is skipped.
 
+- **The overview chart's refunds and notes look like the rest of it.** A day
+  with refunds is one revenue bar: the kept revenue solid, the refunded part
+  continuing on top in a light green behind a dashed outline. A note is the
+  app's flag icon, centred on its day, and on a stem like a sale's face.
+
 #### Fixed
 
+- **Hovering a sale or note popover on the overview chart no longer throws
+  the crosshair back to the chart's first day.**
 - **An application reads revenue only when its authorization carries
   `revenue:read`.** The Search Console landing pages on
   `/v1/sites/{site_id}/marketing/search-console/landing-pages` open to an
