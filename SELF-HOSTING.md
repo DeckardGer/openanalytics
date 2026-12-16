@@ -347,7 +347,7 @@ that should:
 
 | Pair            | Private half (api mints) | Public half (verifies only) |
 | --------------- | ------------------------ | --------------------------- |
-| Query signing   | api                      | query gateway               |
+| Query signing   | api                      | query gateway, collector    |
 | Realtime tokens | api                      | realtime                    |
 
 ```sh
@@ -365,9 +365,10 @@ it would boot an api with the analytics and realtime surfaces silently unmounted
 
 **Rotating a pair is one window, not two steps.** Neither side supports a key
 _set_, so signer and verifier change together: generate the pair, replace both
-halves in the override file, bump `QUERY_SIGNING_KEY_ID` in **both**
+halves in the override file (the query public half appears twice: the gateway's
+and the collector's), bump `QUERY_SIGNING_KEY_ID` in **both**
 `env/api.env` and `env/gateway.env`, then
-`docker compose up -d gateway api realtime`. Bumping the id is what turns a stale
+`docker compose up -d gateway collector api realtime`. Bumping the id is what turns a stale
 signer into `Unknown signing key` rather than a signature failure — the more
 diagnosable of the two. Generate keys **on the host**, not on a workstation
 whose shell history or agent transcript can see them.
@@ -661,6 +662,7 @@ feature it has not enabled.
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_NOTIFY_CHAT_ID`                         | Notifications use the log transport.                                                                                                                                                                                                                                                       |
 | `METRICS_REMOTE_WRITE_*`                                                 | No metrics pipeline; the structured-log metrics floor remains.                                                                                                                                                                                                                             |
 | `GOOGLE_SEARCH_CONSOLE_CLIENT_ID` / `_SECRET` (api and worker)           | Google Search Console is not offered: its routes answer 404, the dashboard draws nothing for it, and the worker does not sync. It also needs `OA_CREDENTIAL_KEYRING`.                                                                                                                      |
+| `QUERY_SIGNING_PUBLIC_KEY` on the collector                              | Visitor search by your own user id answers `503 identify_lookup_unavailable`. Search by visitor ID, the browse lists and profiles still work. The api also needs to reach the collector: `COLLECTOR_INTERNAL_URL`, else `COLLECTOR_BASE_URL`.                                              |
 
 ---
 
@@ -1390,6 +1392,45 @@ so the container has to be **recreated**, not restarted
 (`docker compose up -d --force-recreate clickhouse`), as for every migration
 that adds a worker-written table. Until it is, a batch carrying crawler hits
 fails its insert and is retried; visitor events are unaffected.
+
+### Visitor search and profiles
+
+The **Visitors** tab finds one person or lists who has been here, and opens a
+profile: when they first and last came, from where (first referrer, tags, entry
+page and channel), every session with its pages and events, the goals they
+reached, and — for an owner — what they paid. The same reads are on `/v1/read`
+(`POST /v1/read/analytics/visitors/search`, `GET /v1/read/analytics/visitor-profile`)
+and as the MCP tools `visitor_search` and `visitor`.
+
+**Who sees what.** Any member of a site can search and open profiles, as any
+member can open a visitor on the realtime board. Lifetime value, payments,
+subscriptions and the "With revenue" list are the **owner's** only; for anyone
+else they are absent, and the server never reads them. On `/v1/read` the token
+must also carry `revenue:read`, and payments and subscriptions are never served
+there or over MCP — only the summed lifetime value. A site API key gets `403`
+on every per-visitor read. The in-app assistant cannot reach any of them.
+
+**Searching by your own user id.** Type the id your site passes to
+`identify()`. It is never stored: the collector hashes it exactly the way it
+hashed the identify event (`ANONYMOUS_IDENTITY_SECRET` lives on the collector
+and the worker, never on the api), and only the hash is compared. The api asks
+the collector over a signed request — the query-signing key, under its own
+audience — so the collector needs the **public** query key
+(`QUERY_SIGNING_PUBLIC_KEY`, which `generate-secrets.sh` and every blueprint now
+give it) and the api needs to reach it (`COLLECTOR_INTERNAL_URL`, defaulting to
+`COLLECTOR_BASE_URL`). A user id hashed under an identity key you have since
+rotated cannot be found.
+
+**What a profile can cover.** A profile reaches back at most 92 days and is the
+visitor's ID **plus every other ID the same `identify()` user was seen under**.
+A cookieless ID changes at UTC midnight, so without `identify()` a cookieless
+profile is one day of one browser, and the dashboard says so. Cookie mode
+(`v_…` IDs, with consent) covers the same browser across days. No profile
+carries an IP address, a city or a user id.
+
+**Deletion.** Profiles are read from the same event and revenue facts as every
+other report: deleting a site removes them with it, and a deleted site answers
+`404`. There is no per-visitor erase.
 
 ### Health
 

@@ -8,6 +8,54 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Visitor search and profiles
+
+**Upgrade notes.**
+
+1. **Give the collector the api's public query-signing key** if you want to
+   search visitors by your own user id. The Coolify and Dokploy blueprints and
+   `docker-compose.keys.yml` mount it (the gateway's key volume, read-only) and
+   set `COLLECTOR_INTERNAL_URL` on the api; redeploy from the new blueprint. A
+   plain Compose install whose `docker-compose.override.yml` predates this
+   release needs a `collector:` block with the same `QUERY_SIGNING_PUBLIC_KEY`
+   as the `gateway:` block (`generate-secrets.sh` now writes it), and
+   `COLLECTOR_INTERNAL_URL=http://collector:8083` in `env/api.env`. Without
+   them only that one search answers `503`; everything else works.
+2. **Upgrade the collector with the api**, as `upgrade.sh` does: the api's
+   user-id search calls a collector route this release adds.
+3. **MCP:** the `visitor` tool now returns the visitor's profile (`hash`,
+   `days` up to 92) instead of the hours-deep trail, and `visitor_search` is
+   new. No migration.
+
+#### Added
+
+- **A Visitors tab.** Find a visitor by the ID your site passes to
+  `identify()` or by visitor ID, or browse everyone, signed-in visitors, or
+  (owners) visitors with revenue — over 7, 30 or 90 days, paged, and narrowed
+  by the overview's filters when they are on.
+- **Visitor profiles.** Identity (signed in or not, first and last seen,
+  latest country, device, browser and OS — never an IP), acquisition (first
+  referrer, tags, entry page, channel), every session with its pages and
+  events, tracker events in words ("Scrolled 75% of the page", "Clicked a link
+  to …"), and goals. A profile includes every other visitor ID the same
+  `identify()` user was seen under; a cookieless ID without `identify()` is one
+  UTC day, and the profile says so.
+- **Money on a profile, owner-only:** lifetime value to date, every attributed
+  payment and the state of the subscriptions behind them. On `/v1/read` and
+  MCP only the summed lifetime value travels, to an owner whose token carries
+  `revenue:read`.
+- **API:** `POST /v1/sites/{site_id}/analytics/visitors/search` and
+  `GET /v1/sites/{site_id}/analytics/visitor-profile`, and the same two on
+  `/v1/read` for a person's credential (a site API key gets `403`). Search is a
+  `POST` so a user id is never in a URL; it is hashed on the collector — the api
+  still never holds `ANONYMOUS_IDENTITY_SECRET` — and never stored or logged.
+- **MCP:** `visitor_search`; `visitor` returns the profile. Neither reaches the
+  in-app assistant.
+- The realtime board's visitor card and a transaction's journey link to the
+  visitor's profile.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream
