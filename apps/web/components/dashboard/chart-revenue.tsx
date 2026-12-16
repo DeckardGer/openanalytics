@@ -40,7 +40,7 @@ import { MOCK_REVENUE_TIMESERIES } from "@/lib/mock";
 /* ------------------------------------------------------------------ */
 
 const LIVE_DEPS: ChartRevenueDeps = {
-  // Shared with the sale markers: one connection read per site, not one each.
+  // Shared with the breakdown cards: one connection read per site, not one each.
   revenueState: liveRevenueState,
   revenueTimeseries: (siteId, range, options) =>
     revenue.timeseries(siteId, range, options),

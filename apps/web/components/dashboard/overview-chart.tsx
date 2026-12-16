@@ -89,7 +89,7 @@ import { durationLabel, percentLabel } from "@/lib/stat-format";
 import { bucketMarkers } from "@/lib/event-markers";
 import { markerAnchorKey } from "@/lib/marker-placement";
 import { OVERVIEW_SERIES } from "@/lib/overview-series";
-import { rankMentionAuthors, rankSaleVisitors } from "@/lib/marker-faces";
+import { rankMentionAuthors } from "@/lib/marker-faces";
 import { relativeBucketLabel } from "@/lib/relative-bucket-label";
 
 /**
@@ -446,14 +446,14 @@ export function OverviewChart({
     `${slug}|${range.from}|${range.to}|${range.timezone}|${interval}|${filtersParam ?? ""}`
   );
 
-  // Sales, mentions and notes on the timeline: the dashboard's chart only. A
+  // Mentions and notes on the timeline: the dashboard's chart only. A
   // share board has no member and no business showing any of them.
   const { items: markers, noteActions } = useOverviewMarkers(
     range,
     rangePending || loadOverride !== undefined
   );
 
-  // Revenue bars, the same way and for the same members as the sale markers.
+  // Revenue bars: the dashboard's chart only, for the members who may read revenue.
   // Asked at the grain the chart asks for, so the read runs beside the
   // traffic read instead of after it; mock mode plots a fixed daily series.
   const askedGrain: ChartGrain = LIVE_API
@@ -696,7 +696,7 @@ export function OverviewChart({
   const domainEndMs = Math.floor((toMs - 1) / bucketMs) * bucketMs;
 
   // Markers and revenue share the chart's own buckets and end where they do:
-  // a sale after the last traffic bucket is dropped, not folded into it.
+  // money after the last traffic bucket is dropped, not folded into it.
   // (Mock mode's `as_of` ends its fixed June series, so this holds there too.)
   const layerEndMs = plotWindow?.layerEndMs ?? toMs;
   const bucketStarts = data.map((point) => point.date.getTime());
@@ -832,19 +832,11 @@ export function OverviewChart({
       bucketStarts,
       layerEndMs,
       markers.filter((item) => !hiddenLayers.includes(item.kind)),
-      ["sale", "mention", "note"]
+      ["mention", "note"]
     ).map((bucket) => [
       bucket.startMs,
       {
         counts: bucket.counts,
-        // The tooltip's small buyer faces: distinct anonymous ids, newest sale
-        // first, like the marker's own face.
-        saleVisitors: rankSaleVisitors(
-          (bucket.byKind.sale ?? []).flatMap((item) =>
-            item.payload.kind === "sale" ? [item.payload.sale] : []
-          ),
-          { limit: 3 }
-        ),
         // The tooltip's small faces: distinct authors with a picture, ranked
         // like the marker's own face.
         mentionAuthors: rankMentionAuthors(
@@ -1124,7 +1116,6 @@ export function OverviewChart({
               mentionAuthors={bucket?.mentionAuthors}
               mentions={counts?.mention ?? 0}
               notes={counts?.note ?? 0}
-              saleVisitors={bucket?.saleVisitors}
               pageviews={Number(point.pageviews) || 0}
               // Revenue rides the tooltip where it is drawn: beside the
               // default chart's bars, or as the main series. A single
@@ -1135,7 +1126,6 @@ export function OverviewChart({
                   ? (revenueModel.buckets.get(date.getTime()) ?? null)
                   : null
               }
-              sales={counts?.sale ?? 0}
               title={titleFormat(date)}
               visitors={visitors}
             />

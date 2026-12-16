@@ -1076,12 +1076,12 @@ const mockSale = (
 };
 
 /**
- * Charges for the chart's sale markers, newest first. One is unconverted EUR.
- * Each carries its buyer's anonymous id for that day: the two paying visitors'
- * where they fit, a buyer of their own otherwise, and one that matched no
- * visitor and keeps the diamond.
+ * The mock charges behind the chart's revenue bars and the attribution cuts,
+ * newest first. One is unconverted EUR. Each carries its buyer's anonymous id
+ * for that day: the two paying visitors' where they fit, a buyer of their own
+ * otherwise, and one that matched no visitor.
  */
-export const MOCK_SALES: RevenueTransaction[] = [
+const MOCK_SALES: RevenueTransaction[] = [
   mockSale(1, 28, 10, 4_900, { purchase_kind: "renewal", visitor: "v_mock_payer_one" }),
   mockSale(2, 22, 13, 19_900, { product_name: "Team", visitor: "v_mock_payer_two" }),
   mockSale(3, 21, 19, 4_900, { visitor: "v_mock_buyer_june21_a" }),
@@ -1102,16 +1102,16 @@ export const MOCK_SALES: RevenueTransaction[] = [
     visitor: "v_mock_buyer_june14",
   }),
   // Matched no visitor: nothing a match would fill in (no signal, no
-  // confidence, no buyer id), so no face and the diamond stays.
+  // confidence, no buyer id).
   mockSale(7, 4, 12, 4_900, { matched_via: "none", confidence: "none", visitor: null }),
 ];
 
 /**
- * The chart's revenue bars, derived from `MOCK_SALES` so a bar and the sale
- * markers under it always agree: one point per UTC day that had a sale, in the
+ * The chart's revenue bars, derived from `MOCK_SALES` so the bars and the
+ * attribution cuts agree: one point per UTC day that had a sale, in the
  * reporting currency (USD). The unconverted EUR sale adds nothing to the money
  * and counts in `unconverted_count`, and the partly refunded renewal carries
- * its refund, so mock mode shows the refund outline and the footnote.
+ * its refund, so mock mode shows the refunded part and the footnote.
  */
 export const MOCK_REVENUE_TIMESERIES: RevenueTimeseriesResponse = {
   meta: { ...MOCK_ANALYTICS_META, resolution: "day" },

@@ -4,9 +4,9 @@
  *
  * Like `chart-markers.ts`, the loader takes its reads as arguments so the
  * rules about *when* to read are tested without a network. The gate is the
- * sale markers' gate (`hasRevenueAccess`): owner only, and a provider
- * connected. Every failure becomes "no bars"; the bars decorate the chart and
- * never get to break it.
+ * one every revenue layer shares (`hasRevenueAccess`): owner only, and a
+ * provider connected. Every failure becomes "no bars"; the bars decorate the
+ * chart and never get to break it.
  */
 
 import type {
@@ -16,7 +16,7 @@ import type {
   RevenueTimeseriesResponse,
   SiteRole,
 } from "./api";
-import { hasRevenueAccess, type ChartMarkerDeps } from "./chart-markers";
+import { hasRevenueAccess, type RevenueStateRead } from "./chart-markers";
 import { formatMoney } from "./currencies";
 import { bucketIndexOf } from "./event-markers";
 
@@ -35,7 +35,7 @@ export function revenueResolutionFor(grain: ChartGrain): RevenueResolution | nul
 }
 
 export type ChartRevenueDeps = {
-  revenueState: ChartMarkerDeps["revenueState"];
+  revenueState: RevenueStateRead;
   revenueTimeseries: (
     siteId: string,
     range: AnalyticsRange,

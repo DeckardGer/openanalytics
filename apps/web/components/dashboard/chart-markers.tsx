@@ -10,7 +10,6 @@ import {
   MentionGlyph,
   NoteGlyph,
   RevenueGlyph,
-  SaleGlyph,
 } from "@/components/dashboard/chart-marker-glyphs";
 import { NoteForm, NotesSection, type NoteActions } from "@/components/dashboard/chart-notes";
 import { PlusIcon } from "@/components/icons/hugeicons";
@@ -23,8 +22,6 @@ import {
   type OverviewMarkerPayload,
 } from "@/components/dashboard/chart-marker-kinds";
 import { MentionAvatar } from "@/components/dashboard/mention-avatar";
-import { UserAvatar } from "@/components/ui/user-avatar";
-import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { useSiteSummary } from "@/components/dashboard/site-summary-context";
 import { useApiResource } from "@/hooks/use-api-resource";
 import {
@@ -35,15 +32,11 @@ import {
   revenue,
   type AnalyticsRange,
   type ChartNote,
-  type RevenueConnectionState,
-  type RevenueTransaction,
 } from "@/lib/api";
 import {
   loadChartMarkers,
   loadChartNotes,
   parseHiddenLayers,
-  saleAmount,
-  saleTotals,
   sharedRevenueState,
   type ChartMarkerData,
   type ChartMarkerDeps,
@@ -51,16 +44,16 @@ import {
   type OverviewChartLayer,
 } from "@/lib/chart-markers";
 import { canWriteNotes, createMockNoteStore, defaultNoteTime } from "@/lib/chart-notes";
-import { formatMoney } from "@/lib/currencies";
 import type { EventMarkerBucket } from "@/lib/event-markers";
 import { mentionExcerpt } from "@/lib/mentions";
-import { MOCK_MEMBERS, MOCK_MENTIONS, MOCK_NOTES, MOCK_SALES } from "@/lib/mock";
+import { MOCK_MEMBERS, MOCK_MENTIONS, MOCK_NOTES } from "@/lib/mock";
 import { cn } from "@/lib/utils";
 
 /**
- * The overview chart's markers: sales, posts that mention the site and the
- * team's own notes, as points on the timeline, with a legend that hides any
- * kind and, for owners and admins, adds a note.
+ * The overview chart's markers: posts that mention the site and the team's
+ * own notes, as points on the timeline, with a legend that hides any kind
+ * (and the revenue bars) and, for owners and admins, adds a note. Sales are
+ * not marked: the revenue bars are the money.
  *
  * The reads and their rules live in `lib/chart-markers.ts`; this file is the
  * drawing: each kind's glyph and words, the popover a bucket opens, and the
@@ -78,7 +71,6 @@ const LEGEND: Array<{
   label: string;
   Glyph: (props: { muted?: boolean }) => React.ReactElement;
 }> = [
-  { kind: "sale", label: "Sales", Glyph: SaleGlyph },
   { kind: "mention", label: "Mentions", Glyph: MentionGlyph },
   { kind: "note", label: "Notes", Glyph: NoteGlyph },
   { kind: "revenue", label: "Revenue", Glyph: RevenueGlyph },
@@ -157,8 +149,9 @@ export function useHiddenChartLayers(): [
 /* ------------------------------------------------------------------ */
 
 /**
- * The connection read both revenue layers gate on: the sale markers here and
- * the revenue bars in `chart-revenue.tsx`, one read per site between them.
+ * The connection read every revenue layer gates on: the revenue bars in
+ * `chart-revenue.tsx` and the breakdown cards' revenue in `row-revenue.tsx`,
+ * one read per site between them.
  */
 export const liveRevenueState = sharedRevenueState((siteId, options) =>
   revenue.state(siteId, options)
@@ -166,23 +159,14 @@ export const liveRevenueState = sharedRevenueState((siteId, options) =>
 
 const LIVE_DEPS: ChartMarkerDeps = {
   listMentions: (siteId, range, options) => mentions.list(siteId, range, options),
-  revenueState: liveRevenueState,
-  revenueTransactions: (siteId, range, options) =>
-    revenue.transactions(siteId, range, options),
 };
 
-/**
- * Mock mode plays the same rules over fixtures: the provider counts as
- * connected (the revenue card's mock story), and the role gate in the loader
- * still keeps sales from an admin or a viewer.
- */
+/** Mock mode plays the same rules over fixtures. */
 const MOCK_DEPS: ChartMarkerDeps = {
   listMentions: async () => ({ items: MOCK_MENTIONS }),
-  revenueState: async () => ({ status: "active" }) as RevenueConnectionState,
-  revenueTransactions: async () => ({ items: MOCK_SALES }),
 };
 
-const NONE: ChartMarkerData = { mentions: [], sales: [] };
+const NONE: ChartMarkerData = { mentions: [] };
 
 /**
  * Mock mode's notes: the fixtures, and the writes applied to them in memory,
@@ -216,14 +200,6 @@ function toItems(data: ChartMarkerData, notes: readonly ChartNote[]): OverviewMa
         payload: { kind: "note", note },
       })
     ),
-    ...data.sales.map(
-      (sale): OverviewMarkerItem => ({
-        id: sale.object_id,
-        kind: "sale",
-        at: Date.parse(sale.occurred_at),
-        payload: { kind: "sale", sale },
-      })
-    ),
     ...data.mentions.map(
       (mention): OverviewMarkerItem => ({
         id: mention.id,
@@ -243,8 +219,8 @@ export type OverviewMarkers = {
 
 /**
  * The markers for the chart's range. Waits for the site summary (the role
- * decides whether revenue is asked for at all, and whether notes can be
- * written), and reads nothing while `hold` is set: "all time" still finding
+ * decides whether notes can be written), and reads nothing while `hold` is
+ * set: "all time" still finding
  * its start, or a caller (the public share board) that must not show markers
  * at all.
  *
@@ -256,24 +232,14 @@ export function useOverviewMarkers(range: AnalyticsRange, hold: boolean): Overvi
   const summary = useSiteSummary();
   const site = summary.site;
 
-  // The sale markers follow the screen's filter: the sales of the visits it
-  // selects, like the revenue bars beside them.
-  const { filtersParam } = useAnalyticsFilters();
+  // Mentions take no filter: a post about the site is not one of its visits.
+  const siteId = site?.site_id;
   const load = React.useCallback(
     async (signal: AbortSignal): Promise<ChartMarkerData> => {
-      if (!site || hold) return new Promise<ChartMarkerData>(() => {});
-      return loadChartMarkers(
-        {
-          siteId: site.site_id,
-          role: site.role,
-          range,
-          signal,
-          ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
-        },
-        LIVE_API ? LIVE_DEPS : MOCK_DEPS
-      );
+      if (!siteId || hold) return new Promise<ChartMarkerData>(() => {});
+      return loadChartMarkers({ siteId, range, signal }, LIVE_API ? LIVE_DEPS : MOCK_DEPS);
     },
-    [site, range, hold, filtersParam]
+    [siteId, range, hold]
   );
   const resource = useApiResource(load);
   const data = resource.status === "ready" ? resource.data : NONE;
@@ -308,7 +274,6 @@ export function useOverviewMarkers(range: AnalyticsRange, hold: boolean): Overvi
     [readNotes]
   );
 
-  const siteId = site?.site_id;
   const canWrite = site ? canWriteNotes(site.role) : false;
   const noteActions = React.useMemo<NoteActions | null>(() => {
     if (!siteId || !canWrite || hold) return null;
@@ -416,7 +381,7 @@ function AddNoteButton({ actions }: { actions: NoteActions }) {
       }}
       open={open}
     >
-      {/* On a phone the four layer chips fill the row, so the button keeps
+      {/* On a phone the layer chips fill the row, so the button keeps
           its plus and its name moves to the label. */}
       <PopoverTrigger
         aria-label="Add note"
@@ -507,12 +472,6 @@ OverviewMarkers.__isPostOverlay = true;
 
 const PREVIEW = 3;
 
-const PURCHASE_LABEL: Partial<Record<NonNullable<RevenueTransaction["purchase_kind"]>, string>> = {
-  renewal: "Renewal",
-  plan_change: "Plan change",
-  trial: "Trial started",
-};
-
 function BucketPopover({
   bucket,
   base,
@@ -528,9 +487,6 @@ function BucketPopover({
   controls: EventMarkerContentControls;
   noteActions: NoteActions | null;
 }) {
-  const sales = (bucket.byKind.sale ?? []).flatMap((item) =>
-    item.payload.kind === "sale" ? [item.payload.sale] : []
-  );
   const posts = (bucket.byKind.mention ?? []).flatMap((item) =>
     item.payload.kind === "mention" ? [item.payload.mention] : []
   );
@@ -544,58 +500,8 @@ function BucketPopover({
         {bucketLabel(new Date(bucket.startMs))}
       </p>
 
-      {sales.length > 0 ? (
-        <section className="flex flex-col gap-1.5">
-          <p className="flex items-center gap-2 font-medium">
-            <SaleGlyph />
-            <span>
-              {plural(sales.length, "sale", "sales")}
-              <span className="font-normal text-muted-foreground">
-                {" · "}
-                <span className="tabular-nums">
-                  {saleTotals(sales)
-                    .map((total) => formatMoney(total.amount_minor, total.currency))
-                    .join(" + ")}
-                </span>{" "}
-                net
-              </span>
-            </span>
-          </p>
-          <ul className="flex flex-col gap-1.5 pl-4">
-            {sales.slice(0, PREVIEW).map((sale) => {
-              const amount = saleAmount(sale);
-              const kind = sale.purchase_kind ? PURCHASE_LABEL[sale.purchase_kind] : undefined;
-              return (
-                <li className="flex items-center gap-2 text-xs leading-5" key={sale.object_id}>
-                  {/* The buyer's face, the same one the realtime views draw;
-                      a sale that matched no visitor keeps the diamond. */}
-                  <span className="flex size-5 shrink-0 items-center justify-center">
-                    {sale.visitor ? <UserAvatar seed={sale.visitor} size={20} /> : <SaleGlyph />}
-                  </span>
-                  <span className="font-medium tabular-nums">
-                    {formatMoney(amount.amount_minor, amount.currency)}
-                  </span>
-                  <span className="text-muted-foreground tabular-nums">
-                    {timeLabel(new Date(sale.occurred_at))}
-                  </span>
-                  {kind ? <span className="text-muted-foreground">{kind}</span> : null}
-                </li>
-              );
-            })}
-          </ul>
-          <PopoverLink href={`${base}/revenue`}>
-            {sales.length > PREVIEW ? `View all ${sales.length}` : "View revenue"}
-          </PopoverLink>
-        </section>
-      ) : null}
-
       {posts.length > 0 ? (
-        <section
-          className={cn(
-            "flex flex-col gap-1.5",
-            sales.length > 0 && "border-t border-border pt-3"
-          )}
-        >
+        <section className="flex flex-col gap-1.5">
           <p className="flex items-center gap-2 font-medium">
             <MentionGlyph />
             {plural(posts.length, "mention", "mentions")}
@@ -618,7 +524,7 @@ function BucketPopover({
       {bucketNotes.length > 0 || noteActions ? (
         <div
           className={cn(
-            (sales.length > 0 || posts.length > 0) && "border-t border-border pt-3"
+            posts.length > 0 && "border-t border-border pt-3"
           )}
         >
           <NotesSection

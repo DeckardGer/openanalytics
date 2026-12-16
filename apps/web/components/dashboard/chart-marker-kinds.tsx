@@ -1,34 +1,28 @@
 import type { EventMarkerKind } from "@/components/charts/event-markers";
-import { MentionGlyph, NoteGlyph, SaleGlyph } from "@/components/dashboard/chart-marker-glyphs";
+import { MentionGlyph, NoteGlyph } from "@/components/dashboard/chart-marker-glyphs";
 import { MentionAvatar } from "@/components/dashboard/mention-avatar";
 import { FlagIcon } from "@/components/icons/hugeicons";
-import { UserAvatar } from "@/components/ui/user-avatar";
-import type { ChartNote, Mention, RevenueTransaction } from "@/lib/api";
+import type { ChartNote, Mention } from "@/lib/api";
 import { MARKER_BADGE, type EventMarkerItem } from "@/lib/event-markers";
-import { mentionFace, type SaleFace, saleFace } from "@/lib/marker-faces";
+import { mentionFace } from "@/lib/marker-faces";
 
 /**
- * The overview chart's three marker kinds: their words, their glyphs and their
- * faces. Shared by the marker layer (`chart-markers.tsx`) and its tests.
+ * The overview chart's two marker kinds: their words, their glyphs and their
+ * faces. Shared by the marker layer (`chart-markers.tsx`) and its tests. Sales
+ * are not a kind: the revenue bars are the money.
  *
  * **A note's face is its flag.** It is the team's own words, not a person
  * arriving from outside, so it has no picture: in faces mode it is a neutral
  * disc the size of a face with the app's flag icon in it, standing on a stem
- * to its point like a sale or a mention, so the three line up on the plot.
- *
- * **A sale wears its buyer's face** when it matched a visitor: `UserAvatar`
- * seeded with the transaction's `visitor`, the same seed the realtime views
- * use, so it is the same face (see `lib/marker-faces.ts`). A sale that matched
- * nobody has no face, and its bucket keeps the diamond.
+ * to its point like a mention, so the two line up on the plot.
  *
  * A face's "+N" sits on its right edge, centred on that face, so when a
- * bucket stacks a buyer and an author the two badges never touch.
+ * bucket stacks an author and a note the two badges never touch.
  */
 
-export type OverviewMarkerKind = "sale" | "mention" | "note";
+export type OverviewMarkerKind = "mention" | "note";
 
 export type OverviewMarkerPayload =
-  | { kind: "sale"; sale: RevenueTransaction }
   | { kind: "mention"; mention: Mention }
   | { kind: "note"; note: ChartNote };
 
@@ -55,8 +49,7 @@ function FaceBadge({ more }: { more: number }) {
 
 /**
  * A bucket's mentions as one face: the most followed author's picture (or
- * initials), in a neutral ring, with "+N" for the other mentions. The ring is
- * the kind's mark without colour: a sale's is green and comes with a diamond.
+ * initials), in a neutral ring, with "+N" for the other mentions.
  */
 function MentionMarkerFace({ mentions }: { mentions: readonly Mention[] }) {
   const face = mentionFace(mentions);
@@ -70,27 +63,6 @@ function MentionMarkerFace({ mentions }: { mentions: readonly Mention[] }) {
         className="bg-[color-mix(in_srgb,var(--ink)_6%,white)] shadow-[0_0_0_2.5px_white] ring-1 ring-black/20"
         size={20}
       />
-      <FaceBadge more={face.more} />
-    </span>
-  );
-}
-
-/**
- * A bucket's sales as their newest buyer's face, in the sale green with a
- * small diamond so the kind reads without colour, and "+N" for the other
- * sales. Only drawn when a sale matched a visitor (`saleFace` is not null);
- * otherwise the layer draws the glyph.
- */
-function SaleMarkerFace({ face }: { face: SaleFace }) {
-  return (
-    <span className="relative flex">
-      {/* The green line on the face and the same white halo a mention has. */}
-      <span className="flex rounded-full shadow-[0_0_0_3px_white] ring-[1.5px] ring-success">
-        <UserAvatar seed={face.visitor} size={20} />
-      </span>
-      <span className="absolute -bottom-0.5 -left-0.5 flex">
-        <SaleGlyph />
-      </span>
       <FaceBadge more={face.more} />
     </span>
   );
@@ -111,21 +83,11 @@ function NoteMarkerFace({ count }: { count: number }) {
   );
 }
 
-/** Stacking order, bottom first: sales sit nearest the axis, notes on top. */
+/** Stacking order, bottom first: mentions sit nearest the axis, notes on top. */
 export const OVERVIEW_MARKER_KINDS: Record<
   OverviewMarkerKind,
   EventMarkerKind<OverviewMarkerPayload>
 > = {
-  sale: {
-    describe: (count) => plural(count, "sale", "sales"),
-    glyph: <SaleGlyph />,
-    face: (items) => {
-      const face = saleFace(
-        items.flatMap((item) => (item.payload.kind === "sale" ? [item.payload.sale] : []))
-      );
-      return face ? <SaleMarkerFace face={face} /> : null;
-    },
-  },
   mention: {
     describe: (count) => plural(count, "mention", "mentions"),
     glyph: <MentionGlyph />,

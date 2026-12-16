@@ -3,34 +3,20 @@ import { cn } from "@/lib/utils";
 
 /**
  * The overview chart's marker glyphs, shared by the marker layer, its legend
- * and the day tooltip so a sale looks the same everywhere it is mentioned.
+ * and the day tooltip so a mark looks the same everywhere it is named.
  *
- * Three shapes as well as colours, so the kinds tell apart without colour
- * vision: a sale is a diamond in the success green the app uses for money that
- * landed, a mention a round dot in ink, and a note the app's flag icon in a
- * lighter ink (a note is the team's own, so it stays neutral). On the plot a
- * white ring (the flag: a halo) lifts each one off what is behind it.
+ * Shapes as well as colours, so the kinds tell apart without colour vision: a
+ * mention is a round dot in ink, and a note the app's flag icon in a lighter
+ * ink (a note is the team's own, so it stays neutral). On the plot a white
+ * ring (the flag: a halo) lifts each one off what is behind it.
  *
- * `tone="dark"` is the same two filled shapes for the dark tooltip. The light
- * ring and the ink fill read there as a hollow white ring (the dark fill
- * vanishes into the dark surface), so on dark the ink turns light, as ink
- * does on a dark surface, and the ring becomes a faint light outline.
+ * `tone="dark"` is the same shapes for the dark tooltip. The light ring and
+ * the ink fill read there as a hollow white ring (the dark fill vanishes into
+ * the dark surface), so on dark the ink turns light, as ink does on a dark
+ * surface, and the ring becomes a faint light outline.
  */
 
 type GlyphProps = { muted?: boolean; tone?: "light" | "dark" };
-
-export function SaleGlyph({ muted = false, tone = "light" }: GlyphProps) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "block size-1.5 rotate-45 rounded-xs ring-1",
-        tone === "dark" ? "ring-white/40" : "ring-white",
-        muted ? "bg-success/30" : "bg-success"
-      )}
-    />
-  );
-}
 
 export function MentionGlyph({ muted = false, tone = "light" }: GlyphProps) {
   return (
