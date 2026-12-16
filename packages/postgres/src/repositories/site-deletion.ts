@@ -17,6 +17,7 @@ import { SITE_DELETION_JOB_TYPE, enqueueJob } from './jobs.ts'
 import { enqueueOutbox } from './outbox.ts'
 import { eraseSiteMetaAdsConnection } from './meta-ads.ts'
 import { eraseSiteSearchConsoleConnection } from './search-console.ts'
+import { eraseSiteAlertChannels } from './alerts.ts'
 import { eraseSiteRevenueCredentials } from './revenue-credentials.ts'
 import { apiKeys } from '../schema/api-keys.ts'
 import { funnels } from '../schema/funnels.ts'
@@ -29,6 +30,14 @@ import { chartNotes } from '../schema/chart-notes.ts'
 import { mentionAvatars, mentions, siteMentionSettings } from '../schema/mentions.ts'
 import { metaAdsConnections, metaAdsDailySpend } from '../schema/meta-ads.ts'
 import { searchConsoleConnections } from '../schema/search-console.ts'
+import {
+  alertChannels,
+  alertDeliveries,
+  alertEmailRecipients,
+  alertEvents,
+  alertRules,
+  alertTelegramLinks,
+} from '../schema/alerts.ts'
 import {
   deletionRequests,
   deletionTargets,
@@ -427,6 +436,11 @@ export async function startSiteDeletion(
     const searchConsoleRevoked = await eraseSiteSearchConsoleConnection(tx, {
       siteId: input.siteId,
     })
+    // Alert channels (migration 0056), for the same reason: a Telegram chat id
+    // and a webhook URL and secret are ciphertext the site must not keep, and
+    // with no channel left the worker stops evaluating the site at once. The
+    // history stays for `postgres_purge`, which counts it.
+    const alertChannelsRevoked = await eraseSiteAlertChannels(tx, { siteId: input.siteId })
 
     await writeAudit(tx, {
       // A deletion nobody requested is the sweeper's, and recording it against a
@@ -446,6 +460,7 @@ export async function startSiteDeletion(
         revoked_revenue_credentials: revenueRevoked,
         revoked_meta_ads_connections: metaAdsRevoked,
         revoked_search_console_connections: searchConsoleRevoked,
+        revoked_alert_channels: alertChannelsRevoked,
       },
     })
 
@@ -677,6 +692,15 @@ export async function purgeSitePostgres(
         id: siteDomains.id,
       }),
     )
+    // Alert email opt-ins (migration 0056) reference `site_members` with a
+    // cascade, so they go first: deleted by the membership's cascade they would
+    // leave this target counting zero for rows that did exist.
+    await removeFrom('alert_email_recipients', () =>
+      tx
+        .delete(alertEmailRecipients)
+        .where(eq(alertEmailRecipients.siteId, input.siteId))
+        .returning({ id: alertEmailRecipients.memberId }),
+    )
     await removeFrom('site_members', () =>
       tx.delete(siteMembers).where(eq(siteMembers.siteId, input.siteId)).returning({
         id: siteMembers.id,
@@ -888,6 +912,40 @@ export async function purgeSitePostgres(
         .delete(searchConsoleConnections)
         .where(eq(searchConsoleConnections.siteId, input.siteId))
         .returning({ id: searchConsoleConnections.siteId }),
+    )
+    // Alerts (migration 0056). Children before parents, for the
+    // `import_uploads` reason: deliveries reference the alert and the channel,
+    // a link references its channel. The channels normally went when the
+    // deletion started; named so one that outlived the start is still counted.
+    await removeFrom('alert_deliveries', () =>
+      tx
+        .delete(alertDeliveries)
+        .where(eq(alertDeliveries.siteId, input.siteId))
+        .returning({ id: alertDeliveries.id }),
+    )
+    await removeFrom('alert_events', () =>
+      tx
+        .delete(alertEvents)
+        .where(eq(alertEvents.siteId, input.siteId))
+        .returning({ id: alertEvents.id }),
+    )
+    await removeFrom('alert_telegram_links', () =>
+      tx
+        .delete(alertTelegramLinks)
+        .where(eq(alertTelegramLinks.siteId, input.siteId))
+        .returning({ id: alertTelegramLinks.id }),
+    )
+    await removeFrom('alert_channels', () =>
+      tx
+        .delete(alertChannels)
+        .where(eq(alertChannels.siteId, input.siteId))
+        .returning({ id: alertChannels.id }),
+    )
+    await removeFrom('alert_rules', () =>
+      tx
+        .delete(alertRules)
+        .where(eq(alertRules.siteId, input.siteId))
+        .returning({ id: alertRules.siteId }),
     )
     // The attribution job's control row (ADR-0033, D6/D8; migration 0036).
     //

@@ -302,3 +302,31 @@ export {
   type MentionAvatarFetchOptions,
   type MentionAvatarFetchResult,
 } from './mention-avatar.ts'
+
+/**
+ * Alerts (Postgres migration 0056): the Telegram Bot API client the worker
+ * delivers and links chats with, and the signed, address-checked webhook.
+ */
+export {
+  createTelegramBotClient,
+  telegramChatLabel,
+  type TelegramBotClient,
+  type TelegramBotClientConfig,
+  type TelegramChat,
+  type TelegramFailure,
+  type TelegramFailureReason,
+  type TelegramUpdate,
+} from './telegram.ts'
+
+export {
+  createAlertWebhookSender,
+  isBlockedWebhookAddress,
+  normalizeAlertWebhookUrl,
+  signAlertWebhook,
+  type AlertWebhookOutcome,
+  type AlertWebhookRequest,
+  type AlertWebhookSendInput,
+  type AlertWebhookSender,
+  type AlertWebhookSenderConfig,
+  type AlertWebhookTransportResult,
+} from './alert-webhook.ts'

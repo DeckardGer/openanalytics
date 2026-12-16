@@ -27,6 +27,10 @@ export interface EmailOutboxPayload {
      * only kind nobody asked to receive — which is why its recipient is always
      * the address of the account that pressed the button, never a field. */
     | 'deployment_test'
+    /** An alert a site member opted in to by email (migration 0056). Its
+     * recipient is a member's own account address, read at send time; nothing
+     * submitted to the site reaches it. */
+    | 'alert'
   readonly to: string
   readonly subject: string
   readonly html: string
@@ -62,7 +66,8 @@ export function parseEmailOutboxPayload(value: unknown): EmailOutboxPayload {
     kind !== 'billing_transfer_offer' &&
     kind !== 'rapid_burn' &&
     kind !== 'form_notification' &&
-    kind !== 'deployment_test'
+    kind !== 'deployment_test' &&
+    kind !== 'alert'
   ) {
     throw new Error('email outbox payload has an unknown kind')
   }

@@ -18,7 +18,7 @@ import { users } from './auth.ts'
  *   `revenue_credentials` precedent.
  */
 
-export type DeploymentSettingScope = 'email' | 'assistant'
+export type DeploymentSettingScope = 'email' | 'assistant' | 'telegram'
 
 /** The stored non-secret half of the mail transport. */
 export interface EmailDeploymentSettings {
@@ -52,7 +52,7 @@ export const deploymentSettings = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    check('deployment_settings_scope_check', sql`${t.scope} IN ('email', 'assistant')`),
+    check('deployment_settings_scope_check', sql`${t.scope} IN ('email', 'assistant', 'telegram')`),
     // Written together or not at all — a ciphertext with no version decrypts as
     // 'malformed', which names the wrong fault.
     check(

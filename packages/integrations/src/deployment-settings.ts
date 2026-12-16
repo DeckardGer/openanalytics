@@ -19,7 +19,7 @@ import { SMTP_DEFAULT_PORT, SMTP_IMPLICIT_TLS_PORT } from './email.ts'
  * the worker's email drain down with it.
  */
 
-export type DeploymentSettingScopeName = 'email' | 'assistant'
+export type DeploymentSettingScopeName = 'email' | 'assistant' | 'telegram'
 
 /**
  * Binds a ciphertext to the row it belongs to. `scope` is the table's primary

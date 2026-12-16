@@ -224,3 +224,13 @@ export {
   toCrawlerHitRow,
   type CrawlerHitRow,
 } from './crawler-hits.ts'
+
+export {
+  createAlertsReader,
+  type AlertsReader,
+  type AlertsReaderOptions,
+  type ChargeSource,
+  type RankedRow,
+  type SiteActivity,
+  type SummaryFigures,
+} from './alerts-reader.ts'
