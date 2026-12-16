@@ -1255,6 +1255,13 @@ Found in review of the release candidate, in features this release adds.
   labelled Facebook or Reddit, each with part of the money. Revenue by source
   and lifetime value by referrer now fold a source's hosts into one row, as
   the Sources card does, under the host that earned the most.
+- **Hovering a breakdown row no longer flickers.** The white highlight and the
+  row's bar answered two different hovers (React state and CSS `:hover`), so
+  crossing the gap between rows or leaving the list showed one without the
+  other, and the highlight vanished instead of fading. Both now follow one
+  state and fade together, and the bar is a thin line under the row instead
+  of a fill behind it, so the white highlight is the row's only background
+  and no bar changes colour as it glides past.
 - **An application reads revenue only when its authorization carries
   `revenue:read`.** The Search Console landing pages on
   `/v1/sites/{site_id}/marketing/search-console/landing-pages` open to an
