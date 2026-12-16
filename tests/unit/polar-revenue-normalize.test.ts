@@ -160,6 +160,67 @@ describe('normalizeEvent — orders become charges', () => {
   })
 })
 
+describe('the checkout reference (oa.checkoutRef, Polar linking)', () => {
+  /**
+   * The site passes the `oa_`-prefixed reference the tracker handed it into the
+   * Polar checkout's metadata: `oa_ref` when it creates the checkout itself, or
+   * `reference_id`, the one key a Polar checkout LINK copies from its query
+   * string. Polar copies checkout metadata onto the order and the subscription,
+   * and (source, not docs) a renewal order carries the subscription's metadata.
+   */
+  const REF = 'oa_01935a6e-1234-7567-8901-234567890123'
+  const normalizedOf = (order: Record<string, unknown>) =>
+    normalizeOne(polarEvent('order.paid', polarOrder(order))).observations[0]!.normalized
+
+  it('reads it from the order metadata under oa_ref', () => {
+    const normalized = normalizedOf({ metadata: { oa_ref: REF } })
+    expect(normalized.checkout_reference).toBe(REF)
+    // The customer's own external id is still the client reference.
+    expect(normalized.client_reference_id).toBe('site_user_1')
+  })
+
+  it('reads it from a checkout link’s reference_id, and never as a user reference', () => {
+    const normalized = normalizedOf({
+      metadata: { reference_id: REF },
+      customer: { id: 'cust_test_1', external_id: null },
+    })
+    expect(normalized.checkout_reference).toBe(REF)
+    // It is a checkout's reference, not a person's: hashing it as an
+    // identify() id would only produce a pseudonym that joins nothing.
+    expect(normalized.client_reference_id).toBe('')
+  })
+
+  it('reads a renewal’s from the subscription it pays', () => {
+    const normalized = normalizedOf({
+      billing_reason: 'subscription_cycle',
+      checkout_id: null,
+      metadata: {},
+      subscription_id: 'sub_test_1',
+      subscription: { id: 'sub_test_1', checkout_id: 'chk_test_1', metadata: { oa_ref: REF } },
+    })
+    expect(normalized.checkout_reference).toBe(REF)
+  })
+
+  it('keeps nothing that is not exactly the tracker’s shape', () => {
+    for (const value of [
+      'user_123',
+      'site_order_1',
+      REF.toUpperCase(),
+      REF.slice(3),
+      `${REF}x`,
+      ' ' + REF,
+    ]) {
+      const normalized = normalizedOf({ metadata: { oa_ref: value, reference_id: value } })
+      expect(normalized.checkout_reference, value).toBeUndefined()
+    }
+  })
+
+  it('leaves the field out entirely when there is none, so stored hashes do not move', () => {
+    const normalized = normalizedOf({})
+    expect('checkout_reference' in normalized).toBe(false)
+  })
+})
+
 describe('normalizeEvent — refunds', () => {
   it('reads refund.created with its parent order', () => {
     const event = normalizeOne(polarEvent('refund.created', polarRefund()))

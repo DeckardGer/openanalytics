@@ -319,9 +319,57 @@ function siteReference(object: Record<string, unknown>): string {
   if (!metadata) return ''
   for (const key of ['oa_external_id', 'reference_id']) {
     const value = asString(metadata[key])
-    if (value !== null && value !== '') return value
+    // A checkout reference is not a person: see `checkoutReference`.
+    if (value !== null && value !== '' && !CHECKOUT_REFERENCE.test(value)) return value
   }
   return ''
+}
+
+/**
+ * The shape of the reference `oa.checkoutRef()` mints: `oa_` and a lowercase
+ * UUIDv7. Exact, so a site's own id under the same key is never taken for one.
+ */
+const CHECKOUT_REFERENCE =
+  /^oa_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/** Where a reference may be: OA's own key first, then the checkout-link key. */
+const CHECKOUT_REFERENCE_KEYS = ['oa_ref', 'reference_id'] as const
+
+/**
+ * The site's checkout reference on an order, or null (Polar linking).
+ *
+ * The tracker's `oa.checkoutRef()` hands the site a reference and records it
+ * against the visitor; the site puts it in the Polar checkout's metadata, as
+ * `oa_ref` on a checkout it creates or as `reference_id` on a checkout link
+ * (the one key a link copies from its query string into the checkout's
+ * metadata, https://polar.sh/docs/features/checkout/links). Polar copies
+ * checkout metadata onto the order and the subscription it creates
+ * (https://polar.sh/docs/features/checkout/session, "Metadata").
+ *
+ * A renewal order has no checkout. It carries the subscription's metadata
+ * (source, not docs: `build_subscription_order` in polarsource/polar sets the
+ * order's `user_metadata` from the subscription), and the order payload also
+ * expands its subscription, whose metadata is read as the fallback. Renewals
+ * link through their subscription in the matcher anyway; this only lets a
+ * renewal stand on its own reference when the first order is out of reach.
+ *
+ * Only a value of exactly the tracker's shape is returned, so nothing a site
+ * stores under the same key for its own purposes — a user id, an order
+ * number — is ever kept here.
+ */
+function checkoutReference(object: Record<string, unknown>): string | null {
+  const sources = [
+    asRecord(object['metadata']),
+    asRecord(asRecord(object['subscription'])?.['metadata']),
+  ]
+  for (const metadata of sources) {
+    if (!metadata) continue
+    for (const key of CHECKOUT_REFERENCE_KEYS) {
+      const value = asString(metadata[key])
+      if (value !== null && CHECKOUT_REFERENCE.test(value)) return value
+    }
+  }
+  return null
 }
 
 /**
@@ -459,8 +507,9 @@ function normalizeOrder(
   if (objectId === null || currency === null || gross === null || created === null) return null
 
   const product = asRecord(object['product'])
+  const reference = checkoutReference(object)
 
-  return {
+  const observation: RevenueObservation = {
     objectId,
     objectKind: 'charge',
     snapshotAt: created,
@@ -483,6 +532,11 @@ function normalizeOrder(
       },
     ),
   }
+  // Set only when there is one: an absent field keeps the payload hash of
+  // every order stored before the field existed (`canonicalize` skips it).
+  return reference === null
+    ? observation
+    : { ...observation, normalized: { ...observation.normalized, checkout_reference: reference } }
 }
 
 /**
