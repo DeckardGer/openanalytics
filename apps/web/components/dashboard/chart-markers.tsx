@@ -11,12 +11,16 @@ import {
   NoteGlyph,
   RevenueGlyph,
 } from "@/components/dashboard/chart-marker-glyphs";
-import { NoteForm, NotesSection, type NoteActions } from "@/components/dashboard/chart-notes";
+import {
+  MarkerDayHeader,
+  NoteForm,
+  NotesSection,
+  type NoteActions,
+} from "@/components/dashboard/chart-notes";
 import { PlusIcon } from "@/components/icons/hugeicons";
 import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover";
 import {
   OVERVIEW_MARKER_KINDS,
-  plural,
   type OverviewMarkerItem,
   type OverviewMarkerKind,
   type OverviewMarkerPayload,
@@ -494,19 +498,19 @@ function BucketPopover({
     item.payload.kind === "note" ? [item.payload.note] : []
   );
 
+  // One left edge for the whole popover: the header line, each mention or
+  // note, and the links and buttons under them.
   return (
-    <div className="flex flex-col gap-3 text-sm">
-      <p className="text-xs font-medium text-muted-foreground">
-        {bucketLabel(new Date(bucket.startMs))}
-      </p>
+    <div className="flex flex-col gap-2.5 text-sm">
+      <MarkerDayHeader
+        day={bucketLabel(new Date(bucket.startMs))}
+        mentions={posts.length}
+        notes={bucketNotes.length}
+      />
 
       {posts.length > 0 ? (
-        <section className="flex flex-col gap-1.5">
-          <p className="flex items-center gap-2 font-medium">
-            <MentionGlyph />
-            {plural(posts.length, "mention", "mentions")}
-          </p>
-          <ul className="flex flex-col gap-1.5 pl-4">
+        <section aria-label="Mentions" className="flex flex-col gap-2">
+          <ul className="flex flex-col gap-2">
             {posts.slice(0, PREVIEW).map((post) => (
               <li className="flex items-start gap-2 text-xs leading-5" key={post.id}>
                 <MentionAvatar author={post.author} size={20} />
@@ -524,7 +528,7 @@ function BucketPopover({
       {bucketNotes.length > 0 || noteActions ? (
         <div
           className={cn(
-            posts.length > 0 && "border-t border-border pt-3"
+            posts.length > 0 && "border-t border-border pt-2.5"
           )}
         >
           <NotesSection
@@ -543,7 +547,7 @@ function BucketPopover({
 function PopoverLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
     <Link
-      className="self-start rounded-sm pl-4 text-xs font-medium text-foreground/80 underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      className="self-start rounded-sm text-xs font-medium text-foreground/80 underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
       href={href}
     >
       {children}

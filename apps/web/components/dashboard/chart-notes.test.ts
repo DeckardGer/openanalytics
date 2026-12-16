@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { ChartNote } from "@/lib/api"
-import { NoteForm, NotesSection, type NoteActions } from "./chart-notes"
+import { MarkerDayHeader, NoteForm, NotesSection, type NoteActions } from "./chart-notes"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -34,6 +34,13 @@ const text = (html: string) =>
     .replace(/\s+/g, " ")
     .trim()
 
+/** Static markup as a DOM, to ask it about one element. */
+const parse = (html: string) => {
+  const box = document.createElement("div")
+  box.innerHTML = html
+  return box
+}
+
 const section = (canWrite: boolean, notes: ChartNote[] = [note()]) =>
   renderToStaticMarkup(
     createElement(NotesSection, {
@@ -45,9 +52,10 @@ const section = (canWrite: boolean, notes: ChartNote[] = [note()]) =>
   )
 
 describe("the notes in a marker's popover", () => {
-  it("lists each note's text, author and time", () => {
+  it("lists each note's text, author and time, under no heading of its own", () => {
     const out = text(section(false, [note(), note({ id: "n2", created_by: null, text: "Ghost" })]))
-    expect(out).toContain("2 notes")
+    // The count is the popover's header line now (`MarkerDayHeader`).
+    expect(out).not.toContain("2 notes")
     expect(out).toContain("Launch post went live second line")
     expect(out).toContain("Ada Lovelace")
     expect(out).toContain("12:00")
@@ -55,30 +63,93 @@ describe("the notes in a marker's popover", () => {
     expect(out).toContain("Ghost")
   })
 
-  it("keeps the note's own line breaks", () => {
-    expect(section(false)).toContain("whitespace-pre-line")
+  it("puts the author's initials, name and time on a small top line, then the text", () => {
+    const card = parse(section(false)).querySelector("li") as HTMLElement
+    const meta = card.querySelector("[data-note-meta]") as HTMLElement
+    const body = card.querySelector("[data-note-text]") as HTMLElement
+    // The meta line comes first, then the text.
+    expect(meta.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The app's initials avatar, the one the mentions above it wear.
+    expect(meta.textContent).toBe("ALAda Lovelace · 12:00")
+    expect(meta.className).toContain("text-xs")
+    // The text is what the card is for: reading size, not the meta's.
+    expect(body.className).toContain("text-sm")
+    expect(body.className).toContain("text-foreground")
+  })
+
+  it("gives a note with no author no initials, only its time", () => {
+    const meta = parse(section(false, [note({ created_by: null })])).querySelector("[data-note-meta]")
+    expect(meta?.textContent).toBe("12:00")
+  })
+
+  it("keeps the note's own line breaks, and breaks a word too long for the card", () => {
+    const html = section(false)
+    expect(html).toContain("whitespace-pre-line")
+    expect(html).toContain("[overflow-wrap:anywhere]")
+  })
+
+  it("draws a thin line between notes", () => {
+    expect(section(false, [note(), note({ id: "n2" })])).toMatch(/<ul[^>]*class="[^"]*divide-y/)
   })
 
   it("gives a viewer no way to add, edit or delete", () => {
-    const out = text(section(false))
-    expect(out).not.toContain("Edit")
-    expect(out).not.toContain("Delete")
-    expect(out).not.toContain("Add note")
+    const html = section(false)
+    expect(html).not.toContain("Edit note")
+    expect(html).not.toContain("Delete note")
+    expect(text(html)).not.toContain("Add note")
   })
 
-  it("gives an owner or admin edit and delete on every note, and add for the bucket", () => {
+  it("gives an owner or admin edit and delete on every note, as named icons", () => {
     const html = section(true, [note(), note({ id: "n2" })])
-    const out = text(html)
-    expect(out.match(/Edit/g)).toHaveLength(2)
-    expect(out.match(/Delete/g)).toHaveLength(2)
-    expect(out).toContain("Add note")
+    expect(html.match(/aria-label="Edit note: /g)).toHaveLength(2)
+    expect(html.match(/aria-label="Delete note: /g)).toHaveLength(2)
+    // Icons, not words: nothing reads "Edit" or "Delete" on the card.
+    expect(text(html)).not.toMatch(/\b(Edit|Delete)\b/)
     // Named per note, so a screen reader hears which one it is.
     expect(html).toContain('aria-label="Edit note: Launch post went live')
+    expect(html).toContain('title="Edit note"')
+    expect(html).toContain('title="Delete note"')
   })
 
-  it("offers an owner or admin a note in a bucket that has none yet", () => {
+  it("shows a note's actions on hover or focus, and always on a touch screen", () => {
+    const actionsClass = parse(section(true)).querySelector("[data-note-actions]")?.className ?? ""
+    expect(actionsClass).toContain("[@media(hover:hover)]:opacity-0")
+    expect(actionsClass).toContain("group-hover/note:opacity-100")
+    expect(actionsClass).toContain("group-focus-within/note:opacity-100")
+  })
+
+  it("turns the trash red under the pointer", () => {
+    const box = parse(section(true))
+    const trash = box.querySelector('button[aria-label^="Delete note"]')?.className ?? ""
+    const pencil = box.querySelector('button[aria-label^="Edit note"]')?.className ?? ""
+    expect(trash).toContain("hover:text-destructive-foreground")
+    expect(pencil).not.toContain("destructive")
+  })
+
+  it("offers an owner or admin a full-width Add note, and one in a bucket with no notes yet", () => {
+    expect(section(true)).toMatch(/<button[^>]*class="[^"]*\bw-full\b[^"]*"[^>]*>(<svg[\s\S]*?<\/svg>)?Add note<\/button>/)
     expect(text(section(true, []))).toContain("Add note")
     expect(section(false, [])).toBe("")
+  })
+})
+
+describe("the popover's header line", () => {
+  const header = (props: Parameters<typeof MarkerDayHeader>[0]) =>
+    renderToStaticMarkup(createElement(MarkerDayHeader, props))
+
+  it("is one quiet line: the day, then how many notes, by the flag", () => {
+    const html = header({ day: "Wed, Nov 18", notes: 1, mentions: 0 })
+    expect(text(html)).toBe("Wed, Nov 18 · 1 note")
+    expect(html).toContain("<svg")
+    expect(html).toContain("text-xs")
+    expect(text(header({ day: "Wed, Nov 18", notes: 3, mentions: 0 }))).toBe("Wed, Nov 18 · 3 notes")
+  })
+
+  it("counts mentions the same way, before the notes", () => {
+    expect(text(header({ day: "Wed, Nov 18", notes: 1, mentions: 2 }))).toBe(
+      "Wed, Nov 18 · 2 mentions · 1 note"
+    )
+    expect(text(header({ day: "Wed, Nov 18", notes: 0, mentions: 1 }))).toBe("Wed, Nov 18 · 1 mention")
   })
 })
 
@@ -449,6 +520,27 @@ describe("editing and deleting in the popover, in a DOM", () => {
     expect(field.value).toBe("13:59")
   })
 
+  it("asks inline before deleting, and deletes nothing until confirmed", async () => {
+    // happy-dom has no `confirm`; a stand-in shows whether it was asked.
+    const confirmSpy = vi.fn(() => true)
+    const realConfirm = window.confirm
+    window.confirm = confirmSpy
+    const { el, writes } = popover()
+    await click(buttonNamed(el, /^Delete note/))
+    expect(el.textContent).toContain("Delete this note?")
+    expect(writes.remove).not.toHaveBeenCalled()
+    await click(buttonNamed(el, "Cancel"))
+    expect(el.textContent).not.toContain("Delete this note?")
+    expect(writes.remove).not.toHaveBeenCalled()
+
+    await click(buttonNamed(el, /^Delete note/))
+    await click(buttonNamed(el, "Delete"))
+    expect(writes.remove).toHaveBeenCalledTimes(1)
+    // The page's own question, never the browser's.
+    expect(confirmSpy).not.toHaveBeenCalled()
+    window.confirm = realConfirm
+  })
+
   it("puts focus on Cancel when Delete asks to confirm", async () => {
     const { el } = popover()
     await click(buttonNamed(el, /^Delete note/))
@@ -460,7 +552,7 @@ describe("editing and deleting in the popover, in a DOM", () => {
     await click(buttonNamed(el, /^Delete note/))
     press(buttonNamed(el, "Cancel"), { key: "Escape" })
     expect(writes.outside).not.toHaveBeenCalled()
-    expect(el.textContent).not.toContain("for everyone on the site")
+    expect(el.textContent).not.toContain("Delete this note?")
     expect(document.activeElement).toBe(buttonNamed(el, /^Delete note/))
   })
 

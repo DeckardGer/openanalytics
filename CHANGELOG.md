@@ -1227,6 +1227,13 @@ Found in review of the release candidate, in features this release adds.
 - **The overview chart no longer marks sales.** The revenue bars are the
   money; a sale's face on most days crowded them and led nowhere. Mentions
   and notes stay.
+- **A day's notes read first in its popover.** One quiet line names the day
+  and what it holds ("Wed, Nov 18 · 1 note"); each note is its author's
+  initials, name and time, then the text at reading size, with a hairline
+  between notes. Edit and delete are a pencil and a trash at the end of the
+  note's line, shown on hover or focus and always on a touch screen; delete
+  asks "Delete this note?" in place. "Add note" is a full-width button under
+  the notes.
 
 #### Fixed
 

@@ -1,8 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { NoteGlyph } from "@/components/dashboard/chart-marker-glyphs";
-import { PlusIcon } from "@/components/icons/hugeicons";
+import { MentionGlyph } from "@/components/dashboard/chart-marker-glyphs";
+import { MentionAvatar } from "@/components/dashboard/mention-avatar";
+import {
+  DeleteIcon,
+  FlagIcon,
+  PencilEditIcon,
+  PlusIcon,
+} from "@/components/icons/hugeicons";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
 import { Textarea } from "@/components/ui/textarea";
@@ -204,17 +210,26 @@ export function NoteForm({
   );
 }
 
-/** A small text button for a note's row: quiet until pointed at. */
-function RowAction({
+/**
+ * A note's pencil or trash: a small icon button at the end of its top line,
+ * quiet until pointed at. `danger` turns the trash red under the pointer.
+ * The name a screen reader hears is `aria-label`; `title` is the word a
+ * pointer gets on hover.
+ */
+function IconAction({
   children,
   className,
+  danger = false,
   ...props
-}: React.ComponentProps<"button">) {
+}: React.ComponentProps<"button"> & { danger?: boolean }) {
   // `ref` is an ordinary prop in React 19, carried by the spread below.
   return (
     <button
       className={cn(
-        "cursor-pointer rounded-sm text-xs font-medium text-muted-foreground outline-none transition-colors duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:hover:text-foreground",
+        "flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5",
+        danger
+          ? "[@media(hover:hover)]:hover:bg-destructive/8 [@media(hover:hover)]:hover:text-destructive-foreground"
+          : "[@media(hover:hover)]:hover:bg-black/5 [@media(hover:hover)]:hover:text-foreground",
         className
       )}
       type="button"
@@ -222,6 +237,55 @@ function RowAction({
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * The marker popover's first line: the day, then what it holds, each count
+ * by its own mark ("Wed, Nov 18 · 2 mentions · 1 note"). One quiet line in
+ * place of a heading per kind, so the notes themselves are what reads first.
+ */
+export function MarkerDayHeader({
+  day,
+  notes,
+  mentions,
+}: {
+  /** "Wed, Nov 18" — the chart tooltip's own title for the bucket. */
+  day: string;
+  notes: number;
+  mentions: number;
+}) {
+  const counts = [
+    mentions > 0
+      ? {
+          key: "mention",
+          mark: <MentionGlyph />,
+          words: plural(mentions, "mention", "mentions"),
+        }
+      : null,
+    notes > 0
+      ? {
+          key: "note",
+          mark: <FlagIcon aria-hidden="true" className="block" size={12} strokeWidth={2} />,
+          words: plural(notes, "note", "notes"),
+        }
+      : null,
+  ].filter((entry) => entry !== null);
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 text-xs leading-5 text-muted-foreground">
+      <span className="font-medium text-foreground/80">{day}</span>
+      {counts.map((count) => (
+        <React.Fragment key={count.key}>
+          <span aria-hidden="true">·</span>
+          <span className="inline-flex items-center gap-1">
+            <span aria-hidden="true" className="flex size-3 items-center justify-center">
+              {count.mark}
+            </span>
+            {count.words}
+          </span>
+        </React.Fragment>
+      ))}
+    </p>
   );
 }
 
@@ -242,9 +306,13 @@ type FocusTarget =
   | { kind: "confirm" };
 
 /**
- * A bucket's notes in its marker popover: each note's text, author and time.
- * With `actions`, every note gets Edit and Delete in place, and the bucket an
- * "Add note" that starts at the bucket's own start.
+ * A bucket's notes in its marker popover. Each note is a small top line (the
+ * author's initials, name and time) over its text, which is the one thing at
+ * reading size; a hairline parts one note from the next, and there is no
+ * heading (the popover's `MarkerDayHeader` counts them). With `actions`, each
+ * note's line ends in a pencil and a trash, shown while the note is hovered or
+ * holds focus and always on a touch screen, and the bucket gets a full-width
+ * "Add note" that starts at the bucket's own start. Delete asks in place.
  *
  * `onEngagedChange` tells the popover a form or a confirmation is open, so a
  * pointer drifting off it does not throw away what was typed.
@@ -323,7 +391,7 @@ export function NotesSection({
 
   return (
     <section
-      className="flex flex-col gap-1.5"
+      className="flex flex-col"
       onBlur={(event) => {
         // Only a move to a real element elsewhere is leaving; a removed
         // element blurs to nothing.
@@ -335,20 +403,14 @@ export function NotesSection({
       }}
     >
       {notes.length > 0 ? (
-        <p className="flex items-center gap-2 font-medium">
-          <span className="flex size-2 items-center justify-center">
-            <NoteGlyph />
-          </span>
-          {plural(notes.length, "note", "notes")}
-        </p>
-      ) : null}
-      {notes.length > 0 ? (
-        <ul className="flex flex-col gap-2.5 pl-4">
+        // One left edge for every line in the popover: no indent under a
+        // heading, and a hairline between notes instead of a gap.
+        <ul className="flex flex-col divide-y divide-border">
           {notes.map((note) => {
             const at = new Date(note.at);
             if (actions && mode.kind === "editing" && mode.id === note.id) {
               return (
-                <li key={note.id}>
+                <li className="py-2.5 first:pt-0 last:pb-0" key={note.id}>
                   <NoteForm
                     initialAtMs={at.getTime()}
                     initialText={note.text}
@@ -376,32 +438,54 @@ export function NotesSection({
               );
             }
             const deleting = mode.kind === "deleting" && mode.id === note.id ? mode : null;
-            const author = note.created_by?.name ?? null;
+            const author = note.created_by?.name?.trim() || null;
+            const excerpt = note.text.slice(0, 40);
             return (
-              <li className="flex flex-col gap-0.5" key={note.id}>
-                <p className="whitespace-pre-line break-words text-xs leading-5 select-text">
-                  {note.text}
-                </p>
-                <div className="flex items-center gap-3 text-xs leading-5">
-                  <span className="min-w-0 truncate text-muted-foreground">
-                    {author ? `${author} · ` : ""}
+              <li
+                className="group/note flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0"
+                key={note.id}
+              >
+                <div
+                  className="flex min-h-6 items-center gap-2 text-xs leading-5 text-muted-foreground"
+                  data-note-meta=""
+                >
+                  {author ? (
+                    <MentionAvatar
+                      author={{ name: author, handle: "", avatar_url: null }}
+                      size={20}
+                    />
+                  ) : null}
+                  <span className="min-w-0 truncate">
+                    {author ? (
+                      <>
+                        <span className="font-medium text-foreground/80">{author}</span>
+                        {" · "}
+                      </>
+                    ) : null}
                     <span className="tabular-nums">{timeLabel(at)}</span>
                   </span>
                   {actions && !deleting ? (
-                    <span className="ml-auto flex shrink-0 items-center gap-2.5">
-                      <RowAction
-                        aria-label={`Edit note: ${note.text.slice(0, 40)}`}
+                    // Out of the way until the note is pointed at or holds
+                    // focus; a touch screen has no hover, so there they stay.
+                    <span
+                      className="-my-0.5 -mr-1 ml-auto flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ease-out group-focus-within/note:opacity-100 group-hover/note:opacity-100 [@media(hover:hover)]:opacity-0"
+                      data-note-actions=""
+                    >
+                      <IconAction
+                        aria-label={`Edit note: ${excerpt}`}
                         onClick={() => setMode({ kind: "editing", id: note.id })}
                         ref={(node) => {
                           // Runs when React attaches the button, never in render.
                           if (node) editButtons.current.set(note.id, node);
                           else editButtons.current.delete(note.id);
                         }}
+                        title="Edit note"
                       >
-                        Edit
-                      </RowAction>
-                      <RowAction
-                        aria-label={`Delete note: ${note.text.slice(0, 40)}`}
+                        <PencilEditIcon aria-hidden="true" />
+                      </IconAction>
+                      <IconAction
+                        aria-label={`Delete note: ${excerpt}`}
+                        danger
                         onClick={() => {
                           focusNext.current = { kind: "confirm" };
                           setMode({ kind: "deleting", id: note.id, busy: false, error: null });
@@ -410,15 +494,22 @@ export function NotesSection({
                           if (node) deleteButtons.current.set(note.id, node);
                           else deleteButtons.current.delete(note.id);
                         }}
+                        title="Delete note"
                       >
-                        Delete
-                      </RowAction>
+                        <DeleteIcon aria-hidden="true" />
+                      </IconAction>
                     </span>
                   ) : null}
                 </div>
+                <p
+                  className="whitespace-pre-line text-sm leading-5 text-foreground select-text [overflow-wrap:anywhere]"
+                  data-note-text=""
+                >
+                  {note.text}
+                </p>
                 {actions && deleting ? (
                   <div
-                    className="mt-1 flex flex-col gap-1.5 rounded-md bg-black/4 p-2 outline-none"
+                    className="mt-1 flex flex-col gap-1.5 rounded-md bg-destructive/6 px-2 py-1.5 outline-none"
                     onKeyDown={(event) => {
                       // Escape leaves the confirmation, not the whole popover.
                       if (event.key !== "Escape") return;
@@ -432,45 +523,47 @@ export function NotesSection({
                     // Focus waits here while the delete runs (see below).
                     tabIndex={-1}
                   >
-                    <p className="text-xs leading-5">Delete this note for everyone on the site?</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs leading-5 font-medium">Delete this note?</p>
+                      <div className="flex shrink-0 gap-1">
+                        <Button
+                          onClick={() => close({ kind: "delete", id: note.id })}
+                          ref={confirmCancel}
+                          size="xs"
+                          variant="ghost"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          loading={deleting.busy}
+                          onClick={() => {
+                            // This button waits disabled; a focused button that
+                            // turns disabled drops focus to the page, and the
+                            // popover would take it from there. The
+                            // confirmation itself holds it instead.
+                            confirmGroup.current?.focus({ preventScroll: true });
+                            setMode({ ...deleting, busy: true, error: null });
+                            actions.remove(note.id).then(
+                              // The note's own buttons went with it.
+                              () => close({ kind: "add" }),
+                              (raised: unknown) => {
+                                focusNext.current = { kind: "confirm" };
+                                setMode({ ...deleting, busy: false, error: fail(raised).message });
+                              }
+                            );
+                          }}
+                          size="xs"
+                          variant="destructive"
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    </div>
                     {deleting.error ? (
                       <p className="text-xs leading-5 text-destructive-foreground" role="alert">
                         {deleting.error}
                       </p>
                     ) : null}
-                    <div className="flex justify-end gap-1.5">
-                      <Button
-                        onClick={() => close({ kind: "delete", id: note.id })}
-                        ref={confirmCancel}
-                        size="xs"
-                        variant="ghost"
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        loading={deleting.busy}
-                        onClick={() => {
-                          // This button waits disabled; a focused button that
-                          // turns disabled drops focus to the page, and the
-                          // popover would take it from there. The
-                          // confirmation itself holds it instead.
-                          confirmGroup.current?.focus({ preventScroll: true });
-                          setMode({ ...deleting, busy: true, error: null });
-                          actions.remove(note.id).then(
-                            // The note's own buttons went with it.
-                            () => close({ kind: "add" }),
-                            (raised: unknown) => {
-                              focusNext.current = { kind: "confirm" };
-                              setMode({ ...deleting, busy: false, error: fail(raised).message });
-                            }
-                          );
-                        }}
-                        size="xs"
-                        variant="destructive"
-                      >
-                        Delete
-                      </Button>
-                    </div>
                   </div>
                 ) : null}
               </li>
@@ -479,7 +572,7 @@ export function NotesSection({
         </ul>
       ) : null}
       {actions && mode.kind === "adding" ? (
-        <div className={cn(notes.length > 0 && "pt-1")}>
+        <div className={cn(notes.length > 0 && "mt-2.5 border-t border-border pt-2.5")}>
           <NoteForm
             initialAtMs={bucketStartMs}
             onCancel={() => close({ kind: "add" })}
@@ -497,14 +590,19 @@ export function NotesSection({
         </div>
       ) : null}
       {actions && mode.kind !== "adding" ? (
-        <RowAction
-          className="flex items-center gap-1 self-start pl-4"
+        <Button
+          className={cn(
+            "w-full border border-border text-foreground/80 [@media(hover:hover)]:hover:bg-black/4",
+            notes.length > 0 && "mt-3"
+          )}
           onClick={() => setMode({ kind: "adding" })}
           ref={addButton}
+          size="xs"
+          variant="ghost"
         >
-          <PlusIcon className="size-3.5" />
+          <PlusIcon aria-hidden="true" className="size-3.5" />
           Add note
-        </RowAction>
+        </Button>
       ) : null}
     </section>
   );

@@ -546,7 +546,13 @@ function MarkerPopoverContent({
 }) {
   const controls = useContext(MarkerControlsContext);
   return (
-    <PopoverPopup className="w-72 max-w-[calc(100vw-2rem)]" side="top" sideOffset={6}>
+    <PopoverPopup
+      // A little tighter than the app's popovers: a marker's popover is a
+      // glance at one day, sitting over the chart it describes.
+      className="w-72 max-w-[calc(100vw-2rem)] *:data-[slot=popover-viewport]:py-3 *:data-[slot=popover-viewport]:[--viewport-inline-padding:--spacing(3)]"
+      side="top"
+      sideOffset={6}
+    >
       {children(controls)}
     </PopoverPopup>
   );
