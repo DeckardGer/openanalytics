@@ -1311,6 +1311,10 @@ Found in review of the release candidate, in features this release adds.
   provider. They now keep their frame with the error and Try again; the
   Subscriptions card asks a retryable failure again once by itself first. A
   `403` or `404` still hides them.
+- **The transaction list says what a row is.** A trial's zero-value start
+  order read "€0.00 Charge · paid"; it reads "Trial started". A refund row
+  showed the provider's object id; it names the refunded product when that
+  charge is in the list ("Refund of …") and says "Refund" when it is not.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
