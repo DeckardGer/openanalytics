@@ -71,24 +71,22 @@ describe('the linking events are in no list of conversions', () => {
 
   class FakeGateway implements AnalyticsGateway {
     query<TRow = Record<string, unknown>>(operation: string): Promise<GatewayResult<TRow>> {
-      const rows = (
-        operation === 'analytics.freshness'
-          ? [{ watermark: '2026-07-23 14:35:00.000', buckets: '42' }]
-          : operation.startsWith('analytics.custom_event_samples')
-            ? []
-            : [
-                ['purchase', '40'],
-                ['oa:purchase', '40'],
-                ['oa:checkout', '55'],
-                ['oa:outbound_link', '7'],
-              ].map(([event_name, events]) => ({
-                event_name,
-                event_type: event_name === 'oa:outbound_link' ? 'custom_event' : 'conversion',
-                events,
-                billable_events: events,
-                visitors: events,
-              }))
-      ) as unknown as readonly TRow[]
+      const rows = (operation === 'analytics.freshness'
+        ? [{ watermark: '2026-07-23 14:35:00.000', buckets: '42' }]
+        : operation.startsWith('analytics.custom_event_samples')
+          ? []
+          : [
+              ['purchase', '40'],
+              ['oa:purchase', '40'],
+              ['oa:checkout', '55'],
+              ['oa:outbound_link', '7'],
+            ].map(([event_name, events]) => ({
+              event_name,
+              event_type: event_name === 'oa:outbound_link' ? 'custom_event' : 'conversion',
+              events,
+              billable_events: events,
+              visitors: events,
+            }))) as unknown as readonly TRow[]
       return Promise.resolve({
         operation,
         rows,

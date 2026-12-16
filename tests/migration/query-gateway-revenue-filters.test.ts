@@ -48,7 +48,11 @@ const MIGRATIONS_DIR = fileURLToPath(
 const FROM = '2026-08-10T00:00:00.000Z'
 const TO = '2026-08-11T00:00:00.000Z'
 const AS_OF = '2026-08-12T00:00:00.000Z'
-/** How far before the range a payment's visit may have begun and still be checked. */
+/**
+ * How far before the range a visit may have begun and still be checked against
+ * a clause answered from a window (a page, a hostname, an event, a channel).
+ * A session-attribute clause reads the visit itself and has no such bound.
+ */
 const REACH_FROM = '2026-07-10 00:00:00.000'
 
 interface SeedEvent extends FilterSubjectEvent {
@@ -146,7 +150,9 @@ const SESSIONS: readonly SeedSession[] = [
     events: [pv('2026-08-05 09:00:00.000', '/pricing')],
   },
   {
-    // Older than a filter can reach: its payments cannot be checked.
+    // Months before the range. It is found by id, so a session-attribute
+    // clause checks it like any other visit; only a clause answered from the
+    // events (or tuples) of the reach cannot.
     id: 'ancient',
     visitor: 'V5',
     start: '2026-06-01 09:00:00.000',
@@ -274,6 +280,16 @@ const OBJECTS: readonly SeedObject[] = [
     customer: 'A',
     session: 'google-again',
   },
+  // A subscription's renewal: paid in the range, credited to the visit that
+  // started the subscription in June (`matched_via = subscription`).
+  {
+    id: 'c11',
+    kind: 'charge',
+    at: '2026-08-10 18:00:00.000',
+    gross: 2_900,
+    customer: 'H',
+    session: 'ancient',
+  },
   // Before the range: here only as the parents of refunds inside it.
   {
     id: 'p-ancient',
@@ -311,13 +327,17 @@ const inRange = (at: string): boolean => {
 const byId = new Map(OBJECTS.map((object) => [object.id, object]))
 const sessionById = new Map(SESSIONS.map((session) => [session.id, session]))
 
-/** The visit a money object is checked against, or null when there is none. */
+/** The live visit a money object's charge is attributed to, of any age, or null. */
 function visitOf(object: SeedObject): SeedSession | null {
   const payment = object.kind === 'charge' ? object : byId.get(object.parent ?? '')
   const session = sessionById.get(payment?.session ?? '')
   if (session === undefined || session.retracted === true) return null
-  return session.start >= REACH_FROM ? session : null
+  return session
 }
+
+/** Whether a filter set is answered from a window, and so has a reach. */
+const hasReach = (filters: readonly AnalyticsFilter[]): boolean =>
+  filters.some((filter) => ['page', 'hostname', 'event', 'channel'].includes(filter.dimension))
 
 const selects = (session: SeedSession, filters: readonly AnalyticsFilter[]): boolean =>
   sessionMatchesFilters({ attributes: session.attributes, events: session.events }, filters)
@@ -327,7 +347,9 @@ function kept(filters: readonly AnalyticsFilter[]): readonly SeedObject[] {
   return OBJECTS.filter((object) => {
     if (!inRange(object.at)) return false
     const visit = visitOf(object)
-    return visit !== null && selects(visit, filters)
+    if (visit === null) return false
+    if (hasReach(filters) && visit.start < REACH_FROM) return false
+    return selects(visit, filters)
   })
 }
 
@@ -674,7 +696,7 @@ describeIfClickHouse('revenue reads under a session filter', () => {
     expect(numbers(rows[0])).toEqual(totalsOf(kept([])))
     // The failed charge moved no money, and the unconverted one is counted
     // rather than summed: neither is revenue here, as in the rollup.
-    expect(Number(rows[0]?.['charge_gross_minor'])).toBe(10_000 + 2_000 + 500 + 4_000 + 600)
+    expect(Number(rows[0]?.['charge_gross_minor'])).toBe(10_000 + 2_000 + 500 + 4_000 + 600 + 2_900)
     expect(Number(rows[0]?.['unconverted_count'])).toBe(1)
   })
 
@@ -689,8 +711,13 @@ describeIfClickHouse('revenue reads under a session filter', () => {
     // c5 (unattributed), c6 (no attribution row), c7 (retracted visit). The
     // failed c8 moved no money and is not a payment to leave out.
     expect(Number(rows[0]?.['payments'])).toBe(3)
-    // r2: the refund of a charge whose visit is older than the reach.
-    expect(Number(rows[0]?.['adjustments'])).toBe(1)
+    // No refund or dispute of the range reverses such a charge.
+    expect(Number(rows[0]?.['adjustments'])).toBe(0)
+    // Attributed, to a visit older than the reach: the June visit's renewal
+    // (c11) and the refund of its earlier charge (r2). Counted APART from the
+    // unattributed ones, and left out only of a read that has a reach.
+    expect(Number(rows[0]?.['payments_outside_reach'])).toBe(1)
+    expect(Number(rows[0]?.['adjustments_outside_reach'])).toBe(1)
 
     // And nothing falls between the two: the charges a filter keeps, the ones
     // its negation keeps and the ones left out are every charge that moved
@@ -709,6 +736,83 @@ describeIfClickHouse('revenue reads under a session filter', () => {
       (object) => object.kind === 'charge' && inRange(object.at) && object.status !== 'failed',
     ).length
     expect(counted(us[0]) + counted(notUs[0]) + Number(rows[0]?.['payments'])).toBe(movedCharges)
+
+    // Under a clause that has a reach, the fourth part is the payments beyond
+    // it, and the four still account for every charge.
+    const pricing = await run(
+      'analytics.filtered_revenue_summary_hour',
+      await params([{ dimension: 'page', operator: 'is', values: ['/pricing'] }]),
+    )
+    const notPricing = await run(
+      'analytics.filtered_revenue_summary_hour',
+      await params([{ dimension: 'page', operator: 'is_not', values: ['/pricing'] }]),
+    )
+    expect(
+      counted(pricing[0]) +
+        counted(notPricing[0]) +
+        Number(rows[0]?.['payments']) +
+        Number(rows[0]?.['payments_outside_reach']),
+    ).toBe(movedCharges)
+  })
+
+  it('counts the exact range it is given, not the quarter hours around it', async () => {
+    // c5 at 12:30:00 is unattributed. A range that ends at 12:20 does not
+    // contain it, and widened to quarter hours (12:30 is the next boundary,
+    // so 12:20 would become 12:30 and stay clear, but 12:31 → 12:45 would not)
+    // the count took in payments the read never looked at.
+    const upTo = async (to: string) =>
+      Number(
+        (
+          await run('analytics.revenue_filter_left_out', {
+            site_id: site,
+            from: '2026-08-10T12:10:00.000Z',
+            to,
+          })
+        )[0]?.['payments'],
+      )
+    expect(await upTo('2026-08-10T12:29:59.000Z')).toBe(0)
+    expect(await upTo('2026-08-10T12:30:01.000Z')).toBe(1)
+  })
+
+  it('keeps a renewal with the visit that started its subscription, from any range', async () => {
+    // The reviewer's case: an August 10 renewal credited to a June 1 visit.
+    // With the visit searched for in `[from - 31 days, to)` it was left out
+    // of August 10 under a US filter and included in a range starting July 1,
+    // so a month's days stopped adding up to the month.
+    const us: AnalyticsFilter[] = [{ dimension: 'country', operator: 'is', values: ['US'] }]
+    const gross = async (from: string, to: string): Promise<number> => {
+      const rows = await run('analytics.filtered_revenue_summary_hour', {
+        site_id: site,
+        from,
+        to,
+        filters: await resolve(us),
+      })
+      return Number(rows[0]?.['charge_gross_minor'])
+    }
+    const day = await gross(FROM, TO)
+    // c1, c3 and the renewal c11 are the US visits' converted charges of the day.
+    expect(day).toBe(10_000 + 500 + 2_900)
+    const before = await gross('2026-07-01T00:00:00.000Z', FROM)
+    const whole = await gross('2026-07-01T00:00:00.000Z', TO)
+    expect(before + day).toBe(whole)
+
+    // The refund of the June visit's earlier charge follows it the same way.
+    const rows = await run('analytics.filtered_revenue_summary_hour', await params(us))
+    expect(Number(rows[0]?.['refund_minor'])).toBe(3_000 + 5_000)
+  })
+
+  it("finds the renewal's visitor on the transactions list", async () => {
+    const rows = await run('analytics.revenue_transactions', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+      cursor_occurred_at: TO,
+      cursor_object_id: '',
+      limit: 200,
+    })
+    const renewal = rows.find((row) => row['object_id'] === 'c11')
+    expect(renewal).toBeDefined()
+    expect(String(renewal?.['visitor'])).toBe('V5')
   })
 
   it('buckets the same facts where they happened', async () => {
@@ -756,7 +860,9 @@ describeIfClickHouse('revenue reads under a session filter', () => {
     })
       .sort((a, b) => (a.at < b.at ? 1 : -1))
       .map((object) => object.id)
-    expect(want).toEqual(['d2', 'r1', 'c9', 'c8', 'c3', 'c1'])
+    // The renewal c11 and r2, the refund of the June visit's earlier charge,
+    // are US payments like any other: their visit is found by id.
+    expect(want).toEqual(['c11', 'd2', 'r2', 'r1', 'c9', 'c8', 'c3', 'c1'])
 
     const first = await run('analytics.filtered_revenue_transactions', {
       ...(await params(filters)),
@@ -766,7 +872,7 @@ describeIfClickHouse('revenue reads under a session filter', () => {
     })
     expect(first.map((row) => String(row['object_id']))).toEqual(want.slice(0, 4))
     // The buyer's face is still the last-touch visit's.
-    expect(String(first[2]?.['visitor'])).toBe('V1')
+    expect(String(first[0]?.['visitor'])).toBe('V5')
 
     const second = await run('analytics.filtered_revenue_transactions', {
       ...(await params(filters)),
@@ -775,6 +881,7 @@ describeIfClickHouse('revenue reads under a session filter', () => {
       limit: 4,
     })
     expect(second.map((row) => String(row['object_id']))).toEqual(want.slice(4))
+    expect(String(second[0]?.['visitor'])).toBe('V1')
   })
 
   it('breaks revenue down by source for the selected visits, with no unattributed row', async () => {
@@ -791,8 +898,9 @@ describeIfClickHouse('revenue reads under a session filter', () => {
         Number(row['buyers']),
       ]),
     ).toEqual([
-      // c1 and the unconverted c9, both from V1's US visit.
-      ['google.com', 10_000, 2, 1, 1],
+      // c1 and the unconverted c9 from V1's US visit, and the renewal c11
+      // credited to V5's June visit from Google.
+      ['google.com', 12_900, 3, 1, 2],
       ['x.com', 500, 1, 0, 1],
     ])
 
@@ -826,9 +934,27 @@ describeIfClickHouse('revenue reads under a session filter', () => {
       'analytics.filtered_revenue_purchase_population',
       await params(filters),
     )
-    expect(Number(population[0]?.['buyers_total'])).toBe(2)
-    expect(Number(population[0]?.['payers_total'])).toBe(2)
+    // V1, V3 and V5 paid from a US visit. V5's visit was in June, so V5 is a
+    // payer of the range and NOT one of its visitors.
+    expect(Number(population[0]?.['buyers_total'])).toBe(3)
+    expect(Number(population[0]?.['payers_total'])).toBe(3)
+    // The US visits that began in the range are V1's, V3's and V7's.
     expect(Number(population[0]?.['visitors_total'])).toBe(3)
+    // Three visitors less three payers is zero, and the baseline is not: V7
+    // visited and never paid. Counted, not subtracted.
+    expect(Number(population[0]?.['non_buyers_total'])).toBe(1)
+
+    // The unfiltered read counts the same way. Its visitors are V1, V2, V3
+    // and V7 (V6's visit was retracted, V4's and V5's began before the range)
+    // and its payers V1..V6 (V6's attribution still names it): four less six,
+    // and the baseline is V7.
+    const everyone = await run('analytics.revenue_purchase_population', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+    })
+    expect(Number(everyone[0]?.['payers_total'])).toBe(6)
+    expect(Number(everyone[0]?.['non_buyers_total'])).toBe(1)
 
     const rows = await run('analytics.filtered_revenue_events_before_purchase', {
       ...(await params(filters)),
@@ -877,9 +1003,10 @@ describeIfClickHouse('revenue reads under a session filter', () => {
     // A (c1, the unconverted c9, c10, less the r1 refund) and C (c3, less the
     // held dispute d2). A's later German payment is still A's lifetime value:
     // the filter chooses customers, it does not cut their history.
+    // H's first payment is the renewal c11, credited to a US visit from June.
     expect(await read(FILTER_SETS['a session attribute']!)).toEqual({
-      customers: 2,
-      revenue: 10_000 + 600 - 3_000 + 500 - 500,
+      customers: 3,
+      revenue: 10_000 + 600 - 3_000 + 500 - 500 + 2_900,
       // E, F and G: first payments with no visit to check.
       leftOut: 3,
     })
@@ -898,8 +1025,8 @@ describeIfClickHouse('revenue reads under a session filter', () => {
     expect(
       bySource.map((row) => [Number(row['site_row']), row['value'], Number(row['customers'])]),
     ).toEqual([
-      [1, null, 2],
-      [0, 'google.com', 1],
+      [1, null, 3],
+      [0, 'google.com', 2],
       [0, 'x.com', 1],
     ])
 
@@ -914,7 +1041,7 @@ describeIfClickHouse('revenue reads under a session filter', () => {
         Number(row['month_offset']),
         Number(row['revenue_minor']),
       ]),
-    ).toEqual([['2026-08', 0, 7_600]])
+    ).toEqual([['2026-08', 0, 10_500]])
   })
 
   it("puts only the selected visits' payments on a filtered funnel's steps", async () => {

@@ -163,7 +163,14 @@ function buildApp(userId: string | null) {
         if (world.purchaseKindsFail) return Promise.reject(new Error('gateway said no'))
         rows = world.purchaseKindRows
       } else if (operation === 'analytics.revenue_filter_left_out') {
-        rows = [{ payments: '3', adjustments: '1' }]
+        rows = [
+          {
+            payments: '3',
+            adjustments: '1',
+            payments_outside_reach: '4',
+            adjustments_outside_reach: '2',
+          },
+        ]
       } else if (operation === 'analytics.filtered_lifetime_value_summary') {
         rows = [{ customers: '4', revenue_minor: '40000', customers_left_out: '2' }]
       } else if (operation === 'analytics.filtered_revenue_summary_hour') {
@@ -1123,13 +1130,56 @@ describe('revenue under a session filter', () => {
         { dimension: 'country', operator: 'is', values: ['US'] },
       ])
       const body = (await response.json()) as { meta: { revenue: { filter: unknown } } }
+      // A session-attribute filter reads the visit itself, however old: it
+      // has no reach, so nothing is "outside" it.
       expect(body.meta.revenue.filter, read.path).toEqual({
         basis: 'last_touch_visit',
         left_out: 3,
         left_out_unit: 'payments',
         adjustments_left_out: 1,
+        outside_reach: 0,
+        adjustments_outside_reach: 0,
       })
     }
+  })
+
+  it('reports the payments beyond the lookup reach, apart, for a filter answered from a window', async () => {
+    // A page, a hostname, an event and a channel are answered from the events
+    // (or the source tuples) of the range and the 31 days before it.
+    for (const [dimension, value] of [
+      ['page', '/pricing'],
+      ['event', 'signup'],
+      ['channel', 'organic_search'],
+    ]) {
+      const clause = JSON.stringify([{ dimension, operator: 'is', values: [value] }])
+      const response = await get(`${base}/summary?${RANGE}&filters=${encodeURIComponent(clause)}`)
+      expect(response.status, `${clause} ${await response.clone().text()}`).toBe(200)
+      const body = (await response.json()) as { meta: { revenue: { filter: unknown } } }
+      expect(body.meta.revenue.filter, clause).toEqual({
+        basis: 'last_touch_visit',
+        left_out: 3,
+        left_out_unit: 'payments',
+        adjustments_left_out: 1,
+        outside_reach: 4,
+        adjustments_outside_reach: 2,
+      })
+    }
+  })
+
+  it('asks what was left out for the exact range of the read, not the quarter hours around it', async () => {
+    // The transactions list takes an unaligned range. Widened to quarter
+    // hours, the count took in payments the list never showed.
+    const from = '2026-07-20T10:07:00.000Z'
+    const to = '2026-07-20T18:22:00.000Z'
+    const response = await get(
+      `${base}/transactions?from=${from}&to=${to}&timezone=UTC&filters=${US}`,
+    )
+    expect(response.status, await response.clone().text()).toBe(200)
+    expect(gatewayParams['analytics.revenue_filter_left_out']).toEqual({
+      site_id: SITE,
+      from,
+      to,
+    })
   })
 
   it('leaves an unfiltered read on the statement it always issued', async () => {
@@ -1209,6 +1259,8 @@ describe('revenue under a session filter', () => {
         left_out: 2,
         left_out_unit: 'customers',
         adjustments_left_out: 0,
+        outside_reach: 0,
+        adjustments_outside_reach: 0,
       })
     }
   })

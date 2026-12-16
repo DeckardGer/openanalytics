@@ -2055,7 +2055,10 @@ function defineFunnel(definition: {
               // The payments' visits reach further back than the funnel's own
               // events, and the event-scoped clauses are matched over one
               // window. Widened only when money is read at all.
-              ...revenueFilterWindow(params, { events: params.with_revenue }),
+              ...revenueFilterWindow(params, {
+                events: params.with_revenue,
+                filters: (params as unknown as { filters: readonly BoundFilter[] }).filters,
+              }),
             }
           : {}),
       }
@@ -2823,11 +2826,10 @@ const revenueUnconvertedOperation = defineOperation({
  *
  * The session is found by its sort key, `(site_id, session_id)`, through an IN
  * over the page's attributed last touches, so the primary index prunes it. Its
- * `session_start` is bounded to [from − 31 days, to): the last touch is at
- * most the 30-day window before the charge, plus a day of slack, and never
- * after it, so only those monthly partitions are opened and a last touch from
- * before the range still resolves. No per-row subquery, and no read of raw
- * events. Retraction is applied after the version pick, as 0013 requires.
+ * `session_start` is bounded above only (never after the charge): a renewal's
+ * last touch is the visit that started its subscription, which can be any
+ * age. No per-row subquery, and no read of raw events. Retraction is applied
+ * after the version pick, as 0013 requires.
  */
 const REVENUE_TRANSACTIONS_MAX_ROWS = 201
 
@@ -2949,7 +2951,10 @@ function revenueTransactionsSql(filtered: boolean): string {
     '    argMax(sfv.anonymous_id, sfv.version) AS anonymous_id',
     '  FROM session_facts_versions AS sfv',
     '  WHERE sfv.site_id = {site_id:UUID}',
-    "    AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC') - INTERVAL 31 DAY",
+    // No lower bound on `session_start`: the visit is named by the page's
+    // attributions and found by its sort key. A renewal's last touch is the
+    // visit that started its subscription, months before the range, and a
+    // 31-day floor here returned such a payment with no visitor.
     "    AND sfv.session_start < toDateTime64({to:String}, 3, 'UTC')",
     // A superset of the page's current last touches (every version's), which
     // is fine: the join below picks the one the current attribution names.
@@ -3573,7 +3578,7 @@ function defineRevenuePurchasePopulation(filtered: boolean): QueryOperation {
   return defineOperation({
     id: `analytics.${filtered ? 'filtered_' : ''}revenue_purchase_population`,
     summary:
-      'Distinct attributed buyers (new or one-off), all payers, and total visitors in a range.',
+      'Distinct attributed buyers (new or one-off), all payers, total visitors and the visitors who did not pay, in a range.',
     requiresSiteScope: true,
     allowRawEvents: filtered,
     params: filtered ? filteredPurchaseRangeParams() : purchaseRangeParams,
@@ -3591,13 +3596,35 @@ function defineRevenuePurchasePopulation(filtered: boolean): QueryOperation {
         ? [
             '  (SELECT uniqExact(fs.visitor_id) FROM (',
             indentSql(filteredSessionsSql(false, ['visitor_id']), '    '),
-            '  ) AS fs) AS visitors_total',
+            '  ) AS fs) AS visitors_total,',
+            // The non-buyer baseline, counted: the selected visits' visitors
+            // who are not payers. Not `visitors_total - payers_total`: a payer
+            // of the range need not be a visitor of it.
+            '  (SELECT uniqExact(nb.visitor_id) FROM (',
+            indentSql(filteredSessionsSql(false, ['visitor_id']), '    '),
+            '  ) AS nb WHERE nb.visitor_id NOT IN (SELECT npb.buyer FROM (',
+            purchaseBuyersSql(filtered),
+            '  ) AS npb)) AS non_buyers_total',
           ]
         : [
             '  (SELECT uniqMerge(t.visitors) FROM metrics_15m AS t',
             '   WHERE t.site_id = {site_id:UUID}',
             "     AND t.bucket_start >= toDateTime64({from:String}, 3, 'UTC')",
-            "     AND t.bucket_start <  toDateTime64({to:String}, 3, 'UTC')) AS visitors_total",
+            "     AND t.bucket_start <  toDateTime64({to:String}, 3, 'UTC')) AS visitors_total,",
+            // The same baseline unfiltered, from the session facts: the
+            // visitors of the range's visits who are not payers. Latest
+            // version first, retraction after (0013), streamed in table order.
+            '  (SELECT uniqExact(nb.visitor_id) FROM (',
+            '    SELECT sfv.visitor_id AS visitor_id, sfv.retracted AS retracted',
+            '    FROM session_facts_versions AS sfv',
+            '    WHERE sfv.site_id = {site_id:UUID}',
+            "      AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
+            "      AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+            '    ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC',
+            '    LIMIT 1 BY sfv.site_id, sfv.session_id',
+            '  ) AS nb WHERE nb.retracted = 0 AND nb.visitor_id NOT IN (SELECT npb.buyer FROM (',
+            purchaseBuyersSql(filtered),
+            '  ) AS npb)) AS non_buyers_total',
           ]),
     ].join('\n'),
     maxRows: 1,
@@ -3785,18 +3812,30 @@ const revenueEventsBeforePurchaseOperation = defineRevenueEventsBeforePurchase(f
 const REVENUE_SEGMENTS_MAX_ROWS = TOP_N_MAX
 
 /** Current, unretracted sessions that started in the range, with their segment. */
+/**
+ * The range's sessions for the segment grid, current version.
+ *
+ * `ORDER BY ... version DESC LIMIT 1 BY`, not `argMax(col, version) GROUP BY`
+ * (0013 names both spellings of "current version"). The fact table is sorted
+ * by `(site_id, session_id)`, so the ordered form streams it and holds almost
+ * nothing, where five `argMax` states per session were held for the length of
+ * the query: about half the memory on a busy site's month, for identical
+ * rows. The retraction test stays where the read contract puts it, on the
+ * selected version, in the statement that reads this.
+ */
 const SEGMENT_SESSIONS = [
   '      SELECT',
-  '        argMax(sfv.referrer_domain, sfv.version) AS src,',
-  '        argMax(sfv.country, sfv.version) AS ctry,',
-  '        argMax(sfv.device_type, sfv.version) AS dev,',
-  '        argMax(sfv.visitor_id, sfv.version) AS visitor_id,',
-  '        argMax(sfv.retracted, sfv.version) AS retracted',
+  '        sfv.referrer_domain AS src,',
+  '        sfv.country AS ctry,',
+  '        sfv.device_type AS dev,',
+  '        sfv.visitor_id AS visitor_id,',
+  '        sfv.retracted AS retracted',
   '      FROM session_facts_versions AS sfv',
   '      WHERE sfv.site_id = {site_id:UUID}',
   "        AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
   "        AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
-  '      GROUP BY sfv.site_id, sfv.session_id',
+  '      ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC',
+  '      LIMIT 1 BY sfv.site_id, sfv.session_id',
 ].join('\n')
 
 /**
@@ -6509,48 +6548,108 @@ const sourceTuplesOperation: QueryOperation = defineOperation({
 //     visits' charges less what was later taken back from them,
 //   * a payment with **no visit to check** is left out and COUNTED, never
 //     guessed into either side: an unattributed charge, one whose attribution
-//     has no last touch, one whose visit was retracted, and one whose visit
-//     began before the reach below. `analytics.revenue_filter_left_out` is
-//     that count,
+//     has no last touch (an identity-only match), and one whose visit was
+//     retracted. `analytics.revenue_filter_left_out` is that count, and a
+//     second one beside it: see "The reach" below,
 //   * **lifetime value** selects customers by the visit of their FIRST
 //     payment; their later payments are still theirs.
 //
-// ## The reach
+// ## A payment's visit is found by id, however old it is
 //
-// A last touch is at most the attribution window (30 days) before its charge,
-// so the visits of a range's charges began in `[from - 31 days, to)`: the
-// window plus a day of slack. The session facts and the event-scoped clauses
-// are read over that span and no further, which bounds the scan and makes
-// every charge OF the range checkable. Only a refund or a dispute of an older
-// charge can name a visit beyond it, and then it is left out and counted.
+// A last touch is NOT bounded by the attribution window. A subscription's
+// renewals inherit the visit that started the subscription, so a charge of
+// this month can name a visit from last year, and a refund names the visit of
+// a charge from any time. So nothing here assumes where a visit lies relative
+// to the range:
+//
+//   1. the range's money objects name their charges (`REVENUE_PAYMENT_KEY`),
+//   2. those charges' CURRENT attributions are read by object id,
+//   3. the visits those attributions name are read by session id.
+//
+// Steps 2 and 3 are lookups on each table's sort key, so the work follows the
+// range's payments and not the calendar. That is what makes a filtered total
+// additive: an August renewal of a June visit is in August's total, in each of
+// August's days, and in a range that starts in July, because whether it is
+// selected no longer depends on where the range starts.
+//
+// ## The reach, which is now only the event-scoped clauses'
+//
+// A session-attribute clause (country, device, source, entry page) is a
+// comparison on the visit's own fact row, so it is checkable for a visit of
+// any age. An EVENT-scoped clause (page, hostname, event) is answered by
+// scanning the events of a window, and that window is bounded: it opens 31
+// days before the range. A visit that began before it has its events outside
+// the scan, so such a clause can be neither confirmed nor ruled out for it.
+// A CHANNEL clause has the same bound for a different reason: the api turns
+// it into the source tuples it enumerated over that window, and an older
+// visit's tuple may simply not be among them.
+//
+// Under a filter set with an event-scoped or channel clause, a payment whose visit began
+// before the reach is therefore left out, and counted APART from the payments
+// with no visit at all: it is attributed, it has a live visit, and it is
+// beyond what this read can check. `analytics.revenue_filter_left_out` returns
+// both counts. Under session-attribute clauses alone there is no reach and
+// the second count does not apply.
 //
 // ## The cost
 //
 // Only the visits that are some payment's last touch are evaluated: the fact
 // rows are found by their sort key, `(site_id, session_id)`, through an IN
-// over the range's attributions, so the work follows the payments and not the
-// traffic. An event-scoped clause still scans the events of the reach, which
-// is why every statement here is capped at the filtered family's 92 days and
-// opts in to `allowRawEvents` the way that family does.
+// over the range's attributions. An event-scoped clause still scans the events
+// of the reach, which is why every statement here is capped at the filtered
+// family's 92 days of money movements and opts in to `allowRawEvents` the way
+// that family does.
 //
 // The selection is spelled as ONE subquery text used inside `IN (...)`
 // everywhere, so a statement that needs it in three places builds it once.
 // ---------------------------------------------------------------------------
 
-/** How far before a range a payment's visit may have begun and be checked. */
+/**
+ * How far before a range the events of a payment's visit are scanned, and so
+ * how old a visit may be and still be checked against an EVENT-scoped clause.
+ * Also how far before the range a charge may lie and still be selectable by
+ * the statements that read charges of the reach (events before a purchase).
+ */
 const REVENUE_FILTER_REACH_MS = 31 * MS_PER_DAY
 
 /**
- * The visits that are a payment's last touch in the reach, current version,
- * not retracted. With `selected`, only those the filter set selects.
+ * The charges the reach's money objects answer for: each object's own id, or
+ * the charge it reverses. Every version's, which is a superset of the current
+ * ones and all this is used for: bounding the attribution lookup below to the
+ * charges that could matter, by id.
  */
-function revenueVisitSessionsSql(selected: boolean): string {
+const REVENUE_RANGE_PAYMENT_KEYS = [
+  "SELECT if(re_k.object_kind = 'charge' OR re_k.parent_object_id = '', re_k.object_id, re_k.parent_object_id)",
+  'FROM revenue_events AS re_k',
+  'WHERE re_k.site_id = {site_id:UUID}',
+  "  AND re_k.occurred_at >= toDateTime64({rv_from:String}, 3, 'UTC')",
+  "  AND re_k.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+].join('\n')
+
+/**
+ * Which payments a selection keeps:
+ *
+ * - `selected`: the visit passes the filter set, and is inside the reach when
+ *   the set has an event-scoped clause.
+ * - `checkable`: the payment has a live visit at all, of any age.
+ * - `reachable`: it has one that began inside the reach.
+ */
+type RevenuePaymentSelection = 'selected' | 'checkable' | 'reachable'
+
+/**
+ * The visits that are the last touch of a payment of the reach, current
+ * version, not retracted, found by session id with no bound on when they
+ * began.
+ */
+function revenueVisitSessionsSql(mode: RevenuePaymentSelection): string {
+  const inReach = "cur.session_start >= toDateTime64({rv_from:String}, 3, 'UTC')"
   return [
     'SELECT cur.session_id',
     'FROM (',
     '  SELECT',
     '    sfv.session_id AS session_id,',
-    ...(selected
+    '    sfv.session_start AS session_start,',
+    ...(mode === 'selected'
       ? [
           '    toUInt8(',
           '      1 = 1',
@@ -6562,7 +6661,7 @@ function revenueVisitSessionsSql(selected: boolean): string {
     '    sfv.retracted AS retracted',
     '  FROM session_facts_versions AS sfv',
     '  WHERE sfv.site_id = {site_id:UUID}',
-    "    AND sfv.session_start >= toDateTime64({rv_from:String}, 3, 'UTC')",
+    // No lower bound on `session_start`: the visit is named, not searched for.
     "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
     // A superset of the current last touches (every version's), which is
     // fine: the outer IN names the one the current attribution holds.
@@ -6570,19 +6669,30 @@ function revenueVisitSessionsSql(selected: boolean): string {
     '      SELECT ra_rv.lt_session_id',
     '      FROM revenue_attributions AS ra_rv',
     '      WHERE ra_rv.site_id = {site_id:UUID}',
-    "        AND ra_rv.occurred_at >= toDateTime64({rv_from:String}, 3, 'UTC')",
     "        AND ra_rv.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "        AND ra_rv.lt_session_id != ''",
+    '        AND ra_rv.object_id IN (',
+    indentSql(REVENUE_RANGE_PAYMENT_KEYS, '          '),
+    '        )',
     '    )',
     // The latest version first, the retraction after: 0013's read contract.
     '  ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC',
     '  LIMIT 1 BY sfv.site_id, sfv.session_id',
     ') AS cur',
-    `WHERE cur.retracted = 0${selected ? ' AND cur.pass = 1' : ''}`,
+    'WHERE cur.retracted = 0',
+    ...(mode === 'selected'
+      ? [
+          '  AND cur.pass = 1',
+          // An event-scoped clause was evaluated against the events of the
+          // reach only, so its verdict on an older visit means nothing.
+          `  AND ({ev_any:UInt8} = 0 OR ${inReach})`,
+        ]
+      : []),
+    ...(mode === 'reachable' ? [`  AND ${inReach}`] : []),
   ].join('\n')
 }
 
-function revenuePaymentsSql(selected: boolean): string {
+function revenuePaymentsSql(mode: RevenuePaymentSelection): string {
   return [
     'SELECT fa.object_id',
     'FROM (',
@@ -6592,25 +6702,29 @@ function revenuePaymentsSql(selected: boolean): string {
     '    argMax(ra.lt_session_id, ra.version) AS lt_session_id',
     '  FROM revenue_attributions AS ra',
     '  WHERE ra.site_id = {site_id:UUID}',
-    "    AND ra.occurred_at >= toDateTime64({rv_from:String}, 3, 'UTC')",
+    // By id, not by when the charge occurred: a refund of the range answers
+    // for a charge of any age.
     "    AND ra.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    '    AND ra.object_id IN (',
+    indentSql(REVENUE_RANGE_PAYMENT_KEYS, '      '),
+    '    )',
     '  GROUP BY ra.site_id, ra.provider, ra.object_id',
     ') AS fa',
     "WHERE fa.visitor_id != ''",
     '  AND fa.lt_session_id IN (',
-    indentSql(revenueVisitSessionsSql(selected), '    '),
+    indentSql(revenueVisitSessionsSql(mode), '    '),
     '  )',
   ].join('\n')
 }
 
 /** The charge ids whose last-touch visit the filter set selects. */
 function revenueSelectedPaymentsSql(): string {
-  return revenuePaymentsSql(true)
+  return revenuePaymentsSql('selected')
 }
 
 /** The charge ids that have a visit to check at all, whatever the filter. */
 function revenueCheckablePaymentsSql(): string {
-  return revenuePaymentsSql(false)
+  return revenuePaymentsSql('checkable')
 }
 
 /** The charge a money object answers for: itself, or the charge it reverses. */
@@ -6620,12 +6734,24 @@ const REVENUE_PAYMENT_KEY =
 /** The window parameters of the selection, beside the slots themselves. */
 function revenueFilterWindow(
   range: { from: string; to: string },
-  options: { events: boolean },
+  options: { events: boolean; filters: readonly BoundFilter[] },
 ): Record<string, QueryParameterValue> {
   const reach = shiftInstant(range.from, -REVENUE_FILTER_REACH_MS)
-  // The event-scoped clauses are matched over one window per statement, so
-  // it opens where the payments' visits do.
-  return { rv_from: reach, ...(options.events ? { ev_from: reach } : {}) }
+  return {
+    rv_from: reach,
+    // The event-scoped clauses are matched over one window per statement, so
+    // it opens where the reach does.
+    ...(options.events ? { ev_from: reach } : {}),
+    // Whether any clause has a reach at all: an event-scoped one, or a
+    // channel, which arrives here as the source tuples the api enumerated
+    // over the same window and so says nothing about an older visit.
+    ev_any: options.filters.some(
+      (filter) =>
+        isEventFilterDimension(filter.dimension) || filter.dimension === SOURCE_TUPLE_DIMENSION,
+    )
+      ? 1
+      : 0,
+  }
 }
 
 /**
@@ -6644,7 +6770,7 @@ function bindRevenueFilters(
   const filters = (params as { filters?: readonly BoundFilter[] }).filters ?? []
   const bound = bindFilters(filters, range, sessions === 'events' ? 'events' : 'sessions')
   if (sessions === false) delete bound['session_from']
-  return { ...bound, ...revenueFilterWindow(range, { events: true }) }
+  return { ...bound, ...revenueFilterWindow(range, { events: true, filters }) }
 }
 
 /** The current money facts of the range, as `cur`, for the reads below. */
@@ -6811,41 +6937,66 @@ const filteredRevenueRangeShape = {
 }
 
 /**
- * What a filtered revenue read left out because it had no visit to check.
+ * What a filtered revenue read cannot check against a visit, in two kinds.
  *
- * `payments` are the range's charges that moved money and are unattributed,
- * have no last touch, or whose visit is retracted or beyond the reach.
- * `adjustments` are the range's refunds and disputes of such a charge.
+ * - `payments` / `adjustments`: the range's charges that moved money, and the
+ *   refunds and disputes of such a charge, with **no visit to check**: the
+ *   charge is unattributed, its attribution has no last touch, or its visit
+ *   was retracted. Left out of every filtered read.
+ * - `payments_outside_reach` / `adjustments_outside_reach`: attributed, with
+ *   a live visit, but the visit began before the reach. Left out only of a
+ *   read whose filter set has an event-scoped clause; the api decides which
+ *   the read was.
  *
- * It takes no filter: whether a payment HAS a visit does not depend on what
- * the filter asks of it, so one cached answer serves every chip row of a
- * range. Reads the money facts, the attributions and the session facts by
+ * It takes no filter: whether a payment HAS a visit, and how old the visit
+ * is, does not depend on what the filter asks of it, so one cached answer
+ * serves every chip row of a range. The range is taken exactly as given, with
+ * no alignment: this counts the objects of the read it annotates, and a range
+ * widened to the quarter hours around it counted payments the read never
+ * looked at. Reads the money facts, the attributions and the session facts by
  * id — never `events_raw`.
  */
 const revenueFilterLeftOutOperation = defineOperation({
   id: 'analytics.revenue_filter_left_out',
   summary:
-    'Charges, and refunds and disputes, of a range that a filtered revenue read cannot check against a visit.',
+    'Charges, and refunds and disputes, of a range that a filtered revenue read cannot check against a visit: with no visit, and with one beyond the lookup reach.',
   requiresSiteScope: true,
   params: z
     .strictObject(filteredRevenueRangeShape)
-    // An hour past the filtered cap: the api asks for the quarter hours
-    // around a range it has already held to 92 days, and the transactions
-    // list's range is not aligned to them.
-    .superRefine((value, ctx) =>
-      halfOpenSpan(value, ctx, FILTERED_MAX_SPAN_MS + MS_PER_HOUR, 'filtered revenue'),
-    ),
+    // Not `halfOpenSpan`: that also requires quarter-hour alignment, which is
+    // what made the api widen the range before asking. An hour past the cap,
+    // because a range the api snapped outward is still a range it accepted.
+    .superRefine((value, ctx) => {
+      const spanMs = Date.parse(value.to) - Date.parse(value.from)
+      if (!(spanMs > 0)) {
+        ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+      } else if (spanMs > FILTERED_MAX_SPAN_MS + MS_PER_HOUR) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `filtered revenue range span exceeds the ${FILTERED_MAX_SPAN_MS + MS_PER_HOUR}ms maximum`,
+        })
+      }
+    }),
   sql: [
     'SELECT',
-    "  countIf(cur.object_kind = 'charge') AS payments,",
-    "  countIf(cur.object_kind != 'charge') AS adjustments",
+    "  countIf(o.kind = 'charge' AND o.checkable = 0) AS payments,",
+    "  countIf(o.kind != 'charge' AND o.checkable = 0) AS adjustments,",
+    "  countIf(o.kind = 'charge' AND o.checkable = 1 AND o.reachable = 0) AS payments_outside_reach,",
+    "  countIf(o.kind != 'charge' AND o.checkable = 1 AND o.reachable = 0) AS adjustments_outside_reach",
     'FROM (',
-    FILTERED_REVENUE_FACTS,
-    ') AS cur',
-    `WHERE ${REVENUE_MOVED}`,
-    `  AND ${REVENUE_PAYMENT_KEY} NOT IN (`,
-    indentSql(revenueCheckablePaymentsSql(), '    '),
-    '  )',
+    '  SELECT',
+    '    cur.object_kind AS kind,',
+    `    toUInt8(${REVENUE_PAYMENT_KEY} IN (`,
+    indentSql(revenueCheckablePaymentsSql(), '      '),
+    '    )) AS checkable,',
+    `    toUInt8(${REVENUE_PAYMENT_KEY} IN (`,
+    indentSql(revenuePaymentsSql('reachable'), '      '),
+    '    )) AS reachable',
+    '  FROM (',
+    indentSql(FILTERED_REVENUE_FACTS, '  '),
+    '  ) AS cur',
+    `  WHERE ${REVENUE_MOVED}`,
+    ') AS o',
   ].join('\n'),
   maxRows: 1,
   bind: (params) => ({

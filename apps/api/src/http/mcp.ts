@@ -237,7 +237,8 @@ const FILTERS_PARAM = {
 /**
  * The same filter on a revenue tool, with the one sentence a model needs to
  * read the answer correctly: WHICH visit a payment is filtered by, and that
- * unattributed payments are left out rather than guessed in.
+ * what cannot be checked is left out and counted (incomplete coverage, in
+ * either direction, never a floor).
  */
 const REVENUE_FILTERS_PARAM = {
   name: 'filters',
@@ -247,10 +248,15 @@ const REVENUE_FILTERS_PARAM = {
     'tool it keeps the payments whose LAST-touch visit — the last visit at or before the ' +
     'payment — is a session the filter selects; a refund or a dispute follows its charge. ' +
     'For the lifetime-value tools it keeps the customers whose FIRST payment belongs to ' +
-    'such a visit. A payment with no visit to check (unattributed, or its visit retracted ' +
-    'or more than 31 days before the range) is LEFT OUT, never guessed in: ' +
-    '`meta.revenue.filter.left_out` says how many, in `left_out_unit` (payments or ' +
-    'customers) — say so when it is not zero, because the filtered total is then a floor. ' +
+    'such a visit. A payment the filter cannot check is LEFT OUT, never guessed in, and ' +
+    '`meta.revenue.filter` counts what was: `left_out` (in `left_out_unit`, payments or ' +
+    'customers) and `adjustments_left_out` (refunds and disputes) had no visit at all; ' +
+    '`outside_reach` and `adjustments_outside_reach` are attributed to a visit that began ' +
+    'more than 31 days before the range, which a page, hostname, event or channel filter ' +
+    'cannot check (a session-attribute filter can, and these are then 0). When any count is ' +
+    'above zero say the coverage is INCOMPLETE and give the payments and the adjustments ' +
+    'separately. Do not call the total a minimum: a payment left out would raise it and a ' +
+    'refund or dispute left out would lower it. ' +
     'A filtered revenue read covers at most 92 days. ' +
     'Example: [{"dimension":"country","operator":"is","values":["US"]}]',
   required: false,

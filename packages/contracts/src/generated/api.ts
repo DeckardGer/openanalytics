@@ -879,12 +879,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -1021,12 +1030,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -1287,12 +1305,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -1419,12 +1446,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -1546,12 +1582,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -1671,12 +1716,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -1799,12 +1853,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -1921,12 +1984,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -10154,12 +10226,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -10283,12 +10364,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -10489,12 +10579,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -10674,12 +10773,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -10810,12 +10918,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -10929,12 +11046,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -11078,12 +11204,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -11214,12 +11349,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -11336,12 +11480,21 @@ export interface paths {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -15339,25 +15492,44 @@ export interface components {
             webhook_secret?: string;
         };
         /**
-         * @description What a **filtered** revenue read answered for, and what it had to leave
-         *     out. Present (non-null) on `meta.revenue.filter` only when the request
+         * @description What a **filtered** revenue read answered for, and what it could not
+         *     check. Present (non-null) on `meta.revenue.filter` only when the request
          *     carried `filters`.
          *
-         *     A payment can be checked against a filter only through a visit. One
-         *     that has none — it matched no visitor, its attribution has no last
-         *     touch, its visit was later retracted, or its visit began more than 31
-         *     days before the range — is in **neither** side of the filter. It is
-         *     left out of every figure of the response and counted here, so a
-         *     filtered total is a floor whenever `left_out` is above zero.
+         *     A payment can be checked against a filter only through a visit. It is
+         *     found from the payment itself: the range's money objects name their
+         *     charges, each charge's current attribution names its last-touch visit,
+         *     and that visit is read by id, however long before the range it began
+         *     (a subscription's renewals inherit the visit that started the
+         *     subscription). Two kinds of payment cannot be checked, and both are in
+         *     **neither** side of the filter: left out of every figure of the
+         *     response and counted here, separately.
          *
-         *     The count does not depend on the filter: it is a property of the
-         *     range's payments, the same for every filter set.
+         *     - **No visit to check** (`left_out`, `adjustments_left_out`). The
+         *       payment matched no visitor, its attribution names a visitor and no
+         *       visit, or its visit was later retracted. The same for every filter.
+         *     - **Attributed, but outside the lookup reach** (`outside_reach`,
+         *       `adjustments_outside_reach`). The payment has a visit, and the visit
+         *       began more than 31 days before the range. A filter on a page, a
+         *       hostname or an event is answered from the events of the range and
+         *       the 31 days before it, so it can be neither confirmed nor ruled out
+         *       for an older visit. A filter on a session attribute (country,
+         *       device, source, entry page and the like) reads the visit itself and
+         *       has no reach: both counts are then `0`.
+         *
+         *     **Coverage is incomplete, in an unknown direction, whenever any of the
+         *     four counts is above zero.** A filtered total is *not* a floor: the
+         *     payments left out would add to it, and the refunds and disputes left
+         *     out would take from it, so the true figure for the filter can be
+         *     higher or lower. Read the counts as "this many payments and this many
+         *     adjustments are not in the figure".
          */
         RevenueFilterMeta: {
             /**
-             * @description Which visit a payment is filtered by. Always the **last touch**:
-             *     the last visit at or before the payment, the one the transactions
-             *     list draws its visitor from. Lifetime value applies it to each
+             * @description Which visit a payment is filtered by. Always the **last touch** of
+             *     its attribution: the visit the transactions list draws its visitor
+             *     from. For a subscription's renewal that is the visit its
+             *     subscription is credited to. Lifetime value applies it to each
              *     customer's **first** payment.
              * @enum {string}
              */
@@ -15376,10 +15548,24 @@ export interface components {
             left_out_unit: "payments" | "customers";
             /**
              * @description Refunds and disputes of the range left out because the charge they
-             *     reverse has no visit to check. Always `0` on the lifetime-value
+             *     reverse has no visit to check. Each one left out makes the figure
+             *     HIGHER than it would be with it. Always `0` on the lifetime-value
              *     reads, where they travel with their customer.
              */
             adjustments_left_out: number;
+            /**
+             * @description Payments of the range that are attributed to a visit this read
+             *     could not check, because the filter has a page, hostname or event
+             *     clause and the visit began more than 31 days before the range.
+             *     `0` when the filter has no such clause, and on the lifetime-value
+             *     reads.
+             */
+            outside_reach: number;
+            /**
+             * @description Refunds and disputes of the range whose charge is attributed to
+             *     such a visit. `0` in the same cases.
+             */
+            adjustments_outside_reach: number;
         };
         /**
          * @description The revenue connection, as every revenue read reports it (ADR-0033, D7).
@@ -18323,12 +18509,21 @@ export interface components {
          *       filtered net is the selected visits' charges, less what was later
          *       taken back from those same charges.
          *     - **A payment with no visit to check is left out and counted.** It
-         *       matched no visitor, its attribution has no last touch, its visit was
-         *       retracted, or — only possible for a refund or dispute of an older
-         *       charge — its visit began more than **31 days** before the range.
-         *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-         *       floor whenever it is above zero. The `value: null` row of a
-         *       breakdown is absent under a filter for the same reason.
+         *       matched no visitor, its attribution names no visit, or its visit was
+         *       retracted. A payment's visit is found by id, however long before the
+         *       range it began, so a renewal credited to a visit from months ago is
+         *       checked like any other.
+         *     - **A page, hostname or event filter reaches 31 days before the
+         *       range.** A payment whose visit began earlier is attributed and
+         *       cannot be checked against such a filter: it is left out too, and
+         *       counted apart (`outside_reach`). A session-attribute filter has no
+         *       reach.
+         *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+         *       out, payments and adjustments apart. The payments would add to the
+         *       figure and the refunds and disputes would take from it, so with any
+         *       count above zero the figure is incomplete in a direction the counts
+         *       do not settle. The `value: null` row of a breakdown is absent under
+         *       a filter for the same reason.
          *     - **Lifetime value** selects **customers** by the visit of their
          *       **first** payment. Their later payments, refunds and subscriptions
          *       are still theirs; `left_out` then counts customers.
@@ -19584,12 +19779,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -19718,12 +19922,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -19986,12 +20199,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -20119,12 +20341,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -20247,12 +20478,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -20373,12 +20613,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -20503,12 +20752,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -20629,12 +20887,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -29595,12 +29862,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -29703,12 +29979,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -29879,12 +30164,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -30032,12 +30326,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -30139,12 +30442,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -30241,12 +30553,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -30342,12 +30663,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -30447,12 +30777,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.
@@ -30548,12 +30887,21 @@ export interface operations {
                  *       filtered net is the selected visits' charges, less what was later
                  *       taken back from those same charges.
                  *     - **A payment with no visit to check is left out and counted.** It
-                 *       matched no visitor, its attribution has no last touch, its visit was
-                 *       retracted, or — only possible for a refund or dispute of an older
-                 *       charge — its visit began more than **31 days** before the range.
-                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
-                 *       floor whenever it is above zero. The `value: null` row of a
-                 *       breakdown is absent under a filter for the same reason.
+                 *       matched no visitor, its attribution names no visit, or its visit was
+                 *       retracted. A payment's visit is found by id, however long before the
+                 *       range it began, so a renewal credited to a visit from months ago is
+                 *       checked like any other.
+                 *     - **A page, hostname or event filter reaches 31 days before the
+                 *       range.** A payment whose visit began earlier is attributed and
+                 *       cannot be checked against such a filter: it is left out too, and
+                 *       counted apart (`outside_reach`). A session-attribute filter has no
+                 *       reach.
+                 *     - **Coverage, not a floor.** `meta.revenue.filter` counts what was left
+                 *       out, payments and adjustments apart. The payments would add to the
+                 *       figure and the refunds and disputes would take from it, so with any
+                 *       count above zero the figure is incomplete in a direction the counts
+                 *       do not settle. The `value: null` row of a breakdown is absent under
+                 *       a filter for the same reason.
                  *     - **Lifetime value** selects **customers** by the visit of their
                  *       **first** payment. Their later payments, refunds and subscriptions
                  *       are still theirs; `left_out` then counts customers.

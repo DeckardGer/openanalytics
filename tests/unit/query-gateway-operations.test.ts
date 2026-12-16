@@ -755,11 +755,11 @@ describe('operation registry', () => {
     )
     expect(sql).toContain('AND ra.object_id IN (SELECT pg.object_id FROM (')
     expect(sql).toContain('AND ra_lt.object_id IN (SELECT pg.object_id FROM (')
-    // Partitions are pruned: a last touch is at most the 30-day window (plus a
-    // day of slack) before the range, and never after it.
-    expect(sql).toContain(
-      "AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC') - INTERVAL 31 DAY",
-    )
+    // The visit is named by the page's attributions and found by its sort
+    // key, never after the range and with NO floor before it: a renewal's last
+    // touch is the visit that started its subscription, which can be any age,
+    // and a 31-day floor returned such a payment with no visitor.
+    expect(sql).not.toContain('INTERVAL 31 DAY')
     expect(sql).toContain("AND sfv.session_start < toDateTime64({to:String}, 3, 'UTC')")
     // Neither pseudonym leaves the statement as a column of its own: the outer
     // projection is the only two-space-indented one.

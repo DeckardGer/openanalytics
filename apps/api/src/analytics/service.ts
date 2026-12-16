@@ -33,6 +33,7 @@ import {
   revenueSegmentsStatus,
   revenueSiteRates,
   withholdBesideLoneHidden,
+  isEventFilterDimension,
   normalizeFilters,
   type ResolvedAnalyticsFilter,
   mergeSessionLayers,
@@ -2167,7 +2168,21 @@ export class AnalyticsService {
           window_ms: req.windowMs,
           with_revenue: req.withRevenue,
           ...(filters.length > 0
-            ? { filters: await this.#gatewayFilters(req.siteId, filters, range, req.cacheEpoch) }
+            ? {
+                filters: await this.#gatewayFilters(
+                  req.siteId,
+                  filters,
+                  range,
+                  req.cacheEpoch,
+                  // A channel clause becomes the source tuples of a window.
+                  // With money on the steps, the statement also selects
+                  // PAYMENTS by their visit, and reaches 31 days back for it
+                  // (`REVENUE_FILTER_REACH_DAYS`). Resolved over the funnel's
+                  // own day of lookback, a visit from last week had no tuple
+                  // in the list and its payment silently failed the clause.
+                  req.withRevenue ? REVENUE_FILTER_REACH_DAYS * 86_400_000 : undefined,
+                ),
+              }
             : {}),
         },
         { cacheEpoch: req.cacheEpoch },
@@ -2513,14 +2528,25 @@ export class AnalyticsService {
   ): Promise<Schemas['RevenueFilterMeta']> {
     const result = await this.#gateway.query<Record<string, unknown>>(
       'analytics.revenue_filter_left_out',
-      { site_id: req.siteId, ...quarterAligned(range) },
+      // The read's own range, exactly. Widened to the quarter hours around it
+      // (what this sent before), the count took in payments the read it
+      // annotates never looked at.
+      { site_id: req.siteId, from: range.from, to: range.to },
       { cacheEpoch: req.cacheEpoch },
+    )
+    // A visit beyond the reach is uncheckable only for a clause answered from
+    // a window: an event-scoped one (the events scanned) or a channel (the
+    // source tuples enumerated). A session-attribute filter reads the visit.
+    const reach = normalizeFilters(req.filters ?? []).some(
+      (filter) => isEventFilterDimension(filter.dimension) || filter.dimension === 'channel',
     )
     return {
       basis: 'last_touch_visit',
       left_out_unit: 'payments',
       left_out: num(result.rows[0]?.['payments']),
       adjustments_left_out: num(result.rows[0]?.['adjustments']),
+      outside_reach: reach ? num(result.rows[0]?.['payments_outside_reach']) : 0,
+      adjustments_outside_reach: reach ? num(result.rows[0]?.['adjustments_outside_reach']) : 0,
     }
   }
 
@@ -3647,10 +3673,18 @@ export class AnalyticsService {
     // part of the non-buyer baseline either.
     const payersTotal = num(population.rows[0]?.['payers_total'] ?? buyersTotal)
     const visitorsTotal = num(population.rows[0]?.['visitors_total'])
-    // `uniq` is an estimate and the two totals count different identities, so
-    // the difference can come out at or below zero on a tiny site. No baseline
-    // then, rather than a negative or infinite rate.
-    const nonBuyersTotal = visitorsTotal - payersTotal
+    // The baseline is counted, not derived: the range's visitors (the selected
+    // visits', under a filter) who are not in the payer set. `visitors -
+    // payers` is not that number. A payer need not be a visitor OF THE RANGE
+    // at all (a renewal credited to a visit from months ago, a purchase made
+    // from a visit that began the day before), so the difference subtracted
+    // people who were never in the minuend and came out at zero or below.
+    // An older gateway has no such column, and the difference is then floored.
+    const counted = population.rows[0]?.['non_buyers_total']
+    const nonBuyersTotal =
+      counted === undefined || counted === null
+        ? Math.max(0, visitorsTotal - payersTotal)
+        : num(counted)
 
     return {
       meta: {
@@ -3693,16 +3727,6 @@ export class AnalyticsService {
 const REVENUE_ATTRIBUTION_MAX_SPAN_DAYS = 400
 const QUARTER_HOUR_MS = 15 * 60_000
 
-/** A range widened outward to whole quarter hours, the fact reads' alignment. */
-function quarterAligned(range: { from: string; to: string }): { from: string; to: string } {
-  return {
-    from: new Date(
-      Math.floor(Date.parse(range.from) / QUARTER_HOUR_MS) * QUARTER_HOUR_MS,
-    ).toISOString(),
-    to: new Date(Math.ceil(Date.parse(range.to) / QUARTER_HOUR_MS) * QUARTER_HOUR_MS).toISOString(),
-  }
-}
-
 /** What a filtered lifetime-value read left out, from its summary row. */
 function lifetimeValueFilterMeta(
   row: Record<string, unknown> | undefined,
@@ -3712,6 +3736,8 @@ function lifetimeValueFilterMeta(
     left_out_unit: 'customers',
     left_out: num(row?.['customers_left_out']),
     adjustments_left_out: 0,
+    outside_reach: 0,
+    adjustments_outside_reach: 0,
   }
 }
 
