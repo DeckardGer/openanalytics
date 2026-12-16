@@ -1,6 +1,7 @@
 import {
   REVENUE_BACKFILL_JOB_TYPE,
   readRevenueCredential,
+  settleRevenueRenormalization,
   updateRevenueCredentialState,
   type RevenueCredentialRow,
 } from '@openanalytics/postgres'
@@ -278,7 +279,18 @@ const executeRevenueBackfill: JobExecutor = async (context) => {
     lastSyncedAt: new Date(),
     ...(credential.status === 'degraded' ? { status: 'active' as const, lastError: null } : {}),
   })
-  context.logger.info('revenue_backfill_completed', fields)
+  // A finished walk read everything from `windowStart` on with this build's
+  // adapter. If that reaches the oldest stored object the adapter reads
+  // differently, the credential's re-read is done (Postgres 0056) -- recorded
+  // here, by the build that knows the generation, so a walk an older worker
+  // finished never counts.
+  const renormalized = await settleRevenueRenormalization(context.db, {
+    credentialId: credential.id,
+    siteId: credential.siteId,
+    provider: credential.provider,
+    walkedFrom: startOfUtcDay(windowStart),
+  })
+  context.logger.info('revenue_backfill_completed', { ...fields, renormalized })
   return 'succeeded'
 }
 
@@ -337,8 +349,8 @@ const DAY_MS = 86_400_000
  *
  * `renormalize_from` is set by a job that exists to RE-READ objects this
  * install already holds, because the adapter now reads a field off them it
- * did not before (Postgres 0056 enqueues one for a Polar credential whose
- * stored subscription orders lack one). Those orders can be older than the
+ * did not before (the renormalize sweep requests one for a credential whose
+ * stored objects predate what its adapter now reads; Postgres 0056). Those orders can be older than the
  * connect-time window, so the job names the oldest one and the walk reaches
  * it. It only ever widens the window: an instant inside it, or anything that
  * is not an ISO instant, changes nothing.
