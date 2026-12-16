@@ -10,7 +10,6 @@ import {
   UnfilteredBadge,
   UnfilteredBody,
 } from "@/components/dashboard/filter-context";
-import { IntervalProvider } from "@/components/dashboard/interval-context";
 import { IntervalSelect } from "@/components/dashboard/interval-select";
 import { LocationsCard } from "@/components/dashboard/locations-card";
 import { OutboundLinksCard } from "@/components/dashboard/outbound-links-card";
@@ -48,9 +47,10 @@ export default async function OverviewPage({
 }) {
   const { site } = await params;
   return (
-    <IntervalProvider>
-    {/* Compare and the pressed stat tile, in the URL beside the filters:
-        the header toggle, the tiles and the chart all read it. */}
+    // The date range's provider is the site layout's, shared with the
+    // funnels screen. Compare and the pressed stat tile live in the URL
+    // beside the filters: the header toggle, the tiles and the chart all
+    // read it.
     <OverviewViewProvider>
     {/* One sessions read (and its previous period), shared by the stat
         tiles and the chart, which draws bounce rate or average visit over
@@ -60,9 +60,9 @@ export default async function OverviewPage({
         Revenue panel in the grid. */}
     <OverviewRevenueSummaryProvider>
     {/* The screen's clock, worn in the dashboard header beside the site
-        switcher: it is painted into the header's slot from inside this
-        provider, so the pick reaches every panel below. Only this screen
-        paints one. It shows the site's own zone by default, and changing it
+        switcher: it is painted into the header's slot from inside the
+        layout's interval provider, so the pick reaches every panel below.
+        This screen and the funnels paint one. It shows the site's own zone by default, and changing it
         changes this visit, never the site. */}
     <HeaderTimezonePill />
     <div className="flex flex-col gap-6">
@@ -201,6 +201,5 @@ export default async function OverviewPage({
     </OverviewRevenueSummaryProvider>
     </OverviewSessionsProvider>
     </OverviewViewProvider>
-    </IntervalProvider>
   );
 }

@@ -24,6 +24,7 @@ import {
   useAnalyticsInterval,
   type IntervalKey,
 } from "@/components/dashboard/interval-context";
+import { useSiteSummary } from "@/components/dashboard/site-summary-context";
 import { LIVE_API } from "@/lib/api-config";
 import { useSession } from "@/lib/auth-client";
 import {
@@ -50,6 +51,13 @@ const itemClass =
  * out of the tab order and the menu's arrow-key order. */
 const sideButtonClass =
   "relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-white/50 outline-none transition-[color,background-color,opacity] hover:bg-white/10 hover:text-white";
+
+/** How a row's hidden pin / move controls come into view: under the
+ * pointer, while the row holds keyboard focus (they say what P and Alt+↑/↓
+ * will do), and always on a screen with no hover at all, where "under the
+ * pointer" never happens and a touch is the only way to reach them. */
+const revealClass =
+  "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100";
 
 /** Sliding hover highlight shared per panel via layoutId. */
 function Highlight() {
@@ -84,11 +92,18 @@ function subscribePins(listener: () => void) {
   };
 }
 
+/**
+ * The page's own copy wins while it exists: it is only there because the
+ * last write was refused, so storage holds an older set (or none). A later
+ * write that lands removes it, and storage is the copy again.
+ */
 function readPins(key: string): string | null {
+  const unsaved = pinMemory.get(key);
+  if (unsaved !== undefined) return unsaved;
   try {
-    return window.localStorage.getItem(key) ?? pinMemory.get(key) ?? null;
+    return window.localStorage.getItem(key);
   } catch {
-    return pinMemory.get(key) ?? null;
+    return null;
   }
 }
 
@@ -112,15 +127,18 @@ type Pins = {
 const NO_PINNING: Pins = { enabled: false, prefs: NO_PINS, update: () => {} };
 
 /**
- * The signed-in person's pins for `site`. Disabled while the session is
- * still being asked about; mock mode has no session and pins as one
- * stand-in user.
+ * The signed-in person's pins for `siteId`. Keyed by the site's id, not its
+ * address: a slug can be renamed, and the pins belong to the site. Disabled
+ * while the session or the site is still being asked about; mock mode has
+ * no session and pins as one stand-in user.
  */
-function usePinnedRanges(site: string): Pins {
+function usePinnedRanges(siteId: string | null): Pins {
   const { data: session } = useSession();
   const userId = session?.user?.id ?? (LIVE_API ? null : "mock");
   const storageKey =
-    userId === null ? null : pinnedRangesKey(userId, decodeURIComponent(site));
+    userId === null || siteId === null
+      ? null
+      : pinnedRangesKey(userId, siteId);
 
   const raw = useSyncExternalStore(
     subscribePins,
@@ -164,12 +182,14 @@ export function IntervalSelect() {
   return site === undefined ? (
     <IntervalMenu pins={NO_PINNING} />
   ) : (
-    <PinnableIntervalSelect site={site} />
+    <PinnableIntervalSelect />
   );
 }
 
-function PinnableIntervalSelect({ site }: { site: string }) {
-  return <IntervalMenu pins={usePinnedRanges(site)} />;
+function PinnableIntervalSelect() {
+  // The site summary the lifecycle gate reads for every site screen.
+  const siteId = useSiteSummary().site?.site_id ?? null;
+  return <IntervalMenu pins={usePinnedRanges(siteId)} />;
 }
 
 /**
@@ -202,6 +222,13 @@ function IntervalMenu({ pins }: { pins: Pins }) {
   // The range to focus after the next render: pinning moves a row between
   // groups, and focus has to follow it there.
   const focusAfterRender = useRef<string | null>(null);
+  // The entry that last held focus: the menu's one tab stop (roving
+  // tabindex). Every other entry is -1, so Tab leaves the menu in one step
+  // and cannot land on a row of a menu that is animating away.
+  const [focusedEntry, setFocusedEntry] = useState<string | null>(null);
+  // What the last pin edit did, for the polite live region: a row moving
+  // between groups is otherwise silent to a screen reader.
+  const [announcement, setAnnouncement] = useState("");
 
   const { pinned, rest } = useMemo(
     () => arrangeRanges(INTERVALS, pins.enabled ? pins.prefs : NO_PINS),
@@ -214,6 +241,7 @@ function IntervalMenu({ pins }: { pins: Pins }) {
     setOpen(false);
     setHovered(null);
     setShowMore(false);
+    setFocusedEntry(null);
     if (returnFocus) triggerRef.current?.focus();
   }, []);
 
@@ -262,12 +290,62 @@ function IntervalMenu({ pins }: { pins: Pins }) {
     focusRange(target);
   }, [open, pins.prefs, showMore, focusRange]);
 
+  const labelOf = (range: string) =>
+    ALL_INTERVALS.find((interval) => interval.key === range)?.label ?? range;
+
+  /** One pin edit, and the sentence the live region says about it. */
+  const edit = (
+    change: (prefs: PinnedRanges) => PinnedRanges,
+    describe: (before: PinnedRanges, after: PinnedRanges) => string
+  ) => {
+    pins.update((prefs) => {
+      const next = change(prefs);
+      setAnnouncement(describe(prefs, next));
+      return next;
+    });
+  };
+
   /** Pin or unpin; unpinning in a collapsed menu shows the rest, so the
    * range does not vanish from under the pointer or the focus. */
   const toggle = (range: string) => {
     if (collapsed && pins.prefs.pinned.includes(range)) setShowMore(true);
-    pins.update((prefs) => togglePin(prefs, range));
+    edit(
+      (prefs) => togglePin(prefs, range),
+      (_, after) =>
+        `${labelOf(range)} ${after.pinned.includes(range) ? "pinned" : "unpinned"}.`
+    );
   };
+
+  const move = (range: string, delta: -1 | 1) => {
+    edit(
+      (prefs) => movePin(prefs, range, delta),
+      (before, after) =>
+        after === before
+          ? `${labelOf(range)} is already ${delta < 0 ? "first" : "last"}.`
+          : `${labelOf(range)} moved to position ${
+              after.pinned.indexOf(range) + 1
+            } of ${after.pinned.length}.`
+    );
+  };
+
+  // The entries in menu order, for the one tab stop: the focused one while
+  // it is still drawn, else the active range, else the first.
+  const entries = [
+    ...pinned.map((interval) => interval.key),
+    ...(restShown
+      ? rest.map((interval) => interval.key)
+      : rest.length > 0
+        ? ["more"]
+        : []),
+    ...(pins.enabled && pinned.length > 0 ? ["collapse"] : []),
+  ];
+  const tabStop =
+    focusedEntry !== null && entries.includes(focusedEntry)
+      ? focusedEntry
+      : entries.includes(value)
+        ? value
+        : (entries[0] ?? null);
+  const tabIndexOf = (entry: string) => (entry === tabStop ? 0 : -1);
 
   const current =
     INTERVALS.find((interval) => interval.key === value) ?? INTERVALS[0];
@@ -295,9 +373,7 @@ function IntervalMenu({ pins }: { pins: Pins }) {
       if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
         event.preventDefault();
         focusAfterRender.current = range;
-        pins.update((prefs) =>
-          movePin(prefs, range, event.key === "ArrowUp" ? -1 : 1)
-        );
+        move(range, event.key === "ArrowUp" ? -1 : 1);
         return;
       }
     }
@@ -336,9 +412,13 @@ function IntervalMenu({ pins }: { pins: Pins }) {
             setValue(interval.key);
             close(true);
           }}
-          onFocus={() => setHovered(interval.key)}
+          onFocus={() => {
+            setHovered(interval.key);
+            setFocusedEntry(interval.key);
+          }}
           onMouseEnter={() => setHovered(interval.key)}
           className={itemClass}
+          tabIndex={tabIndexOf(interval.key)}
         >
           {hovered === interval.key && <Highlight />}
           <span className="relative flex-1 font-medium">{interval.label}</span>
@@ -350,11 +430,14 @@ function IntervalMenu({ pins }: { pins: Pins }) {
             onMouseEnter={() => setHovered(interval.key)}
           >
             {isPinned ? (
-              <span className="flex opacity-0 transition-opacity group-hover/row:opacity-100">
+              <span
+                className={cn("flex transition-opacity", revealClass)}
+                data-reveal=""
+              >
                 <button
                   aria-label={`Move ${interval.label} up`}
                   className={cn(sideButtonClass, pinnedIndex === 0 && "invisible")}
-                  onClick={() => pins.update((prefs) => movePin(prefs, interval.key, -1))}
+                  onClick={() => move(interval.key, -1)}
                   tabIndex={-1}
                   type="button"
                 >
@@ -366,7 +449,7 @@ function IntervalMenu({ pins }: { pins: Pins }) {
                     sideButtonClass,
                     pinnedIndex === pinned.length - 1 && "invisible"
                   )}
-                  onClick={() => pins.update((prefs) => movePin(prefs, interval.key, 1))}
+                  onClick={() => move(interval.key, 1)}
                   tabIndex={-1}
                   type="button"
                 >
@@ -379,19 +462,22 @@ function IntervalMenu({ pins }: { pins: Pins }) {
               aria-pressed={isPinned}
               className={cn(
                 sideButtonClass,
-                isPinned
-                  ? "text-white/70"
-                  : "opacity-0 group-hover/row:opacity-100"
+                isPinned ? "text-white/70" : revealClass
               )}
+              data-reveal={isPinned ? undefined : ""}
               onClick={() => toggle(interval.key)}
               tabIndex={-1}
               type="button"
             >
               {isPinned ? (
-                <PinOffIcon className="hidden size-3.5 group-hover/row:block" />
+                <PinOffIcon className="hidden size-3.5 group-hover/row:block group-focus-within/row:block" />
               ) : null}
               <PinIcon
-                className={cn("size-3.5", isPinned && "group-hover/row:hidden")}
+                className={cn(
+                  "size-3.5",
+                  isPinned &&
+                    "group-hover/row:hidden group-focus-within/row:hidden"
+                )}
               />
             </button>
           </span>
@@ -402,6 +488,13 @@ function IntervalMenu({ pins }: { pins: Pins }) {
 
   return (
     <div ref={rootRef} className="relative z-20">
+      {/* Outside the menu, so it is in the page before anything is said
+          into it and outlives the menu closing. */}
+      {pins.enabled ? (
+        <p aria-live="polite" className="sr-only" role="status">
+          {announcement}
+        </p>
+      ) : null}
       <button
         ref={triggerRef}
         type="button"
@@ -467,9 +560,13 @@ function IntervalMenu({ pins }: { pins: Pins }) {
                   focusAfterRender.current = rest[0]?.key ?? null;
                   setShowMore(true);
                 }}
-                onFocus={() => setHovered("more")}
+                onFocus={() => {
+                  setHovered("more");
+                  setFocusedEntry("more");
+                }}
                 onMouseEnter={() => setHovered("more")}
                 className={cn(itemClass, "text-white/60")}
+                tabIndex={tabIndexOf("more")}
               >
                 {hovered === "more" && <Highlight />}
                 <span className="relative flex-1">More</span>
@@ -488,10 +585,20 @@ function IntervalMenu({ pins }: { pins: Pins }) {
                   onClick={() => {
                     if (pinned.length === 0) return;
                     setShowMore(false);
-                    pins.update((prefs) => setCollapsed(prefs, !prefs.collapsed));
+                    edit(
+                      (prefs) => setCollapsed(prefs, !prefs.collapsed),
+                      (_, after) =>
+                        after.collapsed
+                          ? "Showing pinned ranges only."
+                          : "Showing all ranges."
+                    );
                   }}
-                  onFocus={() => setHovered("collapse")}
+                  onFocus={() => {
+                    setHovered("collapse");
+                    setFocusedEntry("collapse");
+                  }}
                   onMouseEnter={() => setHovered("collapse")}
+                  tabIndex={tabIndexOf("collapse")}
                   className={cn(
                     itemClass,
                     "text-white/60",

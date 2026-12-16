@@ -1,5 +1,5 @@
 import type { LifetimeValueCohortsResponse } from "@/lib/api";
-import { formatMoney } from "@/lib/currencies";
+import { formatMoney, formatMoneyCompact } from "@/lib/currencies";
 import { cohortShade } from "@/lib/lifetime-value";
 
 /**
@@ -13,6 +13,24 @@ const COHORT_LABEL_REM = 4;
 const COHORT_CUSTOMERS_REM = 5;
 /** The narrowest a month column gets before the grid scrolls, in rem. */
 const COHORT_MONTH_MIN_REM = 4.5;
+/**
+ * The longest figure a month cell shows in full. At the column's floor a
+ * cell holds about nine characters of `text-xs` tabular digits; a longer
+ * one ("€1,234,567.89") is shown compact ("€1.2M"), with the exact figure in
+ * the cell's title and accessible name.
+ */
+const COHORT_CELL_MAX_CHARS = 9;
+
+function cellMoney(minor: number, currency: string) {
+  const exact = formatMoney(minor, currency);
+  return {
+    exact,
+    shown:
+      exact.length > COHORT_CELL_MAX_CHARS
+        ? formatMoneyCompact(minor, currency)
+        : exact,
+  };
+}
 
 export function CohortTable({ data }: { data: LifetimeValueCohortsResponse }) {
   const width = Math.max(0, ...data.cohorts.map((cohort) => cohort.months.length));
@@ -73,9 +91,13 @@ export function CohortTable({ data }: { data: LifetimeValueCohortsResponse }) {
               {Array.from({ length: width }, (_, offset) => {
                 const month = cohort.months[offset];
                 const value = month?.cumulative_revenue_per_customer_minor ?? null;
+                const money =
+                  value === null ? null : cellMoney(Math.round(value), data.currency);
                 return (
+                  // Wraps rather than spilling into the next cell if even
+                  // the compact figure is too wide for a narrow column.
                   <td
-                    className="whitespace-nowrap rounded px-1.5 py-1 text-right"
+                    className="rounded px-1.5 py-1 text-right [overflow-wrap:anywhere]"
                     key={offset}
                     style={
                       month
@@ -88,15 +110,22 @@ export function CohortTable({ data }: { data: LifetimeValueCohortsResponse }) {
                     }
                     title={
                       month
-                        ? `${formatMoney(month.revenue_minor, data.currency)} in month ${offset}; ${month.paying_customers} paying`
+                        ? `${money === null ? "" : `${money.exact} per customer; `}${formatMoney(month.revenue_minor, data.currency)} in month ${offset}; ${month.paying_customers} paying`
                         : undefined
                     }
                   >
-                    {month === undefined
-                      ? ""
-                      : value === null
-                        ? "—"
-                        : formatMoney(Math.round(value), data.currency)}
+                    {month === undefined ? (
+                      ""
+                    ) : money === null ? (
+                      "—"
+                    ) : money.shown === money.exact ? (
+                      money.exact
+                    ) : (
+                      <>
+                        <span aria-hidden="true">{money.shown}</span>
+                        <span className="sr-only">{money.exact}</span>
+                      </>
+                    )}
                   </td>
                 );
               })}

@@ -36,10 +36,11 @@ const hydrationSubscribe = () => () => {};
  * Where the dashboard header holds the overview's clock.
  *
  * The header is rendered by the dashboard layout, above every page and
- * outside any page's `IntervalProvider`, so it cannot read the clock itself.
- * It offers this slot instead, and the one page whose windows are cut in that
- * clock paints the pill into it (`HeaderTimezonePill`). Empty on every other
- * page, and the slot hides itself while empty.
+ * outside the site layout's `IntervalProvider`, so it cannot read the clock
+ * itself. It offers this slot instead, and the pages whose windows are cut in
+ * that clock (the overview and the funnels) paint the pill into it
+ * (`HeaderTimezonePill`). Empty on every other page, and the slot hides itself
+ * while empty.
  */
 export const HEADER_CLOCK_SLOT_ID = "dashboard-header-clock";
 
@@ -47,8 +48,8 @@ const readSlot = () => document.getElementById(HEADER_CLOCK_SLOT_ID);
 const readSlotServer = () => null;
 
 /**
- * The overview's clock, painted into the header's slot from inside the page's
- * own provider.
+ * The screen's clock, painted into the header's slot from inside the
+ * interval provider the page reads.
  *
  * A portal rather than a store, because everything the pill needs, the
  * resolved zone, the pick and whether the site's clock is known yet, already

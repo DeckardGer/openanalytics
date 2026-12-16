@@ -150,10 +150,11 @@ export function FilterProvider({
   dimensions?: readonly FilterDimension[];
 }) {
   /**
-   * The URL's filters, read once. Cached in a ref so the snapshot stays
-   * identical across renders, because our own `replaceState` writes would
-   * otherwise change it mid-life and trip React's snapshot-consistency
-   * check. The server snapshot is `null` (no URL to read), and the
+   * The URL's filters, read once on arrival; Back and Forward are followed
+   * by the `popstate` listener below rather than by this snapshot. Cached in
+   * a ref so the snapshot stays identical across renders, because our own
+   * `replaceState` writes would otherwise change it mid-life and trip
+   * React's snapshot-consistency check. The server snapshot is `null` (no URL to read), and the
    * post-hydration pass picks the real value up, the same pattern the
    * interval's storage read uses: no mismatch, no flash of someone else's
    * filters.
@@ -232,6 +233,47 @@ export function FilterProvider({
     if (new URLSearchParams(window.location.search).has("filters")) return;
     writeUrl(latest.current);
   }, [pathname, site, writeUrl]);
+
+  /**
+   * Back and Forward. Every edit is written into the entry it was made on,
+   * so each history entry carries the filters its screen was showing, and
+   * walking back to one brings its filters back: the chips never keep the
+   * set of the entry the person left while the address says another.
+   *
+   * Only on the screens the filter describes. An entry of any other screen
+   * (settings, revenue) never carries `filters`, which says nothing about
+   * the chips, so they stay as they are for the next filtered screen. On a
+   * filtered screen an entry without `filters` was showing none, and the
+   * chips clear. A public share has no `site` segment and one screen, and
+   * always follows its address.
+   */
+  React.useEffect(() => {
+    const decode = (value: string) => {
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    };
+    const onPopState = () => {
+      if (
+        site !== undefined &&
+        !screenTakesFilters(
+          decode(window.location.pathname),
+          `/dashboard/${decode(site)}`
+        )
+      ) {
+        return;
+      }
+      const next = parseFilters(
+        new URLSearchParams(window.location.search).get("filters")
+      );
+      latest.current = restrictClauses(next, dimensions);
+      setEdited(next);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [site, dimensions]);
 
   const edit = React.useCallback(
     (change: (current: readonly FilterClause[]) => readonly FilterClause[]) => {

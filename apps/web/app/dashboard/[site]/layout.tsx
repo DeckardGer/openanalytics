@@ -1,5 +1,6 @@
 import { MentionsAvailabilityProbe } from "@/components/dashboard/mentions-availability";
 import { FilterProvider } from "@/components/dashboard/filter-context";
+import { IntervalProvider } from "@/components/dashboard/interval-context";
 import { SiteLifecycleGate } from "@/components/dashboard/site-lifecycle-gate";
 import { TabBar } from "@/components/dashboard/tab-bar";
 
@@ -28,7 +29,13 @@ export default function SiteLayout({
       <div className="mx-auto w-full max-w-6xl">
         <SiteLifecycleGate>
           <MentionsAvailabilityProbe />
-          {children}
+          {/* The date range, for the same reason the filter sits here: the
+              overview and the funnels read one picked range, and moving
+              between them must not drop it. Inside the gate, because the
+              range waits on the site's own clock from the summary the gate
+              reads. Revenue and mentions mount their own provider below
+              this one, as before. */}
+          <IntervalProvider>{children}</IntervalProvider>
         </SiteLifecycleGate>
       </div>
       <TabBar />

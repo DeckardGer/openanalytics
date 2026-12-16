@@ -22,11 +22,11 @@ const KEYS = RANGES.map((range) => range.key);
 
 describe("pinned date ranges", () => {
   it("are remembered per user and per site", () => {
-    expect(pinnedRangesKey("user_1", "example.com")).not.toBe(
-      pinnedRangesKey("user_2", "example.com")
+    expect(pinnedRangesKey("user_1", "site_1")).not.toBe(
+      pinnedRangesKey("user_2", "site_1")
     );
-    expect(pinnedRangesKey("user_1", "example.com")).not.toBe(
-      pinnedRangesKey("user_1", "other.org")
+    expect(pinnedRangesKey("user_1", "site_1")).not.toBe(
+      pinnedRangesKey("user_1", "site_2")
     );
   });
 

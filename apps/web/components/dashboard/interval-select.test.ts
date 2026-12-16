@@ -12,12 +12,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const site: { current: string | undefined } = { current: "example.com" };
 const useSession = vi.fn(() => ({ data: { user: { id: "user_1" } } }));
 const interval = { current: "7d" };
+// The site behind the address: pins are keyed by its id, which a rename of
+// the address does not change. `null` while the summary is still loading.
+const summary: { current: { site_id: string } | null } = {
+  current: { site_id: "site_1" },
+};
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ site: site.current }),
 }));
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => useSession(),
+}));
+vi.mock("@/components/dashboard/site-summary-context", () => ({
+  useSiteSummary: () =>
+    summary.current === null
+      ? { phase: "loading", site: null, reload: () => {} }
+      : { phase: "settled", site: summary.current, reload: () => {} },
 }));
 vi.mock("@/components/dashboard/interval-context", () => {
   const INTERVALS = [
@@ -61,6 +72,7 @@ beforeEach(() => {
   window.localStorage.clear();
   useSession.mockClear();
   site.current = "example.com";
+  summary.current = { site_id: "site_1" };
   interval.current = "7d";
   mount();
 });
@@ -87,8 +99,20 @@ const visibleKeys = () =>
   );
 const stored = () =>
   JSON.parse(
-    window.localStorage.getItem("oa:pinned-ranges:v1:user_1:example.com") ?? "null"
+    window.localStorage.getItem("oa:pinned-ranges:v1:user_1:site_1") ?? "null"
   ) as { pinned: string[]; collapsed: boolean } | null;
+
+const status = () => container.querySelector<HTMLElement>('[role="status"]');
+const tabbable = () =>
+  [...(menu()?.querySelectorAll<HTMLElement>("button") ?? [])].filter(
+    (item) => item.tabIndex >= 0
+  );
+
+function remount() {
+  act(() => root.unmount());
+  container.remove();
+  mount();
+}
 
 function open() {
   act(() => trigger().click());
@@ -125,7 +149,7 @@ describe("the date range menu", () => {
 
     // Another site of the same person starts with nothing pinned.
     expect(
-      window.localStorage.getItem("oa:pinned-ranges:v1:user_1:other.org")
+      window.localStorage.getItem("oa:pinned-ranges:v1:user_1:site_2")
     ).toBeNull();
   });
 
@@ -207,5 +231,89 @@ describe("the date range menu", () => {
     press("p");
     expect(window.localStorage.length).toBe(0);
     expect(useSession).not.toHaveBeenCalled();
+  });
+
+  it("keeps pins that could not be stored, over what storage still holds", () => {
+    open();
+    press("p"); // 7d, stored
+    const refuse = vi
+      .spyOn(window.localStorage, "setItem")
+      .mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+    try {
+      act(() => range("today")!.focus());
+      press("p"); // today, kept in memory only
+      expect(pinnedKeys()).toEqual(["7d", "today"]);
+      expect(stored()?.pinned).toEqual(["7d"]);
+    } finally {
+      refuse.mockRestore();
+    }
+    // Once a write lands, storage is the copy again.
+    act(() => range("30d")!.focus());
+    press("p");
+    expect(pinnedKeys()).toEqual(["7d", "today", "30d"]);
+    expect(stored()?.pinned).toEqual(["7d", "today", "30d"]);
+  });
+
+  it("is one stop in the tab order: only the focused entry is tabbable", () => {
+    open();
+    expect(tabbable()).toEqual([range("7d")]);
+    press("ArrowDown");
+    expect(tabbable()).toEqual([range("30d")]);
+    press("p");
+    expect(tabbable()).toEqual([range("30d")]);
+  });
+
+  it("shows the pin and move controls on keyboard focus and on touch, not only on hover", () => {
+    open();
+    press("p"); // 7d pinned: it has move controls
+    for (const label of ["Pin Today", "Unpin Last 7 days", "Move Last 7 days up"]) {
+      const control = container.querySelector<HTMLElement>(
+        `[aria-label="${label}"]`
+      )!;
+      const shown = control.closest<HTMLElement>("[data-reveal]") ?? control;
+      // Hidden until the row is pointed at, focused, or there is no hover.
+      if (shown.className.includes("opacity-0")) {
+        expect(shown.className).toContain("group-focus-within/row:opacity-100");
+        expect(shown.className).toContain("[@media(hover:none)]:opacity-100");
+      }
+    }
+  });
+
+  it("says what a pin, a move and Pinned only did, in a polite live region", () => {
+    expect(status()?.getAttribute("aria-live")).toBe("polite");
+    open();
+    press("p");
+    expect(status()?.textContent).toBe("Last 7 days pinned.");
+    act(() => range("today")!.focus());
+    press("p");
+    expect(status()?.textContent).toBe("Today pinned.");
+    press("ArrowUp", { altKey: true });
+    expect(status()?.textContent).toBe("Today moved to position 1 of 2.");
+    press("p");
+    expect(status()?.textContent).toBe("Today unpinned.");
+    const collapse = container.querySelector<HTMLElement>(
+      '[role="menuitemcheckbox"]'
+    )!;
+    act(() => collapse.click());
+    expect(status()?.textContent).toBe("Showing pinned ranges only.");
+  });
+
+  it("keeps a site's pins when its address changes, and waits for the site to be known", () => {
+    open();
+    press("p");
+    expect(pinnedKeys()).toEqual(["7d"]);
+
+    site.current = "renamed.example";
+    remount();
+    open();
+    expect(pinnedKeys()).toEqual(["7d"]);
+
+    summary.current = null;
+    remount();
+    open();
+    expect(pinnedKeys()).toEqual([]);
+    expect(container.querySelector('[aria-label^="Pin "]')).toBeNull();
   });
 });

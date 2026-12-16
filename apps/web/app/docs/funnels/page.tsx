@@ -25,13 +25,13 @@ export default function FunnelsDocsPage() {
       <DocSection title="Building one">
         <DocList
           items={[
-            "A step is a page path or a custom event. The editor suggests from what your site actually sends, so you pick real names instead of guessing spellings.",
+            "A step is a page path or a custom event. The editor suggests from what your site sent in the last 30 days, so you pick real names instead of guessing spellings.",
             "A page step can use * to match many paths: /discount/* counts any page under /discount/.",
             "An event step can require property values, such as plan=yearly, up to three per step.",
             "Steps are ordered: a visitor counts for step three only after matching one and two first, all within the funnel's window.",
             "Visitor funnels can span days with a consented cookie or a matching identify() reference. Cookieless visitors without that reference start again at UTC midnight.",
             "Owners also see, under each step, how many of the people who reached it bought something in the range and what they paid.",
-            "Funnels are computed over the range you pick, like every other view; change the range and the funnel recomputes.",
+            "Funnels are computed over the range you pick, like every other view, with the same date range picker as the overview; change the range and the funnel recomputes. A funnel covers at most 92 days, so a longer range offers the last 90 days instead.",
             "With a filter on (the overview's, carried to the Funnels tab, or one added with its own Filter button), a funnel counts only the visits the filter keeps. Events sent without a session belong to no visit, so they are outside a filtered funnel.",
             "Owners and admins edit funnels; viewers see results read-only.",
           ]}

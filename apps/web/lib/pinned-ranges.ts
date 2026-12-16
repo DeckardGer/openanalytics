@@ -2,7 +2,7 @@
  * Pinned date ranges: which of the range menu's entries a person keeps at
  * the top, in their own order, and whether the menu shows only those.
  *
- * Remembered per user and per site, in this browser (`localStorage`). The
+ * Remembered per user and per site id, in this browser (`localStorage`). The
  * account's server-side preferences (`/v1/me/preferences`) hold one column,
  * the timezone, and are not a general store; a layout preference for one
  * menu does not justify building one, and the cost of the local choice is
@@ -23,8 +23,9 @@ export type PinnedRanges = {
 
 export const NO_PINS: PinnedRanges = { pinned: [], collapsed: false };
 
-export function pinnedRangesKey(userId: string, site: string): string {
-  return `oa:pinned-ranges:v1:${userId}:${site}`;
+/** Per user and per site id (never the slug, which a rename changes). */
+export function pinnedRangesKey(userId: string, siteId: string): string {
+  return `oa:pinned-ranges:v1:${userId}:${siteId}`;
 }
 
 /** A stored entry, or nothing pinned when it is missing, corrupt or foreign. */
