@@ -1119,6 +1119,10 @@ Found in review of the release candidate, in features this release adds.
   Alerts says email is not set up on this install. Alert email still queued
   when `ALERTS_ENABLED=false` is set is not sent; it ends **not sent** with
   `alerts_disabled`.
+- **Linking hints stay out of property reads in more spellings.** A key that
+  runs the words together (`orderid`, `checkoutsessionid`) is dropped like
+  `order_id`, and a value is dropped when a checkout reference appears
+  anywhere in it (a note, a thank-you URL), not only as the whole value.
 
 <!-- r2-fixes-a notes: Fixed lines from the round-2 fixes go here. -->
 
