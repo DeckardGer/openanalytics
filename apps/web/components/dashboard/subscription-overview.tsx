@@ -133,7 +133,28 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
           ) : null}
         </div>
       </SquircleSurface>
+      <UnconvertedSubscriptionsNote totals={totals} />
     </SquircleSurface>
+  );
+}
+
+/**
+ * Never silent: a subscription whose currency had no usable rate is not in the
+ * MRR above, and the card says how many, as the money card does for charges.
+ */
+export function UnconvertedSubscriptionsNote({
+  totals,
+}: {
+  totals: SubscriptionTotals;
+}) {
+  const count = totals.unconverted_subscriptions;
+  if (count <= 0) return null;
+  return (
+    <p className="px-4 pb-1 pt-2 text-xs leading-5 text-muted-foreground">
+      Plus {count} {count === 1 ? "subscription" : "subscriptions"} we could
+      not convert to {totals.currency}; the MRR above leaves{" "}
+      {count === 1 ? "it" : "them"} out.
+    </p>
   );
 }
 
