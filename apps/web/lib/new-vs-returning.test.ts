@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  NEW_VS_RETURNING_CAVEAT,
   newVsReturningSpanTooLong,
   VISITOR_TYPE_LABEL,
   visitorTypeDetail,
@@ -121,5 +122,16 @@ describe("the 92-day cap", () => {
 
   it("holds a range it cannot read", () => {
     expect(newVsReturningSpanTooLong(range("", "2026-07-23T00:00:00.000Z"))).toBe(true)
+  })
+})
+
+describe("the definition beside the title", () => {
+  // The card counts visitors with a visit starting in the range, a visit with
+  // no page view included; the Visitors figure counts visitors who viewed a
+  // page. Under "Visitor type is Returning" the two can differ by the few
+  // visitors whose visits had no page view, and the card says so.
+  it("says it counts visits without a page view, which the Visitors figure does not", () => {
+    expect(NEW_VS_RETURNING_CAVEAT).toMatch(/page view/i)
+    expect(NEW_VS_RETURNING_CAVEAT).toMatch(/Visitors/)
   })
 })

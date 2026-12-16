@@ -1328,6 +1328,10 @@ Found in review of the release candidate, in features this release adds.
   list each get a short tag from their own id ("Wandering Ibis · K3"). Names
   stay fixed per visitor id, but every visitor's name changes once with this
   release.
+- **"New vs returning" says how it counts.** Its rows count visitors with a
+  visit starting in the range, a visit with no page view included, while
+  Visitors counts who viewed a page, so "Returning 700" can sit beside 698
+  Visitors under that filter. The ⓘ now says so; the numbers are unchanged.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
