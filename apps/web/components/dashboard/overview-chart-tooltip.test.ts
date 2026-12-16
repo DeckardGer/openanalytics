@@ -11,7 +11,10 @@ const bucket = (overrides: Partial<RevenueBucket> = {}): RevenueBucket => ({
   currency: "EUR",
   netMinor: 0,
   grossMinor: 0,
+  recurringGrossMinor: 0,
   refundMinor: 0,
+  feeMinor: 0,
+  disputeMinor: 0,
   sales: 0,
   unconverted: 0,
   otherCurrencies: false,
@@ -53,8 +56,29 @@ describe("the overview chart's day tooltip", () => {
       render({ revenue: bucket({ netMinor: 3800, refundMinor: 1200, sales: 2 }) })
     )
     expect(out).toContain("Revenue €38.00")
-    expect(out).toContain("Refunds −€12.00")
+    expect(out).toContain("Refunded −€12.00")
     expect(out).not.toContain("Gross")
+  })
+
+  it("splits the day's money the way its bar does: new, recurring, refunded, then fees", () => {
+    const html = render({
+      revenue: bucket({
+        grossMinor: 61_000,
+        recurringGrossMinor: 19_000,
+        refundMinor: 4_700,
+        feeMinor: 1_800,
+        netMinor: 54_500,
+      }),
+    })
+    expect(text(html)).toContain(
+      "Revenue €545.00 New €420.00 Recurring €190.00 Refunded −€47.00 Fees −€18.00"
+    )
+    // Each part's row is keyed by a swatch of its part of the bar; fees have
+    // no part of the bar and no swatch.
+    for (const part of ["new", "recurring", "refund"]) {
+      expect(html).toContain(`data-revenue-part="${part}"`)
+    }
+    expect(html.match(/data-revenue-part=/g)).toHaveLength(3)
   })
 
   it("has no sales line: the chart marks no sales, its bars are the money", () => {

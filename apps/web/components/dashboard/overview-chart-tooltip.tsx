@@ -1,7 +1,12 @@
 import type { ReactNode } from "react";
 import type { Mention } from "@/lib/api";
-import { revenueTooltipModel, type RevenueBucket } from "@/lib/chart-revenue";
+import {
+  revenueTooltipModel,
+  type RevenueBarPart,
+  type RevenueBucket,
+} from "@/lib/chart-revenue";
 import { MentionGlyph, NoteGlyph } from "./chart-marker-glyphs";
+import { cn } from "@/lib/utils";
 import { MentionAvatar } from "./mention-avatar";
 
 /**
@@ -83,21 +88,49 @@ function Section({ children }: { children: ReactNode }) {
   return <div className="border-t border-white/10 px-3 py-2.5">{children}</div>;
 }
 
+/**
+ * A revenue line's part of the bar, in the bar's own order of lightness on
+ * the dark surface: new revenue solid green, recurring a lighter green, the
+ * refunded part a faint tint behind a dashed outline.
+ */
+function PartSwatch({ part }: { part: RevenueBarPart }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={
+        part === "refund"
+          ? "size-2 shrink-0 rounded-[2px] border border-dashed border-success bg-success/15"
+          : cn(
+              "size-2 shrink-0 rounded-[2px]",
+              // Lighter, not fainter: on the dark surface a fainter green
+              // reads darker, so recurring is the green mixed toward white.
+              part === "new" ? "bg-success" : "bg-[color-mix(in_srgb,var(--success)_50%,white)]"
+            )
+      }
+      data-revenue-part={part}
+    />
+  );
+}
+
 function Row({
   label,
   value,
   dot,
   dash,
+  part,
 }: {
   label: ReactNode;
   value: string;
   dot?: string;
   /** A short dashed stroke in the series colour: the previous period's line. */
   dash?: string;
+  /** The part of the revenue bar the line is. */
+  part?: RevenueBarPart;
 }) {
   return (
     <div className="flex items-center justify-between gap-4">
       <span className="flex min-w-0 items-center gap-2 text-chart-tooltip-muted">
+        {part ? <PartSwatch part={part} /> : null}
         {dot ? (
           <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: dot }} />
         ) : null}
@@ -182,7 +215,12 @@ export function OverviewTooltipContent({
           {money.lines.length > 0 ? (
             <div className="mt-1.5 flex flex-col gap-1">
               {money.lines.map((line) => (
-                <Row key={line.label} label={line.label} value={line.value} />
+                <Row
+                  key={line.label}
+                  label={line.label}
+                  part={line.part}
+                  value={line.value}
+                />
               ))}
             </div>
           ) : null}

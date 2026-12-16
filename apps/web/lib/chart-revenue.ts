@@ -110,7 +110,17 @@ export type RevenueBucket = {
   currency: string;
   netMinor: number;
   grossMinor: number;
+  /**
+   * The part of `grossMinor` renewals and plan changes brought; the rest is
+   * new revenue. Null when it was not read for some point in the bucket (a
+   * range over the api's cap, or a failed read): half a split is no split.
+   */
+  recurringGrossMinor: number | null;
   refundMinor: number;
+  /** Provider fees, signed as the api sends them. */
+  feeMinor: number;
+  /** Disputed money the provider kept: withdrawn less reinstated. */
+  disputeMinor: number;
   /** `charge_count`. */
   sales: number;
   /** Transactions in the bucket that had no rate into the reporting currency. */
@@ -158,7 +168,10 @@ export function bucketRevenue(
         currency,
         netMinor: 0,
         grossMinor: 0,
+        recurringGrossMinor: 0,
         refundMinor: 0,
+        feeMinor: 0,
+        disputeMinor: 0,
         sales: 0,
         unconverted: 0,
         otherCurrencies: false,
@@ -174,7 +187,13 @@ export function bucketRevenue(
     }
     bucket.netMinor += point.net_minor;
     bucket.grossMinor += point.charge_gross_minor;
+    bucket.recurringGrossMinor =
+      bucket.recurringGrossMinor === null || point.recurring_gross_minor === null
+        ? null
+        : bucket.recurringGrossMinor + point.recurring_gross_minor;
     bucket.refundMinor += point.refund_minor;
+    bucket.feeMinor += point.fee_minor;
+    bucket.disputeMinor += point.dispute_withdrawn_minor - point.dispute_reinstated_minor;
     bucket.sales += point.charge_count;
   }
   return { currency, buckets };
@@ -209,6 +228,39 @@ export function hasRevenueBars(model: RevenueModel): boolean {
   return false;
 }
 
+/**
+ * What one bucket's bar draws, bottom up, in minor units: new revenue, then
+ * recurring revenue, then the refunds on top.
+ *
+ * **The bar is as tall as it always was:** what was kept (net, never below
+ * zero) with what was refunded on top of it. Its kept part is shared between
+ * new and recurring in the proportion the bucket's charges were (gross less
+ * `recurringGrossMinor`, and `recurringGrossMinor`): refunds, fees and
+ * disputes are not per purchase kind (a refund is usually of an earlier day's
+ * charge), so the deductions are taken from both in proportion. The bar's
+ * total height still reads off the axis as net plus refunds, and the tooltip
+ * prints the charges themselves, new and recurring, beside net.
+ *
+ * With no split (not read, or no charge to take a proportion from: money back
+ * from a won dispute) the kept part is drawn as new revenue, the bar's own
+ * solid green, exactly as before the split existed.
+ */
+export function revenueBarParts(bucket: RevenueBucket): {
+  newMinor: number;
+  recurringMinor: number;
+  refundMinor: number;
+} {
+  const kept = Math.max(0, bucket.netMinor);
+  const refundMinor = Math.max(0, bucket.refundMinor);
+  const recurring = bucket.recurringGrossMinor;
+  const share =
+    recurring !== null && bucket.grossMinor > 0
+      ? Math.min(1, Math.max(0, recurring / bucket.grossMinor))
+      : 0;
+  const recurringMinor = kept * share;
+  return { newMinor: kept - recurringMinor, recurringMinor, refundMinor };
+}
+
 /** The largest bar the chart has to fit: a net bar with its refund on top. */
 export function revenueBarMax(model: RevenueModel): number {
   let max = 0;
@@ -226,14 +278,18 @@ function signedMoney(minor: number, currency: string): string {
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
+/** The part of the bar a tooltip line names, for its swatch. */
+export type RevenueBarPart = "new" | "recurring" | "refund";
+
 export type RevenueTooltipModel = {
   /** Always shown, zero included: "no money that day" is an answer. */
   net: string;
   /**
-   * Gross, Refunds, Revenue per visitor — each only when it isn't zero. The
-   * sale count is not here: the markers line under it already says "3 sales".
+   * New, Recurring (or Gross, when the split is unknown), Refunded, Fees,
+   * Disputes, Revenue per visitor — each only when it isn't zero, so the money
+   * lines add up to net. A line that is a part of the bar names it.
    */
-  lines: Array<{ label: string; value: string }>;
+  lines: Array<{ label: string; value: string; part?: RevenueBarPart }>;
   notes: string[];
 };
 
@@ -257,11 +313,37 @@ export function revenueTooltipModel(
 ): RevenueTooltipModel {
   const { currency } = bucket;
   const lines: RevenueTooltipModel["lines"] = [];
-  if (bucket.grossMinor !== 0) {
-    lines.push({ label: "Gross", value: formatMoney(bucket.grossMinor, currency) });
+  const recurring = bucket.recurringGrossMinor;
+  if (recurring === null) {
+    if (bucket.grossMinor !== 0) {
+      lines.push({ label: "Gross", value: formatMoney(bucket.grossMinor, currency) });
+    }
+  } else {
+    // The charges themselves, as the bar's two green parts share them.
+    const fresh = bucket.grossMinor - recurring;
+    if (fresh !== 0) {
+      lines.push({ label: "New", value: formatMoney(fresh, currency), part: "new" });
+    }
+    if (recurring !== 0) {
+      lines.push({
+        label: "Recurring",
+        value: formatMoney(recurring, currency),
+        part: "recurring",
+      });
+    }
   }
   if (bucket.refundMinor !== 0) {
-    lines.push({ label: "Refunds", value: signedMoney(-bucket.refundMinor, currency) });
+    lines.push({
+      label: "Refunded",
+      value: signedMoney(-bucket.refundMinor, currency),
+      part: "refund",
+    });
+  }
+  if (bucket.feeMinor !== 0) {
+    lines.push({ label: "Fees", value: signedMoney(-bucket.feeMinor, currency) });
+  }
+  if (bucket.disputeMinor !== 0) {
+    lines.push({ label: "Disputes", value: signedMoney(-bucket.disputeMinor, currency) });
   }
   if (bucket.netMinor !== 0) {
     lines.push({

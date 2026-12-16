@@ -816,8 +816,8 @@ export function OverviewChart({
       ...(previousSessionAt !== null ? { prevSessionAtMs: previousSessionAt } : {}),
       // No counterpart, no keys: the dashed line breaks there.
       ...previousFields(previous),
-      // What the bars draw, so the primary axis is sized to them: a net bar
-      // with its refunded part continuing on top.
+      // What the bars draw, so the primary axis is sized to them: what was
+      // kept (new and recurring) with its refunded part continuing on top.
       ...(revenueMain
         ? {
             [OVERVIEW_SERIES.revenueTop]: bucket
