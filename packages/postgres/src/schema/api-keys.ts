@@ -16,8 +16,9 @@ import { users } from './auth.ts'
 
 /**
  * `server_ingest` (migration 0054) is the secret a site's backend sends events
- * and crawler hits with. Hash-only like `private_read`, and resolved by neither
- * the read surface nor the tracker path.
+ * and crawler hits with. Hash-only like `private_read`. Never resolved by the
+ * read surface, and never as a tracking key; on the browser routes it is only
+ * the proof a first-party proxy sends beside the visitor address it forwards.
  */
 export type ApiKeyType = 'tracking_write' | 'private_read' | 'server_ingest'
 

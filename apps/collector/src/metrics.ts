@@ -114,6 +114,14 @@ export const COLLECTOR_METRICS = {
    * endpoint: a rising rate is a revoked key still installed somewhere.
    */
   serverKeyRejected: 'collector_server_key_rejected',
+  /**
+   * A browser request arrived through a first-party proxy (`proxy.ts`), by
+   * `site_id`, `endpoint` and `outcome`: `trusted`, `rejected`,
+   * `invalid_address` or `unverifiable`. Never by the key or the address. A
+   * site whose rate is all `rejected` has a proxy without its key — every one
+   * of its visitors is being counted as the proxy, and throttled as one.
+   */
+  proxyForwarded: 'collector_proxy_forwarded',
   /** Crawler hits queued, by crawler and verdict. Never by path or address. */
   crawlerHitsEnqueued: 'collector_crawler_hits_enqueued',
   /** Hits not stored, by reason: `unknown_agent` or `excluded`. */

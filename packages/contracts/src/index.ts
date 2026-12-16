@@ -224,3 +224,13 @@ export type { components, operations, paths } from './generated/api.ts'
 
 /** Public product API version. Docs snapshot 02 §18: business routes are versioned. */
 export const API_VERSION = 'v1'
+
+export {
+  FIRST_PARTY_PROXY,
+  FIRST_PARTY_PROXY_FORWARDED_HEADERS,
+  FIRST_PARTY_PROXY_MAX_BODY_BYTES,
+  FIRST_PARTY_PROXY_RETURNED_HEADERS,
+  TRACKER_ENDPOINTS,
+  firstPartyProxyRoutes,
+  type FirstPartyProxyRoute,
+} from './first-party-proxy.ts'

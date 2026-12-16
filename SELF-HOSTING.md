@@ -901,6 +901,51 @@ docker compose up -d --build --force-recreate tracker-build   # built here
 Both `oa.js` and `oa.js.gz` are written together — a stale `.gz` beside a fresh
 `.js` is what almost everyone would be served.
 
+#### Serving the tracker through a site's own domain
+
+Content blockers stop analytics by the host a request goes to and by generic
+patterns on hosts, paths and file names. A site can step around both by
+serving the script and its requests from a path on its own origin
+(`/_o/s.js`, `/_o/v1/events`, …) through a small proxy it runs. The
+dashboard's docs page _Serve OpenAnalytics through your own domain_ and
+Settings › Installation print that proxy for Next.js, a Cloudflare Worker,
+nginx and Caddy. Nothing changes on your side of it — the proxy calls your
+collector host like any browser — except one rule an operator should know:
+
+**The forwarded address is believed only under a key of the same site.** The
+proxy sends the visitor's address in `X-OA-Client-IP` and one of the site's
+`server_ingest` keys in `X-OA-Proxy-Key` — minted from Settings › Installation
+with the `ingest:proxy` grant, which vouches here and is refused on
+`/v1/server/*`, so a key leaked from wherever the proxy runs cannot post
+events. (An `ingest:write` key vouches too.) The proxy sends the key and the
+address only with the event batch and the heartbeat, talks only to the
+collector's https origin with its certificate verified, and never follows a
+redirect. The collector uses the forwarded
+address for geo, the rate limits, the cookieless visitor hash and the IP
+exclusions only when that key is live, unexpired and belongs to the site the
+tracking key resolved to, and the address is one bare IP — no port, brackets
+or zone id. It then uses the address in one canonical spelling (IPv4 for an
+IPv4-mapped IPv6 address), so two hops that spell one visitor differently still
+count one visitor. Otherwise it uses the connecting address as always — which,
+for a proxy, is the proxy's, so a proxy without its key is held to one
+visitor's rate limit rather than let through. The site-wide and daily ceilings apply either way. Neither header is
+logged, and `client_identity_hygiene` needs no change: a client that sends
+`X-OA-Client-IP` without the key is treated exactly as one that does not.
+
+`collector_proxy_forwarded{site_id,endpoint,outcome}` counts proxied requests by
+outcome: `trusted`, `rejected` (no key, a wrong or revoked one, or another
+site's), `invalid_address`, and `unverifiable` (this collector has no database
+to resolve keys against). A site whose rate is all `rejected` has a proxy
+without its key.
+
+A smoke test on every CI run (`node scripts/blocklist-check.mjs`) checks every
+URL the tracker requests against EasyList, EasyPrivacy, uBlock Origin's
+filters and privacy list, and AdGuard Tracking Protection, as a third party,
+on a same-site subdomain, at a site's root and behind the proxy. A surviving
+rule that names a path or file name of ours fails the build. It catches a name
+of ours walking into a generic rule; it is not a guarantee that no blocker,
+configured some other way, stops the tracker.
+
 #### Visitor identity
 
 New and upgraded sites use **Cookieless**. The collector derives a site-scoped
@@ -1618,9 +1663,12 @@ events, AI crawlers), and the drop-in senders are in
 **The key.** Both routes take a `server_ingest` key (`oa_ik_…`) in
 `Authorization: Bearer`. An owner mints one under Settings → API keys. It is a
 third key type beside the tracking key and the read key: stored hashed, shown
-once, accepted on these two routes and nowhere else. The public tracking key
-is not accepted here, because these routes let the caller forward a visitor's
-address and user agent.
+once, accepted on these two routes and, in `X-OA-Proxy-Key`, as the proof a
+first-party proxy sends (below) — nowhere else. Its grant is one of two:
+`ingest:write`, the default, for these routes; or `ingest:proxy`, which only
+vouches for a first-party proxy and is refused here with `403`
+(`proxy_only_key`). The public tracking key is not accepted here, because these
+routes let the caller forward a visitor's address and user agent.
 
 **The forwarded address is never stored or logged.** On the events route it is
 used in memory for the country, the site's IP exclusions and the anonymous

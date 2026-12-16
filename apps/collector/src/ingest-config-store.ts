@@ -74,6 +74,12 @@ export interface CachedIngestConfig {
    */
   readonly keyId?: string
   /**
+   * The grant of the `server_ingest` key that resolved this entry —
+   * `ingest:write`, or `ingest:proxy` for a key that only vouches for a
+   * first-party proxy. Present only on the server ingest store's entries.
+   */
+  readonly keyScopes?: readonly string[]
+  /**
    * What a registered surface resolved beside this config (`decorateConfig`).
    *
    * Cached in the same entry and under the same TTL as everything else, which is
@@ -119,7 +125,13 @@ export interface IngestConfigStoreOptions {
   readonly resolver?: (
     db: Database,
     key: string,
-  ) => Promise<(ResolvedIngestConfig & { readonly keyId?: string }) | null>
+  ) => Promise<
+    | (ResolvedIngestConfig & {
+        readonly keyId?: string
+        readonly keyScopes?: readonly string[]
+      })
+    | null
+  >
   /**
    * How a presented key is named in the cache. The tracking key is public and
    * is its own name. A secret key is cached under its hash instead, so a
@@ -216,6 +228,7 @@ export function createIngestConfigStore(options: IngestConfigStoreOptions): Inge
             resolved.exclusions,
           ),
           ...(resolved.keyId === undefined ? {} : { keyId: resolved.keyId }),
+          ...(resolved.keyScopes === undefined ? {} : { keyScopes: resolved.keyScopes }),
         }
         if (options.decorate) value = await options.decorate(value)
       }
@@ -245,7 +258,9 @@ export function createServerIngestConfigStore(
     ...options,
     resolver: async (db, key) => {
       const found = await resolveServerIngestConfig(db, key)
-      return found === null ? null : { ...found.resolved, keyId: found.keyId }
+      return found === null
+        ? null
+        : { ...found.resolved, keyId: found.keyId, keyScopes: found.keyScopes }
     },
     cacheKeyOf: (key) => createHash('sha256').update(key, 'utf8').digest('hex'),
   })

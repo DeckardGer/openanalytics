@@ -38,7 +38,9 @@ import { cn } from "@/lib/utils";
  * `private_read` key only ever shows its `key_prefix` afterwards, and so does
  * a `server_ingest` key: the secret a site's own backend sends events and AI
  * crawler hits with, accepted on the collector's `/v1/server/*` and nowhere
- * else.
+ * else. A first-party proxy's key is the same type with the narrower
+ * `ingest:proxy` grant, minted from the Installation tab: it vouches for the
+ * visitor addresses the proxy forwards, and `/v1/server/*` refuses it.
  */
 
 const TYPE_COPY: Record<ApiKeyType, { label: string; hint: string }> = {
@@ -61,6 +63,13 @@ const TYPE_COPY: Record<ApiKeyType, { label: string; hint: string }> = {
  * two read keys are not the same credential (§20): one reads the business's
  * numbers and one reads a name and a domain list.
  */
+/** A server key's hint, off its one grant. */
+function serverKeyHint(scopes: readonly string[] | null): string {
+  return scopes?.includes("ingest:proxy")
+    ? "Secret. Vouches for the visitor addresses your first-party proxy forwards. Sends no events of its own and reads nothing."
+    : TYPE_COPY.server_ingest.hint;
+}
+
 function readKeyHint(scopes: readonly string[] | null): string {
   return scopes?.includes("analytics:read")
     ? "Secret. Reads site metadata and the historical analytics: overview, timeseries, pages, sources, devices, geography, sessions."
@@ -77,7 +86,7 @@ const TYPE_DETAIL: Record<ApiKeyType, string> = {
   private_read:
     "A secret bearer key for reading the API from your own code: site metadata, and (with the analytics scope) the historical numbers. Realtime and revenue never open to keys. Shown in full exactly once, at creation.",
   server_ingest:
-    "A secret bearer key for sending from your own server: events from a backend or a webhook, and the AI crawler requests your middleware or edge worker sees. It can forward a visitor's address and user agent, so it must never reach a browser. It reads nothing. Shown in full exactly once, at creation.",
+    "A secret bearer key for sending from your own server: events from a backend or a webhook, and the AI crawler requests your middleware or edge worker sees. It can forward a visitor's address and user agent, so it must never reach a browser. It reads nothing. Shown in full exactly once, at creation. A first-party proxy gets its own narrower key from the Installation tab.",
 };
 
 /** The card's glyph: tracking writes a pulse in, a read key is eyes only. */
@@ -265,7 +274,9 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
                 title={
                   key.type === "private_read"
                     ? readKeyHint(key.scopes)
-                    : TYPE_COPY[key.type].hint
+                    : key.type === "server_ingest"
+                      ? serverKeyHint(key.scopes)
+                      : TYPE_COPY[key.type].hint
                 }
               >
                 {key.public_token ?? `${key.key_prefix}••••••••`}

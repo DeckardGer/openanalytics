@@ -3480,6 +3480,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/ServerIngestUnauthenticated'
+        '403':
+          $ref: '#/components/responses/ServerIngestProxyOnlyKey'
         '404':
           $ref: '#/components/responses/SiteNotFound'
         '409':
@@ -3547,6 +3549,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/ServerIngestUnauthenticated'
+        '403':
+          $ref: '#/components/responses/ServerIngestProxyOnlyKey'
         '404':
           $ref: '#/components/responses/SiteNotFound'
         '409':
@@ -10454,7 +10458,8 @@ components:
             an ingest identifier and is rejected on every read endpoint by type,
             before scopes are ever consulted.
 
-            `["ingest:write"]` for a `server_ingest` key, always.
+            `["ingest:write"]` or `["ingest:proxy"]` for a `server_ingest`
+            key — its one grant.
           oneOf:
             - type: array
               items:
@@ -10604,8 +10609,13 @@ components:
             Scopes for a `private_read` key. Omitted, the key is minted with
             `["site:read"]` — the minimum scope, which is what §20 asks for.
             Rejected with `VALIDATION_FAILED` on a `tracking_write` key, which
-            has no scopes to grant, and on a `server_ingest` key, whose one
-            grant (`ingest:write`) is its type and is not a choice.
+            has no scopes to grant.
+
+            On a `server_ingest` key, exactly one `IngestScope`: omitted or
+            `["ingest:write"]` for a key that posts to `/v1/server/*`, or
+            `["ingest:proxy"]` for a first-party proxy's key, which only
+            vouches for a forwarded address. Anything else, both included, is
+            `VALIDATION_FAILED`.
 
             `realtime:read` and `revenue:read` are `ReadScope`s that no key may
             hold and are `VALIDATION_FAILED` here (`code: not_available_to_keys`),
@@ -10613,7 +10623,9 @@ components:
             never honour is a lie told once at mint time and read forever
             afterwards on the keys page (ADR-0043, D5).
           items:
-            $ref: '#/components/schemas/ApiKeyScope'
+            anyOf:
+              - $ref: '#/components/schemas/ApiKeyScope'
+              - $ref: '#/components/schemas/IngestScope'
         held_by:
           allOf:
             - $ref: '#/components/schemas/ApiKeyHolder'
@@ -13260,11 +13272,20 @@ components:
 
     IngestScope:
       type: string
-      enum: ['ingest:write']
+      enum: ['ingest:write', 'ingest:proxy']
       description: |
-        The one grant a `server_ingest` key carries: it may send to
-        `/v1/server/events` and `/v1/server/crawler-hits` on the collector. It
-        reads nothing, on any endpoint.
+        The one grant a `server_ingest` key carries, one per key. It reads
+        nothing, on any endpoint, either way.
+
+        `ingest:write` may send to `/v1/server/events` and
+        `/v1/server/crawler-hits` on the collector, and may vouch for a
+        first-party proxy.
+
+        `ingest:proxy` may only vouch for a first-party proxy: sent in
+        `X-OA-Proxy-Key` beside a forwarded `X-OA-Client-IP` on the browser
+        routes. `/v1/server/*` refuses it with `403` (`reason: proxy_only_key`),
+        so the key installed wherever the proxy runs cannot post an event of
+        its own.
 
     ServerIngestId:
       type: string
@@ -20777,6 +20798,16 @@ components:
       description: |
         No valid `server_ingest` key (`UNAUTHENTICATED`). A missing, malformed,
         unknown, revoked or expired key all answer alike.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServerIngestProxyOnlyKey:
+      description: |
+        The key is live, but its grant is `ingest:proxy` (`FORBIDDEN`,
+        `details.reason: proxy_only_key`): it vouches for a first-party
+        proxy's forwarded address on the browser routes and posts nothing
+        here. Nothing from the request is enqueued.
       content:
         application/json:
           schema:

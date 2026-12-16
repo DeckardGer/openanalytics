@@ -17,6 +17,8 @@ import {
   classifyUserAgent,
   createIpRangeMatcher,
   decideIngestAdmission,
+  INGEST_SCOPES,
+  hasIngestScope,
   resolveEventTime,
   resolveIngestVisitor,
   sanitizeUrl,
@@ -170,6 +172,17 @@ async function authenticate(
     c.header('WWW-Authenticate', 'Bearer')
     throw new ApiError('UNAUTHENTICATED', 'A valid server ingest key is required.', {
       details: { reason: 'invalid_ingest_key' },
+    })
+  }
+  // A store that does not report a grant is read as the one every key had
+  // before `ingest:proxy` existed. The Postgres store always reports it.
+  if (!hasIngestScope(resolved.keyScopes ?? INGEST_SCOPES)) {
+    // A first-party proxy's key (`ingest:proxy`): live, and this site's, but
+    // its grant is vouching for a relayed browser request, not posting events.
+    // Said plainly, since the caller already holds a key that resolves.
+    deps.metrics.increment(COLLECTOR_METRICS.serverKeyRejected, { endpoint })
+    throw new ApiError('FORBIDDEN', 'This key may only vouch for a first-party proxy.', {
+      details: { reason: 'proxy_only_key' },
     })
   }
   return resolved

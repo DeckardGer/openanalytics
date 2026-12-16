@@ -492,6 +492,51 @@ http://collector:8086` on the api — redeploy from the new blueprint (and
 - The realtime board's visitor card and a transaction's journey link to the
   visitor's profile.
 
+### First-party proxy
+
+#### Added
+
+- **Serve the tracker through your own domain.** A site can serve `oa.js` and
+  forward its requests from a path on its own origin (default `/_o/s.js`,
+  `/_o/v1/…`), so content blockers that match analytics hosts, generic path
+  and file-name patterns, or third-party beacons (EasyPrivacy's
+  `*$ping,third-party`, which today drops every cross-site heartbeat and
+  page-exit flush) no longer stop it. Settings › Installation and the new docs
+  page _Serve OpenAnalytics through your own domain_ print the proxy for
+  Next.js, a Cloudflare Worker, nginx and Caddy, and mint its key. The tracker
+  is unchanged: it learns the path from `data-collector`.
+- **The collector believes a proxy's forwarded visitor address under a key of
+  the same site.** `X-OA-Client-IP` is used for geo, rate limits, the
+  cookieless visitor hash and IP exclusions only with a live `server_ingest`
+  key of that site in `X-OA-Proxy-Key`, and only when the address is one bare
+  IP, used in its canonical spelling; otherwise the connecting address is used
+  as before. New metric `collector_proxy_forwarded{outcome}`.
+- **A proxy-only key grant, `ingest:proxy`.** A `server_ingest` key can be
+  minted with `scopes: ["ingest:proxy"]` (the Installation tab does), which
+  vouches for a proxy and nothing else: `/v1/server/events` and
+  `/v1/server/crawler-hits` answer it with `403` (`proxy_only_key`). Keys
+  minted before keep `ingest:write`, unchanged.
+- **The proxy snippets send the key only where it is read, and only to the
+  collector.** Each forwards its four paths with one method each, sends the
+  key and visitor address only with the two ingest POSTs, verifies the
+  collector's certificate (nginx: `proxy_ssl_verify on`), never follows a
+  redirect, bounds the request body at the collector's batch limit and
+  forwards and returns only allowlisted headers. They are printed only for a
+  configured https collector.
+- **A CI smoke test checks every tracker URL against the real blocklists** —
+  EasyList, EasyPrivacy, uBlock Origin's filters and privacy list, AdGuard
+  Tracking Protection, as the list sets uBlock Origin, Adblock Plus and AdGuard
+  load them — as a third party, on a same-site subdomain, at a site's root and
+  behind the proxy (`node scripts/blocklist-check.mjs`). A surviving rule that
+  names a path or file name of ours fails the build. None does today; no path
+  was renamed. It is a compatibility check with a matcher for the network-rule
+  subset of the filter syntax, not a guarantee that no blocker stops the
+  tracker.
+
+**Upgrade notes (first-party proxy).** No migration, no new setting, nothing
+to do on upgrade. The proxy is opt-in per site, and a collector that receives
+no proxy headers behaves exactly as before.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

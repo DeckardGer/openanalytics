@@ -4,6 +4,9 @@ coverage/
 
 # Tracker bundle: build output, measured in CI by scripts/build-tracker.mjs
 apps/tracker/bundle/
+# Filter lists scripts/blocklist-check.mjs downloads. Fetched, never vendored:
+# they change daily and are other projects' work under their own licences.
+.cache/
 *.tsbuildinfo
 
 .env

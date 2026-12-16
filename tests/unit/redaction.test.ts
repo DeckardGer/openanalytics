@@ -94,6 +94,25 @@ describe('log redaction', () => {
     expect(isSensitiveKey('tracking_key')).toBe(true)
     expect(isSensitiveKey('trackingKey')).toBe(true)
   })
+
+  it('recognises the first-party proxy headers, by any spelling a header dump uses', () => {
+    // `X-OA-Proxy-Key` is a secret server key; `X-OA-Client-IP` is a raw
+    // visitor address. A logged header map must carry neither.
+    for (const key of ['X-OA-Proxy-Key', 'x-oa-proxy-key', 'proxyKey', 'proxy_key']) {
+      expect(isSensitiveKey(key), key).toBe(true)
+    }
+    for (const key of ['X-OA-Client-IP', 'x-oa-client-ip', 'clientIp', 'client_ip']) {
+      expect(isSensitiveKey(key), key).toBe(true)
+    }
+    const result = redact({
+      headers: { 'x-oa-proxy-key': 'anything', 'x-oa-client-ip': '203.0.113.7', accept: '*/*' },
+    }) as { headers: Record<string, unknown> }
+    expect(result.headers).toEqual({
+      'x-oa-proxy-key': REDACTED,
+      'x-oa-client-ip': REDACTED,
+      accept: '*/*',
+    })
+  })
 })
 
 /**
@@ -116,6 +135,20 @@ describe('secret scrubbing in free-form strings', () => {
     ).not.toContain('51QaBcDeFg')
     expect(scrubSecrets('signature check used whsec_9fA2bC3dE4fG5hI6')).not.toContain('9fA2bC3dE4')
     expect(scrubSecrets('resend said re_AbCdEfGhIjKlMnOp failed')).not.toContain('AbCdEfGhIj')
+  })
+
+  it('removes the product secret keys by prefix, wherever they appear', () => {
+    // Assembled at run time, so the leak scan does not read them as keys.
+    const ingest = ['oa', 'ik', 'q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6Ae_Pu-WoQiRt'].join('_')
+    const read = ['oa', 'sk', 'q9Xr2mLw7Hc4Tz1Vb8Ny5Ks0Jd3Fg6Ae_Pu-WoQiRt'].join('_')
+    const scrubbed = scrubSecrets(
+      `proxy refused key=${ingest}; then ${read} (x-oa-proxy-key: ${ingest})`,
+    )
+    expect(scrubbed).not.toContain('q9Xr2mLw')
+    expect(scrubbed).toContain(REDACTED)
+    expect(scrubSecrets('the oa_ik_ prefix names a server key')).toBe(
+      'the oa_ik_ prefix names a server key',
+    )
   })
 
   it('removes bearer tokens and JWTs', () => {

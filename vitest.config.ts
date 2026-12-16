@@ -69,7 +69,16 @@ export default defineConfig({
         // into `apps/web` failed the tests typecheck before it ran. Here the
         // app's `tsc --noEmit` is the typecheck, with the app's resolution, and
         // `@/` resolves the way `next` resolves it (ADR-0081 D4).
-        resolve: { alias: { '@': resolvePath('./apps/web') } },
+        //
+        // The contract package resolves to its source here as everywhere else
+        // in the suite: CI runs these before anything is built, and `dist` is
+        // what `next` reads, not what a test should depend on existing.
+        resolve: {
+          alias: {
+            '@': resolvePath('./apps/web'),
+            '@openanalytics/contracts': alias['@openanalytics/contracts'],
+          },
+        },
         test: {
           name: 'web',
           include: ['apps/web/**/*.test.ts'],

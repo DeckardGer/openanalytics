@@ -9,6 +9,8 @@ import {
   CRAWLER_PURPOSES,
   CRAWLER_VERDICTS,
   INGEST_SCOPE,
+  PROXY_INGEST_SCOPE,
+  SERVER_INGEST_SCOPES,
   loadServiceEnv,
 } from '@openanalytics/domain'
 import type { Auth } from '@openanalytics/auth'
@@ -576,12 +578,44 @@ describe('POST /v1/sites/{site_id}/keys — a server ingest key', () => {
     ])
   })
 
+  it('mints a proxy-only key when asked for its one narrower grant', async () => {
+    const res = await mint({
+      type: 'server_ingest',
+      name: 'First-party proxy',
+      scopes: [PROXY_INGEST_SCOPE],
+    })
+    expect(res.status).toBe(201)
+    expect(createdKeys).toEqual([
+      {
+        siteId: SITE,
+        type: 'server_ingest',
+        createdByUserId: 'user-1',
+        name: 'First-party proxy',
+        ingestScope: PROXY_INGEST_SCOPE,
+      },
+    ])
+  })
+
+  it('takes the full grant spelled out as the default it is', async () => {
+    const res = await mint({ type: 'server_ingest', scopes: [INGEST_SCOPE] })
+    expect(res.status).toBe(201)
+    expect(createdKeys[0]?.['ingestScope']).toBe(INGEST_SCOPE)
+  })
+
   it.each([
-    ['scopes', { scopes: ['ingest:write'] }],
+    ['both ingest scopes', { scopes: [INGEST_SCOPE, PROXY_INGEST_SCOPE] }],
+    ['no scope', { scopes: [] }],
     ['a read scope', { scopes: ['analytics:read'] }],
+    ['a scope that is not a string array', { scopes: 'ingest:proxy' }],
     ['held_by', { held_by: 'user' }],
-  ])('refuses %s on it: the grant and the holder are not choices', async (_label, extra) => {
+  ])('refuses %s on it: one ingest grant, and the site holds it', async (_label, extra) => {
     const res = await mint({ type: 'server_ingest', ...extra })
+    expect(res.status).toBe(400)
+    expect(createdKeys).toHaveLength(0)
+  })
+
+  it('refuses the proxy scope on a read key', async () => {
+    const res = await mint({ type: 'private_read', scopes: [PROXY_INGEST_SCOPE] })
     expect(res.status).toBe(400)
     expect(createdKeys).toHaveLength(0)
   })
@@ -644,6 +678,8 @@ describe('the OpenAPI document', () => {
       // Never the public tracking key, and never unauthenticated.
       expect(text, path).not.toContain('security: []')
       expect(text, path).toContain("'401':")
+      // A proxy-only key is live and still refused here.
+      expect(text, path).toContain('ServerIngestProxyOnlyKey')
       expect(text, path).toContain("'409':")
     }
   })
@@ -652,7 +688,7 @@ describe('the OpenAPI document', () => {
     expect(enumOf('CrawlerPurpose')).toEqual([...CRAWLER_PURPOSES])
     expect(enumOf('CrawlerVerdict')).toEqual([...CRAWLER_VERDICTS])
     expect(enumOf('ApiKeyType')).toEqual(['tracking_write', 'private_read', 'server_ingest'])
-    expect(enumOf('IngestScope')).toEqual([INGEST_SCOPE])
+    expect(enumOf('IngestScope')).toEqual([...SERVER_INGEST_SCOPES])
   })
 
   it('states the batch limits the validators enforce', () => {

@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto'
 import {
   DEFAULT_API_KEY_HOLDER,
-  INGEST_SCOPES,
+  INGEST_SCOPE,
   MINIMUM_READ_SCOPES,
   apiKeyHolderFrom,
+  ingestScopesFrom,
   readScopesFrom,
   type ApiKeyHolder,
   type IngestScope,
@@ -63,6 +64,12 @@ export interface CreateApiKeyInput {
    */
   readonly scopes?: readonly ReadScope[]
   /**
+   * The one grant of a `server_ingest` key. Omitted, `ingest:write`;
+   * `ingest:proxy` for a key a first-party proxy holds, which vouches for a
+   * forwarded address and posts nothing. Ignored for the other types.
+   */
+  readonly ingestScope?: IngestScope
+  /**
    * Who will hold the secret (ADR-0043, D8). Omitted, `user` — the value that
    * revokes when its holder leaves the site. `site` is the declaration an owner
    * makes when they are about to paste the token into a machine, and it is what
@@ -110,14 +117,15 @@ export async function insertApiKey(
   // them — so writing one would state a grant nothing honours. A private key
   // always states its own, defaulting to the minimum (ADR-0042, D3).
   //
-  // A server ingest key states the one grant it can have (migration 0054). It
-  // never takes a read scope from the caller: the type is what keeps it off
-  // the read surface, and a read scope written beside it would be a grant
-  // nothing honours.
+  // A server ingest key states its one grant (migration 0054): `ingest:write`,
+  // or the narrower `ingest:proxy` for a first-party proxy. It never takes a
+  // read scope from the caller: the type is what keeps it off the read
+  // surface, and a read scope written beside it would be a grant nothing
+  // honours.
   const scopes = isPublic
     ? null
     : input.type === 'server_ingest'
-      ? [...INGEST_SCOPES]
+      ? [input.ingestScope ?? INGEST_SCOPE]
       : [...(input.scopes ?? MINIMUM_READ_SCOPES)]
   // A tracking key is the site's whatever the caller asks for: it ships in the
   // HTML of every page and outlives everybody who ever touched the dashboard.
@@ -210,7 +218,8 @@ export async function resolveReadApiKey(
 
 /**
  * Whether any site on this install can send server ingest at all: one live
- * `server_ingest` key anywhere (migration 0054).
+ * `server_ingest` key anywhere (migration 0054) that is not a first-party
+ * proxy's `ingest:proxy` key.
  *
  * The worker asks before fetching the vendors' crawler range files, so an
  * install where nobody uses the feature makes no outbound request for it.
@@ -219,7 +228,14 @@ export async function hasLiveServerIngestKey(db: Database): Promise<boolean> {
   const rows = await db
     .select({ id: apiKeys.id })
     .from(apiKeys)
-    .where(and(eq(apiKeys.type, 'server_ingest'), isNull(apiKeys.revokedAt)))
+    // A proxy-only key sends no crawler hits, so it is no reason to fetch.
+    .where(
+      and(
+        eq(apiKeys.type, 'server_ingest'),
+        isNull(apiKeys.revokedAt),
+        sql`NOT coalesce(${apiKeys.scopes} @> ARRAY['ingest:proxy']::text[], false)`,
+      ),
+    )
     .limit(1)
   return rows.length > 0
 }
@@ -332,7 +348,8 @@ export interface ApiKeySummary {
   readonly publicToken: string | null
   /**
    * What a private read key may do; `null` for a tracking key, which carries
-   * none (ADR-0042, D3); `['ingest:write']` for a server ingest key, always. A private row stored before scopes existed reads as
+   * none (ADR-0042, D3); `['ingest:write']` or `['ingest:proxy']` for a server
+   * ingest key. A private row stored before scopes existed reads as
    * `['site:read']` rather than as an absence the UI would have to interpret.
    */
   readonly scopes: readonly (ReadScope | IngestScope)[] | null
@@ -386,7 +403,7 @@ export async function listApiKeys(db: Database, siteId: string): Promise<ApiKeyS
       row.type === 'private_read'
         ? readScopesFrom(row.scopes)
         : row.type === 'server_ingest'
-          ? [...INGEST_SCOPES]
+          ? ingestScopesFrom(row.scopes)
           : null,
     // Likewise: a tracking key is the site's whatever the column holds, which
     // matters for a row inserted by an older build during the 0044 window.

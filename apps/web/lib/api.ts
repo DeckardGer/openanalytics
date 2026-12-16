@@ -51,6 +51,7 @@ export type CreatedSite = Schemas["CreatedSite"];
 export type ApiKeySummary = Schemas["ApiKeySummary"];
 export type ApiKeyType = Schemas["ApiKeyType"];
 export type ApiKeyScope = Schemas["ApiKeyScope"];
+export type IngestScope = Schemas["IngestScope"];
 export type CreatedApiKey = Schemas["CreatedApiKey"];
 export type PublicDashboardSettings = Schemas["PublicDashboardSettings"];
 export type SiteIngestSettings = Schemas["SiteIngestSettings"];
@@ -1302,14 +1303,19 @@ export const keys = {
   list: (siteId: string) =>
     api.get<{ items: ApiKeySummary[] }>(`/v1/sites/${siteId}/keys`),
   /**
-   * `scopes` is for `private_read` keys only and is omitted rather than sent
-   * empty (an empty array is a 400): omitted mints the minimum,
-   * `["site:read"]`. `realtime:read`/`revenue:read` are refused for keys by
-   * design (ADR-0043 D5), so the type does not offer them.
+   * `scopes` is omitted rather than sent empty (an empty array is a 400). On
+   * a `private_read` key, omitted mints the minimum, `["site:read"]`;
+   * `realtime:read`/`revenue:read` are refused for keys by design (ADR-0043
+   * D5), so the type does not offer them. On a `server_ingest` key, omitted
+   * is `ingest:write`, and `["ingest:proxy"]` mints a first-party proxy's key.
    */
   create: (
     siteId: string,
-    body: { type: ApiKeyType; name?: string; scopes?: ApiKeyScope[] }
+    body: {
+      type: ApiKeyType;
+      name?: string;
+      scopes?: ApiKeyScope[] | [IngestScope];
+    }
   ) => send<CreatedApiKey>("POST", `/v1/sites/${siteId}/keys`, { body }),
   revoke: (siteId: string, keyId: string) =>
     send<null>("DELETE", `/v1/sites/${siteId}/keys/${keyId}`),

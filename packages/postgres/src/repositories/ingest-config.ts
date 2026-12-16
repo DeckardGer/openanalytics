@@ -4,7 +4,9 @@ import {
   DEFAULT_TRACKER_SETTINGS,
   EMPTY_INGEST_EXCLUSIONS,
   InvalidHeartbeatIntervalError,
+  ingestScopesFrom,
   type IngestExclusions,
+  type IngestScope,
   isValidHeartbeatIntervalSeconds,
   type SiteIngestConfig,
   type SiteTrackerSettings,
@@ -135,20 +137,33 @@ export async function resolveIngestConfig(
 export async function resolveServerIngestConfig(
   db: Database,
   ingestKey: string,
-): Promise<{ readonly keyId: string; readonly resolved: ResolvedIngestConfig } | null> {
-  return await resolveIngestConfigFor(db, ingestKey, 'server_ingest')
+): Promise<{
+  readonly keyId: string
+  /** The key's one grant: `ingest:write`, or `ingest:proxy` for a proxy's key. */
+  readonly keyScopes: readonly IngestScope[]
+  readonly resolved: ResolvedIngestConfig
+} | null> {
+  const found = await resolveIngestConfigFor(db, ingestKey, 'server_ingest')
+  return found === null
+    ? null
+    : { keyId: found.keyId, keyScopes: ingestScopesFrom(found.keyScopes), resolved: found.resolved }
 }
 
 async function resolveIngestConfigFor(
   db: Database,
   rawKey: string,
   type: 'tracking_write' | 'server_ingest',
-): Promise<{ readonly keyId: string; readonly resolved: ResolvedIngestConfig } | null> {
+): Promise<{
+  readonly keyId: string
+  readonly keyScopes: readonly string[] | null
+  readonly resolved: ResolvedIngestConfig
+} | null> {
   const keyHash = sha256Hex(rawKey)
 
   const [row] = await db
     .select({
       keyId: apiKeys.id,
+      keyScopes: apiKeys.scopes,
       siteId: sites.id,
       slug: sites.slug,
       status: sites.status,
@@ -203,7 +218,7 @@ async function resolveIngestConfigFor(
 
   if (!row) return null
 
-  return { keyId: row.keyId, resolved: resolvedFromRow(row) }
+  return { keyId: row.keyId, keyScopes: row.keyScopes, resolved: resolvedFromRow(row) }
 }
 
 type IngestConfigRow = ExclusionColumns & {

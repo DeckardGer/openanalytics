@@ -52,6 +52,8 @@ import { describe, expect, it } from 'vitest'
 const POLICY = loadPolicy({})
 const NOW = new Date('2026-12-15T12:00:00.000Z')
 const INGEST_KEY = 'oa_ik_test_key_0000000000000000000000000000000000'
+/** A key minted for a first-party proxy only (`ingest:proxy`). */
+const PROXY_ONLY_KEY = 'oa_ik_proxyonly_000000000000000000000000000000000'
 const TRACKING_KEY = 'oa_pk_testkey_000000'
 const IDENTITY_KEY = { keyVersion: 1, secret: 'identity-secret-for-tests-0000' }
 
@@ -257,7 +259,11 @@ function harness(
             // And the server path's store knows the secret key and nothing else.
             keyStore: {
               resolve: async (key: string) =>
-                key === INGEST_KEY ? { ...resolved, keyId: 'key-1' } : null,
+                key === INGEST_KEY
+                  ? { ...resolved, keyId: 'key-1', keyScopes: ['ingest:write'] }
+                  : key === PROXY_ONLY_KEY
+                    ? { ...resolved, keyId: 'key-proxy', keyScopes: ['ingest:proxy'] }
+                    : null,
               invalidate: () => undefined,
             },
             crawlerRanges: { current: async () => verifier },
@@ -360,6 +366,21 @@ describe('POST /v1/server/events — who may call it', () => {
       'UNAUTHENTICATED',
     )
     expect(h.queue.batches).toHaveLength(0)
+  })
+
+  it('answers 403 for a proxy-only key: it vouches for a browser request, and posts nothing', async () => {
+    const h = harness()
+    const response = await h.post(
+      '/v1/server/events',
+      { events: [pageView()] },
+      { authorization: `Bearer ${PROXY_ONLY_KEY}` },
+    )
+    expect(response.status).toBe(403)
+    expect(
+      ((await response.json()) as { error: { details: { reason: string } } }).error.details,
+    ).toEqual({ reason: 'proxy_only_key' })
+    expect(h.queue.batches).toHaveLength(0)
+    expect(h.realtime.charges).toHaveLength(0)
   })
 
   it('does not let a tracking key in the body stand in for the header', async () => {
@@ -871,6 +892,17 @@ describe('POST /v1/server/crawler-hits', () => {
     ip: GENUINE_GPTBOT_IP,
     status: 200,
     ...overrides,
+  })
+
+  it('answers 403 for a proxy-only key, and queues nothing', async () => {
+    const h = harness()
+    const response = await h.post(
+      '/v1/server/crawler-hits',
+      { hits: [hit()] },
+      { authorization: `Bearer ${PROXY_ONLY_KEY}` },
+    )
+    expect(response.status).toBe(403)
+    expect(h.queue.batches).toHaveLength(0)
   })
 
   it('classifies, verifies and queues a hit from a documented crawler', async () => {

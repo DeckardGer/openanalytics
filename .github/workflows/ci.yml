@@ -87,6 +87,44 @@ jobs:
       - name: Tracker size budget
         run: pnpm run tracker:build
 
+  blocklist:
+    name: Content-blocker check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          # Off, and load-bearing: the default reads `packageManager` from
+          # package.json and shells out to `pnpm store path`. This job installs
+          # nothing, so pnpm is not on the PATH and setup-node would fail.
+          package-manager-cache: false
+
+      # The lists change daily, so the cache is keyed by day: the first run of
+      # a day downloads them, every later run reuses that copy, and a list host
+      # that is down falls back to the newest copy any earlier run saved rather
+      # than failing a pull request that has nothing to do with it.
+      - name: Today's date
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Filter lists
+        uses: actions/cache@v4
+        with:
+          path: .cache/blocklists
+          key: blocklists-${{ steps.day.outputs.day }}
+          restore-keys: blocklists-
+
+      # A compatibility smoke test: every URL the tracker requests, against the
+      # lists uBlock Origin, Adblock Plus and AdGuard load (EasyList,
+      # EasyPrivacy, uBlock Origin's filters and privacy list, AdGuard Tracking
+      # Protection), each blocker's set judged on its own. Fails when a
+      # surviving rule that names a path, host or script name of ours applies.
+      # Not a guarantee: the matcher covers the network-rule subset that
+      # decides a block. No install: the script is dependency-free and reads
+      # the contract's .ts directly.
+      - name: Tracker URLs against the blocklists
+        run: node scripts/blocklist-check.mjs
+
   web:
     name: Web lint and build
     runs-on: ubuntu-latest
