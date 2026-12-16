@@ -26,12 +26,15 @@ Releases before 0.6.0 have their notes on the
   cookieless visitor hash and IP exclusions only with a live `server_ingest`
   key of that site in `X-OA-Proxy-Key`; otherwise the connecting address is
   used as before. New metric `collector_proxy_forwarded{outcome}`.
-- **CI checks every tracker URL against the real blocklists** — EasyList,
-  EasyPrivacy, uBlock Origin's filters and privacy list, AdGuard Tracking
-  Protection — as a third party, on a same-site subdomain, at a site's root
-  and behind the proxy (`node scripts/blocklist-check.mjs`). A path or file
-  name of ours that a generic rule matches fails the build. None does today;
-  no path was renamed.
+- **A CI smoke test checks every tracker URL against the real blocklists** —
+  EasyList, EasyPrivacy, uBlock Origin's filters and privacy list, AdGuard
+  Tracking Protection, as the list sets uBlock Origin, Adblock Plus and AdGuard
+  load them — as a third party, on a same-site subdomain, at a site's root and
+  behind the proxy (`node scripts/blocklist-check.mjs`). A surviving rule that
+  names a path or file name of ours fails the build. None does today; no path
+  was renamed. It is a compatibility check with a matcher for the network-rule
+  subset of the filter syntax, not a guarantee that no blocker stops the
+  tracker.
 
 No migration, no new setting, nothing to do on upgrade. The proxy is opt-in
 per site, and a collector that receives no proxy headers behaves exactly as

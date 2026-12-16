@@ -8,7 +8,7 @@
  * script names. A request to the page's own origin under a path the site chose
  * matches neither, and `$third-party` rules — EasyPrivacy's `*$ping,third-party`
  * drops every cross-site `sendBeacon` today — stop applying at all.
- * `scripts/blocklist-check.mjs` measures this against the real lists.
+ * `scripts/blocklist-check.mjs` smoke-tests this against the real lists.
  *
  * The proxy forwards exactly four requests, each with its one method, and
  * nothing else:

@@ -22,7 +22,11 @@ export interface BlockRequest {
 
 export interface Verdict {
   readonly blocked: boolean
-  readonly rule: Rule | null
+  /** Every block rule that still applies after exceptions, in no set order. */
+  readonly surviving: readonly Rule[]
+  /** Every block rule that matched, before exceptions. */
+  readonly matched: readonly Rule[]
+  /** The exception that lifted the ordinary blocks, if one matched. */
   readonly exception: Rule | null
 }
 

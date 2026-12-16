@@ -19,16 +19,25 @@ export interface CheckResult {
   readonly request: string
   readonly url: string
   readonly type: string
+  /** Blocked in at least one list set. */
   readonly blocked: boolean
-  readonly rule: string | null
-  readonly exception: string | null
+  /** The list sets that block it, by anything. */
+  readonly sets: readonly string[]
+  /** The list sets in which a rule that names something survives. */
+  readonly failingSets: readonly string[]
+  /** Every surviving rule, as `raw  [list]`, sorted. */
+  readonly rules: readonly string[]
   readonly failing: boolean
 }
 
 export const LISTS: readonly { name: string; url: string; license: string }[]
+export const LIST_SETS: readonly { name: string; lists: readonly string[] }[]
 export function placements(contract: {
   TRACKER_ENDPOINTS: { script: string; events: string; heartbeat: string; config: string }
   FIRST_PARTY_PROXY: { defaultPrefix: string; scriptName: string }
 }): Placement[]
 export function isNameless(rule: Rule): boolean
-export function evaluate(engine: Engine, placements: readonly Placement[]): CheckResult[]
+export function evaluate(
+  engines: readonly { name: string; engine: Engine }[],
+  placements: readonly Placement[],
+): CheckResult[]

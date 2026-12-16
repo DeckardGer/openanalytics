@@ -929,11 +929,13 @@ site's), `invalid_address`, and `unverifiable` (this collector has no database
 to resolve keys against). A site whose rate is all `rejected` has a proxy
 without its key.
 
-Every URL the tracker requests is checked against EasyList, EasyPrivacy,
-uBlock Origin's filters and privacy list, and AdGuard Tracking Protection on
-every CI run (`node scripts/blocklist-check.mjs`), as a third party, on a
-same-site subdomain, at a site's root and behind the proxy. A path or file name
-of ours that a generic rule matches fails the build.
+A smoke test on every CI run (`node scripts/blocklist-check.mjs`) checks every
+URL the tracker requests against EasyList, EasyPrivacy, uBlock Origin's
+filters and privacy list, and AdGuard Tracking Protection, as a third party,
+on a same-site subdomain, at a site's root and behind the proxy. A surviving
+rule that names a path or file name of ours fails the build. It catches a name
+of ours walking into a generic rule; it is not a guarantee that no blocker,
+configured some other way, stops the tracker.
 
 #### Visitor identity
 

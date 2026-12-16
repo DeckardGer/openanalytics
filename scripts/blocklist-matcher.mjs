@@ -78,6 +78,7 @@ export function siteOf(hostname) {
 }
 
 function hostMatches(hostname, entry) {
+  if (entry instanceof RegExp) return entry.test(hostname)
   if (entry.endsWith('.*')) {
     // `example.*`: any public suffix. With the two-label approximation that is
     // "the label before the suffix is `example`".
@@ -92,17 +93,59 @@ function hostMatches(hostname, entry) {
   return hostname === entry || hostname.endsWith('.' + entry)
 }
 
-/** `a.com|~b.a.com` → a decision for one hostname, or `null` for "no list". */
+/**
+ * Split `a.com|~/re|gex/|b.com` into its entries. A uBO regex entry runs from
+ * its opening `/` to the `/` that ends the entry, so a `|` inside it is part
+ * of the regex, not a separator.
+ */
+function splitDomainEntries(value) {
+  const entries = []
+  let index = 0
+  while (index < value.length) {
+    const negated = value[index] === '~'
+    const start = negated ? index + 1 : index
+    let end
+    if (value[start] === '/') {
+      end = start + 1
+      while (end < value.length) {
+        if (value[end] === '\\') {
+          end += 2
+          continue
+        }
+        if (value[end] === '/' && (end + 1 === value.length || value[end + 1] === '|')) break
+        end += 1
+      }
+      end += 1
+    } else {
+      end = value.indexOf('|', start)
+      if (end === -1) end = value.length
+    }
+    entries.push({ negated, text: value.slice(start, end).trim() })
+    index = end + 1
+  }
+  return entries
+}
+
+/**
+ * `a.com|~b.a.com|/regex/` → include and exclude lists, or `null` when a regex
+ * entry does not compile. A regex entry (uBO) is kept and tested against the
+ * hostname: dropping it would leave a rule with no include list, which reads as
+ * "every domain" and makes the rule broader than its list wrote it.
+ */
 function parseDomainList(value) {
   const include = []
   const exclude = []
-  for (const raw of value.split('|')) {
-    const entry = raw.trim().toLowerCase()
-    if (entry === '') continue
-    // A regex domain entry (uBO) cannot be one of our hostnames by accident;
-    // treating it as non-matching keeps the rule's other entries meaningful.
-    if (entry.startsWith('/') || entry.startsWith('~/')) continue
-    if (entry.startsWith('~')) exclude.push(entry.slice(1))
+  for (const { negated, text } of splitDomainEntries(value)) {
+    if (text === '') continue
+    let entry = text.toLowerCase()
+    if (text.length > 2 && text.startsWith('/') && text.endsWith('/')) {
+      try {
+        entry = new RegExp(text.slice(1, -1), 'i')
+      } catch {
+        return null
+      }
+    }
+    if (negated) exclude.push(entry)
     else include.push(entry)
   }
   return { include, exclude }
@@ -155,20 +198,24 @@ function compilePattern(pattern) {
 }
 
 /**
- * Split a rule line into `{ pattern, options }`. The options are everything
- * after the last `$` that is not inside a `/regex/` pattern.
+ * Split a rule line into `{ pattern, options }`.
+ *
+ * The options start at the first `$` that is followed by an option name.
+ * Neither "the last `$`" nor "a line that starts and ends with `/` is a regex"
+ * survives uBO's regex domains: `/s.js$domain=/^(?:a|b)\.com$/` has a `$`
+ * inside its option value and ends with `/`, and is a path rule with options.
+ * A `$` inside a regex pattern (`/events$/$xhr`) is followed by `/`, not a
+ * name, so it is passed over.
  */
+const OPTIONS_ANCHOR = /^~?[a-z0-9][a-z0-9_-]*(?:=|,|$)/i
+
 function splitOptions(line) {
-  // ABP's rule: a pattern that starts and ends with `/` is a regular
-  // expression. `/matomo.js$domain=…` starts with one and is not.
-  if (line.startsWith('/') && line.length > 2) {
-    if (line.endsWith('/')) return { pattern: line, options: '' }
-    const close = line.lastIndexOf('/$')
-    if (close > 0) return { pattern: line.slice(0, close + 1), options: line.slice(close + 2) }
+  for (let dollar = line.indexOf('$'); dollar !== -1; dollar = line.indexOf('$', dollar + 1)) {
+    if (OPTIONS_ANCHOR.test(line.slice(dollar + 1))) {
+      return { pattern: line.slice(0, dollar), options: line.slice(dollar + 1) }
+    }
   }
-  const dollar = line.lastIndexOf('$')
-  if (dollar <= 0) return { pattern: line, options: '' }
-  return { pattern: line.slice(0, dollar), options: line.slice(dollar + 1) }
+  return { pattern: line, options: '' }
 }
 
 /** True for a line that can never affect a network request. */
@@ -244,16 +291,12 @@ export function parseRule(text, source = '') {
         else (rule.types ??= new Set()).add(type)
         continue
       }
-      if (name === 'domain' || name === 'from') {
-        rule.domains = parseDomainList(value)
-        continue
-      }
-      if (name === 'to') {
-        rule.to = parseDomainList(value)
-        continue
-      }
-      if (name === 'denyallow') {
-        rule.denyallow = parseDomainList(value)
+      if (name === 'domain' || name === 'from' || name === 'to' || name === 'denyallow') {
+        const list = parseDomainList(value)
+        if (list === null) return { unsupported: 'invalid-domain-regex' }
+        if (name === 'to') rule.to = list
+        else if (name === 'denyallow') rule.denyallow = list
+        else rule.domains = list
         continue
       }
       if (name === 'method') {
@@ -372,8 +415,10 @@ export function parseList(text, source) {
 }
 
 /**
- * A compiled engine over one or more lists. `badfilter` rules remove the rule
- * they name, as in uBlock Origin and AdGuard.
+ * A compiled engine over the lists one blocker loads together. `badfilter`
+ * rules remove the rule they name, as in uBlock Origin and AdGuard, and an
+ * exception lifts a block from any list in the same engine — so build one
+ * engine per blocker configuration, never one over lists no blocker combines.
  */
 export function createEngine(lists) {
   const all = lists.flatMap((list) => list.rules)
@@ -385,24 +430,31 @@ export function createEngine(lists) {
   return {
     size: live.length,
     /**
-     * `{ blocked, rule, exception }`: the first blocking rule that matched,
-     * and the exception that overrode it, if any.
+     * `{ blocked, surviving, matched, exception }`. `surviving` is every block
+     * rule that still applies once exceptions are weighed — all of them, in no
+     * particular order, so a caller judging *which* rules block cannot be
+     * fooled by whichever happened to come first in a list. An exception lifts
+     * every ordinary block; an `important` block survives it, and only an
+     * `important` exception lifts that.
      */
     evaluate(request) {
       const prepared = prepareRequest(request)
       const matched = blocks.filter((rule) => ruleMatches(rule, prepared))
-      if (matched.length === 0) return { blocked: false, rule: null, exception: null }
-
-      const importantBlock = matched.find((rule) => rule.important)
-      const matchedExceptions = exceptions.filter((rule) => ruleMatches(rule, prepared))
-      const importantException = matchedExceptions.find((rule) => rule.important)
-
-      if (importantBlock && !importantException) {
-        return { blocked: true, rule: importantBlock, exception: null }
+      if (matched.length === 0) {
+        return { blocked: false, surviving: [], matched, exception: null }
       }
+
+      const matchedExceptions = exceptions.filter((rule) => ruleMatches(rule, prepared))
+      const importantException = matchedExceptions.find((rule) => rule.important) ?? null
       const exception = importantException ?? matchedExceptions[0] ?? null
-      if (exception) return { blocked: false, rule: matched[0], exception }
-      return { blocked: true, rule: matched[0], exception: null }
+
+      const surviving =
+        importantException !== null
+          ? []
+          : exception !== null
+            ? matched.filter((rule) => rule.important)
+            : matched
+      return { blocked: surviving.length > 0, surviving, matched, exception }
     },
   }
 }

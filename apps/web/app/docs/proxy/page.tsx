@@ -71,8 +71,10 @@ export default function ProxyDocsPage() {
         <p>
           Serving the tracker through your own domain sidesteps both: the
           script and its requests go to your own site, under a path you
-          choose. We check every URL the tracker requests against those lists
-          on every build, and none of the proxied ones is blocked.
+          choose. A test on every build checks every URL the tracker requests
+          against those lists, and none of the proxied ones matches a rule
+          today. It is a smoke test, not a promise: a list can add a rule
+          tomorrow, and a blocker can be configured beyond its defaults.
         </p>
         <DocNote>
           This is about your own measurement reaching you, not about getting
