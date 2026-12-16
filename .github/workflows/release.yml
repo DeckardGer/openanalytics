@@ -471,11 +471,19 @@ jobs:
           {
             echo "## ${{ needs.check.outputs.version }}"
             echo
-            if [ "${{ needs.images.result }}" != "success" ]; then
-              echo "**Not every image was published.** Open the matrix above, find the"
+            # The matrix, the standalone backend image (the Coolify blueprint
+            # runs it instead of the per-service ones), and the ClickHouse
+            # image's policy boot. That last one only runs on a published
+            # release, so `skipped` is a dry run, not a failure.
+            if [ "${{ needs.images.result }}" != "success" ] \
+              || [ "${{ needs.backend.result }}" != "success" ] \
+              || [ "${{ needs.clickhouse-policy.result }}" = "failure" ] \
+              || [ "${{ needs.clickhouse-policy.result }}" = "cancelled" ]; then
+              echo "**Not every image was published, or one failed its check.** Open the"
+              echo "image matrix, \`backend\` and the ClickHouse policy job above, find the"
               echo "ones that failed, and re-run the failed jobs — a tag pointing at an"
               echo "incomplete image set fails somebody's \`docker compose pull\` on one"
-              echo "image and works on the other nine."
+              echo "image, or a Coolify deploy on the backend, and works everywhere else."
               echo
             fi
             if [ "${{ needs.check.outputs.push }}" = "true" ]; then

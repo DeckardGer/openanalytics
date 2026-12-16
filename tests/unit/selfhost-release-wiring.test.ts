@@ -638,3 +638,32 @@ describe('the entry points the blueprints run', () => {
     })
   }
 })
+
+describe('the incomplete-publication warning in the release summary', () => {
+  const start = RELEASE_WORKFLOW.indexOf('\n  summary:\n')
+  const summaryJob = RELEASE_WORKFLOW.slice(start)
+  const warning = summaryJob.indexOf('Not every image was published')
+  // The `if [ ... ]; then` line the warning sits under.
+  const condition = summaryJob.slice(summaryJob.lastIndexOf('if [', warning), warning)
+
+  it('waits for every job that publishes or checks a published image', () => {
+    const needs = /needs:\s*\[([^\]]*)\]/.exec(summaryJob)?.[1]?.split(/,\s*/) ?? []
+    expect(needs).toEqual(expect.arrayContaining(['images', 'backend', 'clickhouse-policy']))
+  })
+
+  it('is raised when the image matrix failed', () => {
+    expect(condition).toContain('needs.images.result')
+  })
+
+  it('is raised when the standalone backend image failed', () => {
+    // The Coolify blueprint runs `backend`, not the per-service images, so a
+    // tag whose backend never pushed is an incomplete release for it.
+    expect(condition).toContain('needs.backend.result')
+  })
+
+  it('is raised when the ClickHouse image failed its policy check, but not on a dry run', () => {
+    // The policy job only runs on a published release; `skipped` is a dry
+    // run (or a matrix failure, already warned about), not a failure.
+    expect(condition).toContain('needs.clickhouse-policy.result }}" = "failure"')
+  })
+})
