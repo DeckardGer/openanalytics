@@ -872,6 +872,9 @@ describeIfPostgres('revenue projection state', () => {
           async readCurrentRows() {
             return []
           },
+          async readOldestCharges() {
+            return []
+          },
           async listOldestOccurrencePerSite() {
             // The projection loop never calls this — it belongs to the 15m
             // re-roll seeding (ADR-0079 step 2) — but the double implements the

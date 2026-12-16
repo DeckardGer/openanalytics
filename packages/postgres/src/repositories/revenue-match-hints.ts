@@ -1,5 +1,5 @@
 import type { RevenueMatchHint } from '@openanalytics/domain'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { Executor } from '../client.ts'
 import { newId } from '../ids.ts'
 import { revenueMatchHints } from '../schema/revenue.ts'
@@ -138,6 +138,20 @@ export async function recordRevenueMatchHints(
   return { written: input.hints.length }
 }
 
+/** Order ids per statement in `readRevenueMatchHintsByOrder`. */
+export const MATCH_HINT_LOOKUP_BATCH = 10_000
+
+/**
+ * A Postgres `text[]` literal, so a list travels as ONE bound parameter.
+ *
+ * Every element is double-quoted with `\` and `"` escaped, which is the
+ * array-literal grammar's own quoting; the value is still a bound parameter,
+ * so nothing here is SQL text.
+ */
+function toTextArrayLiteral(values: readonly string[]): string {
+  return `{${values.map((value) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',')}}`
+}
+
 export interface RevenueMatchHintRow {
   readonly checkoutSessionId: string
   readonly orderId: string
@@ -172,22 +186,35 @@ export async function readRevenueMatchHintsByOrder(
   const wanted = [...new Set(input.orderIds.filter((id) => id !== ''))]
   if (wanted.length === 0) return new Map()
 
-  const rows = await db
-    .select({
-      checkoutSessionId: revenueMatchHints.checkoutSessionId,
-      orderId: revenueMatchHints.orderId,
-      clientReferenceId: revenueMatchHints.clientReferenceId,
-      customerId: revenueMatchHints.customerId,
-      occurredAt: revenueMatchHints.occurredAt,
-    })
-    .from(revenueMatchHints)
-    .where(
-      and(
-        eq(revenueMatchHints.siteId, input.siteId),
-        eq(revenueMatchHints.provider, input.provider),
-        inArray(revenueMatchHints.orderId, wanted),
-      ),
+  // One ARRAY parameter per statement, never one parameter per id. `inArray`
+  // binds each id separately, and the wire protocol counts a statement's
+  // parameters in sixteen bits: past 65,535 ids the bind is refused ("bind
+  // message has N parameter formats but 0 parameters") and the caller's whole
+  // pass fails with it. An array is one parameter whatever it holds, and the
+  // slices keep any one statement's array to a size the planner hashes
+  // rather than a single multi-megabyte message.
+  const rows: RevenueMatchHintRow[] = []
+  for (let at = 0; at < wanted.length; at += MATCH_HINT_LOOKUP_BATCH) {
+    const slice = wanted.slice(at, at + MATCH_HINT_LOOKUP_BATCH)
+    rows.push(
+      ...(await db
+        .select({
+          checkoutSessionId: revenueMatchHints.checkoutSessionId,
+          orderId: revenueMatchHints.orderId,
+          clientReferenceId: revenueMatchHints.clientReferenceId,
+          customerId: revenueMatchHints.customerId,
+          occurredAt: revenueMatchHints.occurredAt,
+        })
+        .from(revenueMatchHints)
+        .where(
+          and(
+            eq(revenueMatchHints.siteId, input.siteId),
+            eq(revenueMatchHints.provider, input.provider),
+            sql`${revenueMatchHints.orderId} = ANY(${toTextArrayLiteral(slice)}::text[])`,
+          ),
+        )),
     )
+  }
 
   const byOrder = new Map<string, RevenueMatchHintRow>()
   for (const row of rows) {

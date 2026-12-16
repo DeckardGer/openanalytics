@@ -173,7 +173,11 @@ const executeRevenueBackfill: JobExecutor = async (context) => {
 
   const now = new Date()
   const windowEnd = now
-  const windowStart = new Date(now.getTime() - revenue.policy.backfillDays * DAY_MS)
+  const windowStart = revenueBackfillWindowStart({
+    nowMs: now.getTime(),
+    backfillDays: revenue.policy.backfillDays,
+    renormalizeFrom: context.job.payload['renormalize_from'],
+  })
 
   const outcome = await syncAllRevenueResources(
     { db: context.db, logger: context.logger, metrics: context.metrics },
@@ -327,6 +331,28 @@ function leaseLost(context: JobExecutorContext, siteId: string, credentialId: st
 }
 
 const DAY_MS = 86_400_000
+
+/**
+ * Where the walk starts: `backfillDays` back, or further when the job asks.
+ *
+ * `renormalize_from` is set by a job that exists to RE-READ objects this
+ * install already holds, because the adapter now reads a field off them it
+ * did not before (Postgres 0056 enqueues one for a Polar credential whose
+ * stored subscription orders lack one). Those orders can be older than the
+ * connect-time window, so the job names the oldest one and the walk reaches
+ * it. It only ever widens the window: an instant inside it, or anything that
+ * is not an ISO instant, changes nothing.
+ */
+export function revenueBackfillWindowStart(input: {
+  readonly nowMs: number
+  readonly backfillDays: number
+  readonly renormalizeFrom: unknown
+}): Date {
+  const ordinary = input.nowMs - input.backfillDays * DAY_MS
+  const requested =
+    typeof input.renormalizeFrom === 'string' ? Date.parse(input.renormalizeFrom) : Number.NaN
+  return new Date(Number.isFinite(requested) ? Math.min(ordinary, requested) : ordinary)
+}
 
 /**
  * Both window bounds are quantized to the UTC day, and that is what makes the

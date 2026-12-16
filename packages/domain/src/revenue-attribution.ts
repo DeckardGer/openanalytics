@@ -47,14 +47,42 @@ import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
  * conversion. The join is the same exact join, so it is `conversion_event` and
  * `exact`; it is what links a payment whose buyer never reached the success page.
  *
+ * ## Which signal wins (model 2): the one that has a journey
+ *
+ * A signal is evidence about **who paid**; a journey needs that visitor to
+ * have a session at or before the payment. The two come apart on a success
+ * page opened somewhere else: the buyer pays on their laptop and opens the
+ * confirmation link on their phone, the phone fires the success-page event,
+ * and the phone's visitor has no session before the payment at all. Taking the
+ * first signal that exists (model 1) made that an `exact` match with an empty
+ * journey, and a subscription's renewals then inherited the emptiness.
+ *
+ * So the candidates are tried in this order and the first one **with at least
+ * one session in the window** wins:
+ *
+ *   1. the checkout reference, which was recorded before the checkout began
+ *      and so on the browser that started it
+ *   2. the order id, the checkout id and the charge id on a conversion event,
+ *      every event that named the id, earliest first
+ *   3. the client reference and the customer identity (the hash joins)
+ *
+ * Only when none of them has a journey does the earliest conversion event
+ * stand on its own: an `exact` match that names a visitor and no touch. That
+ * is still a legitimate state (the session facts for the buying visit may not
+ * be final yet, and it fills on a later pass), and it is told apart from a
+ * match with touches wherever it matters: see `hasTouches`.
+ *
  * ## A subscription keeps the visitor who started it
  *
- * A later payment of a subscription — a renewal, a plan change — takes the
- * attribution of the subscription's earliest directly matched payment, with
- * `matched_via = 'subscription'` and that payment's confidence. A renewal has no
- * checkout of its own and lands outside any 30-day window, and when it does
+ * A later payment of a subscription — a renewal, a plan change, the first paid
+ * cycle after a trial — takes the attribution of the subscription's **anchor**,
+ * with `matched_via = 'subscription'` and the anchor's confidence. A renewal has
+ * no checkout of its own and lands outside any 30-day window, and when it does
  * match on its own the revenue still belongs to what acquired the subscriber.
- * See `inheritFromSubscription`.
+ * The anchor is the subscription's earliest directly matched payment that has
+ * touches, and only failing that its earliest directly matched payment at all.
+ * A zero-value trial order is a payment like any other here, so a trial's
+ * visit anchors the subscription it became. See `inheritFromSubscription`.
  *
  * The two hashes arrive already derived, because the derivation needs
  * `ANONYMOUS_IDENTITY_SECRET` and this package stays pure and secret-free. The
@@ -141,8 +169,26 @@ import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
  * is what it is.
  */
 
-/** v1 (D2b). A model change is a recompute under a higher value. */
-export const REVENUE_ATTRIBUTION_MODEL_VERSION = 1
+/**
+ * v2. A model change is a recompute under a higher value (D2b).
+ *
+ * 1 → 2: a subscription's later payments inherit from its anchor, the signals
+ * are tried in the order "the one that has a journey", the checkout reference
+ * is a signal, and the row carries its subscription. Every stored row is
+ * therefore out of date by construction, which is what the fingerprint's
+ * `modelVersion` makes visible: the rolling pass rewrites the recent ones and
+ * the history replay (Postgres 0056) walks the rest.
+ */
+export const REVENUE_ATTRIBUTION_MODEL_VERSION = 2
+
+/**
+ * The generation a site's history must have been replayed under.
+ *
+ * The model version, by definition: a site is done when every charge it has
+ * was computed under the current model. Bump the model and the replay starts
+ * again on the next pass with no migration.
+ */
+export const REVENUE_ATTRIBUTION_REPLAY_GENERATION = REVENUE_ATTRIBUTION_MODEL_VERSION
 
 /** D2a. Stored on every row so a historical attribution stays readable. */
 export const REVENUE_ATTRIBUTION_WINDOW_DAYS = 30
@@ -214,11 +260,25 @@ export interface AttributableCharge {
 
 /**
  * The attribution a subscription's later payments inherit: the stored, directly
- * matched attribution of its earliest payment that occurred before this pass's
- * horizon (the worker reads it; payments inside the horizon anchor in-plan).
+ * matched attribution of a payment that occurred before this pass's horizon
+ * (the worker reads the best one per subscription; payments inside the horizon
+ * compete with it in-plan).
  */
-export interface SubscriptionAnchor extends StoredRevenueAttribution {
-  readonly subscriptionId: string
+export type SubscriptionAnchor = StoredRevenueAttribution
+
+/**
+ * Whether an attribution names a touch, or only a visitor.
+ *
+ * An `exact` match can have no journey: the conversion event proves who the
+ * visitor is, and that visitor has no session at or before the payment (the
+ * success page was opened on another browser, or the buying visit is not
+ * final yet). Such a row is **identity-only**. It is a match, and it is not
+ * something a filter can select by or a renewal should prefer to inherit.
+ */
+export function hasTouches(attribution: {
+  readonly lastTouch: { readonly sessionId: string }
+}): boolean {
+  return attribution.lastTouch.sessionId !== ''
 }
 
 /** A `conversion` event that named an order (D6 signal 1). */
@@ -292,6 +352,9 @@ export interface RevenueAttributionFingerprint {
   readonly identityScope: RevenueIdentityScope
   readonly visitorId: string
   readonly userId: string
+  /** The subscription the charge paid, or ''. Stored so an anchor is findable
+   * by subscription without reading the money facts. */
+  readonly subscriptionId: string
   readonly firstTouch: AttributionTouchBlock
   readonly lastTouch: AttributionTouchBlock
   readonly touchpointCount: number
@@ -526,21 +589,25 @@ export function planRevenueAttributions(
   }
   const version = maxVersion + 1
 
-  // Conversion signals indexed by the order id they named. A site may fire the
-  // same conversion twice (a reloaded success page); the earliest one wins, tied
-  // on event id, so the choice never depends on read order.
-  const conversionsByOrder = new Map<string, ConversionSignal>()
+  // Conversion signals indexed by the order id they named, EVERY one of them,
+  // earliest first and tied on event id so the order never depends on the
+  // read. One id can be named by two browsers (the buyer's, and the one a
+  // confirmation link was opened on), and which of them has a journey is what
+  // decides the match, so the later ones cannot be thrown away here.
+  const conversionsByOrder = new Map<string, ConversionSignal[]>()
   for (const signal of input.conversions) {
     const key = signal.orderId.trim()
     if (key === '') continue
-    const incumbent = conversionsByOrder.get(key)
-    if (
-      incumbent === undefined ||
-      signal.occurredAtMs < incumbent.occurredAtMs ||
-      (signal.occurredAtMs === incumbent.occurredAtMs && signal.eventId < incumbent.eventId)
-    ) {
-      conversionsByOrder.set(key, signal)
-    }
+    const list = conversionsByOrder.get(key)
+    if (list === undefined) conversionsByOrder.set(key, [signal])
+    else list.push(signal)
+  }
+  for (const list of conversionsByOrder.values()) {
+    list.sort(
+      (a, b) =>
+        a.occurredAtMs - b.occurredAtMs ||
+        (a.eventId < b.eventId ? -1 : a.eventId > b.eventId ? 1 : 0),
+    )
   }
 
   // Sessions bucketed by both identity kinds. A session appears under its
@@ -617,24 +684,44 @@ function isEarlier(
   return a.objectId < b.objectId
 }
 
+type AnchorCandidate = RevenueAttributionFingerprint & { objectId: string }
+
 /**
- * Each subscription's anchor: its earliest DIRECTLY matched payment.
+ * Whether `candidate` is a better anchor than `incumbent`: one with touches
+ * before one without, then the earlier payment.
+ */
+function isBetterAnchor(candidate: AnchorCandidate, incumbent: AnchorCandidate): boolean {
+  const candidateTouches = hasTouches(candidate)
+  if (candidateTouches !== hasTouches(incumbent)) return candidateTouches
+  return isEarlier(candidate, incumbent)
+}
+
+/**
+ * Each subscription's anchor: its best DIRECTLY matched payment.
  *
- * Two sources. The worker's stored anchors all occurred before this pass's
- * horizon, so when one exists it is the earliest and wins. Otherwise the
- * earliest payment in this pass whose own signals matched it. Only direct
- * matches anchor, never an inherited one, so there is no chain to follow and
- * the answer cannot depend on the order the charges were read in.
+ * Two sources: the stored anchor the worker read (the best one before this
+ * pass's horizon) and every payment in this pass whose own signals matched
+ * it. Only direct matches anchor, never an inherited one, so there is no
+ * chain to follow and the answer cannot depend on the order the charges were
+ * read in.
+ *
+ * "Best" is `isBetterAnchor`. Earliest alone (model 1) let an identity-only
+ * match anchor a subscription whose next payment carried the real journey:
+ * the trial order's success page opened on another browser, the first paid
+ * cycle matched through the checkout reference, and every renewal inherited
+ * the empty one because it was first.
  */
 function subscriptionAnchors(
   charges: readonly AttributableCharge[],
   direct: readonly ComputedRevenueAttribution[],
   stored: readonly SubscriptionAnchor[],
-): Map<string, RevenueAttributionFingerprint & { objectId: string }> {
-  const anchors = new Map<string, RevenueAttributionFingerprint & { objectId: string }>()
-  const offer = (key: string, candidate: RevenueAttributionFingerprint & { objectId: string }) => {
+): Map<string, AnchorCandidate> {
+  const anchors = new Map<string, AnchorCandidate>()
+  const offer = (key: string, candidate: AnchorCandidate) => {
     const incumbent = anchors.get(key)
-    if (incumbent === undefined || isEarlier(candidate, incumbent)) anchors.set(key, candidate)
+    if (incumbent === undefined || isBetterAnchor(candidate, incumbent)) {
+      anchors.set(key, candidate)
+    }
   }
   for (const anchor of stored) {
     if (anchor.subscriptionId === '' || anchor.confidence === 'none') continue
@@ -656,11 +743,15 @@ function subscriptionAnchors(
  * A renewal has no checkout of its own and lands weeks or years after the
  * visit, outside the 30-day window, so on its own it would match nothing — and
  * when it does match (the subscriber came back and is identified), the revenue
- * still belongs to what acquired them. So any payment of a subscription that
- * is not its anchor gets the anchor's visitor, identity scope, confidence,
- * touches and journey, with `matched_via = 'subscription'` saying where they
- * came from. A plan change is a payment of the same subscription and inherits
- * the same way.
+ * still belongs to what acquired them. So a payment of a subscription that
+ * comes after its anchor gets the anchor's visitor, identity scope,
+ * confidence, touches and journey, with `matched_via = 'subscription'` saying
+ * where they came from. A plan change is a payment of the same subscription
+ * and inherits the same way.
+ *
+ * One exception: an identity-only anchor does not replace a journey. A
+ * payment whose own signals found touches keeps them when the anchor has
+ * none, because the anchor then knows less than the payment does.
  *
  * Not for a charge that may not own a journey (a failed attempt, the loser of
  * its order's tie-break): those stay unmatched, as they would on their own.
@@ -669,7 +760,7 @@ function inheritFromSubscription(input: {
   charge: AttributableCharge
   own: ComputedRevenueAttribution
   ownsJourney: boolean
-  anchors: Map<string, RevenueAttributionFingerprint & { objectId: string }>
+  anchors: Map<string, AnchorCandidate>
 }): ComputedRevenueAttribution {
   const { charge, own } = input
   const subscriptionId = charge.subscriptionId ?? ''
@@ -677,6 +768,7 @@ function inheritFromSubscription(input: {
   const anchor = input.anchors.get(subscriptionKey(charge.provider, subscriptionId))
   if (anchor === undefined || anchor.objectId === charge.objectId) return own
   if (!isEarlier(anchor, charge)) return own
+  if (!hasTouches(anchor) && hasTouches(own)) return own
 
   return {
     ...own,
@@ -702,7 +794,7 @@ function push(map: Map<string, SessionTouchpoint[]>, key: string, value: Session
 function attributeCharge(input: {
   charge: AttributableCharge
   ownsJourney: boolean
-  conversionsByOrder: Map<string, ConversionSignal>
+  conversionsByOrder: Map<string, ConversionSignal[]>
   sessionsByUser: Map<string, SessionTouchpoint[]>
   sessionsByAnonymous: Map<string, SessionTouchpoint[]>
   windowDays: number
@@ -718,6 +810,7 @@ function attributeCharge(input: {
     occurredAtMs: charge.occurredAtMs,
     modelVersion: REVENUE_ATTRIBUTION_MODEL_VERSION,
     windowDays: input.windowDays,
+    subscriptionId: charge.subscriptionId ?? '',
   }
 
   // A charge that lost its order's tie-break is unmatched by construction. The
@@ -731,51 +824,53 @@ function attributeCharge(input: {
 
   // --- Signal 1: the conversion event -------------------------------------
   //
-  // All three ids the recipe allows are tried, in the order D6 lists them:
-  // the PaymentIntent the site most likely has on its success page, then the
-  // Checkout Session, then the charge id itself.
+  // The reference recorded before the checkout began, then the three ids the
+  // recipe allows in the order D6 lists them: the PaymentIntent the site most
+  // likely has on its success page, the Checkout Session, the charge id.
+  // Every event that named a candidate is tried, and the first whose visitor
+  // has a session in the window wins (module header, "Which signal wins").
+  let identityOnly: { key: VisitorKey } | null = null
   for (const candidate of [
+    charge.checkoutReference ?? '',
     charge.orderId,
     charge.checkoutSessionId,
     charge.objectId,
-    charge.checkoutReference ?? '',
   ]) {
     if (candidate === '') continue
-    const signal = input.conversionsByOrder.get(candidate)
-    if (signal === undefined) continue
+    for (const signal of input.conversionsByOrder.get(candidate) ?? []) {
+      const key: VisitorKey =
+        signal.userId !== ''
+          ? {
+              visitorId: signal.userId,
+              userId: signal.userId,
+              anonymousId: signal.anonymousId,
+              scope: 'identified',
+            }
+          : {
+              visitorId: signal.anonymousId,
+              userId: '',
+              anonymousId: signal.anonymousId,
+              scope: signal.anonymousId.startsWith(STABLE_VISITOR_PREFIX)
+                ? 'anonymous_stable'
+                : 'anonymous_day',
+            }
 
-    const key: VisitorKey =
-      signal.userId !== ''
-        ? {
-            visitorId: signal.userId,
-            userId: signal.userId,
-            anonymousId: signal.anonymousId,
-            scope: 'identified',
-          }
-        : {
-            visitorId: signal.anonymousId,
-            userId: '',
-            anonymousId: signal.anonymousId,
-            scope: signal.anonymousId.startsWith(STABLE_VISITOR_PREFIX)
-              ? 'anonymous_stable'
-              : 'anonymous_day',
-          }
-
-    // The event itself is the proof, so the match stands even when no session
-    // fact exists yet — the finalizer may not have run for the purchase's own
-    // session. The journey is then empty and fills on a later pass, which is a
-    // fingerprint change and therefore a new version. That is the late-data
-    // path this whole design exists for, and it is why an empty journey beside
-    // `confidence = 'exact'` is a legitimate state rather than a bug.
-    const touchpoints = touchpointsFor(input, key).filter(inWindow)
-    return {
-      ...base,
-      ...journeyOf(touchpoints, input.maxTouchpoints),
-      matchedVia: 'conversion_event',
-      confidence: 'exact',
-      identityScope: key.scope,
-      visitorId: key.visitorId,
-      userId: key.userId,
+      const touchpoints = touchpointsFor(input, key).filter(inWindow)
+      if (touchpoints.length === 0) {
+        // Remembered, not returned: the first in priority order is what an
+        // identity-only match will name if nothing below has a journey.
+        identityOnly ??= { key }
+        continue
+      }
+      return {
+        ...base,
+        ...journeyOf(touchpoints, input.maxTouchpoints),
+        matchedVia: 'conversion_event',
+        confidence: 'exact',
+        identityScope: key.scope,
+        visitorId: key.visitorId,
+        userId: key.userId,
+      }
     }
   }
 
@@ -807,6 +902,26 @@ function attributeCharge(input: {
       identityScope: 'identified',
       visitorId: hash,
       userId: hash,
+    }
+  }
+
+  // --- No journey anywhere: the conversion event stands on its own ---------
+  //
+  // The event is the proof, so the match stands even when no session fact
+  // exists yet: the finalizer may not have run for the purchase's own session.
+  // The journey is then empty and fills on a later pass, which is a
+  // fingerprint change and therefore a new version. That late-data path is why
+  // an empty journey beside `confidence = 'exact'` is a legitimate state, and
+  // `hasTouches` is how the rest of the system tells it from a real one.
+  if (identityOnly !== null) {
+    return {
+      ...base,
+      ...journeyOf([], input.maxTouchpoints),
+      matchedVia: 'conversion_event',
+      confidence: 'exact',
+      identityScope: identityOnly.key.scope,
+      visitorId: identityOnly.key.visitorId,
+      userId: identityOnly.key.userId,
     }
   }
 
@@ -932,6 +1047,7 @@ export function fingerprintsEqual(
     a.identityScope === b.identityScope &&
     a.visitorId === b.visitorId &&
     a.userId === b.userId &&
+    a.subscriptionId === b.subscriptionId &&
     a.touchpointCount === b.touchpointCount &&
     a.journeyTruncated === b.journeyTruncated &&
     a.journey === b.journey &&

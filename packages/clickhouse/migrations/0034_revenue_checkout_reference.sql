@@ -23,3 +23,29 @@
 ALTER TABLE revenue_events
   ADD COLUMN IF NOT EXISTS checkout_reference String DEFAULT ''
   AFTER client_reference_id;
+
+-- The subscription a charge paid, on its attribution row.
+--
+-- A subscription's later payments inherit the attribution of the payment that
+-- anchors it, so every pass asks "which stored attributions belong to these
+-- subscriptions". Answered from `revenue_events` that was an aggregation of
+-- every charge the site ever had, joined to an aggregation of every
+-- attribution it ever had, on each pass. With the id on the attribution row
+-- the question is a filter on one column, and the skip index lets a part that
+-- holds none of the wanted subscriptions go unread.
+--
+-- '' on every row written before this: those rows are rewritten (with the id)
+-- by the history replay Postgres 0056 starts, oldest first, so an anchor is
+-- always findable by the time the payments that inherit from it are replayed.
+--
+-- Rollback (manual, only if the feature is abandoned):
+--   ALTER TABLE revenue_attributions DROP INDEX IF EXISTS revenue_attributions_subscription_idx
+--   ALTER TABLE revenue_attributions DROP COLUMN IF EXISTS subscription_id
+
+ALTER TABLE revenue_attributions
+  ADD COLUMN IF NOT EXISTS subscription_id String DEFAULT ''
+  AFTER user_id;
+
+ALTER TABLE revenue_attributions
+  ADD INDEX IF NOT EXISTS revenue_attributions_subscription_idx subscription_id
+  TYPE bloom_filter(0.01) GRANULARITY 4;

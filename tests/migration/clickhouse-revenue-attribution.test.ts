@@ -74,6 +74,7 @@ function attributionRow(
     identity_scope: '',
     visitor_id: '',
     user_id: '',
+    subscription_id: '',
     ft_session_id: '',
     ft_session_start: '1970-01-01 00:00:00.000',
     ft_referrer_domain: '',
@@ -659,6 +660,7 @@ describeIfClickHouse('revenue attribution (ClickHouse 0017)', () => {
           utmTerm: stored!.ltUtmTerm,
           entryPage: stored!.ltEntryPage,
         },
+        subscriptionId: stored!.subscriptionId,
         touchpointCount: stored!.touchpointCount,
         journeyTruncated: stored!.journeyTruncated === 1,
         journey: stored!.journey,
@@ -752,117 +754,216 @@ describeIfClickHouse('revenue attribution (ClickHouse 0017)', () => {
       expect(rows).toEqual([{ checkout_reference: '' }])
     })
 
-    it('returns only directly matched charges of the named subscriptions, before the bound', async () => {
+    it('returns ONE anchor per named subscription: direct, before the bound, touches first, then earliest', async () => {
       const siteId = randomUUID()
-      await insertRevenueEvents([
-        // The anchor: matched by its own signal.
-        {
-          site_id: siteId,
-          object_id: 'ord_first',
-          subscription_id: 'sub_1',
-          occurred_at: '2026-05-01 10:00:00.000',
-        },
-        // Same subscription, but matched nothing.
-        {
-          site_id: siteId,
-          object_id: 'ord_none',
-          subscription_id: 'sub_1',
-          occurred_at: '2026-04-01 10:00:00.000',
-        },
-        // Same subscription, but inherited: never an anchor.
-        {
-          site_id: siteId,
-          object_id: 'ord_inherited',
-          subscription_id: 'sub_1',
-          occurred_at: '2026-06-01 10:00:00.000',
-        },
-        // Matched, but after the bound.
-        {
-          site_id: siteId,
-          object_id: 'ord_late',
-          subscription_id: 'sub_1',
-          occurred_at: '2026-07-15 10:00:00.000',
-        },
-        // Matched, another subscription nobody asked about.
-        {
-          site_id: siteId,
-          object_id: 'ord_other',
-          subscription_id: 'sub_9',
-          occurred_at: '2026-05-02 10:00:00.000',
-        },
-        // A refund of the subscription is not a charge.
-        {
-          site_id: siteId,
-          object_id: 'ref_1',
-          object_kind: 'refund',
-          subscription_id: 'sub_1',
-          occurred_at: '2026-05-03 10:00:00.000',
-        },
-      ])
       const matched = {
         matched_via: 'conversion_event',
         confidence: 'exact',
         visitor_id: 'anon_1',
         identity_scope: 'anonymous_day',
       }
-      await store.insertRows([
+      const touched = { lt_session_id: 'sess_1', ft_session_id: 'sess_1', touchpoint_count: 1 }
+      const row = (
+        objectId: string,
+        occurredAt: string,
+        overrides: Partial<RevenueAttributionRow> = {},
+      ) =>
         attributionRow({
           site_id: siteId,
           provider: 'polar',
-          object_id: 'ord_first',
-          occurred_at: '2026-05-01 10:00:00.000',
+          object_id: objectId,
+          occurred_at: occurredAt,
+          subscription_id: 'sub_1',
+          ...overrides,
+        })
+      await store.insertRows([
+        // Matched, identity only (no touch): the EARLIEST direct match.
+        row('ord_identity', '2026-04-10 10:00:00.000', matched),
+        // Matched with touches: the anchor, though it is later.
+        row('ord_touched', '2026-05-01 10:00:00.000', {
           ...matched,
+          ...touched,
           ft_referrer_domain: 'google.com',
         }),
-        attributionRow({
-          site_id: siteId,
-          provider: 'polar',
-          object_id: 'ord_none',
-          occurred_at: '2026-04-01 10:00:00.000',
-        }),
-        attributionRow({
-          site_id: siteId,
-          provider: 'polar',
-          object_id: 'ord_inherited',
-          occurred_at: '2026-06-01 10:00:00.000',
+        // Also touched, but later still.
+        row('ord_touched_later', '2026-05-20 10:00:00.000', { ...matched, ...touched }),
+        // Same subscription, matched nothing.
+        row('ord_none', '2026-04-01 10:00:00.000'),
+        // Same subscription, but inherited: never an anchor.
+        row('ord_inherited', '2026-06-01 10:00:00.000', {
           ...matched,
+          ...touched,
           matched_via: 'subscription',
         }),
-        attributionRow({
-          site_id: siteId,
-          provider: 'polar',
-          object_id: 'ord_late',
-          occurred_at: '2026-07-15 10:00:00.000',
+        // Matched and touched, but after the bound.
+        row('ord_late', '2026-07-15 10:00:00.000', { ...matched, ...touched }),
+        // Matched, another subscription nobody asked about.
+        row('ord_other', '2026-03-02 10:00:00.000', {
           ...matched,
+          ...touched,
+          subscription_id: 'sub_9',
         }),
-        attributionRow({
-          site_id: siteId,
-          provider: 'polar',
-          object_id: 'ord_other',
-          occurred_at: '2026-05-02 10:00:00.000',
+        // A row from before 0034 has no subscription on it and is not found.
+        row('ord_before_0034', '2026-02-02 10:00:00.000', {
           ...matched,
+          ...touched,
+          subscription_id: '',
         }),
-        attributionRow({
-          site_id: siteId,
-          provider: 'polar',
-          object_id: 'ref_1',
-          occurred_at: '2026-05-03 10:00:00.000',
-          ...matched,
-        }),
+        // A second subscription that WAS asked about, identity only.
+        row('ord_sub2', '2026-05-05 10:00:00.000', { ...matched, subscription_id: 'sub_2' }),
       ])
+      // A later version of the touched anchor that lost its match is the one
+      // that counts: the versioned tests run after the grouping.
+      await store.insertRows([row('ord_touched_later', '2026-05-20 10:00:00.000', { version: 2 })])
 
       const anchors = await store.readSubscriptionAnchors({
         siteId,
         beforeMs: Date.parse('2026-07-01T00:00:00.000Z'),
-        subscriptionIds: ['sub_1'],
+        subscriptionIds: ['sub_1', 'sub_2', 'sub_missing'],
       })
 
-      expect(anchors.map((row) => [row.objectId, row.subscriptionId])).toEqual([
-        ['ord_first', 'sub_1'],
+      expect(
+        anchors
+          .map((anchor) => [anchor.subscriptionId, anchor.objectId, anchor.ftReferrerDomain])
+          .sort(),
+      ).toEqual([
+        ['sub_1', 'ord_touched', 'google.com'],
+        ['sub_2', 'ord_sub2', ''],
       ])
-      expect(anchors[0]!.matchedVia).toBe('conversion_event')
-      expect(anchors[0]!.ftReferrerDomain).toBe('google.com')
-      expect(anchors[0]!.occurredAtMs).toBe(Date.parse('2026-05-01T10:00:00.000Z'))
+    })
+
+    it('has the subscription_id column and its skip index (0034)', async () => {
+      const columns = await queryRows<{ name: string; type: string }>(
+        `SELECT name, type FROM system.columns
+          WHERE database = '${database}' AND table = 'revenue_attributions' AND name = 'subscription_id'`,
+      )
+      expect(columns).toEqual([{ name: 'subscription_id', type: 'String' }])
+      const indices = await queryRows<{ name: string }>(
+        `SELECT name FROM system.data_skipping_indices
+          WHERE database = '${database}' AND table = 'revenue_attributions'`,
+      )
+      expect(indices.map((index) => index.name)).toContain('revenue_attributions_subscription_idx')
+    })
+  })
+
+  describe('id lists larger than one request (the first pass of a large site)', () => {
+    it('reads conversion signals for 70,000 order ids, which one request URL cannot carry', async () => {
+      const siteId = randomUUID()
+      const wantedFirst = randomUUID()
+      const wantedLast = randomUUID()
+      const firstEvent = randomUUID()
+      const lastEvent = randomUUID()
+      const at = {
+        occurred_at: '2026-07-30 11:59:00.000',
+        received_at: '2026-07-30 11:59:01.000',
+        accepted_at: '2026-07-30 11:59:01.000',
+        type: 'conversion',
+        name: 'purchase',
+        site_id: siteId,
+      }
+      await insertRawEvents([
+        {
+          ...at,
+          event_id: firstEvent,
+          anonymous_id: 'a1',
+          properties: JSON.stringify({ order_id: wantedFirst }),
+        },
+        {
+          ...at,
+          event_id: lastEvent,
+          anonymous_id: 'a2',
+          properties: JSON.stringify({ order_id: wantedLast }),
+        },
+      ])
+      // UUIDs, which is what Polar's order and checkout ids are: ~2.7 MB of
+      // ids, more than twice `http_max_uri_size`.
+      const orderIds = [wantedFirst]
+      for (let index = 0; index < 70_000; index += 1) orderIds.push(randomUUID())
+      orderIds.push(wantedLast)
+
+      const signals = await store.readConversionSignals({
+        siteId,
+        fromMs: Date.parse('2026-07-30T00:00:00.000Z'),
+        toMs: Date.parse('2026-07-31T00:00:00.000Z'),
+        orderIds,
+      })
+      expect(signals.map((signal) => signal.eventId).sort()).toEqual([firstEvent, lastEvent].sort())
+    }, 120_000)
+
+    it('reads touchpoints for 40,000 visitor keys and keeps a doubly-matched session once', async () => {
+      const siteId = randomUUID()
+      await insertFacts([
+        factRow({
+          site_id: siteId,
+          session_id: 'sess_both',
+          user_id: 'user_wanted',
+          anonymous_id: 'anon_wanted',
+        }),
+        factRow({
+          site_id: siteId,
+          session_id: 'sess_other',
+          user_id: '',
+          anonymous_id: 'anon_nobody',
+        }),
+      ])
+      const userIds = ['user_wanted']
+      const anonymousIds: string[] = []
+      for (let index = 0; index < 20_000; index += 1) {
+        userIds.push(`${randomUUID()}${randomUUID()}`)
+        anonymousIds.push(`${randomUUID()}${randomUUID()}`)
+      }
+      anonymousIds.push('anon_wanted')
+
+      const sessions = await store.readSessionTouchpoints({
+        siteId,
+        fromMs: Date.parse('2026-07-01T00:00:00.000Z'),
+        toMs: Date.parse('2026-07-31T00:00:00.000Z'),
+        userIds,
+        anonymousIds,
+      })
+      expect(sessions.map((session) => session.sessionId)).toEqual(['sess_both'])
+    }, 120_000)
+  })
+
+  describe("the history replay's completion check", () => {
+    it('finds the oldest charge whose CURRENT row is from an older model, below the bound', async () => {
+      const siteId = randomUUID()
+      const row = (
+        objectId: string,
+        occurredAt: string,
+        overrides: Partial<RevenueAttributionRow>,
+      ) =>
+        attributionRow({
+          site_id: siteId,
+          object_id: objectId,
+          occurred_at: occurredAt,
+          ...overrides,
+        })
+      await store.insertRows([
+        // Rewritten under model 2 by a later version: not stale.
+        row('ch_done', '2026-01-10 10:00:00.000', { model_version: 1, version: 1 }),
+        row('ch_done', '2026-01-10 10:00:00.000', { model_version: 2, version: 2 }),
+        // Still model 1.
+        row('ch_stale', '2026-03-05 10:00:00.000', { model_version: 1 }),
+        row('ch_stale_later', '2026-04-05 10:00:00.000', { model_version: 1 }),
+        // Model 1, but at or above the bound: the ordinary pass's.
+        row('ch_recent', '2026-07-20 10:00:00.000', { model_version: 1 }),
+      ])
+
+      expect(
+        await store.readOldestStaleModelOccurrence({
+          siteId,
+          beforeMs: Date.parse('2026-07-01T00:00:00.000Z'),
+          modelVersion: 2,
+        }),
+      ).toBe(Date.parse('2026-03-05T10:00:00.000Z'))
+      expect(
+        await store.readOldestStaleModelOccurrence({
+          siteId,
+          beforeMs: Date.parse('2026-02-01T00:00:00.000Z'),
+          modelVersion: 2,
+        }),
+      ).toBeNull()
     })
   })
 })

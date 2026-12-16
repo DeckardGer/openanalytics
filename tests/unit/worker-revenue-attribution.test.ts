@@ -46,6 +46,10 @@ const oldestChangedObjectMock = vi.fn()
 const oldestUnprojectedMock = vi.fn()
 /** The site's own `attributed_revenue` switch (ADR-0064 D4a). */
 const ingestSettingsMock = vi.fn()
+/** The history replay's fenced cursor move (Postgres 0056). */
+const advanceReplayMock = vi.fn()
+/** A deep change handed to the replay instead of being read inline. */
+const requestReplayMock = vi.fn()
 
 vi.mock('@openanalytics/postgres', async (importOriginal) => {
   const actual = await importOriginal<typeof PostgresModule>()
@@ -66,6 +70,8 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
       oldestChangedObjectMock(...args),
     readOldestUnprojectedRevenueChargeUpdate: (...args: unknown[]) =>
       oldestUnprojectedMock(...args),
+    advanceRevenueAttributionReplay: (...args: unknown[]) => advanceReplayMock(...args),
+    requestRevenueAttributionReplay: (...args: unknown[]) => requestReplayMock(...args),
   }
 })
 
@@ -93,6 +99,11 @@ interface Recorded {
   readonly rollupGenerations: number[]
   /** Signal-1 reads, so "no attribution work happened" is checkable. */
   conversionReads: number
+  /** The bounds each signal-1 read was asked with. */
+  readonly conversionRanges: { fromMs: number; toMs: number }[]
+  /** The history replay's bounded charge reads. */
+  readonly replayReads: { siteId: string; fromMs: number; toMs: number; limit: number }[]
+  readonly staleReads: { siteId: string; beforeMs: number; modelVersion: number }[]
 }
 
 interface FakeCharge {
@@ -122,6 +133,12 @@ function fakes(
     sessions?: { sessionId: string; sessionStartMs: number; userId: string }[]
     /** What the subscription-anchor read answers with. */
     anchors?: Record<string, unknown>[]
+    /** Old charges the history replay's read answers from, filtered by its range. */
+    replayCharges?: FakeCharge[]
+    /** Makes the replay's charge read throw. */
+    failReplayRead?: boolean
+    /** What the replay's completion check answers with. */
+    staleModelOccurrenceMs?: number | null
   } = {},
 ) {
   const recorded: Recorded = {
@@ -133,7 +150,35 @@ function fakes(
     rollupGenerations: [],
     conversionReads: 0,
     anchorReads: [],
+    conversionRanges: [],
+    replayReads: [],
+    staleReads: [],
   }
+
+  const toFact = (row: FakeCharge) => ({
+    objectId: row.objectId,
+    provider: 'stripe',
+    objectKind: 'charge',
+    version: 1,
+    occurredAtMs: row.occurredAtMs ?? CHARGE_AT,
+    status: 'succeeded',
+    livemode: 1,
+    currency: 'usd',
+    grossMinor: 1000,
+    feeMinor: 0,
+    netMinor: 1000,
+    reportingCurrency: 'usd',
+    reportingGrossMinor: 1000,
+    reportingNetMinor: 1000,
+    conversionSource: 'none',
+    parentObjectId: '',
+    orderId: row.orderId,
+    checkoutSessionId: '',
+    checkoutReference: '',
+    subscriptionId: row.subscriptionId ?? '',
+    customerHash: '',
+    externalUserHash: row.externalUserHash ?? '',
+  })
 
   const facts = {
     async readCurrentRows(input: { siteId: string; fromMs: number; toMs: number }) {
@@ -188,6 +233,20 @@ function fakes(
         })),
       )
     },
+    async readOldestCharges(input: {
+      siteId: string
+      fromMs: number
+      toMs: number
+      limit: number
+    }) {
+      recorded.replayReads.push(input)
+      if (options.failReplayRead === true) throw new Error('clickhouse unreachable')
+      return (options.replayCharges ?? [])
+        .map(toFact)
+        .filter((fact) => fact.occurredAtMs >= input.fromMs && fact.occurredAtMs < input.toMs)
+        .sort((a, b) => a.occurredAtMs - b.occurredAtMs || (a.objectId < b.objectId ? -1 : 1))
+        .slice(0, input.limit)
+    },
     insertRows: async () => ({ token: null }),
     readCurrentRowsCount: 0,
     ping: async () => true,
@@ -220,9 +279,18 @@ function fakes(
       recorded.anchorReads.push(input)
       return options.anchors ?? []
     },
-    readConversionSignals: async () => {
+    readConversionSignals: async (input: { fromMs: number; toMs: number }) => {
       recorded.conversionReads += 1
+      recorded.conversionRanges.push({ fromMs: input.fromMs, toMs: input.toMs })
       return options.conversions ?? []
+    },
+    async readOldestStaleModelOccurrence(input: {
+      siteId: string
+      beforeMs: number
+      modelVersion: number
+    }) {
+      recorded.staleReads.push(input)
+      return options.staleModelOccurrenceMs ?? null
     },
     async readSessionTouchpoints(input: { siteId: string; fromMs: number; toMs: number }) {
       recorded.touchpointReads.push({
@@ -312,8 +380,16 @@ function resetDefaultMocks(): void {
     rollupRecomputeFrom: null,
     // The claim mints the swap generation, so a stolen lease cannot tie.
     rollupGenerationSeq: 7,
+    // The ordinary state: this site's history is already under this model.
+    replayGeneration: 2,
+    replayCursor: null,
   }))
   advanceMock.mockResolvedValue(undefined)
+  advanceReplayMock.mockResolvedValue(true)
+  requestReplayMock.mockImplementation(async (_db: unknown, input: { from: Date }) => ({
+    replayGeneration: 1,
+    replayCursor: input.from,
+  }))
   advanceRecomputeMock.mockResolvedValue(true)
   markRecomputeMock.mockResolvedValue(undefined)
   // The ordinary path: the projection is quiet and nothing old changed.
@@ -727,8 +803,10 @@ describe('the horizon rule', () => {
   it('drops the floor to a backfill that landed after the watermark had moved', async () => {
     // The escape hatch. Without it, every charge older than the rolling window
     // in a late-completing backfill would sit unattributed forever, because
-    // nothing would ever pull the horizon back to it.
-    const backfilled = NOW - 80 * DAY
+    // nothing would ever pull the horizon back to it. Read inline while it is
+    // within one replay chunk of the rolling floor; a deeper one goes to the
+    // replay ("a change too deep to read inline", below).
+    const backfilled = NOW - 50 * DAY
     oldestChangedMock.mockResolvedValue(new Date(backfilled))
     const built = fakes()
     const context = deps({ _fakes: built })
@@ -1086,5 +1164,260 @@ describe('subscription renewals (Polar linking)', () => {
       context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
     )
     expect(built.recorded.anchorReads).toHaveLength(0)
+  })
+})
+
+describe('the conversion-signal read (model 2)', () => {
+  it('reaches the whole attribution window before the oldest charge it reads', async () => {
+    // A checkout reference is recorded when the visitor starts the checkout,
+    // which can be days before the payment. One lateness allowance back, which
+    // is what the bound was, drops it from every recompute after the first.
+    const built = fakes()
+    const context = deps({ _fakes: built })
+    await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+    const horizonFloor = NOW - 30 * DAY - LATENESS_MS
+    expect(built.recorded.conversionRanges).toEqual([
+      { fromMs: horizonFloor - 30 * DAY - LATENESS_MS, toMs: NOW + 1 },
+    ])
+  })
+})
+
+describe('the history replay (Postgres 0056)', () => {
+  const HORIZON_FLOOR = NOW - 30 * DAY - LATENESS_MS
+  const OLD = NOW - 400 * DAY
+
+  /** A claim on a site whose history has not been replayed under this model. */
+  const dueClaim = (overrides: Record<string, unknown> = {}) =>
+    claimMock.mockImplementation(async () => ({
+      computedThrough: new Date(NOW - 60_000),
+      runSeq: 1,
+      rollupRecomputeFrom: null,
+      rollupGenerationSeq: 7,
+      replayGeneration: 0,
+      replayCursor: new Date(OLD),
+      ...overrides,
+    }))
+
+  const run = async (built: ReturnType<typeof fakes>, overrides: Record<string, unknown> = {}) => {
+    const context = deps({ _fakes: built, ...overrides })
+    const result = await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+    return { context, result }
+  }
+
+  it('tells discovery and the claim which generation this worker computes under', async () => {
+    await run(fakes())
+    expect(listSitesMock.mock.calls[0]?.[1]).toMatchObject({ replayGeneration: 2 })
+    expect(claimMock.mock.calls[0]?.[1]).toMatchObject({ replayGeneration: 2 })
+  })
+
+  it('does nothing for a site already replayed under this generation', async () => {
+    dueClaim({ replayGeneration: 2, replayCursor: null })
+    const built = fakes()
+    await run(built)
+    expect(built.recorded.replayReads).toHaveLength(0)
+    expect(advanceReplayMock).not.toHaveBeenCalled()
+  })
+
+  it('replays one bounded chunk from the cursor, oldest first, and moves only the cursor', async () => {
+    dueClaim()
+    const built = fakes({
+      replayCharges: [
+        { objectId: 'old_2', orderId: 'pi_old_2', occurredAtMs: OLD + 2 * DAY },
+        { objectId: 'old_1', orderId: 'pi_old_1', occurredAtMs: OLD + DAY },
+        // Outside the first chunk's 31 days: the next pass's.
+        { objectId: 'old_3', orderId: 'pi_old_3', occurredAtMs: OLD + 40 * DAY },
+      ],
+    })
+    await run(built)
+
+    expect(built.recorded.replayReads).toEqual([
+      { siteId: SITE_A, fromMs: OLD, toMs: OLD + 31 * DAY, limit: 5_001 },
+    ])
+    // The two old charges were recomputed, and so was the ordinary horizon's.
+    expect(built.recorded.inserted.map((row) => row.objectId)).toEqual(['old_1', 'old_2', 'ch_1'])
+    // The cursor moved to the end of the chunk, fenced on this claim, and the
+    // site was NOT declared done.
+    expect(advanceReplayMock).toHaveBeenCalledTimes(1)
+    expect(advanceReplayMock.mock.calls[0]?.[1]).toMatchObject({
+      siteId: SITE_A,
+      claimedBy: 'worker-1',
+      claimGeneration: 7,
+      cursor: new Date(OLD + 31 * DAY),
+      completeGeneration: null,
+    })
+    // The watermark advanced as on any pass: to now, never backwards.
+    expect(advanceMock.mock.calls[0]?.[1]).toMatchObject({
+      computedThrough: new Date(NOW),
+      claimGeneration: 7,
+    })
+  })
+
+  it('cuts a chunk at the charge that does not fit and resumes exactly there', async () => {
+    dueClaim()
+    const built = fakes({
+      replayCharges: [1, 2, 3, 4].map((n) => ({
+        objectId: `old_${String(n)}`,
+        orderId: `pi_old_${String(n)}`,
+        occurredAtMs: OLD + n * DAY,
+      })),
+    })
+    await run(built, { replayMaxCharges: 2 })
+
+    expect(built.recorded.replayReads[0]?.limit).toBe(3)
+    expect(built.recorded.inserted.map((row) => row.objectId)).toEqual(['old_1', 'old_2', 'ch_1'])
+    expect(advanceReplayMock.mock.calls[0]?.[1]).toMatchObject({
+      cursor: new Date(OLD + 3 * DAY),
+      completeGeneration: null,
+    })
+  })
+
+  it('starts at the oldest charge when there is no cursor yet', async () => {
+    dueClaim({ replayCursor: null })
+    // Asked with the epoch as "changed after": the oldest charge the site has.
+    oldestChangedMock.mockImplementation(async (_db: unknown, input: { changedAfter: Date }) =>
+      input.changedAfter.getTime() === 0 ? new Date(OLD + 5 * DAY) : null,
+    )
+    const built = fakes()
+    await run(built)
+    expect(built.recorded.replayReads[0]).toMatchObject({
+      fromMs: OLD + 5 * DAY,
+      toMs: OLD + 36 * DAY,
+    })
+  })
+
+  it('never reads at or above the ordinary horizon: the last chunk stops at its floor', async () => {
+    dueClaim({ replayCursor: new Date(HORIZON_FLOOR - 3 * DAY) })
+    const built = fakes()
+    await run(built)
+    expect(built.recorded.replayReads[0]).toMatchObject({
+      fromMs: HORIZON_FLOOR - 3 * DAY,
+      toMs: HORIZON_FLOOR,
+    })
+    expect(advanceReplayMock.mock.calls[0]?.[1]).toMatchObject({
+      cursor: new Date(HORIZON_FLOOR),
+      completeGeneration: null,
+    })
+  })
+
+  it('declares the site done only once the walk has reached the horizon and nothing is stale', async () => {
+    dueClaim({ replayCursor: new Date(HORIZON_FLOOR) })
+    const built = fakes()
+    await run(built)
+    expect(built.recorded.replayReads).toHaveLength(0)
+    expect(built.recorded.staleReads).toEqual([
+      { siteId: SITE_A, beforeMs: HORIZON_FLOOR, modelVersion: 2 },
+    ])
+    expect(advanceReplayMock.mock.calls[0]?.[1]).toMatchObject({
+      claimGeneration: 7,
+      cursor: null,
+      completeGeneration: 2,
+    })
+  })
+
+  it('goes back instead of finishing when an older worker rewrote a replayed charge', async () => {
+    dueClaim({ replayCursor: new Date(HORIZON_FLOOR) })
+    const built = fakes({ staleModelOccurrenceMs: OLD + 9 * DAY })
+    await run(built)
+    expect(advanceReplayMock.mock.calls[0]?.[1]).toMatchObject({
+      cursor: new Date(OLD + 9 * DAY),
+      completeGeneration: null,
+    })
+  })
+
+  it('keeps the ordinary pass, the rollup and the watermark going when a chunk fails', async () => {
+    dueClaim()
+    const built = fakes({ failReplayRead: true })
+    const { context, result } = await run(built)
+
+    // The cursor did not move, so the same chunk is retried next pass…
+    expect(advanceReplayMock).not.toHaveBeenCalled()
+    expect(
+      context.logger.lines.some((line) => line['msg'] === 'revenue_attribution_replay_failed'),
+    ).toBe(true)
+    // …and everything else ran as if there were no replay.
+    expect(result.failed).toBe(0)
+    expect(result.attributed).toBe(1)
+    expect(built.recorded.inserted.map((row) => row.objectId)).toEqual(['ch_1'])
+    expect(built.recorded.rollupWrites.length).toBeGreaterThan(0)
+    expect(advanceMock).toHaveBeenCalledTimes(1)
+    expect(releaseMock).not.toHaveBeenCalled()
+  })
+
+  it('finishes at once for a site with attribution off: nothing is linked for it', async () => {
+    dueClaim()
+    ingestSettingsMock.mockResolvedValue({
+      configVersion: 3,
+      settings: { attributedRevenue: false },
+    })
+    const built = fakes({
+      replayCharges: [{ objectId: 'old_1', orderId: 'pi_old_1', occurredAtMs: OLD + DAY }],
+    })
+    await run(built)
+    expect(built.recorded.replayReads).toHaveLength(0)
+    expect(built.recorded.inserted).toHaveLength(0)
+    expect(advanceReplayMock.mock.calls[0]?.[1]).toMatchObject({ completeGeneration: 2 })
+  })
+})
+
+describe('a change too deep to read inline goes to the replay', () => {
+  const HORIZON_FLOOR = NOW - 30 * DAY - LATENESS_MS
+
+  it('hands a head changed a year back to the replay and keeps the ordinary horizon rolling', async () => {
+    // A refund of a payment from last year, or a provider re-list: the head's
+    // `updated_at` is new and its occurrence is old.
+    const changedAt = NOW - 365 * DAY
+    oldestChangedMock.mockResolvedValue(new Date(changedAt))
+    const built = fakes({
+      replayCharges: [{ objectId: 'old_1', orderId: 'pi_old_1', occurredAtMs: changedAt }],
+    })
+    const context = deps({ _fakes: built })
+    await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+
+    // Recorded, fenced on the claim, before anything was read.
+    expect(requestReplayMock.mock.calls[0]?.[1]).toMatchObject({
+      siteId: SITE_A,
+      claimedBy: 'worker-1',
+      claimGeneration: 7,
+      from: new Date(changedAt),
+      requiredGeneration: 2,
+    })
+    // The ordinary pass did NOT widen to a year: it read its rolling window.
+    const attributionRead = built.recorded.factReads[0]!
+    expect(attributionRead.fromMs).toBeGreaterThanOrEqual(HORIZON_FLOOR - DAY)
+    // And the first bounded chunk ran on this same pass, from the changed head.
+    expect(built.recorded.replayReads).toEqual([
+      { siteId: SITE_A, fromMs: changedAt, toMs: changedAt + 31 * DAY, limit: 5_001 },
+    ])
+    expect(built.recorded.inserted.map((row) => row.objectId)).toEqual(['old_1', 'ch_1'])
+  })
+
+  it('fails the pass, without advancing, when the request cannot be recorded', async () => {
+    oldestChangedMock.mockResolvedValue(new Date(NOW - 365 * DAY))
+    requestReplayMock.mockResolvedValue(null)
+    const context = deps()
+    const result = await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+    expect(result.failed).toBe(1)
+    expect(advanceMock).not.toHaveBeenCalled()
+  })
+
+  it('still reads a change within one chunk of the rolling floor inline', async () => {
+    const changedAt = HORIZON_FLOOR - 10 * DAY
+    oldestChangedMock.mockResolvedValue(new Date(changedAt))
+    const built = fakes()
+    const context = deps({ _fakes: built })
+    await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+    expect(requestReplayMock).not.toHaveBeenCalled()
+    expect(built.recorded.anchorReads).toHaveLength(0)
+    expect(built.recorded.conversionRanges[0]?.fromMs).toBe(changedAt - 30 * DAY - LATENESS_MS)
   })
 })

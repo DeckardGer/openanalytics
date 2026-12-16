@@ -69,6 +69,8 @@ export interface RevenueAttributionRow {
   readonly identity_scope: string
   readonly visitor_id: string
   readonly user_id: string
+  /** The subscription the charge paid (0034), or ''. */
+  readonly subscription_id: string
   readonly ft_session_id: string
   readonly ft_session_start: string
   readonly ft_referrer_domain: string
@@ -95,12 +97,10 @@ export interface RevenueAttributionRow {
   readonly computed_at: string
 }
 
-/** The current (latest-version) attribution of one charge, for change detection. */
-/** A stored attribution and the subscription its charge paid. */
-export interface SubscriptionAnchorRow extends StoredAttributionRow {
-  readonly subscriptionId: string
-}
+/** A stored attribution that may anchor its subscription. */
+export type SubscriptionAnchorRow = StoredAttributionRow
 
+/** The current (latest-version) attribution of one charge, for change detection. */
 export interface StoredAttributionRow {
   readonly objectId: string
   readonly provider: string
@@ -113,6 +113,8 @@ export interface StoredAttributionRow {
   readonly identityScope: string
   readonly visitorId: string
   readonly userId: string
+  /** '' on a row written before 0034. */
+  readonly subscriptionId: string
   readonly ftSessionId: string
   readonly ftSessionStartMs: number
   readonly ftReferrerDomain: string
@@ -170,7 +172,6 @@ export interface RevenueAttributionsStoreOptions {
   readonly table?: string
   readonly sessionFactsTable?: string
   readonly eventsTable?: string
-  readonly revenueEventsTable?: string
 }
 
 export const DEFAULT_REVENUE_ATTRIBUTIONS_TIMEOUT_MS = 60_000
@@ -185,13 +186,15 @@ export interface RevenueAttributionsStore {
     toMs: number
   }): Promise<StoredAttributionRow[]>
   /**
-   * Per subscription, the current attributions of its charges that occurred
-   * before `beforeMs` and were matched by a signal of their own (not `none`,
-   * not inherited). The anchors a subscription's later payments inherit from.
+   * Per subscription, the ONE stored attribution its later payments inherit
+   * from: among its charges that occurred before `beforeMs` and were matched
+   * by a signal of their own (not `none`, not inherited), one with touches
+   * before one without, then the earliest.
    *
-   * Bounded by the subscription ids, which come from the charges in the
-   * pass's horizon, so on an ordinary tick this is a handful of rows. The
-   * caller picks the earliest per subscription.
+   * Bounded twice. The subscription filter is applied to the attribution rows
+   * themselves (`subscription_id`, 0034) before anything is grouped, so only
+   * the wanted subscriptions' charges are ever aggregated, and one row per
+   * subscription comes back however many payments it has had.
    */
   readSubscriptionAnchors(input: {
     siteId: string
@@ -227,8 +230,66 @@ export interface RevenueAttributionsStore {
     userIds: readonly string[]
     anonymousIds: readonly string[]
   }): Promise<SessionTouchpointRow[]>
+  /**
+   * The oldest occurrence, before `beforeMs`, of a charge whose current
+   * attribution was computed under a model older than `modelVersion`, or
+   * null. The history replay's completion check: a worker from before the
+   * model change can rewrite a replayed charge under the old rules, and this
+   * is how the replay finds out before it declares the site done.
+   */
+  readOldestStaleModelOccurrence(input: {
+    siteId: string
+    beforeMs: number
+    modelVersion: number
+  }): Promise<number | null>
   ping(): Promise<boolean>
   close(): Promise<void>
+}
+
+/**
+ * The most a list of ids may add to ONE request, in encoded bytes.
+ *
+ * `@clickhouse/client` sends bound parameters in the request URL, and the
+ * server reads them as form fields: one parameter's value may be at most
+ * `http_max_field_value_size` (128 KiB by default, "Field value too long"
+ * past it), and the whole URL at most `http_max_uri_size` (1 MiB, "URI too
+ * long"). A first pass over a large site binds tens of thousands of ids, so
+ * every id list here is cut into slices under this budget and the read is
+ * issued once per slice. Three quarters of the smaller default, measured in
+ * ENCODED bytes, which over-counts what the server measures and so errs
+ * toward one more request rather than one refused.
+ */
+export const ID_LIST_REQUEST_BUDGET_BYTES = 96 * 1024
+
+/**
+ * Cut `values` into slices whose encoded size stays under `budgetBytes`.
+ *
+ * Sized by what actually travels: the client writes an array as
+ * `['a','b']` and percent-encodes it, so a value costs its own encoded length
+ * plus the quotes and the comma. A single value larger than the budget still
+ * gets a slice of its own (the request may be refused, which is the right
+ * failure for an id no provider mints).
+ */
+export function sliceByEncodedSize(
+  values: readonly string[],
+  budgetBytes: number = ID_LIST_REQUEST_BUDGET_BYTES,
+): string[][] {
+  const slices: string[][] = []
+  let current: string[] = []
+  let used = 0
+  for (const value of values) {
+    // `%27` + value + `%27` + `%2C`
+    const cost = encodeURIComponent(value).length + 9
+    if (current.length > 0 && used + cost > budgetBytes) {
+      slices.push(current)
+      current = []
+      used = 0
+    }
+    current.push(value)
+    used += cost
+  }
+  if (current.length > 0) slices.push(current)
+  return slices
 }
 
 /**
@@ -258,6 +319,7 @@ const ATTRIBUTION_ARGMAX_COLUMNS = `
   argMax(ra.identity_scope, ra.version)                          AS identity_scope,
   argMax(ra.visitor_id, ra.version)                              AS visitor_id,
   argMax(ra.user_id, ra.version)                                 AS user_id,
+  argMax(ra.subscription_id, ra.version)                         AS subscription_id,
   argMax(ra.ft_session_id, ra.version)                           AS ft_session_id,
   toUnixTimestamp64Milli(argMax(ra.ft_session_start, ra.version)) AS ft_session_start_ms,
   argMax(ra.ft_referrer_domain, ra.version)                      AS ft_referrer_domain,
@@ -310,6 +372,7 @@ function toStoredAttributionRow(row: Record<string, string>): StoredAttributionR
     identityScope: row['identity_scope'] as string,
     visitorId: row['visitor_id'] as string,
     userId: row['user_id'] as string,
+    subscriptionId: (row['subscription_id'] as string | undefined) ?? '',
     ftSessionId: row['ft_session_id'] as string,
     ftSessionStartMs: Number(row['ft_session_start_ms']),
     ftReferrerDomain: row['ft_referrer_domain'] as string,
@@ -340,7 +403,6 @@ export function createRevenueAttributionsStore(
   const table = options.table ?? REVENUE_ATTRIBUTIONS_TABLE
   const factsTable = options.sessionFactsTable ?? 'session_facts_versions'
   const eventsTable = options.eventsTable ?? 'events_raw'
-  const revenueEventsTable = options.revenueEventsTable ?? 'revenue_events'
 
   const client: ClickHouseClient = createClient({
     url: options.url,
@@ -418,76 +480,68 @@ export function createRevenueAttributionsStore(
       const wanted = [...new Set(subscriptionIds.filter((id) => id !== ''))]
       if (wanted.length === 0) return []
 
-      // Both sides are grouped first and filtered after, by the read rule: a
-      // subscription id, a status or a match is a versioned value. Only
-      // `occurred_at`, which never moves between versions, is filtered before
-      // the grouping, and that is what keeps the scan inside the partitions
-      // before the pass's horizon.
-      const rows = await query<Record<string, string>>(
+      // The inner select names the wanted subscriptions' charges from the
+      // attribution rows alone: a filter on one column, which the skip index
+      // (0034) prunes by part. `subscription_id` is filtered BEFORE the
+      // grouping here, which the read rule forbids for a versioned column and
+      // which is safe for this one in the direction that matters: a charge's
+      // subscription does not change, and a row from before 0034 carries ''
+      // and is simply not found until the replay rewrites it. The outer query
+      // then resolves only those charges to their current version and applies
+      // every versioned test (the match, the confidence) after the grouping.
+      const anchors: SubscriptionAnchorRow[] = []
+      for (const slice of sliceByEncodedSize(wanted)) {
+        const rows = await query<Record<string, string>>(
+          `SELECT cur.*
+           FROM (
+             SELECT
+               ra.object_id AS object_id,
+               ra.provider  AS provider,
+               ${ATTRIBUTION_ARGMAX_COLUMNS}
+             FROM ${table} AS ra
+             WHERE ra.site_id = {siteId:String}
+               AND ra.occurred_at < fromUnixTimestamp64Milli({beforeMs:Int64})
+               AND (ra.provider, ra.object_id) IN (
+                 SELECT DISTINCT s.provider, s.object_id
+                 FROM ${table} AS s
+                 WHERE s.site_id = {siteId:String}
+                   AND s.occurred_at < fromUnixTimestamp64Milli({beforeMs:Int64})
+                   AND s.subscription_id IN {subscriptionIds:Array(String)}
+               )
+             GROUP BY ra.site_id, ra.provider, ra.object_id
+           ) AS cur
+           WHERE cur.confidence != 'none'
+             AND cur.matched_via NOT IN ('none', 'subscription')
+             AND cur.subscription_id IN {subscriptionIds:Array(String)}
+           ORDER BY toUInt8(cur.lt_session_id != '') DESC, cur.occurred_ms ASC, cur.object_id ASC
+           LIMIT 1 BY cur.provider, cur.subscription_id`,
+          { siteId, beforeMs, subscriptionIds: slice },
+        )
+        anchors.push(...rows.map(toStoredAttributionRow))
+      }
+      return anchors
+    },
+
+    async readOldestStaleModelOccurrence({ siteId, beforeMs, modelVersion }) {
+      const rows = await query<{ oldest_ms: string | null; stale: string }>(
         `SELECT
-           f.subscription_id AS subscription_id,
-           a.object_id AS object_id,
-           a.provider AS provider,
-           a.version AS version,
-           a.occurred_ms AS occurred_ms,
-           a.model_version AS model_version,
-           a.window_days AS window_days,
-           a.matched_via AS matched_via,
-           a.confidence AS confidence,
-           a.identity_scope AS identity_scope,
-           a.visitor_id AS visitor_id,
-           a.user_id AS user_id,
-           a.ft_session_id AS ft_session_id,
-           a.ft_session_start_ms AS ft_session_start_ms,
-           a.ft_referrer_domain AS ft_referrer_domain,
-           a.ft_utm_source AS ft_utm_source,
-           a.ft_utm_medium AS ft_utm_medium,
-           a.ft_utm_campaign AS ft_utm_campaign,
-           a.ft_utm_content AS ft_utm_content,
-           a.ft_utm_term AS ft_utm_term,
-           a.ft_entry_page AS ft_entry_page,
-           a.lt_session_id AS lt_session_id,
-           a.lt_session_start_ms AS lt_session_start_ms,
-           a.lt_referrer_domain AS lt_referrer_domain,
-           a.lt_utm_source AS lt_utm_source,
-           a.lt_utm_medium AS lt_utm_medium,
-           a.lt_utm_campaign AS lt_utm_campaign,
-           a.lt_utm_content AS lt_utm_content,
-           a.lt_utm_term AS lt_utm_term,
-           a.lt_entry_page AS lt_entry_page,
-           a.touchpoint_count AS touchpoint_count,
-           a.journey_truncated AS journey_truncated,
-           a.journey AS journey
+           toUnixTimestamp64Milli(min(cur.occurred_at)) AS oldest_ms,
+           count()                                      AS stale
          FROM (
            SELECT
-             re.provider                              AS provider,
-             re.object_id                             AS object_id,
-             argMax(re.subscription_id, re.version)   AS subscription_id,
-             argMax(re.object_kind, re.version)       AS object_kind
-           FROM ${revenueEventsTable} AS re
-           WHERE re.site_id = {siteId:String}
-             AND re.occurred_at < fromUnixTimestamp64Milli({beforeMs:Int64})
-           GROUP BY re.site_id, re.provider, re.object_id
-           HAVING object_kind = 'charge' AND subscription_id IN {subscriptionIds:Array(String)}
-         ) AS f
-         INNER JOIN (
-           SELECT
-             ra.object_id AS object_id,
-             ra.provider  AS provider,
-             ${ATTRIBUTION_ARGMAX_COLUMNS}
+             argMax(ra.occurred_at, ra.version)   AS occurred_at,
+             argMax(ra.model_version, ra.version) AS model_version
            FROM ${table} AS ra
            WHERE ra.site_id = {siteId:String}
              AND ra.occurred_at < fromUnixTimestamp64Milli({beforeMs:Int64})
            GROUP BY ra.site_id, ra.provider, ra.object_id
-           HAVING confidence != 'none' AND matched_via NOT IN ('none', 'subscription')
-         ) AS a ON a.provider = f.provider AND a.object_id = f.object_id
-         ORDER BY a.occurred_ms, a.object_id`,
-        { siteId, beforeMs, subscriptionIds: wanted },
+         ) AS cur
+         WHERE cur.model_version < {modelVersion:UInt32}`,
+        { siteId, beforeMs, modelVersion },
       )
-      return rows.map((row) => ({
-        ...toStoredAttributionRow(row),
-        subscriptionId: row['subscription_id'] as string,
-      }))
+      const row = rows[0]
+      if (row === undefined || Number(row.stale) === 0 || row.oldest_ms === null) return null
+      return Number(row.oldest_ms)
     },
 
     async readConversionSignals({ siteId, fromMs, toMs, orderIds }) {
@@ -497,43 +551,22 @@ export function createRevenueAttributionsStore(
       const wanted = [...new Set(orderIds.map((id) => id.trim()).filter((id) => id !== ''))]
       if (wanted.length === 0) return []
 
-      const rows = await query<{
+      type Row = {
         event_id: string
         order_id: string
         occurred_ms: string
         user_id: string
         anonymous_id: string
-      }>(
-        // `trimBoth` in BOTH places, and it has to be in both or it is in
-        // neither. The site writes `properties.order_id` by hand — it is copied
-        // out of a template, a data attribute or a server-rendered blob — and a
-        // stray space is the single most ordinary way for it to arrive. The
-        // matcher's own `orderId.trim()` cannot save such a row, because this
-        // `IN` is an exact string comparison against the untrimmed value: a
-        // padded id never comes back from the database, so the domain trim never
-        // sees it. Trimming the predicate alone would match the row and then
-        // return a padded key that the matcher's map lookup misses; trimming the
-        // projection alone would never find it. The domain trim stays as defence
-        // in depth for any caller that does not come through here.
-        //
-        // Spaces only, which is what `trimBoth` removes and what a copy-paste
-        // produces. A tab or a newline inside a JSON string is a different and
-        // much rarer accident, and widening this to a character set would make
-        // the predicate non-obvious for a case nobody has seen.
-        `SELECT
-           event_id,
-           trimBoth(JSONExtractString(properties, 'order_id')) AS order_id,
-           toUnixTimestamp64Milli(occurred_at)                 AS occurred_ms,
-           user_id,
-           anonymous_id
-         FROM ${eventsTable}
-         WHERE site_id = {siteId:String}
-           AND type = 'conversion'
-           AND occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64})
-           AND occurred_at <  fromUnixTimestamp64Milli({toMs:Int64})
-           AND trimBoth(JSONExtractString(properties, 'order_id')) IN {orderIds:Array(String)}
-         ORDER BY occurred_at, event_id`,
-        { siteId, fromMs, toMs, orderIds: wanted },
+      }
+      const rows: Row[] = []
+      for (const slice of sliceByEncodedSize(wanted)) {
+        rows.push(...(await readConversionSlice(slice)))
+      }
+      // One order across the slices, the order one statement would have given.
+      rows.sort(
+        (a, b) =>
+          Number(a.occurred_ms) - Number(b.occurred_ms) ||
+          (a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0),
       )
 
       // `events_raw` is a plain MergeTree, so a beacon re-sent after the
@@ -553,6 +586,41 @@ export function createRevenueAttributionsStore(
         })
       }
       return signals
+
+      async function readConversionSlice(slice: readonly string[]): Promise<Row[]> {
+        return await query<Row>(
+          // `trimBoth` in BOTH places, and it has to be in both or it is in
+          // neither. The site writes `properties.order_id` by hand — it is copied
+          // out of a template, a data attribute or a server-rendered blob — and a
+          // stray space is the single most ordinary way for it to arrive. The
+          // matcher's own `orderId.trim()` cannot save such a row, because this
+          // `IN` is an exact string comparison against the untrimmed value: a
+          // padded id never comes back from the database, so the domain trim never
+          // sees it. Trimming the predicate alone would match the row and then
+          // return a padded key that the matcher's map lookup misses; trimming the
+          // projection alone would never find it. The domain trim stays as defence
+          // in depth for any caller that does not come through here.
+          //
+          // Spaces only, which is what `trimBoth` removes and what a copy-paste
+          // produces. A tab or a newline inside a JSON string is a different and
+          // much rarer accident, and widening this to a character set would make
+          // the predicate non-obvious for a case nobody has seen.
+          `SELECT
+           event_id,
+           trimBoth(JSONExtractString(properties, 'order_id')) AS order_id,
+           toUnixTimestamp64Milli(occurred_at)                 AS occurred_ms,
+           user_id,
+           anonymous_id
+         FROM ${eventsTable}
+         WHERE site_id = {siteId:String}
+           AND type = 'conversion'
+           AND occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64})
+           AND occurred_at <  fromUnixTimestamp64Milli({toMs:Int64})
+           AND trimBoth(JSONExtractString(properties, 'order_id')) IN {orderIds:Array(String)}
+         ORDER BY occurred_at, event_id`,
+          { siteId, fromMs, toMs, orderIds: slice },
+        )
+      }
     },
 
     async readSessionTouchpoints({ siteId, fromMs, toMs, userIds, anonymousIds }) {
@@ -560,8 +628,18 @@ export function createRevenueAttributionsStore(
       const anonymous = [...new Set(anonymousIds.filter((id) => id !== ''))]
       if (users.length === 0 && anonymous.length === 0) return []
 
-      const rows = await query<Record<string, string>>(
-        `SELECT
+      // One read per slice of each id list, never both lists at once: the
+      // two are OR-ed, so a slice of one with the other empty is a term of
+      // the same disjunction, and the union of the slices is the whole read.
+      // A session that carries both a wanted user id and a wanted anonymous
+      // id comes back from two slices and is kept once.
+      const bySession = new Map<string, Record<string, string>>()
+      const readSlice = async (
+        userSlice: readonly string[],
+        anonymousSlice: readonly string[],
+      ): Promise<void> => {
+        const found = await query<Record<string, string>>(
+          `SELECT
            cur.session_id       AS session_id,
            cur.session_start_ms AS session_start_ms,
            cur.user_id          AS user_id,
@@ -587,7 +665,16 @@ export function createRevenueAttributionsStore(
            AND (cur.user_id IN {userIds:Array(String)}
                 OR cur.anonymous_id IN {anonymousIds:Array(String)})
          ORDER BY cur.session_start_ms, cur.session_id`,
-        { siteId, fromMs, toMs, userIds: users, anonymousIds: anonymous },
+          { siteId, fromMs, toMs, userIds: userSlice, anonymousIds: anonymousSlice },
+        )
+        for (const row of found) bySession.set(row['session_id'] as string, row)
+      }
+      for (const slice of sliceByEncodedSize(users)) await readSlice(slice, [])
+      for (const slice of sliceByEncodedSize(anonymous)) await readSlice([], slice)
+      const rows = [...bySession.values()].sort(
+        (a, b) =>
+          Number(a['session_start_ms']) - Number(b['session_start_ms']) ||
+          ((a['session_id'] as string) < (b['session_id'] as string) ? -1 : 1),
       )
 
       return rows.map((row) => ({

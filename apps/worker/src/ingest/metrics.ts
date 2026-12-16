@@ -403,6 +403,20 @@ export const WORKER_METRICS = {
    * told apart from a job that stopped running.
    */
   revenueAttributionLagMs: 'worker_revenue_attribution_lag_ms',
+  /**
+   * History replay steps (Postgres 0056), labelled `outcome`: `chunk` (one
+   * bounded slice of old charges recomputed under the current model),
+   * `completed` (the site's history is done), `rewound` (the completion check
+   * found a charge an older worker had rewritten, and the walk went back to
+   * it), `failed` (the chunk threw and will be retried from the same cursor
+   * — the ordinary pass and the rollup still ran) and `fenced` (this run no
+   * longer held its claim when it tried to move the cursor).
+   *
+   * A steady `failed` with no `chunk` is a replay that cannot get past one
+   * slice. A steady `rewound` is a worker from before the model change still
+   * running.
+   */
+  revenueAttributionReplay: 'worker_revenue_attribution_replay',
 
   // ---------------------------------------------------------------------------
   // M12 revenue rollups (ADR-0033, D7; ClickHouse 0018). CP5.

@@ -43,6 +43,10 @@ export interface RevenueAttributionClaim {
    * number and the newer run's is always higher.
    */
   readonly rollupGenerationSeq: number
+  /** The model generation this site's history has been replayed under (0056). */
+  readonly replayGeneration: number
+  /** Where a history replay in progress has reached, or null (0056). */
+  readonly replayCursor: Date | null
 }
 
 /**
@@ -56,7 +60,20 @@ export interface RevenueAttributionClaim {
  */
 export async function claimRevenueAttributionSite(
   db: Database,
-  input: { siteId: string; claimedBy: string; leaseTtlMs: number; now?: Date },
+  input: {
+    siteId: string
+    claimedBy: string
+    leaseTtlMs: number
+    now?: Date
+    /**
+     * The attribution model generation the claiming worker computes under.
+     * Stamped on a row this claim CREATES, and only there: a site with no
+     * control row has `computed_through` at the epoch, so the pass this claim
+     * starts reads its whole history under that generation and there is
+     * nothing older to replay. An existing row keeps what it has.
+     */
+    replayGeneration?: number
+  },
 ): Promise<RevenueAttributionClaim | null> {
   const now = input.now ?? new Date()
   const leaseExpiresAt = new Date(now.getTime() + input.leaseTtlMs)
@@ -83,6 +100,7 @@ export async function claimRevenueAttributionSite(
       // impossible. The column default stays 0 so the migration is additive
       // with no backfill.
       rollupGenerationSeq: 1,
+      ...(input.replayGeneration === undefined ? {} : { replayGeneration: input.replayGeneration }),
     })
     .onConflictDoUpdate({
       target: revenueAttributionState.siteId,
@@ -102,6 +120,8 @@ export async function claimRevenueAttributionSite(
       runSeq: revenueAttributionState.runSeq,
       rollupRecomputeFrom: revenueAttributionState.rollupRecomputeFrom,
       rollupGenerationSeq: revenueAttributionState.rollupGenerationSeq,
+      replayGeneration: revenueAttributionState.replayGeneration,
+      replayCursor: revenueAttributionState.replayCursor,
     })
 
   const row = rows[0]
@@ -111,7 +131,60 @@ export async function claimRevenueAttributionSite(
     runSeq: Number(row.runSeq),
     rollupRecomputeFrom: row.rollupRecomputeFrom,
     rollupGenerationSeq: Number(row.rollupGenerationSeq),
+    replayGeneration: Number(row.replayGeneration),
+    replayCursor: row.replayCursor,
   }
+}
+
+/**
+ * Move the history replay's cursor, or finish the replay (migration 0056).
+ *
+ * `cursor` is where the walk has reached. `completeGeneration` non-null
+ * finishes it: the cursor is cleared and the site is recorded as replayed
+ * under that generation.
+ *
+ * **Fenced on the claim, not only on the holder's name.** `claimed_by` alone
+ * is not a fence: a worker that restarts keeps its consumer name, and a run
+ * that outlived its lease would then pass a name check against the claim its
+ * own successor took. `rollup_generation_seq` is bumped by every claim, so
+ * equality with the number this run was handed means "this run still holds
+ * the claim it started under". A run that lost it moves nothing, and the
+ * holder's next pass replays the same chunk, which is a recompute over stored
+ * inputs and writes nothing twice.
+ *
+ * A worker from before 0056 has no statement that writes either column, so it
+ * can neither advance nor finish a replay, whatever it does to the watermark.
+ *
+ * Returns whether the row moved.
+ */
+export async function advanceRevenueAttributionReplay(
+  db: Executor,
+  input: {
+    readonly siteId: string
+    readonly claimedBy: string
+    readonly claimGeneration: number
+    readonly cursor: Date | null
+    readonly completeGeneration: number | null
+    readonly now?: Date
+  },
+): Promise<boolean> {
+  const now = input.now ?? new Date()
+  const rows = await db
+    .update(revenueAttributionState)
+    .set({
+      replayCursor: input.completeGeneration === null ? input.cursor : null,
+      ...(input.completeGeneration === null ? {} : { replayGeneration: input.completeGeneration }),
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(revenueAttributionState.siteId, input.siteId),
+        eq(revenueAttributionState.claimedBy, input.claimedBy),
+        eq(revenueAttributionState.rollupGenerationSeq, input.claimGeneration),
+      ),
+    )
+    .returning({ siteId: revenueAttributionState.siteId })
+  return rows.length > 0
 }
 
 /**
@@ -178,6 +251,55 @@ export async function markRevenueRollupRecompute(
 }
 
 /**
+ * Hand a stretch of old charges to the history replay (migration 0056).
+ *
+ * Called when charge heads changed further back than one pass should read
+ * inline (a deep re-list, a refund of a payment from last year). The replay
+ * then walks from `from` in bounded chunks, exactly as it does after a model
+ * change, instead of the ordinary pass widening to cover months at once.
+ *
+ * `LEAST` on both columns: an earlier pending cursor stays, and a site not yet
+ * replayed under an older generation stays at that generation. Fenced on the
+ * claim like every other replay write. Returns the state after the write, or
+ * null when this run no longer holds its claim.
+ */
+export async function requestRevenueAttributionReplay(
+  db: Executor,
+  input: {
+    readonly siteId: string
+    readonly claimedBy: string
+    readonly claimGeneration: number
+    readonly from: Date
+    /** The generation the site drops BELOW, so discovery finds it due. */
+    readonly requiredGeneration: number
+    readonly now?: Date
+  },
+): Promise<{ readonly replayGeneration: number; readonly replayCursor: Date | null } | null> {
+  const now = input.now ?? new Date()
+  const rows = await db
+    .update(revenueAttributionState)
+    .set({
+      replayGeneration: sql`LEAST(${revenueAttributionState.replayGeneration}, ${input.requiredGeneration - 1})`,
+      replayCursor: sql`LEAST(COALESCE(${revenueAttributionState.replayCursor}, ${input.from}), ${input.from})`,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(revenueAttributionState.siteId, input.siteId),
+        eq(revenueAttributionState.claimedBy, input.claimedBy),
+        eq(revenueAttributionState.rollupGenerationSeq, input.claimGeneration),
+      ),
+    )
+    .returning({
+      replayGeneration: revenueAttributionState.replayGeneration,
+      replayCursor: revenueAttributionState.replayCursor,
+    })
+  const row = rows[0]
+  if (!row) return null
+  return { replayGeneration: Number(row.replayGeneration), replayCursor: row.replayCursor }
+}
+
+/**
  * Advance the watermark and release the lease at the end of a successful run.
  *
  * `GREATEST` rather than a plain assignment, for the finalizer's reason: the
@@ -193,7 +315,16 @@ export async function markRevenueRollupRecompute(
  */
 export async function advanceRevenueAttributionWatermark(
   db: Database,
-  input: { siteId: string; claimedBy: string; computedThrough: Date; now?: Date },
+  input: {
+    siteId: string
+    claimedBy: string
+    computedThrough: Date
+    now?: Date
+    /** The claim's `rollupGenerationSeq`. When given, a run that no longer
+     * holds the claim it started under advances nothing (see
+     * `advanceRevenueAttributionReplay`). */
+    claimGeneration?: number
+  },
 ): Promise<void> {
   const now = input.now ?? new Date()
   await db
@@ -210,6 +341,9 @@ export async function advanceRevenueAttributionWatermark(
       and(
         eq(revenueAttributionState.siteId, input.siteId),
         eq(revenueAttributionState.claimedBy, input.claimedBy),
+        input.claimGeneration === undefined
+          ? sql`true`
+          : eq(revenueAttributionState.rollupGenerationSeq, input.claimGeneration),
       ),
     )
 }
@@ -296,6 +430,8 @@ export interface RevenueAttributionStateRow {
   /** The pending full-site rollup re-roll cursor, or null (migration 0037). */
   readonly rollupRecomputeFrom: Date | null
   readonly rollupGenerationSeq: number
+  readonly replayGeneration: number
+  readonly replayCursor: Date | null
 }
 
 /** Read a site's control row — CP5's attribution freshness metadata, and tests. */
@@ -316,6 +452,8 @@ export async function getRevenueAttributionState(
     claimedBy: row.claimedBy,
     rollupRecomputeFrom: row.rollupRecomputeFrom,
     rollupGenerationSeq: Number(row.rollupGenerationSeq),
+    replayGeneration: Number(row.replayGeneration),
+    replayCursor: row.replayCursor,
   }
 }
 
@@ -372,7 +510,18 @@ export async function getRevenueAttributionState(
  */
 export async function listSitesForRevenueAttribution(
   db: Executor,
-  input: { readonly staleBefore: Date; readonly limit: number },
+  input: {
+    readonly staleBefore: Date
+    readonly limit: number
+    /**
+     * The attribution model generation this worker computes under. A site
+     * whose history has not been replayed under it is due (trigger 5,
+     * migration 0056): the replay walks one bounded chunk per pass, so the
+     * site has to come back every tick until it is done rather than every
+     * refresh interval.
+     */
+    readonly replayGeneration?: number
+  },
 ): Promise<string[]> {
   // NO `object_kind` filter (M12 CP7). A changed refund or dispute head must make
   // its site due exactly as a charge does: this pass owes both an attribution and
@@ -393,6 +542,10 @@ export async function listSitesForRevenueAttribution(
         //    re-projection landed, and without this clause nothing would bring
         //    the site back to finish the job.
         sql`${revenueAttributionState.rollupRecomputeFrom} IS NOT NULL`,
+        // 5. A history replay not yet finished under this worker's generation.
+        input.replayGeneration === undefined
+          ? sql`false`
+          : lt(revenueAttributionState.replayGeneration, input.replayGeneration),
       ),
     )
     .orderBy(asc(revenueObjects.siteId))
