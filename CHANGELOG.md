@@ -1156,6 +1156,14 @@ Found in review of the release candidate, in features this release adds.
   range, and ran behind the door limit alone (16). The gateway now gives them
   their own limit, `QUERY_HEAVY_MAX_CONCURRENCY` (default `2`), and queues the
   rest inside the request's timeout, as it does new-vs-returning reads.
+- **A dashboard page no longer sheds its own reads at the query gateway.**
+  `QUERY_MAX_CONCURRENCY` defaults to `64`, up from `16`: one Overview load
+  asks for about 33 reads at once and a Revenue filter change for 24. A read
+  whose browser request was dropped (a filter changed) now stops in the api,
+  the gateway and ClickHouse and frees its slot; a read waiting for its
+  admission class no longer holds a door slot; and the api retries a shed
+  read twice, with jittered backoff, inside its deadline. An install that set
+  `QUERY_MAX_CONCURRENCY` keeps its value.
 - **A filtered read holds one table of sessions, however many page and
   event clauses it has.** Tying each event to the visit it happened in (see
   Fixed, below) built a hash table of every session of the window per clause,

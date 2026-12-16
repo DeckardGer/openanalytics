@@ -35,6 +35,7 @@ import type { AnalyticsService } from './analytics/service.ts'
 import type { SiteCardStatsReader } from './analytics/site-cards.ts'
 import { createAuthProviderRoutes } from './http/auth-providers.ts'
 import { credentialedCors, parseTrustedOrigins } from './http/cors.ts'
+import { bindCallerSignal } from './gateway-client.ts'
 import { createBusinessRoutes } from './http/routes.ts'
 import { oauthPageUrls } from './auth.ts'
 import { createMcpRoutes } from './http/mcp.ts'
@@ -803,6 +804,9 @@ export function createApp(deps: AppDeps) {
 
   const root = new Hono()
   root.use('*', credentialedCors(parseTrustedOrigins(deps.env.AUTH_TRUSTED_ORIGINS)))
+  // Every gateway call follows the request it is made for, and stops when the
+  // browser drops it (`bindCallerSignal`).
+  root.use('*', bindCallerSignal())
   root.all('*', (c) => app.fetch(c.req.raw))
   return root
 }

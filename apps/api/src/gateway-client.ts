@@ -1,6 +1,9 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { ApiError } from '@openanalytics/contracts'
 import { signRequest } from '@openanalytics/auth'
+import type { MiddlewareHandler } from 'hono'
 
 /**
  * Signed service client for the query gateway (docs snapshot 05, D-208; plan
@@ -65,6 +68,43 @@ export interface GatewayQueryOptions {
    * unreachable.
    */
   readonly timeoutMs?: number | undefined
+  /**
+   * The caller's own signal, when it is not the request's. Absent, the call
+   * follows the api request it runs inside (`bindCallerSignal`).
+   */
+  readonly signal?: AbortSignal | undefined
+}
+
+/**
+ * The signal of the api request a gateway call is made for.
+ *
+ * A dashboard that changes a filter drops the reads it no longer wants, and
+ * the browser closes those requests. A gateway call made for one of them is
+ * work nobody will read, and while it runs it holds one of the gateway's door
+ * slots — enough of them, and the page's next burst is refused. So every call
+ * follows the request it was made for and stops when its caller hangs up.
+ *
+ * Ambient rather than a parameter because the reads reach the gateway through
+ * a service with hundreds of call sites, none of which should have to thread
+ * it. Nothing in the api shares an in-flight gateway call between requests —
+ * the caches hold answers, not promises — so one caller's hang-up cannot
+ * cancel another's read.
+ */
+const callerSignals = new AsyncLocalStorage<AbortSignal>()
+
+export function withCallerSignal<T>(signal: AbortSignal, fn: () => T): T {
+  return callerSignals.run(signal, fn)
+}
+
+export function currentCallerSignal(): AbortSignal | undefined {
+  return callerSignals.getStore()
+}
+
+/** Binds each request's signal for the gateway calls made while serving it. */
+export function bindCallerSignal(): MiddlewareHandler {
+  return async (c, next) => {
+    await withCallerSignal(c.req.raw.signal, next)
+  }
 }
 
 /** The narrow contract the read routes depend on, so tests inject a fake. */
@@ -88,9 +128,36 @@ export interface HttpGatewayOptions {
   readonly fetch?: typeof globalThis.fetch
   readonly now?: () => Date
   readonly nonce?: () => string
+  /**
+   * The first retry's base delay after the gateway sheds a call; the second
+   * waits twice as long, each with jitter. Injectable so a test need not wait.
+   */
+  readonly retryBackoffMs?: number
 }
 
 const QUERY_PATH = '/v1/query'
+
+/**
+ * Retries after a shed, beyond the first attempt.
+ *
+ * A shed is the gateway saying "at capacity", before it ran anything, so a
+ * retry costs nothing there that the first attempt had not; a page's burst
+ * that arrives a moment early is answered a moment later instead of showing a
+ * blank card. Two, with backoff, inside the call's one deadline. A failed read
+ * is not retried: a statement that ran out of memory would only do it again.
+ */
+const SHED_RETRIES = 2
+const DEFAULT_RETRY_BACKOFF_MS = 100
+
+function isShed(response: Response, payload: unknown): boolean {
+  if (response.status !== 503 || !isErrorEnvelope(payload)) return false
+  // Every refusal at the door or at an admission class names the limit it
+  // hit; a read that failed in ClickHouse names its operation instead.
+  return (
+    payload.error.code === 'SERVICE_UNAVAILABLE' &&
+    payload.error.details?.['max_concurrent'] !== undefined
+  )
+}
 
 function isErrorEnvelope(
   value: unknown,
@@ -114,6 +181,7 @@ export class HttpAnalyticsGateway implements AnalyticsGateway {
   readonly #fetch: typeof globalThis.fetch
   readonly #now: () => Date
   readonly #nonce: () => string
+  readonly #retryBackoffMs: number
 
   constructor(options: HttpGatewayOptions) {
     // Normalise so `${base}${QUERY_PATH}` never doubles a slash.
@@ -126,6 +194,7 @@ export class HttpAnalyticsGateway implements AnalyticsGateway {
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis)
     this.#now = options.now ?? (() => new Date())
     this.#nonce = options.nonce ?? (() => randomUUID())
+    this.#retryBackoffMs = options.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS
   }
 
   async query<TRow = Record<string, unknown>>(
@@ -141,50 +210,30 @@ export class HttpAnalyticsGateway implements AnalyticsGateway {
         ? { operation, params }
         : { operation, params, cache_epoch: options.cacheEpoch },
     )
-    const headers = signRequest({
-      privateKeyPem: this.#privateKeyPem,
-      keyId: this.#keyId,
-      audience: this.#audience,
-      method: 'POST',
-      url: this.#url,
-      body,
-      nonce: this.#nonce(),
-      issuedAt: this.#now(),
-      lifetimeMs: this.#lifetimeMs,
-    })
+    // One deadline for the call, retries included, and the caller's own
+    // signal beside it: a call whose caller hung up stops at once.
+    const deadline = new AbortController()
+    const timer = setTimeout(() => deadline.abort(), options.timeoutMs ?? this.#timeoutMs)
+    const caller = options.signal ?? currentCallerSignal()
+    const signal = caller ? AbortSignal.any([deadline.signal, caller]) : deadline.signal
 
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? this.#timeoutMs)
     let response: Response
+    let payload: unknown
     try {
-      response = await this.#fetch(this.#url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers },
-        body,
-        signal: controller.signal,
-      })
+      for (let attempt = 0; ; attempt += 1) {
+        response = await this.#send(body, signal)
+        // Read under the same signals: a body can be cut short too.
+        payload = parseJson(await response.text())
+        if (attempt >= SHED_RETRIES || !isShed(response, payload)) break
+        // A doubling base with jitter either side of it: a page's burst that
+        // was shed together does not come back together.
+        const delayMs = this.#retryBackoffMs * 2 ** attempt * (0.5 + Math.random())
+        await sleep(delayMs, undefined, { signal })
+      }
     } catch (error) {
-      // A refused connection, DNS failure or the abort above all land here. The
-      // gateway is unreachable — a "try again" for the caller, not empty data.
-      const timedOut = error instanceof Error && error.name === 'AbortError'
-      throw new ApiError('SERVICE_UNAVAILABLE', 'The analytics service is unreachable', {
-        status: timedOut ? 504 : 503,
-        details: { operation, timed_out: timedOut },
-        expose: true,
-        cause: error,
-      })
+      throw this.#unreachable(operation, error, caller)
     } finally {
       clearTimeout(timer)
-    }
-
-    const text = await response.text()
-    let payload: unknown = null
-    if (text.length > 0) {
-      try {
-        payload = JSON.parse(text)
-      } catch {
-        payload = null
-      }
     }
 
     if (!response.ok) {
@@ -222,6 +271,59 @@ export class HttpAnalyticsGateway implements AnalyticsGateway {
       )
     }
     return result
+  }
+
+  async #send(body: string, signal: AbortSignal): Promise<Response> {
+    // Signed per attempt: the gateway refuses a nonce it has seen.
+    const headers = signRequest({
+      privateKeyPem: this.#privateKeyPem,
+      keyId: this.#keyId,
+      audience: this.#audience,
+      method: 'POST',
+      url: this.#url,
+      body,
+      nonce: this.#nonce(),
+      issuedAt: this.#now(),
+      lifetimeMs: this.#lifetimeMs,
+    })
+    return await this.#fetch(this.#url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body,
+      signal,
+    })
+  }
+
+  /**
+   * A refused connection, a DNS failure, the deadline or the caller's hang-up.
+   * The gateway is unreachable — a "try again" for the caller, not empty data —
+   * or, for a hang-up, there is nobody left to answer.
+   */
+  #unreachable(operation: string, error: unknown, caller: AbortSignal | undefined): ApiError {
+    if (caller?.aborted) {
+      return new ApiError('SERVICE_UNAVAILABLE', 'The request was abandoned', {
+        status: 503,
+        details: { operation, abandoned: true },
+        expose: true,
+        cause: error,
+      })
+    }
+    const timedOut = error instanceof Error && error.name === 'AbortError'
+    return new ApiError('SERVICE_UNAVAILABLE', 'The analytics service is unreachable', {
+      status: timedOut ? 504 : 503,
+      details: { operation, timed_out: timedOut },
+      expose: true,
+      cause: error,
+    })
+  }
+}
+
+function parseJson(text: string): unknown {
+  if (text.length === 0) return null
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return null
   }
 }
 
