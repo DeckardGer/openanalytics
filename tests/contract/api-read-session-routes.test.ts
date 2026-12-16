@@ -354,6 +354,47 @@ describe('the session may read revenue aggregates (ADR-0049 D2, D3)', () => {
     expect(body.meta.revenue.connection_status).toBe('not_connected')
   })
 
+  it('takes the session filter on the aggregates, and refuses it on subscriptions', async () => {
+    // Revenue follows the filter on this surface exactly as on the dashboard's:
+    // the payments of the visits it selects. A filter is still never ignored —
+    // the reads with no filtered meaning say so by name.
+    const filters = encodeURIComponent(
+      JSON.stringify([{ dimension: 'country', operator: 'is', values: ['US'] }]),
+    )
+    const app = buildApp()
+    for (const path of ['summary', 'timeseries', 'attribution', 'segments', 'lifetime-value']) {
+      const res = await get(
+        app,
+        `/v1/read/revenue/${path}?${RANGE}&filters=${filters}`,
+        asSession(SITE),
+      )
+      expect(res.status, path).toBe(200)
+      const body = (await res.json()) as { meta: { revenue: { filter: { basis: string } | null } } }
+      expect(body.meta.revenue.filter?.basis, path).toBe('last_touch_visit')
+    }
+    for (const path of ['subscriptions/summary', 'subscriptions/timeseries']) {
+      const res = await get(
+        app,
+        `/v1/read/revenue/${path}?${RANGE}&filters=${filters}`,
+        asSession(SITE),
+      )
+      expect(res.status, path).toBe(400)
+      expect((await failure(res)).message, path).toBe('Subscriptions does not take a filter')
+    }
+    // And a viewer learns nothing from sending one: the owner check is first.
+    membershipRole.value = 'viewer'
+    try {
+      const viewer = await get(
+        app,
+        `/v1/read/revenue/summary?${RANGE}&filters=${filters}`,
+        asSession(SITE),
+      )
+      expect(viewer.status).toBe(403)
+    } finally {
+      membershipRole.value = 'owner'
+    }
+  })
+
   it('serves the timeseries to an owner session too', async () => {
     const res = await revenue('timeseries', asSession(SITE))
     expect(res.status).toBe(200)

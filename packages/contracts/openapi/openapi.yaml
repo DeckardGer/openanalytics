@@ -1322,6 +1322,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/Compare'
       - $ref: '#/components/parameters/RevenueResolution'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: readRevenueSummary
       tags: [read-key]
@@ -1378,6 +1379,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/RevenueResolution'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: readRevenueTimeseries
       tags: [read-key]
@@ -1513,6 +1515,7 @@ paths:
       - $ref: '#/components/parameters/RevenueAttributionTouch'
       - $ref: '#/components/parameters/RevenueAttributionDimension'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: readRevenueAttribution
       tags: [read-key]
@@ -1556,6 +1559,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/EventsBeforePurchaseWindow'
       - $ref: '#/components/parameters/EventsBeforePurchaseLimit'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: readRevenueEventsBeforePurchase
       tags: [read-key]
@@ -1598,6 +1602,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: readRevenueSegments
       tags: [read-key]
@@ -1639,6 +1644,7 @@ paths:
       - $ref: '#/components/parameters/RangeFrom'
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: readLifetimeValue
       tags: [read-key]
@@ -1681,6 +1687,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/LifetimeValueDimension'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: readLifetimeValueAcquisition
       tags: [read-key]
@@ -1719,6 +1726,7 @@ paths:
       - $ref: '#/components/parameters/RangeFrom'
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: readLifetimeValueCohorts
       tags: [read-key]
@@ -2570,6 +2578,9 @@ paths:
         **owner** (ADR-0036 CP7) whose credential also carries `revenue:read`,
         as the visitor reads' `revenue` marker is; for anyone else they are
         absent, never zero.
+
+        With `filters`, they count only the payments whose last-touch visit is
+        one of the selected sessions (the rule of `RevenueFilters`).
 
         Requires the `analytics:read` scope.
       security:
@@ -4134,6 +4145,11 @@ paths:
         For a caller holding `revenue:read` (owner-only) each step also carries
         `buyers` and `revenue_minor`, and the response its `currency`; for anyone
         else those fields are absent, never zero.
+
+        With `filters`, a step's `buyers` and `revenue_minor` count only the
+        payments whose last-touch visit is one of the selected sessions — the
+        rule of `RevenueFilters`. A visitor's payments from visits the filter
+        left out are not this funnel's money.
       responses:
         '200':
           description: Per-step unit counts and conversion rates.
@@ -7371,6 +7387,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/Compare'
       - $ref: '#/components/parameters/RevenueResolution'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: getRevenueSummary
       tags: [revenue]
@@ -7428,6 +7445,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/RevenueResolution'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: getRevenueTimeseries
       tags: [revenue]
@@ -7564,6 +7582,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: getRevenueTransactions
       tags: [revenue]
@@ -7689,6 +7708,7 @@ paths:
       - $ref: '#/components/parameters/RevenueAttributionTouch'
       - $ref: '#/components/parameters/RevenueAttributionDimension'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: getRevenueAttribution
       tags: [revenue]
@@ -7754,6 +7774,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/EventsBeforePurchaseWindow'
       - $ref: '#/components/parameters/EventsBeforePurchaseLimit'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: getRevenueEventsBeforePurchase
       tags: [revenue]
@@ -7807,6 +7828,7 @@ paths:
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: getRevenueSegments
       tags: [revenue]
@@ -7893,6 +7915,7 @@ paths:
       - $ref: '#/components/parameters/RangeFrom'
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: getLifetimeValue
       tags: [revenue]
@@ -7964,6 +7987,7 @@ paths:
       - $ref: '#/components/parameters/QueryTimezone'
       - $ref: '#/components/parameters/LifetimeValueDimension'
       - $ref: '#/components/parameters/TopNLimit'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: getLifetimeValueAcquisition
       tags: [revenue]
@@ -8023,6 +8047,7 @@ paths:
       - $ref: '#/components/parameters/RangeFrom'
       - $ref: '#/components/parameters/RangeTo'
       - $ref: '#/components/parameters/QueryTimezone'
+      - $ref: '#/components/parameters/RevenueFilters'
     get:
       operationId: getLifetimeValueCohorts
       tags: [revenue]
@@ -14403,10 +14428,59 @@ components:
             recovers from rotating the endpoint's secret in the provider
             dashboard.
 
+    RevenueFilterMeta:
+      type: object
+      additionalProperties: false
+      required: [basis, left_out, left_out_unit, adjustments_left_out]
+      description: |
+        What a **filtered** revenue read answered for, and what it had to leave
+        out. Present (non-null) on `meta.revenue.filter` only when the request
+        carried `filters`.
+
+        A payment can be checked against a filter only through a visit. One
+        that has none — it matched no visitor, its attribution has no last
+        touch, its visit was later retracted, or its visit began more than 31
+        days before the range — is in **neither** side of the filter. It is
+        left out of every figure of the response and counted here, so a
+        filtered total is a floor whenever `left_out` is above zero.
+
+        The count does not depend on the filter: it is a property of the
+        range's payments, the same for every filter set.
+      properties:
+        basis:
+          type: string
+          enum: [last_touch_visit]
+          description: |
+            Which visit a payment is filtered by. Always the **last touch**:
+            the last visit at or before the payment, the one the transactions
+            list draws its visitor from. Lifetime value applies it to each
+            customer's **first** payment.
+        left_out:
+          type: integer
+          minimum: 0
+          description: |
+            How many had no visit to check and were left out, in
+            `left_out_unit`.
+        left_out_unit:
+          type: string
+          enum: [payments, customers]
+          description: |
+            `payments` — the range's charges that moved money. `customers` — on
+            the lifetime-value reads, customers whose first payment is in the
+            range and has no visit to check.
+        adjustments_left_out:
+          type: integer
+          minimum: 0
+          description: |
+            Refunds and disputes of the range left out because the charge they
+            reverse has no visit to check. Always `0` on the lifetime-value
+            reads, where they travel with their customer.
+
     RevenueConnectionMeta:
       type: object
       additionalProperties: false
-      required: [provider, connection_status, last_synced_at, last_webhook_at, rollup_through]
+      required:
+        [provider, connection_status, last_synced_at, last_webhook_at, rollup_through, filter]
       description: |
         The revenue connection, as every revenue read reports it (ADR-0033, D7).
         Derived from the credential row, never guessed from a total.
@@ -14458,6 +14532,13 @@ components:
             rather than `ok`.
           oneOf:
             - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        filter:
+          description: |
+            `null` on an unfiltered read. On a read that carried `filters`, the
+            rule it was filtered by and how much had no visit to check.
+          oneOf:
+            - $ref: '#/components/schemas/RevenueFilterMeta'
             - type: 'null'
 
     RevenueTotals:
@@ -18281,13 +18362,85 @@ components:
 
         A filter is never ignored. The reads that cannot apply one refuse it
         with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-        every revenue read, the recent-visitor feed and a visitor trail. The
-        realtime stream takes no parameters at all and is always unfiltered.
+        the subscription reads and a transaction's journey (see
+        `RevenueFilters` for what the other revenue reads do with one), ad
+        campaigns, the recent-visitor feed and a visitor trail. The realtime
+        stream takes no parameters at all and is always unfiltered.
         Under a filter the custom-events report's `last_*` sample fields are
         `null`.
       schema:
         type: string
       example: '[{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]'
+    RevenueFilters:
+      name: filters
+      in: query
+      required: false
+      description: |
+        The session filter of `AnalyticsFilters` — same grammar, same
+        dimensions, same operators, same limits — applied to money.
+
+        ## The rule
+
+        **A payment belongs to the visit it is attributed to at last touch, and
+        a filtered revenue read answers for the payments of the visits the
+        filter selects.**
+
+        The last touch is the last visit at or before the payment — the visit
+        that bought, and the one `GET /revenue/transactions` draws its
+        `visitor` from. It is the same visit whichever `touch` a breakdown
+        groups by: `touch=first` under a filter is "where did the buyers of the
+        selected visits first come from", not a different selection.
+
+        So `country is US` is the revenue of payments made from a US visit,
+        `page is /pricing` is the revenue of payments whose buying visit viewed
+        `/pricing` at least once, and `page is_not /pricing` the revenue of
+        those whose buying visit never did.
+
+        ## What follows from it
+
+        - **A refund or a dispute follows its charge**, in its own period: a
+          filtered net is the selected visits' charges, less what was later
+          taken back from those same charges.
+        - **A payment with no visit to check is left out and counted.** It
+          matched no visitor, its attribution has no last touch, its visit was
+          retracted, or — only possible for a refund or dispute of an older
+          charge — its visit began more than **31 days** before the range.
+          `meta.revenue.filter.left_out` is how many, and a filtered total is a
+          floor whenever it is above zero. The `value: null` row of a
+          breakdown is absent under a filter for the same reason.
+        - **Lifetime value** selects **customers** by the visit of their
+          **first** payment. Their later payments, refunds and subscriptions
+          are still theirs; `left_out` then counts customers.
+        - **Rates divide like by like.** Visitors, where a read reports them
+          (`attribution`, `segments`, `events-before-purchase`), are the
+          visitors of the selected visits.
+        - **Events before purchase**: a buyer is a visitor who paid from a
+          selected visit, and the non-buyer baseline is the non-buyers of the
+          selected visits.
+
+        ## What it costs and cannot do
+
+        A filtered revenue read is answered from the money, attribution and
+        session facts rather than from the revenue rollups, so it is capped at
+        **92 days** like every filtered read — a longer range is
+        `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+        unfiltered range is longer: `summary`, `timeseries` and `transactions`
+        (ten years), `attribution` (400 days) and the lifetime-value reads
+        (ten years; filtered cohorts are therefore about three months).
+
+        A `page`, `hostname` or `event` clause is matched against the events
+        of the range and the 31 days before it.
+
+        The **subscription** reads and a **transaction's journey** refuse a
+        filter with `VALIDATION_FAILED`. MRR and the active count are running
+        totals over every subscription since it began, and the visit that
+        began most of them is far older than a filter can check; a journey
+        names one transaction and leaves nothing to select. Ad campaigns
+        refuse one too: spend is the ad platform's, per campaign, not per
+        visit.
+      schema:
+        type: string
+      example: '[{"dimension":"country","operator":"is","values":["US"]}]'
     PublicAnalyticsFilters:
       name: filters
       in: query

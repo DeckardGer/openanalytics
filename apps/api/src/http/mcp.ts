@@ -235,6 +235,28 @@ const FILTERS_PARAM = {
 } as const
 
 /**
+ * The same filter on a revenue tool, with the one sentence a model needs to
+ * read the answer correctly: WHICH visit a payment is filtered by, and that
+ * unattributed payments are left out rather than guessed in.
+ */
+const REVENUE_FILTERS_PARAM = {
+  name: 'filters',
+  description:
+    'Optional session filter, the same JSON array of {dimension, operator, values} the ' +
+    'analytics tools take (see top_pages for the dimensions and operators). On a revenue ' +
+    'tool it keeps the payments whose LAST-touch visit — the last visit at or before the ' +
+    'payment — is a session the filter selects; a refund or a dispute follows its charge. ' +
+    'For the lifetime-value tools it keeps the customers whose FIRST payment belongs to ' +
+    'such a visit. A payment with no visit to check (unattributed, or its visit retracted ' +
+    'or more than 31 days before the range) is LEFT OUT, never guessed in: ' +
+    '`meta.revenue.filter.left_out` says how many, in `left_out_unit` (payments or ' +
+    'customers) — say so when it is not zero, because the filtered total is then a floor. ' +
+    'A filtered revenue read covers at most 92 days. ' +
+    'Example: [{"dimension":"country","operator":"is","values":["US"]}]',
+  required: false,
+} as const
+
+/**
  * Revenue's grain, and the one parameter no analytics row declares.
  *
  * The analytics reads have four resolutions and an automatic choice that is
@@ -665,7 +687,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'funnel_results',
     title: 'Funnel Results',
     description:
-      'Run a funnel over a range and return, per step, the units that reached it and the conversion rate from the first step. Either name a stored funnel with funnel_id (from list_funnels), which runs its own steps, scope and window, or give ad-hoc steps with window_ms and optionally scope — never both. A step is a page path or custom event name matched exactly, or a JSON step object: {"page":"/discount/*"} for a path pattern where * matches anything, or {"event":"plan_selected","where":{"plan":"yearly"}} for an event whose properties equal the given text (up to 3 conditions). With scope "visitor" a signed-in person’s days count as one unit through identify(). For an owner whose grant includes revenue:read each step also carries buyers (visitors who reached it and have an attributed new subscription or one-off purchase in the range; a renewal or plan change alone does not make a buyer) and revenue_minor (every attributed charge of the visitors who reached it, renewals included), with the response’s currency; otherwise those fields are absent, never zero. With filters the funnel is computed over the events of the sessions the filter selects. The range is at most 92 days. Needs a person’s credential: a site API key is refused.',
+      'Run a funnel over a range and return, per step, the units that reached it and the conversion rate from the first step. Either name a stored funnel with funnel_id (from list_funnels), which runs its own steps, scope and window, or give ad-hoc steps with window_ms and optionally scope — never both. A step is a page path or custom event name matched exactly, or a JSON step object: {"page":"/discount/*"} for a path pattern where * matches anything, or {"event":"plan_selected","where":{"plan":"yearly"}} for an event whose properties equal the given text (up to 3 conditions). With scope "visitor" a signed-in person’s days count as one unit through identify(). For an owner whose grant includes revenue:read each step also carries buyers (visitors who reached it and have an attributed new subscription or one-off purchase in the range; a renewal or plan change alone does not make a buyer) and revenue_minor (every attributed charge of the visitors who reached it, renewals included), with the response’s currency; otherwise those fields are absent, never zero. With filters the funnel is computed over the events of the sessions the filter selects, and a step’s buyers and revenue_minor count only the payments whose last-touch visit is one of those sessions. The range is at most 92 days. Needs a person’s credential: a site API key is refused.',
     path: '/read/analytics/funnel',
     params: [
       ...RANGE_PARAMS,
@@ -748,7 +770,7 @@ const mcpTools: McpToolDefinition[] = [
     description:
       'Revenue totals for one site over a date range: gross charges, refunds, withdrawn and reinstated disputes, provider fees and net, plus charge, refund and dispute counts. Every amount is an integer in the minor unit of the site’s reporting currency (`totals.currency`) — 91000 in USD is $910.00, never divide before you have said which currency. Owner-only: any other role is refused with FORBIDDEN, which you must report rather than work around. Read `meta.revenue.connection_status` before calling a zero "no sales": `not_connected` means no payment provider was ever connected.',
     path: '/read/revenue/summary',
-    params: [...RANGE_PARAMS, REVENUE_RESOLUTION_PARAM],
+    params: [...RANGE_PARAMS, REVENUE_RESOLUTION_PARAM, REVENUE_FILTERS_PARAM],
     needsSite: true,
     scope: 'revenue:read',
   },
@@ -758,7 +780,7 @@ const mcpTools: McpToolDefinition[] = [
     description:
       'The same revenue measures bucketed over time, one point per hour or per day, for trends. Same currency, minor-unit and owner-only rules as revenue_summary, and the same `meta.revenue.connection_status` caveat. It returns no customer, order or transaction identifiers; individual transactions are not readable from any tool.',
     path: '/read/revenue/timeseries',
-    params: [...RANGE_PARAMS, REVENUE_RESOLUTION_PARAM],
+    params: [...RANGE_PARAMS, REVENUE_RESOLUTION_PARAM, REVENUE_FILTERS_PARAM],
     needsSite: true,
     scope: 'revenue:read',
   },
@@ -788,6 +810,7 @@ const mcpTools: McpToolDefinition[] = [
         description: 'How many rows to return, 1 to 500. Defaults to 100.',
         required: false,
       },
+      REVENUE_FILTERS_PARAM,
     ],
     needsSite: true,
     scope: 'revenue:read',
@@ -811,6 +834,7 @@ const mcpTools: McpToolDefinition[] = [
         description: 'How many event rows to return, 1 to 200. Defaults to 50.',
         required: false,
       },
+      REVENUE_FILTERS_PARAM,
     ],
     needsSite: true,
     scope: 'revenue:read',
@@ -830,6 +854,7 @@ const mcpTools: McpToolDefinition[] = [
         description: 'How many segments to return, 1 to 500. Defaults to 100.',
         required: false,
       },
+      REVENUE_FILTERS_PARAM,
     ],
     needsSite: true,
     scope: 'revenue:read',
@@ -841,9 +866,9 @@ const mcpTools: McpToolDefinition[] = [
     name: 'lifetime_value',
     title: 'Customer Lifetime Value',
     description:
-      'Lifetime value of the customers one site acquired in a date range: the customers whose FIRST payment fell in the range, and what they have paid from then up to `as_of` (now, rounded up to the quarter hour). LTV is realised revenue to date, never a prediction: charges minus refunds and disputes held or lost, renewals included, before fees, integer minor units of `currency`. `totals` gives customers, revenue_minor, average_ltv_minor, median_ltv_minor, orders and average_orders, repeat_customers, average_lifetime_days (first payment to now for a subscriber still paying, to churn for a churned one, to the last payment otherwise), subscribers, active_subscribers, churned_subscribers, churn_share (churned / subscribers acquired in the range, not a monthly churn rate) and mrr_minor (their MRR now). A customer acquired last week has a week of value, so compare ranges of the same age or use lifetime_value_cohorts. `excluded` counts what is left out: guest payments with no customer, and customers whose earliest payment on record is a renewal (they were paying before the install has history). The range is at most 3,660 days. Owner-only and the same `meta.revenue.connection_status` caveat as revenue_summary. No customer identifiers are returned.',
+      'Lifetime value of the customers one site acquired in a date range: the customers whose FIRST payment fell in the range, and what they have paid from then up to `as_of` (now, rounded up to the quarter hour). LTV is realised revenue to date, never a prediction: charges minus refunds and disputes held or lost, renewals included, before fees, integer minor units of `currency`. `totals` gives customers, revenue_minor, average_ltv_minor, median_ltv_minor, orders and average_orders, repeat_customers, average_lifetime_days (first payment to now for a subscriber still paying, to churn for a churned one, to the last payment otherwise), subscribers, active_subscribers, churned_subscribers, churn_share (churned / subscribers acquired in the range, not a monthly churn rate) and mrr_minor (their MRR now). A customer acquired last week has a week of value, so compare ranges of the same age or use lifetime_value_cohorts. `excluded` counts what is left out: guest payments with no customer, and customers whose earliest payment on record is a renewal (they were paying before the install has history). The range is at most 3,660 days, or 92 with filters. Owner-only and the same `meta.revenue.connection_status` caveat as revenue_summary. No customer identifiers are returned.',
     path: '/read/revenue/lifetime-value',
-    params: [...RANGE_PARAMS],
+    params: [...RANGE_PARAMS, REVENUE_FILTERS_PARAM],
     needsSite: true,
     scope: 'revenue:read',
   },
@@ -866,6 +891,7 @@ const mcpTools: McpToolDefinition[] = [
         description: 'How many values to return, 1 to 500. Defaults to 100.',
         required: false,
       },
+      REVENUE_FILTERS_PARAM,
     ],
     needsSite: true,
     scope: 'revenue:read',
@@ -874,9 +900,9 @@ const mcpTools: McpToolDefinition[] = [
     name: 'lifetime_value_cohorts',
     title: 'Lifetime Value Cohorts',
     description:
-      'Revenue retention by first-purchase month in the site’s timezone: one cohort per month of the range (at most 24), each with its customers and, for every month since (0 = the cohort’s own month, up to now, at most 24), revenue_minor moved that month (refunds and disputes in the month they happened), cumulative_revenue_minor, cumulative_revenue_per_customer_minor (LTV per customer by the end of that month) and paying_customers. Compare cohorts at the same month offset. Same customer rules and owner-only rule as lifetime_value.',
+      'Revenue retention by first-purchase month in the site’s timezone: one cohort per month of the range (at most 24), each with its customers and, for every month since (0 = the cohort’s own month, up to now, at most 24), revenue_minor moved that month (refunds and disputes in the month they happened), cumulative_revenue_minor, cumulative_revenue_per_customer_minor (LTV per customer by the end of that month) and paying_customers. Compare cohorts at the same month offset. With filters the range is at most 92 days, about three cohort months. Same customer rules and owner-only rule as lifetime_value.',
     path: '/read/revenue/lifetime-value/cohorts',
-    params: [...RANGE_PARAMS],
+    params: [...RANGE_PARAMS, REVENUE_FILTERS_PARAM],
     needsSite: true,
     scope: 'revenue:read',
   },
@@ -887,7 +913,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'subscription_summary',
     title: 'Subscription Summary',
     description:
-      'Subscriptions for one site over a date range: MRR, paying (`active_*`) and trialing subscriptions at the start and end of the range, and what moved in between — new, expansion, contraction and churned MRR, started and ended subscriptions, trials started/converted/expired, cancellations scheduled and undone. `purchase_kinds` splits the range’s charges into new, renewal, plan_change and one_off. MRR is list price normalized to a month, an integer in the minor unit of `totals.currency`; a churn rate is churned_subscriptions / active_start, computed by you. Owner-only and the same `meta.revenue.connection_status` caveat as revenue_summary. No subscription or customer identifiers are returned.',
+      'Subscriptions for one site over a date range: MRR, paying (`active_*`) and trialing subscriptions at the start and end of the range, and what moved in between — new, expansion, contraction and churned MRR, started and ended subscriptions, trials started/converted/expired, cancellations scheduled and undone. `purchase_kinds` splits the range’s charges into new, renewal, plan_change and one_off. MRR is list price normalized to a month, an integer in the minor unit of `totals.currency`; a churn rate is churned_subscriptions / active_start, computed by you. Owner-only and the same `meta.revenue.connection_status` caveat as revenue_summary. Takes no filters: MRR is a running total over subscriptions that began long before a filter can check their visit. No subscription or customer identifiers are returned.',
     path: '/read/revenue/subscriptions/summary',
     params: [...RANGE_PARAMS],
     needsSite: true,

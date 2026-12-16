@@ -5,7 +5,8 @@ import { AnimatePresence } from "motion/react";
 import * as React from "react";
 import { AnalyticsCardBody } from "@/components/dashboard/analytics-card";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
-import { UnfilteredBadge } from "@/components/dashboard/filter-context";
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import { RevenueFilterNote } from "@/components/dashboard/revenue-filter-note";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useOverviewRevenueSummary } from "@/components/dashboard/overview-revenue-summary";
 import {
@@ -81,8 +82,16 @@ function mockSegments(range: AnalyticsRange): RevenueSegmentsResponse {
     : MOCK_REVENUE_SEGMENTS;
 }
 
-/** The segments of the screen's range, or nothing to ask for past 92 days. */
-function useRevenueSegments(siteId: string | null): {
+/**
+ * The segments of the screen's range, or nothing to ask for past 92 days.
+ * `filters` is the overview's chip row: the card's segments are then the
+ * selected visits', visitors and buyers alike. The Revenue page shows no
+ * chips and passes none.
+ */
+function useRevenueSegments(
+  siteId: string | null,
+  filters?: string
+): {
   resource: ApiResource<RevenueSegmentsResponse>;
   tooLong: boolean;
 } {
@@ -100,9 +109,10 @@ function useRevenueSegments(siteId: string | null): {
       return revenue.segments(id, range, {
         limit: SEGMENTS_FETCH_LIMIT,
         signal,
+        ...(filters !== undefined ? { filters } : {}),
       });
     },
-    [siteId, slug, range, rangePending, tooLong]
+    [siteId, slug, range, rangePending, tooLong, filters]
   );
   return { resource: useApiResource(load), tooLong };
 }
@@ -131,7 +141,10 @@ export function MostValuableTrafficCard() {
 }
 
 function MostValuableTrafficCardBody() {
-  const { resource, tooLong } = useRevenueSegments(null);
+  // The card follows the overview's filter: which of the selected visits
+  // convert, and what one of them is worth.
+  const { filtersParam } = useAnalyticsFilters();
+  const { resource, tooLong } = useRevenueSegments(null, filtersParam);
   const [open, setOpen] = React.useState(false);
 
   return (
@@ -143,7 +156,6 @@ function MostValuableTrafficCardBody() {
         title="Most valuable traffic"
         titleAside={
           <>
-          <UnfilteredBadge why="Revenue is read per charge, not per visit, so a filter cannot select it. This is the whole site's." />
           <SmoothingInfo
             edges={
               resource.status === "ready"
@@ -166,10 +178,13 @@ function MostValuableTrafficCardBody() {
           >
             {(data) =>
               data.status === "insufficient_data" ? (
-                <SegmentsInsufficient
-                  className="h-full justify-center px-5"
-                  data={data}
-                />
+                <div className="flex h-full flex-col justify-center gap-1">
+                  <SegmentsInsufficient className="px-5" data={data} />
+                  <RevenueFilterNote
+                    className="px-5"
+                    filter={data.meta.revenue?.filter}
+                  />
+                </div>
               ) : (
                 <SquircleCardScroll>
                   <SegmentListColumns />
@@ -177,6 +192,10 @@ function MostValuableTrafficCardBody() {
                     currency={data.currency}
                     edges={data.thresholds.confidence}
                     segments={data.segments.slice(0, CARD_ROWS)}
+                  />
+                  <RevenueFilterNote
+                    className="px-5 py-2"
+                    filter={data.meta.revenue?.filter}
                   />
                 </SquircleCardScroll>
               )

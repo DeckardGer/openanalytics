@@ -196,6 +196,8 @@ export type RevenueConnectionStatus = Schemas["RevenueConnectionStatus"];
  * of its own (frontend_tasks §23).
  */
 export type RevenueConnectionMeta = Schemas["RevenueConnectionMeta"];
+/** What a filtered revenue read left out: `meta.revenue.filter`. */
+export type RevenueFilterMeta = Schemas["RevenueFilterMeta"];
 export type RevenueTotals = Schemas["RevenueTotals"];
 export type RevenueUnconvertedCurrency = Schemas["RevenueUnconvertedCurrency"];
 export type RevenueSummaryResponse = Schemas["RevenueSummaryResponse"];
@@ -501,9 +503,10 @@ export const revenue = {
     options?: RequestOptions & {
       compare?: boolean;
       resolution?: RevenueResolution;
+      filters?: string;
     }
   ) => {
-    const { compare, resolution, ...rest } = options ?? {};
+    const { compare, resolution, filters, ...rest } = options ?? {};
     return analyticsRevenueGet<RevenueSummaryResponse>(
       siteId,
       "summary",
@@ -512,6 +515,7 @@ export const revenue = {
       {
         ...(compare ? { compare: "true" } : {}),
         ...(resolution ? { resolution } : {}),
+        ...(filters ? { filters } : {}),
       }
     );
   },
@@ -524,15 +528,21 @@ export const revenue = {
   timeseries: (
     siteId: string,
     range: AnalyticsRange,
-    options?: RequestOptions & { resolution?: RevenueResolution }
+    options?: RequestOptions & {
+      resolution?: RevenueResolution;
+      filters?: string;
+    }
   ) => {
-    const { resolution, ...rest } = options ?? {};
+    const { resolution, filters, ...rest } = options ?? {};
     return analyticsRevenueGet<RevenueTimeseriesResponse>(
       siteId,
       "timeseries",
       range,
       rest,
-      resolution ? { resolution } : undefined
+      {
+        ...(resolution ? { resolution } : {}),
+        ...(filters ? { filters } : {}),
+      }
     );
   },
 
@@ -577,9 +587,13 @@ export const revenue = {
   transactions: (
     siteId: string,
     range: AnalyticsRange,
-    options?: RequestOptions & { cursor?: string; limit?: number }
+    options?: RequestOptions & {
+      cursor?: string;
+      limit?: number;
+      filters?: string;
+    }
   ) => {
-    const { cursor, limit, ...rest } = options ?? {};
+    const { cursor, limit, filters, ...rest } = options ?? {};
     return analyticsRevenueGet<RevenueTransactionsResponse>(
       siteId,
       "transactions",
@@ -588,6 +602,7 @@ export const revenue = {
       {
         ...(cursor ? { cursor } : {}),
         ...(limit ? { limit: String(limit) } : {}),
+        ...(filters ? { filters } : {}),
       }
     );
   },
@@ -604,9 +619,10 @@ export const revenue = {
       touch?: RevenueAttributionTouch;
       dimension?: RevenueAttributionDimension;
       limit?: number;
+      filters?: string;
     }
   ) => {
-    const { touch, dimension, limit, ...rest } = options ?? {};
+    const { touch, dimension, limit, filters, ...rest } = options ?? {};
     return analyticsRevenueGet<RevenueAttributionResponse>(
       siteId,
       "attribution",
@@ -616,6 +632,7 @@ export const revenue = {
         ...(touch ? { touch } : {}),
         ...(dimension ? { dimension } : {}),
         ...(limit ? { limit: String(limit) } : {}),
+        ...(filters ? { filters } : {}),
       }
     );
   },
@@ -628,15 +645,18 @@ export const revenue = {
   segments: (
     siteId: string,
     range: AnalyticsRange,
-    options?: RequestOptions & { limit?: number }
+    options?: RequestOptions & { limit?: number; filters?: string }
   ) => {
-    const { limit, ...rest } = options ?? {};
+    const { limit, filters, ...rest } = options ?? {};
     return analyticsRevenueGet<RevenueSegmentsResponse>(
       siteId,
       "segments",
       range,
       rest,
-      limit ? { limit: String(limit) } : undefined
+      {
+        ...(limit ? { limit: String(limit) } : {}),
+        ...(filters ? { filters } : {}),
+      }
     );
   },
 
@@ -647,14 +667,17 @@ export const revenue = {
   lifetimeValue: (
     siteId: string,
     range: AnalyticsRange,
-    options?: RequestOptions
-  ) =>
-    analyticsRevenueGet<LifetimeValueResponse>(
+    options?: RequestOptions & { filters?: string }
+  ) => {
+    const { filters, ...rest } = options ?? {};
+    return analyticsRevenueGet<LifetimeValueResponse>(
       siteId,
       "lifetime-value",
       range,
-      options
-    ),
+      rest,
+      filters ? { filters } : undefined
+    );
+  },
 
   /** The same customers per first-touch channel, source, campaign, page, country or device. */
   lifetimeValueAcquisition: (
@@ -663,9 +686,10 @@ export const revenue = {
     options?: RequestOptions & {
       dimension?: LifetimeValueAcquisitionDimension;
       limit?: number;
+      filters?: string;
     }
   ) => {
-    const { dimension, limit, ...rest } = options ?? {};
+    const { dimension, limit, filters, ...rest } = options ?? {};
     return analyticsRevenueGet<LifetimeValueAcquisitionResponse>(
       siteId,
       "lifetime-value/acquisition",
@@ -674,6 +698,7 @@ export const revenue = {
       {
         ...(dimension ? { dimension } : {}),
         ...(limit ? { limit: String(limit) } : {}),
+        ...(filters ? { filters } : {}),
       }
     );
   },
@@ -682,14 +707,17 @@ export const revenue = {
   lifetimeValueCohorts: (
     siteId: string,
     range: AnalyticsRange,
-    options?: RequestOptions
-  ) =>
-    analyticsRevenueGet<LifetimeValueCohortsResponse>(
+    options?: RequestOptions & { filters?: string }
+  ) => {
+    const { filters, ...rest } = options ?? {};
+    return analyticsRevenueGet<LifetimeValueCohortsResponse>(
       siteId,
       "lifetime-value/cohorts",
       range,
-      options
-    ),
+      rest,
+      filters ? { filters } : undefined
+    );
+  },
 
   /**
    * The range is load-bearing, not decoration: it bounds which partitions are
@@ -1791,10 +1819,13 @@ function analyticsGet<T>(
  * `filters` on the reads below is the session filter, passed as the
  * serialized JSON the chip row produced (`serializeFilters`). Overview,
  * timeseries, sessions, pages, sources, referring pages, geography, devices,
- * custom events and funnels all take it. Performance and every revenue read
- * refuse it with `400 VALIDATION_FAILED` rather than ignore it, so those
- * fetchers have no such option: the absence is the guard, and the cards that
- * use them say they are unfiltered instead of sending one.
+ * custom events and funnels all take it, and so do the revenue reads (see
+ * `revenue` above: the payments of the visits the filter selects, with
+ * `meta.revenue.filter` saying how many had no visit to check). Performance,
+ * subscriptions and ad campaigns refuse it with `400 VALIDATION_FAILED`
+ * rather than ignore it, so those fetchers have no such option: the absence
+ * is the guard, and the cards that use them say they are unfiltered instead
+ * of sending one.
  */
 export function getAnalyticsOverview(
   siteId: string,

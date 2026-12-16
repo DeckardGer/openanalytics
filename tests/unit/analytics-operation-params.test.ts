@@ -98,6 +98,35 @@ const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
   },
   'analytics.filtered_funnel_visitor': { steps: ['/a', '/b'], window_ms: 1_000 },
   'analytics.filtered_funnel_session': { steps: ['/a', '/b'], window_ms: 1_000 },
+  // Revenue under a filter: each twin takes what its unfiltered read takes.
+  'analytics.filtered_revenue_transactions': {
+    cursor_occurred_at: '2024-02-02T00:00:00.000Z',
+    cursor_object_id: '',
+  },
+  'analytics.filtered_revenue_events_before_purchase': { window_ms: 86_400_000 },
+  'analytics.filtered_revenue_segments': { prior_value_minor: 12.5 },
+  ...Object.fromEntries(
+    ['referrer_domain', 'utm_source', 'utm_medium', 'utm_campaign', 'entry_page'].map((slug) => [
+      `analytics.filtered_revenue_attribution_visitors_${slug}`,
+      { values: ['google.com', ''] },
+    ]),
+  ),
+  ...Object.fromEntries(
+    [
+      'analytics.filtered_lifetime_value_summary',
+      'analytics.filtered_lifetime_value_cohorts',
+      ...[
+        'referrer_domain',
+        'utm_source',
+        'utm_medium',
+        'utm_campaign',
+        'entry_page',
+        'country',
+        'device',
+        'touch_tuples',
+      ].map((slug) => `analytics.filtered_lifetime_value_acquisition_${slug}`),
+    ].map((id) => [id, { as_of: '2024-02-03T00:00:00.000Z' }]),
+  ),
 }
 
 /**

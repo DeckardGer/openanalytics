@@ -5,12 +5,14 @@ import { AnimatePresence } from "motion/react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import * as React from "react";
-import { UnfilteredBadge } from "@/components/dashboard/filter-context";
+import {
+  RevenueFilterNote,
+  RevenueReadError,
+} from "@/components/dashboard/revenue-filter-note";
 import { anonName } from "@/components/dashboard/anon-identity";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useOverviewRevenueSummary } from "@/components/dashboard/overview-revenue-summary";
 import { relativeTime } from "@/components/dashboard/data-state";
-import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import {
   SeeAllModal,
   SeeAllSkeleton,
@@ -112,10 +114,6 @@ function identityRows(totals: RevenueTotals): Array<{
   return rows;
 }
 
-/** Why revenue stays the whole site's under a filter. */
-const REVENUE_UNFILTERED =
-  "Revenue is read per charge, not per visit, so a filter cannot select it. This is the whole site's.";
-
 export function RevenueCard() {
   const params = useParams<{ site: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
@@ -209,7 +207,6 @@ export function RevenueCard() {
       title="Revenue"
       icon={<DollarCircleIcon aria-hidden="true" />}
       onSeeAll={() => setListOpen(true)}
-      titleAside={<UnfilteredBadge why={REVENUE_UNFILTERED} />}
     >
       <SkeletonReveal
         className="h-full [&>div]:h-full"
@@ -384,7 +381,7 @@ function RevenueBody({
 }) {
   if (resource.status === "error") {
     return (
-      <ApiErrorPanel
+      <RevenueReadError
         className="h-full gap-1 px-4 py-2 [&_p]:text-xs [&_p]:leading-5"
         error={resource.error}
         onRetry={resource.retry}
@@ -411,12 +408,19 @@ function RevenueBody({
     totals.dispute_count === 0 &&
     totals.unconverted_count === 0;
 
+  // Under a filter this is the revenue of the visits the chips select, and
+  // the payments tied to no visit are counted rather than guessed in.
+  const filter = meta.revenue?.filter ?? null;
+
   if (status === "connected" && empty) {
     return (
-      <div className="flex h-full flex-col justify-center px-4">
+      <div className="flex h-full flex-col justify-center gap-1 px-4">
         <p className="text-sm leading-6 text-muted-foreground">
-          No sales in this range. The provider is connected and answering.
+          {filter
+            ? "No sales from the visits this filter selects."
+            : "No sales in this range. The provider is connected and answering."}
         </p>
+        <RevenueFilterNote filter={filter} />
       </div>
     );
   }
@@ -491,6 +495,10 @@ function RevenueBody({
           could not convert.
         </p>
       ) : null}
+      <RevenueFilterNote
+        className={totals.unconverted_count > 0 ? undefined : "mt-auto"}
+        filter={filter}
+      />
     </div>
   );
 }

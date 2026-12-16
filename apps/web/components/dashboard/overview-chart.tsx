@@ -1118,8 +1118,6 @@ export function OverviewChart({
             : null;
           return (
             <OverviewTooltipContent
-              // Revenue is site-wide; a filter narrows only the traffic.
-              filtered={filtersParam !== undefined}
               previous={previous}
               session={session}
               series={trafficSeries}

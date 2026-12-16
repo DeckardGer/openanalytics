@@ -310,8 +310,9 @@ export function FilterProvider({
  * The mark a card wears while the screen is filtered and the card is not.
  *
  * A filter is never ignored silently: the reads that cannot apply one
- * (revenue, web vitals, ad spend, the realtime feed) refuse it on the
- * server, and their cards never send it. That leaves a card showing the
+ * (web vitals, ad spend, subscriptions, the realtime feed) refuse it on the
+ * server, and their cards never send it. Revenue is not one of them: it
+ * follows the filter, and `RevenueFilterNote` says what that left out. That leaves a card showing the
  * whole site beside cards showing a slice of it, which is honest only if it
  * says so. `why` is the one-line reason, on hover.
  */

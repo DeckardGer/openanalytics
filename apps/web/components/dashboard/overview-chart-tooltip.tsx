@@ -55,8 +55,6 @@ export type OverviewTooltipContentProps = {
    * are drawn as small faces before the count.
    */
   mentionAuthors?: ReadonlyArray<Pick<Mention["author"], "handle" | "name" | "avatar_url">>;
-  /** A dashboard filter narrows the traffic; revenue stays site-wide. */
-  filtered?: boolean;
   /**
    * Which traffic series the chart is drawing, and so which rows the traffic
    * section has. Both by default; one when a tile drives the chart; none when
@@ -139,13 +137,12 @@ export function OverviewTooltipContent({
   notes = 0,
   saleVisitors = [],
   mentionAuthors = [],
-  filtered = false,
   series = ALL_SERIES,
   previous = null,
   session = null,
 }: OverviewTooltipContentProps) {
   const counts: Record<TrafficSeries, number> = { visitors, pageviews };
-  const money = revenue ? revenueTooltipModel(revenue, visitors, { filtered }) : null;
+  const money = revenue ? revenueTooltipModel(revenue, visitors) : null;
   const hasMarkers = sales > 0 || mentions > 0 || notes > 0;
 
   return (

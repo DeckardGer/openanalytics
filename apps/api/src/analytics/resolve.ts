@@ -501,7 +501,47 @@ const FILTERED_OPERATIONS: ReadonlySet<string> = new Set([
   'analytics.filtered_sessions_day_local',
   'analytics.filtered_funnel_visitor',
   'analytics.filtered_funnel_session',
+  // Revenue under a filter: the payments of the visits a filter selects, by
+  // last touch. One twin per revenue read that takes a filter.
+  'analytics.filtered_revenue_summary_hour',
+  'analytics.filtered_revenue_summary_day',
+  'analytics.filtered_revenue_timeseries_hour',
+  'analytics.filtered_revenue_timeseries_day',
+  'analytics.filtered_revenue_timeseries_day_local',
+  'analytics.filtered_revenue_unconverted',
+  'analytics.filtered_revenue_transactions',
+  ...['first', 'last'].flatMap((touch) =>
+    ['referrer_domain', 'utm_source', 'utm_medium', 'utm_campaign', 'entry_page'].map(
+      (dimension) => `analytics.filtered_revenue_attribution_${touch}_${dimension}`,
+    ),
+  ),
+  ...['referrer_domain', 'utm_source', 'utm_medium', 'utm_campaign', 'entry_page'].map(
+    (dimension) => `analytics.filtered_revenue_attribution_visitors_${dimension}`,
+  ),
+  'analytics.filtered_revenue_purchase_population',
+  'analytics.filtered_revenue_events_before_purchase',
+  'analytics.filtered_revenue_segment_totals',
+  'analytics.filtered_revenue_segments',
+  'analytics.filtered_lifetime_value_summary',
+  ...[
+    'referrer_domain',
+    'utm_source',
+    'utm_medium',
+    'utm_campaign',
+    'entry_page',
+    'country',
+    'device',
+    'touch_tuples',
+  ].map((dimension) => `analytics.filtered_lifetime_value_acquisition_${dimension}`),
+  'analytics.filtered_lifetime_value_cohorts',
 ])
+
+/**
+ * How far before a range the visit of one of its payments may have begun and
+ * still be checked against a filter: the attribution window (30 days) and a
+ * day of slack. The gateway's `REVENUE_FILTER_REACH_MS` is the same number.
+ */
+export const REVENUE_FILTER_REACH_DAYS = 31
 
 /**
  * The breakdown reports a filter may be applied to.
@@ -697,6 +737,11 @@ export const TIMEZONE_OPERATIONS: ReadonlySet<string> = new Set([
   // same two grains the provisional layer does.
   'analytics.filtered_sessions_hour',
   'analytics.filtered_sessions_day_local',
+  // Filtered revenue buckets and cohort months, in local time like their
+  // unfiltered twins.
+  'analytics.filtered_revenue_timeseries_hour',
+  'analytics.filtered_revenue_timeseries_day_local',
+  'analytics.filtered_lifetime_value_cohorts',
 ])
 
 /**

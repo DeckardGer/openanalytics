@@ -348,10 +348,11 @@ function RevenueCard({
   const connected = totals !== null && status !== "not_connected";
 
   // For the poster, once this tile has settled: the net figure it prints,
-  // or null where it shows the connect door. Keyed without filters, as the
-  // read itself is.
+  // or null where it shows the connect door. Keyed with the filter, as the
+  // read itself is: the figure is the selected visits' revenue.
   const { range } = useAnalyticsInterval();
-  const key = posterKey(slug, range);
+  const { filtersParam } = useAnalyticsFilters();
+  const key = posterKey(slug, range, filtersParam);
   const netMinor = connected && totals ? totals.net_minor : null;
   const currency = connected && totals ? totals.currency : null;
   React.useEffect(() => {
