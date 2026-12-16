@@ -32,6 +32,14 @@ export const DEFAULT_REDACT_QUERY_KEYS: readonly string[] =
     ',',
   )
 
+/**
+ * Polar's success-page parameter. The id in it is a linking hint, sent on its
+ * own as `oa:purchase` and only for a site with attributed revenue on, so it
+ * is never part of a stored address: with linking off it would leave in
+ * `page.url` anyway, and the next page's referrer would carry it again.
+ */
+export const CHECKOUT_KEY = 'checkout_id'
+
 /** `slice` already returns the string whole when it fits; no length check needed. */
 export function truncate(value: string, max: number): string {
   return value.slice(0, max)
@@ -94,7 +102,7 @@ export function sanitizeUrl(rawUrl: string, redactQueryKeys: readonly string[] =
 
   const kept = new URLSearchParams()
   parsed.searchParams.forEach((value, key) => {
-    if (isRedactedKey(key, redactQueryKeys)) return
+    if (key === CHECKOUT_KEY || isRedactedKey(key, redactQueryKeys)) return
     kept.append(key, truncate(redactText(value), PROPERTY_VALUE_MAX_LENGTH))
   })
 
@@ -144,7 +152,12 @@ export function sanitizeProperties(
     const value = properties[key]
 
     if (typeof value === 'string') {
-      out[key] = truncate(redactText(value), PROPERTY_VALUE_MAX_LENGTH)
+      // A whole UUID under `order_id` is a provider's id (Polar's are UUIDs):
+      // one in seven has nine digits in a row, which the number rule would cut.
+      out[key] = truncate(
+        key === 'order_id' && /^[\da-f-]{36}$/i.test(value) ? value : redactText(value),
+        PROPERTY_VALUE_MAX_LENGTH,
+      )
       count++
     } else if (typeof value === 'boolean' || value === null) {
       out[key] = value

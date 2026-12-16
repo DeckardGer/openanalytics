@@ -22,6 +22,7 @@ import { createRules, type NoCodeRule } from './rules.ts'
 import {
   isValidEventName,
   sanitizeProperties,
+  CHECKOUT_KEY,
   sanitizeReferrer,
   sanitizeUrl,
   truncate,
@@ -177,6 +178,12 @@ export interface TrackerOptions {
   readonly outboundLinks?: boolean | undefined
   /** Opts into the `oa:scroll_*` depth milestones (`data-scroll-depth`). */
   readonly scrollDepth?: boolean | undefined
+  /**
+   * `false` turns off the success-page link (`data-auto-purchase="false"`):
+   * no `oa:purchase` is sent for a `checkout_id` in the address. For a site
+   * that links its payments another way and wants no second signal.
+   */
+  readonly autoPurchase?: boolean | undefined
 }
 
 export interface Tracker {
@@ -338,7 +345,11 @@ export function createTracker(options: TrackerOptions): Tracker {
       for (const id in links) {
         const name = links[id]
         links[id] = ''
-        if (name) emit('conversion', { name, properties: { order_id: id } })
+        // The success-page id is a query value. A site that redacts
+        // `checkout_id` has said it must not leave the page, and the
+        // configuration that says so is the same one this waited for.
+        if (name && (name !== 'oa:purchase' || !config.redactQueryKeys.includes(CHECKOUT_KEY)))
+          emit('conversion', { name, properties: { order_id: id } })
       }
   }
   const link = (name: string, id: string): void => {
@@ -355,7 +366,9 @@ export function createTracker(options: TrackerOptions): Tracker {
     lastPage = page
     // Polar's success page: `checkout_id={CHECKOUT_ID}` on the URL.
     // A UUID's length and alphabet; the matcher compares the whole id anyway.
-    const checkout = /[?&]checkout_id=([\da-f-]{36})(&|$)/.exec(win.location?.search ?? '')
+    const checkout =
+      options.autoPurchase !== false &&
+      /[?&]checkout_id=([\da-f-]{36})(&|$)/.exec(win.location?.search ?? '')
     if (checkout) link('oa:purchase', checkout[1] as string)
 
     emit(

@@ -1,4 +1,4 @@
-import { ApiError, buildCursorPage } from '@openanalytics/contracts'
+import { ApiError, LINKING_EVENT_NAMES, buildCursorPage } from '@openanalytics/contracts'
 import type { components } from '@openanalytics/contracts'
 import {
   classifyChannel,
@@ -1611,7 +1611,12 @@ export class AnalyticsService {
     return {
       meta,
       items: mergeImportedRows(
-        rows.map((row) => decorateCustomEventRow(mapCustomEventRow(row), samples)),
+        rows
+          .map((row) => decorateCustomEventRow(mapCustomEventRow(row), samples))
+          // The tracker's linking events (`oa:purchase`, `oa:checkout`) are
+          // stored as conversions and are not ones the site tracked: beside
+          // the site's own purchase event they would show every sale twice.
+          .filter((row) => !LINKING_EVENT_NAMES.includes(row.event_name)),
         imported.map(mapImportedCustomEventRow),
         {
           keyOf: (row) => customEventKey(row.event_name, row.event_type),

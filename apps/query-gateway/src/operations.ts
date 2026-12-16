@@ -1,5 +1,6 @@
 import {
   ApiError,
+  LINKING_EVENT_NAMES,
   OUTBOUND_LINK_EVENT,
   propertyKeySchema,
   timezoneSchema,
@@ -3665,6 +3666,10 @@ function eventsBeforePurchaseSql(filtered: boolean): string {
     "      AND er.occurred_at >= toDateTime64({scan_from:String}, 3, 'UTC')",
     "      AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "      AND er.name != ''",
+    // The tracker's own linking events are not something the visitor did
+    // before buying: `oa:purchase` is the success page, and it would lead the
+    // list on every site by construction.
+    `      AND er.name NOT IN (${LINKING_EVENT_NAMES.map((name) => `'${name}'`).join(', ')})`,
     '  ) AS keyed',
     '  LEFT JOIN (',
     buyers.replace(/^/gm, '  '),

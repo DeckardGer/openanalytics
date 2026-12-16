@@ -1,5 +1,6 @@
 import { TRACKER_EVENT_NAMES, eventBatchSchema } from '@openanalytics/contracts'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { optionsFromScript } from '../../apps/tracker/src/install.ts'
 import { createHarness, resetBrowser } from './harness.ts'
 
 /**
@@ -115,6 +116,108 @@ describe('oa.checkoutRef() (oa:checkout)', () => {
     harness.tracker.applyConfig({ attributedRevenue: true })
     harness.runTimers()
     expect(linking(harness, 'oa:checkout')[0]?.['properties']).toEqual({ order_id: ref })
+    harness.stop()
+  })
+})
+
+describe('the success page: what a site can refuse, and what never leaves', () => {
+  const pageUrls = (harness: ReturnType<typeof createHarness>) =>
+    harness.events().map((event) => (event['page'] as { url?: string } | undefined)?.url ?? '')
+
+  it('sends no oa:purchase when the site redacts checkout_id', () => {
+    // The configuration is the one the link waits for anyway, so the site's
+    // redaction is known by the time anything could be sent.
+    resetBrowser(`/thanks?checkout_id=${CHECKOUT_ID}`)
+    const harness = createHarness()
+    harness.runTimers()
+    harness.tracker.applyConfig({ attributedRevenue: true, redactQueryKeys: ['checkout_id'] })
+    harness.runTimers()
+    expect(linking(harness, 'oa:purchase')).toHaveLength(0)
+    // And not on a later configuration either: the id was dropped, not parked.
+    harness.tracker.applyConfig({ attributedRevenue: true, redactQueryKeys: [] })
+    harness.runTimers()
+    expect(linking(harness, 'oa:purchase')).toHaveLength(0)
+    harness.stop()
+  })
+
+  it('still records oa.checkoutRef() for a site that redacts checkout_id', () => {
+    const harness = createHarness({
+      config: { attributedRevenue: true, redactQueryKeys: ['checkout_id'] },
+    })
+    const ref = harness.tracker.checkoutRef()
+    harness.runTimers()
+    expect(linking(harness, 'oa:checkout')[0]?.['properties']).toEqual({ order_id: ref })
+    harness.stop()
+  })
+
+  it('sends no oa:purchase with data-auto-purchase="false"', () => {
+    resetBrowser(`/thanks?checkout_id=${CHECKOUT_ID}`)
+    const element = document.createElement('script')
+    element.setAttribute('data-key', 'k')
+    element.setAttribute('data-auto-purchase', 'false')
+    const { autoPurchase } = optionsFromScript(element, 'https://x.test')
+    expect(autoPurchase).toBe(false)
+
+    const harness = createHarness({ autoPurchase, config: { attributedRevenue: true } })
+    harness.runTimers()
+    expect(linking(harness, 'oa:purchase')).toHaveLength(0)
+    // The site's own conversion is the only one.
+    harness.tracker.conversion('purchase', { order_id: CHECKOUT_ID })
+    harness.runTimers()
+    expect(harness.eventsOfType('conversion').map((event) => event['name'])).toEqual(['purchase'])
+    harness.stop()
+  })
+
+  it('leaves the success-page link on by default', () => {
+    const element = document.createElement('script')
+    element.setAttribute('data-key', 'k')
+    expect(optionsFromScript(element, 'https://x.test').autoPurchase).toBeUndefined()
+  })
+
+  it('never puts checkout_id in a page address, attributed revenue on or off', () => {
+    for (const attributedRevenue of [false, true]) {
+      resetBrowser(`/thanks?plan=pro&checkout_id=${CHECKOUT_ID}`)
+      const harness = createHarness({ config: { attributedRevenue } })
+      harness.runTimers()
+      const urls = pageUrls(harness).filter((url) => url !== '')
+      expect(urls.length).toBeGreaterThan(0)
+      for (const url of urls) {
+        expect(url, String(attributedRevenue)).not.toContain('checkout_id')
+        expect(url).not.toContain(CHECKOUT_ID)
+        expect(url).toContain('plan=pro')
+      }
+      harness.stop()
+    }
+  })
+
+  it('never puts checkout_id in the next page’s referrer', () => {
+    const harness = createHarness({ config: { attributedRevenue: false } })
+    window.history.pushState(null, '', `/thanks?checkout_id=${CHECKOUT_ID}`)
+    harness.runTimers()
+    window.history.pushState(null, '', '/account')
+    harness.runTimers()
+    const referrers = harness
+      .eventsOfType('page_view')
+      .map((event) => String(event['referrer'] ?? ''))
+    expect(referrers.some((referrer) => referrer.includes('/thanks'))).toBe(true)
+    for (const referrer of referrers) expect(referrer).not.toContain('checkout_id')
+    harness.stop()
+  })
+
+  it('keeps a whole UUID in a hand-written order_id, digits in a row and all', () => {
+    // Nine decimal digits in a row through the dashes: one Polar id in seven.
+    const digits = '12345678-9012-4def-8123-456789abcdef'
+    const harness = createHarness({ config: { attributedRevenue: true } })
+    harness.tracker.conversion('purchase', { order_id: digits, phone: '+1 555 123 4567 89' })
+    harness.runTimers()
+    const [event] = harness.eventsOfType('conversion')
+    expect((event?.['properties'] as Record<string, unknown>)['order_id']).toBe(digits)
+    // The exemption is the key and the shape together, nothing wider.
+    harness.tracker.conversion('other', { note: digits, order_id: '1234567890123' })
+    harness.runTimers()
+    const other = harness.eventsOfType('conversion')[1]?.['properties'] as Record<string, unknown>
+    expect(other['note']).not.toBe(digits)
+    expect(other['order_id']).toBe('[redacted]')
     harness.stop()
   })
 })

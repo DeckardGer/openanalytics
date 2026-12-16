@@ -246,6 +246,24 @@ function isRedactedQueryKey(key: string, extra: readonly string[]): boolean {
   )
 }
 
+/**
+ * Query keys whose value is a payment-linking hint, never part of a stored
+ * address: Polar's success-page `checkout_id`.
+ *
+ * The tracker sends the id on its own, as `oa:purchase`, and only for a site
+ * with attributed revenue on. Left in the address it would be stored with
+ * linking OFF too, in `page.url` and again in the next page's referrer, which
+ * is exactly what the switch says does not happen. Dropped here as well as in
+ * the tracker, because this is the half that holds for a client that is not
+ * the tracker. It is not a sensitive PROPERTY key: a site's own
+ * `{ checkout_id }` property is the site's to send.
+ */
+export const LINKING_QUERY_KEYS: readonly string[] = ['checkout_id']
+
+function isLinkingQueryKey(key: string): boolean {
+  return LINKING_QUERY_KEYS.includes(key.trim().toLowerCase())
+}
+
 export interface SanitizedUrl {
   /** The URL as it may be stored: no fragment, no credentials, filtered query. */
   readonly url: string
@@ -288,7 +306,7 @@ export function sanitizeUrl(
 
   const kept = new URLSearchParams()
   for (const [key, value] of [...parsed.searchParams.entries()]) {
-    if (isRedactedQueryKey(key, extra)) {
+    if (isRedactedQueryKey(key, extra) || isLinkingQueryKey(key)) {
       droppedQueryKeys.push(key)
       continue
     }

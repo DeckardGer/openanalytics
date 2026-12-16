@@ -138,6 +138,20 @@ export const SCROLL_DEPTH_MILESTONES = [25, 50, 75, 100] as const
  */
 export const CHECKOUT_RETURN_EVENT = 'oa:purchase'
 export const CHECKOUT_REFERENCE_EVENT = 'oa:checkout'
+/**
+ * The two names above, as the set every count of "conversions" leaves out.
+ *
+ * They are stored as `conversion` events because that is the event the
+ * attribution job reads an `order_id` from, and they are **not** conversions
+ * the site tracked: `oa:purchase` fires beside whatever the site's own success
+ * page already sends, so counting it shows every purchase twice. They are a
+ * linking signal. The custom-events report, the events-before-purchase report
+ * and anything else that counts or lists conversions excludes them by name.
+ */
+export const LINKING_EVENT_NAMES: readonly string[] = [
+  CHECKOUT_RETURN_EVENT,
+  CHECKOUT_REFERENCE_EVENT,
+]
 export const TRACKER_EVENT_NAMES: readonly string[] = [
   OUTBOUND_LINK_EVENT,
   ...SCROLL_DEPTH_MILESTONES.map((percent) => `oa:scroll_${percent}`),
