@@ -35,6 +35,7 @@ import {
   type ClaimedAlertDelivery,
   type Database,
 } from '@openanalytics/postgres'
+import { startIdleBackoffLoop } from '../idle-backoff.ts'
 import { alertErrorFields } from './errors.ts'
 import { ALERT_METRICS } from './metrics.ts'
 import type { TelegramBotResolver } from './telegram-bot.ts'
@@ -75,7 +76,25 @@ import type { TelegramBotResolver } from './telegram-bot.ts'
  *   is re-encrypted onto the channel and the delivery retried at once.
  */
 
-const DEFAULT_INTERVAL_MS = 5_000
+/**
+ * The wait between turns: 5 s after a turn that delivered something, then
+ * 15 s, then 30 s for as long as nothing is due (`startIdleBackoffLoop`).
+ *
+ * So a delivery this loop was not told about waits at most 30 s for an idle
+ * worker to see it: a test message queued by the api, an alert another
+ * worker recorded, a retry whose time came. An alert this worker's own
+ * evaluator records does not wait at all, because the evaluator wakes the
+ * loop. Before this the loop asked every 5 s, which on an install with no
+ * alert pending was 52 statements a minute that found nothing.
+ */
+const DEFAULT_DELAYS_MS = [5_000, 15_000, 30_000] as const
+/**
+ * How often expired leases are looked for. A lease is a minute long, so a
+ * delivery whose worker died mid-send is picked up between one and two
+ * minutes later, plus the wait above; looking on every turn bought nothing
+ * but an UPDATE that matched no row.
+ */
+const RECLAIM_INTERVAL_MS = 60_000
 /** One send's lease. Every send is bounded well inside it. */
 const LEASE_MS = 60_000
 /** Deliveries one tick takes before yielding, and how long it may run. */
@@ -335,10 +354,15 @@ export interface DeliverResult {
   readonly suppressed: number
 }
 
-export async function deliverAlertsOnce(deps: AlertsDeliveryDeps): Promise<DeliverResult> {
+export async function deliverAlertsOnce(
+  deps: AlertsDeliveryDeps & {
+    /** False skips the expired-lease sweep this turn. Default true. */
+    readonly reclaim?: boolean
+  },
+): Promise<DeliverResult> {
   const clock = () => deps.now?.() ?? new Date()
   const startedAt = clock()
-  const reclaimed = await deps.store.reclaim(startedAt)
+  const reclaimed = deps.reclaim === false ? 0 : await deps.store.reclaim(startedAt)
   if (reclaimed > 0) {
     deps.logger.warn('alert_delivery_leases_reclaimed', { deliveries: reclaimed })
     deps.metrics?.increment(ALERT_METRICS.deliveryLeaseReclaimed, {}, reclaimed)
@@ -462,35 +486,36 @@ export async function deliverAlertsOnce(deps: AlertsDeliveryDeps): Promise<Deliv
   return { claimed, delivered, queued, suppressed }
 }
 
-export function startAlertsDelivery(deps: AlertsDeliveryDeps & { readonly intervalMs?: number }): {
+export function startAlertsDelivery(
+  deps: AlertsDeliveryDeps & {
+    /** The waits of `startIdleBackoffLoop`. Default 5 s, 15 s, 30 s. */
+    readonly delaysMs?: readonly [number, ...number[]]
+  },
+): {
   stop(): Promise<void>
+  /** Look for a delivery now: an alert was just recorded. */
+  wake(): void
 } {
-  let running = false
-  let stopped = false
-  const tick = async (): Promise<void> => {
-    if (running || stopped) return
-    running = true
-    try {
-      const result = await deliverAlertsOnce(deps)
+  let lastReclaimAt = Number.NEGATIVE_INFINITY
+  return startIdleBackoffLoop({
+    delaysMs: deps.delaysMs ?? DEFAULT_DELAYS_MS,
+    tick: async () => {
+      const startedAt = performance.now()
+      const reclaim = startedAt - lastReclaimAt >= RECLAIM_INTERVAL_MS
+      const result = await deliverAlertsOnce({ ...deps, reclaim })
+      // Only once the sweep has run: a turn that failed looks again next time.
+      if (reclaim) lastReclaimAt = startedAt
       if (result.claimed > 0 || result.suppressed > 0) {
         deps.logger.info('alert_deliveries_drained', { ...result })
+        return true
       }
-    } catch (err) {
+      return false
+    },
+    onError: (err) => {
       deps.logger.error('alert_delivery_drain_failed', {
         ...alertErrorFields(err),
         retryable: true,
       })
-    } finally {
-      running = false
-    }
-  }
-  const timer = setInterval(() => void tick(), deps.intervalMs ?? DEFAULT_INTERVAL_MS)
-  timer.unref()
-  return {
-    async stop() {
-      stopped = true
-      clearInterval(timer)
-      while (running) await new Promise((resolve) => setTimeout(resolve, 20))
     },
-  }
+  })
 }

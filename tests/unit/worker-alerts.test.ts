@@ -157,11 +157,20 @@ function world(options: {
   channels?: AlertChannelRecord[]
   charges?: AlertChargeFact[]
   subscriptions?: AlertSubscriptionFact[]
+  /** Whether the site has a payment provider connected. Default true. */
+  hasRevenue?: boolean
 }) {
   const recorded: Recorded[] = []
   const keys = new Set<string>()
   const tokens = new Map<AlertRuleKind, string>()
-  const calls = { claim: 0, commit: 0, charges: 0, chargesByKey: 0, subscriptions: 0 }
+  const calls = {
+    claim: 0,
+    commit: 0,
+    charges: 0,
+    chargesByKey: 0,
+    subscriptions: 0,
+    hasRevenue: 0,
+  }
   const pages: number[] = []
   const charges = options.charges ?? []
   const subscriptions = options.subscriptions ?? []
@@ -241,7 +250,10 @@ function world(options: {
         .slice(0, limit)
     },
     subscriptionsMoved: async () => [],
-    hasRevenue: async () => false,
+    hasRevenue: async () => {
+      calls.hasRevenue += 1
+      return options.hasRevenue ?? true
+    },
     prune: async () => 0,
     backfillDefaults: async () => 0,
     backlog: async () => ({
@@ -577,6 +589,62 @@ describe('alerts evaluator — revenue', () => {
     // An idle cursor is moved up once it trails by five minutes: one write.
     for (let i = 5; i <= 7; i += 1) await evaluate(w.store, undefined, at(i * MINUTE))
     expect(w.calls.commit).toBe(2)
+  })
+})
+
+describe('alerts evaluator — revenue on a site with no payment provider', () => {
+  // The revenue rule is on by default, so every site with a channel has one.
+  // Without a provider there is no charge and no subscription to find, and
+  // the rule used to look for them every minute and write its cursors every
+  // five, for as long as the site existed.
+  it('reads no facts and writes no state, and looks again in five minutes', async () => {
+    const r = rule('revenue')
+    const w = world({ rules: [r], hasRevenue: false })
+    await evaluate(w.store, undefined)
+    expect(w.calls).toMatchObject({ hasRevenue: 1, charges: 0, chargesByKey: 0, subscriptions: 0 })
+    expect(r.state).toEqual({})
+    expect(r.nextEvaluationAt).toEqual(at(5 * MINUTE))
+    // Not due again until then: four more minutes ask nothing at all.
+    for (let i = 1; i <= 4; i += 1) await evaluate(w.store, undefined, at(i * MINUTE))
+    expect(w.calls).toMatchObject({ hasRevenue: 1, charges: 0, subscriptions: 0, commit: 1 })
+    await evaluate(w.store, undefined, at(5 * MINUTE))
+    expect(w.calls).toMatchObject({ hasRevenue: 2, charges: 0, subscriptions: 0, commit: 2 })
+  })
+
+  it('announces a sale made before the provider was connected long enough to be seen', async () => {
+    // Connected between two looks: nothing was skipped past, because nothing
+    // was written while there was no provider.
+    const options = {
+      rules: [rule('revenue')],
+      charges: [charge({ occurredAt: at(2 * MINUTE), firstSeenAt: at(2 * MINUTE) })],
+      hasRevenue: false,
+    }
+    const w = world(options)
+    await evaluate(w.store, reader({ chargeSources: hnSource }))
+    expect(w.recorded).toHaveLength(0)
+    options.hasRevenue = true
+    await evaluate(w.store, reader({ chargeSources: hnSource }), at(5 * MINUTE))
+    expect(w.recorded.map((alert) => alert.event)).toEqual(['sale'])
+  })
+
+  it('keeps reading for charges it is already holding after the provider is disconnected', async () => {
+    const options = {
+      rules: [rule('revenue')],
+      charges: [charge({ occurredAt: at(-2 * MINUTE), firstSeenAt: at(-2 * MINUTE) })],
+      hasRevenue: true,
+    }
+    const w = world(options)
+    // Held: attribution has not explained it yet.
+    await evaluate(w.store, reader())
+    expect(w.recorded).toHaveLength(0)
+    expect(w.calls.hasRevenue).toBe(1)
+    options.hasRevenue = false
+    await evaluate(w.store, reader({ chargeSources: hnSource }), at(MINUTE))
+    expect(w.recorded.map((alert) => alert.event)).toEqual(['sale'])
+    // Nothing held any more, and no provider: back to asking every five minutes.
+    await evaluate(w.store, reader({ chargeSources: hnSource }), at(2 * MINUTE))
+    expect(w.calls.hasRevenue).toBe(2)
+    expect(options.rules[0]?.nextEvaluationAt).toEqual(at(7 * MINUTE))
   })
 })
 

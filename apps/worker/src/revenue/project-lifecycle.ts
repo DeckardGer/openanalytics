@@ -27,6 +27,7 @@ import {
   type RevenueInvoiceRow,
   type RevenueSubscriptionHeadRow,
 } from '@openanalytics/postgres'
+import { startIdleBackoffLoop } from '../idle-backoff.ts'
 import { WORKER_METRICS } from '../ingest/metrics.ts'
 import { createRateCache } from './project.ts'
 
@@ -54,6 +55,14 @@ import { createRateCache } from './project.ts'
  * currency" means anyway: today's value of the recurring book.
  */
 
+/**
+ * The wait between sweeps: 30 s while there is something to project, then
+ * 60 s, then 120 s for as long as no site has anything (`startIdleBackoffLoop`).
+ * A sweep that finds nothing is still two statements, and on an install with
+ * no payment provider that was all this loop ever did, twice a minute. The
+ * cost is that the first subscription movement after a quiet spell reaches
+ * the dashboard up to two minutes after it is stored instead of thirty seconds.
+ */
 const DEFAULT_INTERVAL_MS = 30_000
 const DEFAULT_SITE_LIMIT = 25
 const DEFAULT_BATCH_SIZE = 500
@@ -299,36 +308,35 @@ export interface LifecycleProjectionLoop {
   stop(): Promise<void>
 }
 
-export function startLifecycleProjection(deps: LifecycleProjectionDeps): LifecycleProjectionLoop {
-  let running = false
+export function startLifecycleProjection(
+  deps: LifecycleProjectionDeps,
+  /** Injected by the test of the loop's pacing; the sweep itself is tested against Postgres. */
+  once: (
+    deps: LifecycleProjectionDeps,
+  ) => Promise<LifecycleProjectionResult> = projectLifecycleOnce,
+): LifecycleProjectionLoop {
   let stopped = false
-
-  const tick = async (): Promise<void> => {
-    if (running || stopped) return
-    running = true
-    try {
-      const result = await projectLifecycleOnce({ ...deps, stopped: () => stopped })
+  const intervalMs = deps.intervalMs ?? DEFAULT_INTERVAL_MS
+  const loop = startIdleBackoffLoop({
+    delaysMs: [intervalMs, intervalMs * 2, intervalMs * 4],
+    tick: async () => {
+      const result = await once({ ...deps, stopped: () => stopped })
       if (result.lifecycleRows > 0 || result.invoiceRows > 0 || result.failed > 0) {
         deps.logger.info('revenue_lifecycle_projection_swept', { ...result })
       }
-    } catch (err) {
+      // A site that failed is a site with work left: look again at the short wait.
+      return result.sites > 0
+    },
+    onError: (err) => {
       deps.metrics.increment(WORKER_METRICS.revenueProjectionFailed, { reason: 'lifecycle_tick' })
       deps.logger.error('revenue_lifecycle_projection_tick_failed', { err, retryable: true })
-    } finally {
-      running = false
-    }
-  }
-
-  const timer = setInterval(() => void tick(), deps.intervalMs ?? DEFAULT_INTERVAL_MS)
-  timer.unref()
+    },
+  })
 
   return {
     async stop() {
       stopped = true
-      clearInterval(timer)
-      while (running) {
-        await new Promise((resolve) => setTimeout(resolve, 20))
-      }
+      await loop.stop()
     },
   }
 }

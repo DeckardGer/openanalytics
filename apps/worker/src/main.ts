@@ -770,15 +770,8 @@ if (env.DATABASE_URL) {
     envToken: env.ALERTS_TELEGRAM_BOT_TOKEN,
     readStored: env.DEPLOYMENT_SETTINGS === 'enabled',
   })
-  const alertsEvaluator = env.ALERTS_ENABLED
-    ? startAlertsEvaluator({
-        store: createAlertsEvaluatorStore(db),
-        reader: alertsReader,
-        logger,
-        metrics: serviceMetrics.metrics,
-        appBaseUrl: env.APP_BASE_URL,
-      })
-    : null
+  // Before the evaluator, which wakes it: the evaluator's first tick is
+  // queued the moment it is started.
   const alertsDelivery = env.ALERTS_ENABLED
     ? startAlertsDelivery({
         store: createAlertsDeliveryStore(db),
@@ -791,6 +784,18 @@ if (env.DATABASE_URL) {
         logger,
         metrics: serviceMetrics.metrics,
         appBaseUrl: env.APP_BASE_URL,
+      })
+    : null
+  const alertsEvaluator = env.ALERTS_ENABLED
+    ? startAlertsEvaluator({
+        store: createAlertsEvaluatorStore(db),
+        reader: alertsReader,
+        logger,
+        metrics: serviceMetrics.metrics,
+        appBaseUrl: env.APP_BASE_URL,
+        // An alert this worker just recorded is delivered now, not at the
+        // delivery loop's next idle turn.
+        onRecorded: () => alertsDelivery?.wake(),
       })
     : null
   const telegramLinks =
