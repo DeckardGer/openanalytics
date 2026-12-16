@@ -120,8 +120,10 @@ const allowlist: GrantAllowRow[] = [
   { method: 'GET', path: '/v1/sites/:site/marketing/campaigns', scope: 'revenue:read' },
 
   // Google Search Console — the two reads only, under `analytics:read` like
-  // every analytics read (the landing pages' revenue column stays owner-only
-  // inside the handler). The connection and the OAuth start have no row: which
+  // every analytics read. The landing pages' revenue column is filled only for
+  // an owner whose grant ALSO carries `revenue:read` (`servesRevenue`, the
+  // alert history's rule): the scope that reads money is checked where the
+  // money is joined. The connection and the OAuth start have no row: which
   // Google grant this install holds is not something a grant may read or change.
   {
     method: 'GET',

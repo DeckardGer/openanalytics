@@ -34,7 +34,12 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { AnalyticsService } from '../analytics/service.ts'
 import type { SearchConsoleReadConnection } from '../analytics/search-console.ts'
 import { parseCompare, parseLimit, parseRange, refuseFilters } from './analytics.ts'
-import { requireAnalyticsAccess, siteMembership, type ApiVariables } from './middleware.ts'
+import {
+  requireAnalyticsAccess,
+  servesRevenue,
+  siteMembership,
+  type ApiVariables,
+} from './middleware.ts'
 
 /**
  * Google Search Console (Postgres 0053, ClickHouse 0032): the connection, the
@@ -50,7 +55,8 @@ import { requireAnalyticsAccess, siteMembership, type ApiVariables } from './mid
  * admin and a viewer get 403, and no OAuth grant (MCP) reaches it: there is
  * no `GRANT_WRITE_ALLOWLIST` row. The two reads are for every member (they
  * are Google's numbers about search, not money), except the revenue beside a
- * landing page, which is the owner's like every revenue read.
+ * landing page, which is the owner's like every revenue read — and, for an
+ * application, only when its grant carries `revenue:read` (`servesRevenue`).
  *
  * **The OAuth flow.** `POST .../authorize` makes an encrypted state that names
  * the site and the user, and returns Google's consent URL. Google sends the
@@ -433,7 +439,11 @@ export function createSearchConsoleRoutes(deps: SearchConsoleRoutesDeps): Hono<E
           reportingCurrency: c.get('siteReportingCurrency'),
           ...range,
           limit: parseLimit(query),
-          withRevenue: membership.role === 'owner',
+          // The owner's, and through an application only when its grant
+          // carries `revenue:read` as well: this route opens to a grant under
+          // `analytics:read`, which is consent to Google's numbers and not to
+          // the money beside them.
+          withRevenue: servesRevenue(c),
         }),
       )
     })

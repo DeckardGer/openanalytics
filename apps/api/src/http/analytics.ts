@@ -14,7 +14,6 @@ import {
   propertiesForOutput,
   REFERRER_PATHS_MAX_HOSTS,
   REFERRER_PATHS_MAX_PER_HOST,
-  roleHasCapability,
   type AnalyticsFilter,
   type FunnelScope,
 } from '@openanalytics/domain'
@@ -46,7 +45,12 @@ import {
   trailingDays,
   type ParsedSearchBody,
 } from '../analytics/visitor-profiles.ts'
-import { requireAnalyticsAccess, siteMembership, type ApiVariables } from './middleware.ts'
+import {
+  requireAnalyticsAccess,
+  servesRevenue,
+  siteMembership,
+  type ApiVariables,
+} from './middleware.ts'
 import type { RateLimiter } from './rate-limit.ts'
 
 /**
@@ -875,7 +879,7 @@ export function createAnalyticsRoutes(deps: {
   // Same guards as every other analytics route — and, like every other one, not
   // reachable from the public dashboard, which mounts its own narrow surface.
   app.get(`${base}/recent-visitors`, async (c) => {
-    const { siteId, role } = c.get('membership')
+    const { siteId } = c.get('membership')
     personLevelResponse(c)
     const query = c.req.query()
     refuseFilters(query, 'The recent-visitor feed')
@@ -892,13 +896,13 @@ export function createAnalyticsRoutes(deps: {
         // Owner-only (ADR-0036 CP7): for anyone else the revenue fields are
         // ABSENT, never zero — `0` would be a claim about the business, and a
         // non-owner is not allowed to know it either way.
-        includeRevenue: roleHasCapability(role, 'revenue:read'),
+        includeRevenue: servesRevenue(c),
       }),
     )
   })
 
   app.get(`${base}/visitor`, async (c) => {
-    const { siteId, role } = c.get('membership')
+    const { siteId } = c.get('membership')
     personLevelResponse(c)
     const query = c.req.query()
     refuseFilters(query, 'A visitor trail')
@@ -912,7 +916,7 @@ export function createAnalyticsRoutes(deps: {
         ...window,
         timezone,
         visitor: parseVisitorHash(query),
-        includeRevenue: roleHasCapability(role, 'revenue:read'),
+        includeRevenue: servesRevenue(c),
       }),
     )
   })
@@ -923,7 +927,7 @@ export function createAnalyticsRoutes(deps: {
   // A POST because the body can carry the site's own user id, and a body is
   // not an access-log line the way a query string is.
   app.post(`${base}/visitors/search`, async (c) => {
-    const { siteId, role } = c.get('membership')
+    const { siteId } = c.get('membership')
     personLevelResponse(c)
     // Before the body is read: a refused search costs nothing downstream.
     const decision = deps.visitorSearchRateLimiter.check(`user:${c.get('user').id}`)
@@ -938,18 +942,18 @@ export function createAnalyticsRoutes(deps: {
         siteId,
         cacheEpoch: c.get('siteCacheEpoch'),
         ...visitorSearchInput(await readSearchBody(c.req.raw), new Date()),
-        includeRevenue: roleHasCapability(role, 'revenue:read'),
+        includeRevenue: servesRevenue(c),
       }),
     )
   })
 
   app.get(`${base}/visitor-profile`, async (c) => {
-    const { siteId, role } = c.get('membership')
+    const { siteId } = c.get('membership')
     personLevelResponse(c)
     const query = c.req.query()
     refuseFilters(query, 'A visitor profile')
     const profile = visitorProfileQuery(query, new Date())
-    const includeRevenue = roleHasCapability(role, 'revenue:read')
+    const includeRevenue = servesRevenue(c)
     return c.json(
       await service.visitorProfile({
         siteId,
@@ -964,7 +968,7 @@ export function createAnalyticsRoutes(deps: {
 
   // Funnels: ordered step sequence over the event facts, bounded and cached (§15).
   app.get(`${base}/funnel`, async (c) => {
-    const { siteId, role } = c.get('membership')
+    const { siteId } = c.get('membership')
     const range = parseRange(c.req.query())
     const steps = c.req.queries('steps') ?? []
     const funnel = parseFunnel(steps, c.req.query())
@@ -978,7 +982,7 @@ export function createAnalyticsRoutes(deps: {
         filters: parseFilters(c.req.query()),
         // Buyers and revenue per step are owner-only (ADR-0036 CP7): absent,
         // never zero, for anyone else.
-        withRevenue: roleHasCapability(role, 'revenue:read'),
+        withRevenue: servesRevenue(c),
       }),
     )
   })
