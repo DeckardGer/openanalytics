@@ -201,6 +201,25 @@ describe('the checkout reference (oa.checkoutRef, Polar linking)', () => {
     expect(normalized.checkout_reference).toBe(REF)
   })
 
+  it('gives an order with no checkout of its own its subscription’s checkout id', () => {
+    // The first payment after a trial, or any renewal: Polar creates it with no
+    // checkout, but the order expands the subscription, which keeps the
+    // checkout that started it. With it, the success page's oa:purchase still
+    // links the payment when no earlier payment of the subscription can.
+    const renewal = normalizedOf({
+      billing_reason: 'subscription_cycle',
+      checkout_id: null,
+      subscription_id: 'sub_test_1',
+      subscription: { id: 'sub_test_1', checkout_id: 'chk_started', metadata: {} },
+    })
+    expect(renewal.checkout_session_id).toBe('chk_started')
+    // An order's own checkout always wins.
+    expect(
+      normalizedOf({ subscription: { id: 'sub_test_1', checkout_id: 'chk_other' } })
+        .checkout_session_id,
+    ).toBe('chk_test_1')
+  })
+
   it('keeps nothing that is not exactly the tracker’s shape', () => {
     for (const value of [
       'user_123',

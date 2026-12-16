@@ -523,7 +523,16 @@ function normalizeOrder(
         // Stripe PaymentIntent is — so the object's own id is the join key, and
         // it is what a refund's `order_id` points back at.
         order_id: objectId,
-        checkout_session_id: asString(object['checkout_id']) ?? '',
+        // The order's own checkout, else the one that started its
+        // subscription. A renewal or the first payment after a trial has no
+        // checkout of its own, but the order expands its subscription
+        // (`OrderSubscription.checkout_id` in the OpenAPI document), and that
+        // is the checkout whose success page the buyer came back to. The
+        // matcher prefers the subscription's earliest linked payment anyway;
+        // this lets such a payment link when there is none.
+        checkout_session_id:
+          asString(object['checkout_id']) ||
+          (asString(asRecord(object['subscription'])?.['checkout_id']) ?? ''),
         client_reference_id: siteReference(object),
         customer_id: referenceId(object['customer_id'], object['customer']),
         subscription_id: referenceId(object['subscription_id'], object['subscription']),
