@@ -64,6 +64,7 @@ import {
   isSubstring,
   type FilterClause,
 } from "@/lib/analytics-filters";
+import { screenTakesFilters } from "@/lib/filter-screens";
 import { resolveReferrer } from "@/lib/referrers";
 import { cn } from "@/lib/utils";
 
@@ -338,9 +339,8 @@ function FilterChip({
 /**
  * The active filters, as a storey above the tab row. It follows the
  * transcript storey's contract exactly (the storey only fades, the bar's
- * measured springs do all the growing) and it draws only while the
- * overview is on screen,
- * because the overview is the one screen the filters describe. Removing
+ * measured springs do all the growing) and it draws only on the screens the
+ * filters describe, the overview and the funnels (`screenTakesFilters`). Removing
  * the last chip removes the storey, and the bar springs back to the row.
  *
  * Up to two names in a dimension are two chips, each with its own mark, its
@@ -934,14 +934,15 @@ export function TabBar() {
 
           <div className="w-fit" ref={measureRef}>
           {/* the filter tray storey, same contract as the transcript: the
-              storey fades, the measured springs grow. Overview only: the
-              filters describe that screen and no other, and only while no
+              storey fades, the measured springs grow. Only on the screens
+              the filters describe (the overview and the funnels,
+              `screenTakesFilters`), and only while no
               face has taken the bar over, because a tray above the feedback sheet
               would be two unrelated storeys pretending to be one panel. */}
           <AnimatePresence initial={false}>
             {surface === "none" &&
             filters.active &&
-            (pathname === base || pathname.startsWith(`${base}?`)) ? (
+            screenTakesFilters(pathname, base) ? (
               <motion.div
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0, transition: { duration: 0.1 } }}

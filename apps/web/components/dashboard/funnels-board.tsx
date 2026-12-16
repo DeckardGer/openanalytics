@@ -14,6 +14,7 @@ import { useParams } from "next/navigation";
 import { AnimatePresence, motion, type Variants } from "motion/react";
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { FlowDialog } from "@/components/dashboard/flow-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,6 +37,7 @@ import {
   type FunnelDefinition,
   type FunnelScope,
 } from "@/lib/api";
+import { describeClause } from "@/lib/analytics-filters";
 import { formatMoney } from "@/lib/currencies";
 import {
   editableStep,
@@ -43,6 +45,7 @@ import {
   stepLabel,
   storedStep,
 } from "@/lib/funnel-steps";
+import { funnelReadInput, funnelReadKey } from "@/lib/funnel-read";
 import { MOCK_CUSTOM_EVENTS, MOCK_PAGES, mockSiteBySlug } from "@/lib/mock";
 import { useApi } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
@@ -50,7 +53,10 @@ import { cn } from "@/lib/utils";
 /**
  * Funnels — saved definitions (`GET/POST/PATCH/DELETE .../funnels`) over the
  * existing compute call (`GET .../analytics/funnel`). The definitions store
- * nothing but parameters; opening one runs it over the last 30 days.
+ * nothing but parameters; opening one runs it over the last 30 days, through
+ * the site's session filter when one is on: the same chips as the overview,
+ * from the same provider and the same URL `filters` value, so a funnel opened
+ * from a filtered overview is the funnel of those visits.
  *
  * Read is any member; create/edit/archive need `site:settings` (owner and
  * admin) — a viewer sees the list and the readings, never the editor.
@@ -412,13 +418,15 @@ function FunnelDetailModal({
   onClose: () => void;
 }) {
   const [hovered, setHovered] = React.useState<number | null>(null);
+  const { active: filtered, clauses, filtersParam, clearFilters } =
+    useAnalyticsFilters();
   const readings = useApi<PlotStep[]>(
     () =>
-      getAnalyticsFunnel(siteId, rangeForInterval("30d"), {
-        steps: [...def.steps],
-        window_ms: def.window_ms,
-        scope: def.scope,
-      }).then((response) =>
+      getAnalyticsFunnel(
+        siteId,
+        rangeForInterval("30d"),
+        funnelReadInput(def, filtersParam)
+      ).then((response) =>
         response.steps.map((step) => ({
           label: stepLabel(step.key),
           value: step.count,
@@ -434,7 +442,7 @@ function FunnelDetailModal({
         }))
       ),
     () => mockReadings(def),
-    `${siteId}:${def.id}`
+    funnelReadKey(siteId, def.id, filtersParam)
   );
 
   // Measure the funnel box ourselves — nivo's ResponsiveWrapper mis-measured
@@ -509,7 +517,8 @@ function FunnelDetailModal({
               <motion.div variants={MODAL_ITEM} className="px-10 pb-5 pt-10">
                 <p className="text-lg font-medium tracking-tight">{def.name}</p>
                 <p className="mt-0.5 text-sm text-muted-foreground">
-                  Last 30 days · {windowLabel(def.window_ms)} window ·{" "}
+                  Last 30 days · {filtered ? "filtered · " : ""}
+                  {windowLabel(def.window_ms)} window ·{" "}
                   {readings.phase === "ready" && !silent ? (
                     <>
                       <span className="font-medium tabular-nums text-foreground/80">
@@ -521,6 +530,22 @@ function FunnelDetailModal({
                     "conversion by step"
                   )}
                 </p>
+                {/* The modal covers the tab bar's tray, so the filter it was
+                    computed through is spelled out here: a funnel of some
+                    visits must never read as the funnel of all of them. */}
+                {filtered ? (
+                  <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+                    Visits where{" "}
+                    {clauses.map((clause, index) => (
+                      <React.Fragment key={describeClause(clause)}>
+                        {index > 0 ? " and " : null}
+                        <span className="text-foreground/80">
+                          {describeClause(clause)}
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </p>
+                ) : null}
               </motion.div>
 
               {readings.phase === "loading" ? (
@@ -533,24 +558,60 @@ function FunnelDetailModal({
                   <p className="max-w-sm text-sm text-muted-foreground">
                     {readings.error.body}
                   </p>
-                  {readings.error.retryable ? (
-                    <Button
-                      onClick={readings.reload}
-                      size="sm"
-                      variant="secondary"
-                    >
-                      Try again
-                    </Button>
-                  ) : null}
+                  {/* A refusal of the filtered funnel (a clause the read
+                      cannot take, a filtered range too long) gets the same
+                      way out as the overview's filtered cards: the funnel
+                      without the chips, since the same request would only be
+                      refused again. */}
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {readings.error.retryable ? (
+                      <Button
+                        onClick={readings.reload}
+                        size="sm"
+                        variant="secondary"
+                      >
+                        Try again
+                      </Button>
+                    ) : null}
+                    {filtered ? (
+                      <Button onClick={clearFilters} size="sm" variant="ghost">
+                        Clear filters
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
               ) : silent ? (
                 <div className="flex h-[380px] flex-col items-center justify-center gap-2 px-10 text-center">
-                  <p className="text-sm font-medium">No matching traffic yet</p>
-                  <p className="max-w-sm text-sm leading-6 text-muted-foreground">
-                    Nothing entered this funnel in the last 30 days. Check the
-                    first step&apos;s key: a page path like /pricing, or an
-                    event name.
-                  </p>
+                  {filtered ? (
+                    <>
+                      <p className="text-sm font-medium">
+                        No matching traffic for these filters
+                      </p>
+                      <p className="max-w-sm text-sm leading-6 text-muted-foreground">
+                        None of the filtered visits entered this funnel in the
+                        last 30 days.
+                      </p>
+                      <Button
+                        className="mt-1"
+                        onClick={clearFilters}
+                        size="sm"
+                        variant="secondary"
+                      >
+                        Clear filters
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-sm font-medium">
+                        No matching traffic yet
+                      </p>
+                      <p className="max-w-sm text-sm leading-6 text-muted-foreground">
+                        Nothing entered this funnel in the last 30 days. Check
+                        the first step&apos;s key: a page path like /pricing,
+                        or an event name.
+                      </p>
+                    </>
+                  )}
                 </div>
               ) : (
                 <>

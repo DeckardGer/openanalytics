@@ -19,9 +19,9 @@ export default function SiteLayout({
     /* Here and not on the overview page, because the two consumers live in
        different trees: the cards under `children` read the clauses, and the
        tab bar renders them as its filter tray. The provider is the one
-       ancestor both share. Screens that never filter (realtime, funnels)
-       simply hold an empty clause set, and the tray only draws on the
-       overview anyway. */
+       ancestor both share. Only the overview and the funnels read through
+       it (`screenTakesFilters`); the other screens never send it, and the
+       tray draws only on those two. */
     <FilterProvider>
       {/* one step wider than the sites picker (5xl); the gate swaps the
           screens for the blocked/deleting lifecycle states (§15/§17) */}

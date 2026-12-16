@@ -32,6 +32,7 @@ export default function FunnelsDocsPage() {
             "Visitor funnels can span days with a consented cookie or a matching identify() reference. Cookieless visitors without that reference start again at UTC midnight.",
             "Owners also see, under each step, how many of the people who reached it bought something in the range and what they paid.",
             "Funnels are computed over the range you pick, like every other view; change the range and the funnel recomputes.",
+            "With a filter on (the overview's, carried to the Funnels tab, or one added with its own Filter button), a funnel counts only the visits the filter keeps. Events sent without a session belong to no visit, so they are outside a filtered funnel.",
             "Owners and admins edit funnels; viewers see results read-only.",
           ]}
         />

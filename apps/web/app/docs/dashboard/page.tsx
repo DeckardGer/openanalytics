@@ -188,7 +188,9 @@ export default function DashboardDocsPage() {
           appears as marks on the bar at the bottom of the screen &mdash; a
           favicon, a flag, a device glyph &mdash; and each mark clears on its
           own. The filter is in the page address, so a filtered view survives
-          a reload and can be sent to someone.
+          a reload and can be sent to someone. The{" "}
+          <DocLink slug="funnels">Funnels</DocLink> tab reads through the same
+          filter.
         </p>
         <p>
           There are two ways to add one. <strong>Click a row</strong> in any
@@ -279,6 +281,7 @@ https://example.com/pricing?ref=newsletter`}</DocCode>
         <DocList
           items={[
             "The interval picker covers today, yesterday, the last 7 and 30 days, month and year views, 6 and 12 months, and All time (anchored at your site's first event).",
+            "Pin the ranges you use from the picker: pinned ones come first, in the order you put them, and Pinned only hides the rest behind More. From the keyboard, P pins or unpins the range in focus and Alt+↑/↓ moves a pinned one. Pins are yours and per site, kept in this browser.",
             "Comparisons show the preceding equal-length period beside the current one, so a delta is always against something concrete.",
             "The chart picks its own grain honestly: hours for a day, days for a month, ISO weeks for 6 and 12 months. Weekly unique visitors are merged server-side, never summed from days, so uniques stay true.",
           ]}

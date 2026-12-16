@@ -8,6 +8,29 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Added
+
+- **Funnels follow the filters.** The Funnels screen reads the same filter
+  set as the overview: the same Filter button, the same chips in the tab
+  bar's tray, the same `filters` value in the URL, which now survives moving
+  between the two screens. Opening a funnel computes it over the filtered
+  visits only, and the funnel says which filter it was read through. A
+  filtered funnel the api refuses shows the refusal with a way to clear the
+  filters, like the overview's filtered cards.
+- **Pinned date ranges.** The range menu's ranges can be pinned, per user
+  and per site: pinned ranges lead the menu in your own order, and "Pinned
+  only" folds the rest behind a "More". From the keyboard, the arrow keys walk
+  the menu, P pins or unpins a range and Alt+↑/↓ moves a pinned one. Pins are
+  kept in the browser, so a second browser starts with none.
+
+### Fixed
+
+- **Even cohort columns.** The month columns of the Revenue page's cohort
+  table are all the same width; the recent months, empty in most rows, no
+  longer come out narrower than the full ones.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

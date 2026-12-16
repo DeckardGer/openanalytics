@@ -1,5 +1,6 @@
 "use client";
 
+import { useParams, usePathname } from "next/navigation";
 import * as React from "react";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ import {
   type FilterDimension,
   type FilterOperator,
 } from "@/lib/analytics-filters";
+import { screenTakesFilters } from "@/lib/filter-screens";
 import { cn } from "@/lib/utils";
 
 /**
@@ -36,7 +38,9 @@ import { cn } from "@/lib/utils";
  *
  * The chips themselves render in the tab bar's filter tray (`TabBar`),
  * which is why the provider sits in the site layout: the cards and the bar
- * are different trees, and this is the one ancestor both share.
+ * are different trees, and this is the one ancestor both share. The screens
+ * that read through it are the overview and the funnels
+ * (`screenTakesFilters`).
  *
  * A clause is added two ways. A row press (`addFilter`) says "this one too":
  * the value joins the chip its dimension already has, and with the exclude
@@ -211,6 +215,24 @@ export function FilterProvider({
   React.useEffect(() => {
     latest.current = clauses;
   }, [clauses]);
+  /**
+   * The set survives moving between screens (this provider sits in the site
+   * layout), but the URL does not: a tab is a plain link, so arriving on the
+   * funnels from a filtered overview, or coming back, lands on a URL with no
+   * `filters` in it while the chips are still on. Written back on arrival at
+   * a screen the filter describes, so a reload there, or the link pasted to
+   * a teammate, keeps the slice the screen is showing. A public share has no
+   * `site` segment and no second screen, and is left alone.
+   */
+  const pathname = usePathname();
+  const site = useParams<{ site?: string }>()?.site;
+  React.useEffect(() => {
+    if (site === undefined || latest.current.length === 0) return;
+    if (!screenTakesFilters(pathname, `/dashboard/${site}`)) return;
+    if (new URLSearchParams(window.location.search).has("filters")) return;
+    writeUrl(latest.current);
+  }, [pathname, site, writeUrl]);
+
   const edit = React.useCallback(
     (change: (current: readonly FilterClause[]) => readonly FilterClause[]) => {
       const current = latest.current;

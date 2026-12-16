@@ -3,6 +3,7 @@
 import { ArrowDown01Icon } from "hugeicons-react";
 import * as React from "react";
 import { AnalyticsCardBody } from "@/components/dashboard/analytics-card";
+import { CohortTable } from "@/components/dashboard/cohort-table";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { InfoTip } from "@/components/dashboard/stat-card";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -19,7 +20,6 @@ import {
 } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
 import {
-  cohortShade,
   cohortWindow,
   formatAverageMoney,
   formatLifetime,
@@ -350,84 +350,6 @@ function Cohorts({ siteId }: { siteId: string }) {
           {(data) => <CohortTable data={data} />}
         </AnalyticsCardBody>
       </SquircleSurface>
-    </div>
-  );
-}
-
-function CohortTable({ data }: { data: LifetimeValueCohortsResponse }) {
-  const width = Math.max(0, ...data.cohorts.map((cohort) => cohort.months.length));
-  const max = Math.max(
-    0,
-    ...data.cohorts.flatMap((cohort) =>
-      cohort.months.map((month) => month.cumulative_revenue_per_customer_minor ?? 0)
-    )
-  );
-  const monthName = (month: string) =>
-    new Date(`${month}-15T00:00:00.000Z`).toLocaleDateString("en-US", {
-      month: "short",
-      year: "2-digit",
-      timeZone: "UTC",
-    });
-
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-separate border-spacing-0.5 text-xs tabular-nums">
-        <thead>
-          <tr className="text-muted-foreground">
-            <th className="sticky left-0 bg-[#f6f6f6] pr-2 text-left font-normal">
-              Cohort
-            </th>
-            <th className="pr-2 text-right font-normal">Customers</th>
-            {Array.from({ length: width }, (_, offset) => (
-              <th className="px-1 text-right font-normal" key={offset}>
-                M{offset}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {data.cohorts.map((cohort) => (
-            <tr key={cohort.month}>
-              <th className="sticky left-0 whitespace-nowrap bg-[#f6f6f6] pr-2 text-left font-normal text-foreground/80">
-                {monthName(cohort.month)}
-              </th>
-              <td className="pr-2 text-right text-muted-foreground">
-                {cohort.customers.toLocaleString("en-US")}
-              </td>
-              {Array.from({ length: width }, (_, offset) => {
-                const month = cohort.months[offset];
-                const value = month?.cumulative_revenue_per_customer_minor ?? null;
-                return (
-                  <td
-                    className="whitespace-nowrap rounded px-1.5 py-1 text-right"
-                    key={offset}
-                    style={
-                      month
-                        ? {
-                            backgroundColor: `color-mix(in srgb, #296FF0 ${Math.round(
-                              cohortShade(value, max) * 35
-                            )}%, transparent)`,
-                          }
-                        : undefined
-                    }
-                    title={
-                      month
-                        ? `${formatMoney(month.revenue_minor, data.currency)} in month ${offset}; ${month.paying_customers} paying`
-                        : undefined
-                    }
-                  >
-                    {month === undefined
-                      ? ""
-                      : value === null
-                        ? "—"
-                        : formatMoney(Math.round(value), data.currency)}
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }
