@@ -371,6 +371,13 @@ services:
     image: ${OA_IMAGE_REPO:-openanalytics}/api:${OA_IMAGE_TAG:-local}
     container_name: oa-api
     env_file: env/api.env
+    environment:
+      # Visitor search by the site's own user id: the collector's internal
+      # listener, which holds the hashing key. Set here rather than in the env
+      # file so an install generated before visitor search — and the
+      # `docker-compose.keys.yml` route, which extends this file — have it too.
+      # Never the public collector URL: the api does not fall back to it.
+      COLLECTOR_INTERNAL_URL: http://collector:8086
     healthcheck: *node-healthcheck
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -392,6 +399,11 @@ services:
     image: ${OA_IMAGE_REPO:-openanalytics}/collector:${OA_IMAGE_TAG:-local}
     container_name: oa-collector
     env_file: env/collector.env
+    environment:
+      # The api's identify() lookup listens here, not on the public PORT that
+      # Caddy proxies. Published nowhere: only the api reaches it, over this
+      # compose network.
+      IDENTIFY_LOOKUP_PORT: 8086
     volumes:
       # City-schema GeoIP database, if you have one. Unset, every event carries
       # null geo — a degradation, never a failure. See SELF-HOSTING.md.

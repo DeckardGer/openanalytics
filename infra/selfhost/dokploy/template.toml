@@ -125,6 +125,16 @@ content = """
 		}
 	}
 
+	# Nothing under /internal/ is public: the collector's internal listener
+	# (8086) is never proxied, and this refuses the path on the public one too.
+	@collector_internal {
+		host {$OA_COLLECTOR_HOST}
+		path /internal/*
+	}
+	handle @collector_internal {
+		respond 404
+	}
+
 	@collector host {$OA_COLLECTOR_HOST}
 	handle @collector {
 		reverse_proxy collector:8083 {

@@ -10,7 +10,7 @@ import {
 } from '@openanalytics/redis'
 import { bootstrapService } from './bootstrap.ts'
 import { createApp } from './app.ts'
-import type { IdentifyLookupOptions } from './identify-lookup.ts'
+import { createIdentifyLookupApp, type IdentifyLookupOptions } from './identify-lookup.ts'
 import type { CollectorDeps } from './deps.ts'
 import { createFallbackLimiter } from './fallback-limiter.ts'
 import { createGeoLookupFromFile } from './geoip.ts'
@@ -247,15 +247,37 @@ const app = createApp({
   ...(trackerConfigStore === undefined ? {} : { trackerConfigStore }),
   ...(trackerScript === undefined ? {} : { trackerScript }),
   ...(ingest === undefined ? {} : { ingest }),
-  ...(identifyLookup === undefined ? {} : { identifyLookup }),
 })
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   logger.info('service_started', { port: info.port })
 })
 
+// The identify() lookup's own listener: a port no blueprint publishes and no
+// ingress routes to, so the route is reachable from the api on the internal
+// network and from nowhere else. Sharing the public port would put it behind
+// every proxy rule that forwards "everything else" to the collector.
+if (identifyLookup !== undefined && env.IDENTIFY_LOOKUP_PORT === env.PORT) {
+  throw new Error('IDENTIFY_LOOKUP_PORT must differ from PORT: the lookup is never public')
+}
+const internalServer =
+  identifyLookup === undefined
+    ? null
+    : serve(
+        {
+          fetch: createIdentifyLookupApp({ service, logger, metrics, lookup: identifyLookup })
+            .fetch,
+          port: env.IDENTIFY_LOOKUP_PORT,
+          ...(env.IDENTIFY_LOOKUP_HOSTNAME ? { hostname: env.IDENTIFY_LOOKUP_HOSTNAME } : {}),
+        },
+        (info) => {
+          logger.info('identify_lookup_listening', { port: info.port })
+        },
+      )
+
 function shutdown(signal: string): void {
   logger.info('service_stopping', { signal })
+  internalServer?.close()
   server.close(() => {
     void Promise.allSettled([
       // First, so the final counters reach the last push before the sockets go.

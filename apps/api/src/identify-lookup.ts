@@ -48,6 +48,65 @@ export function identifyLookupUnavailable(status?: number): ApiError {
   )
 }
 
+/** Longest response the api reads: `{"user_id":"<64 hex>","key_version":N}`. */
+const MAX_RESPONSE_BYTES = 1_024
+
+/** Reads at most `MAX_RESPONSE_BYTES`, cancelling the stream past it. */
+async function readBoundedText(response: Response): Promise<string | null> {
+  if (response.body === null) return ''
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > MAX_RESPONSE_BYTES) {
+      await reader.cancel().catch(() => undefined)
+      return null
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/**
+ * Where the lookup goes, decided once at boot from what the operator stated.
+ *
+ * The request carries a raw user id, so the api never infers the address:
+ * `COLLECTOR_INTERNAL_URL` or nothing — never a fallback to the public
+ * `COLLECTOR_BASE_URL`, which is an internet ingress (and does not serve the
+ * lookup at all since it moved to its own listener). An address that *is*
+ * public — the public collector's origin, or anything an operator marked
+ * public with `IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL` — is taken only over
+ * `https:` and only with that opt-in.
+ */
+export function resolveIdentifyLookupUrl(env: {
+  readonly COLLECTOR_INTERNAL_URL?: string | undefined
+  readonly COLLECTOR_BASE_URL?: string | undefined
+  readonly IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL: boolean
+}):
+  | { readonly url: string }
+  | {
+      readonly url: null
+      readonly reason: 'not_configured' | 'public_url_not_allowed' | 'public_url_not_https'
+    } {
+  const stated = env.COLLECTOR_INTERNAL_URL
+  if (stated === undefined || stated === '') return { url: null, reason: 'not_configured' }
+  const target = new URL(stated)
+  const publicOrigin =
+    env.COLLECTOR_BASE_URL === undefined || env.COLLECTOR_BASE_URL === ''
+      ? null
+      : new URL(env.COLLECTOR_BASE_URL).host
+  const isPublic = env.IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL || target.host === publicOrigin
+  if (isPublic) {
+    if (!env.IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL)
+      return { url: null, reason: 'public_url_not_allowed' }
+    if (target.protocol !== 'https:') return { url: null, reason: 'public_url_not_https' }
+  }
+  return { url: stated }
+}
+
 export class HttpIdentifyHasher implements IdentifyHasher {
   readonly #url: string
   readonly #options: HttpIdentifyHasherOptions
@@ -75,36 +134,50 @@ export class HttpIdentifyHasher implements IdentifyHasher {
       lifetimeMs: SIGNATURE_LIFETIME_MS,
     })
 
+    // One deadline for the whole exchange — connect, headers and body — so a
+    // collector that answers slowly, or never finishes answering, holds a
+    // search for at most this long.
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.#options.timeoutMs ?? 5_000)
-    let response: Response
+    let status: number | undefined
+    let text: string | null
     try {
-      response = await this.#fetch(this.#url, {
+      const response = await this.#fetch(this.#url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...headers },
         body,
         signal: controller.signal,
+        // Never followed: a redirect would re-send the body — a raw user id —
+        // to wherever it points. A 3xx is an unavailable lookup like any other.
+        redirect: 'manual',
       })
-    } catch {
+      status = response.status
+      if (response.type === 'opaqueredirect' || status < 200 || status > 299) {
+        await response.body?.cancel().catch(() => undefined)
+        throw identifyLookupUnavailable(status === 0 ? undefined : status)
+      }
+      text = await readBoundedText(response)
+    } catch (error) {
+      if (error instanceof ApiError) throw error
       // The cause is dropped on purpose: a fetch error can carry the request.
-      throw identifyLookupUnavailable()
+      throw identifyLookupUnavailable(status)
     } finally {
       clearTimeout(timer)
     }
 
-    if (!response.ok) throw identifyLookupUnavailable(response.status)
+    if (text === null) throw identifyLookupUnavailable(status)
     let payload: unknown
     try {
-      payload = await response.json()
+      payload = JSON.parse(text)
     } catch {
-      throw identifyLookupUnavailable(response.status)
+      throw identifyLookupUnavailable(status)
     }
     const userId =
       typeof payload === 'object' && payload !== null
         ? (payload as Record<string, unknown>)['user_id']
         : undefined
     if (typeof userId !== 'string' || !/^[0-9a-f]{64}$/.test(userId)) {
-      throw identifyLookupUnavailable(response.status)
+      throw identifyLookupUnavailable(status)
     }
     return userId
   }

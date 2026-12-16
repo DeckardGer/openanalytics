@@ -33,6 +33,18 @@ const SENSITIVE_KEY_PATTERNS: readonly RegExp[] = [
   // Write-only ingest identifier (docs snapshot 01 §3.2). Not a read
   // credential, but a leaked one still forges events; logs carry `site_id`.
   /tracking[-_]?key/i,
+  // The site's own id for a person, raw — the identify() lookup's body field
+  // (`apps/collector/src/identify-lookup.ts`). Never logged, at any depth.
+  /external[-_]?user[-_]?id/i,
+  // The service-signature headers. The body hash matters most: the lookup's
+  // body is two short fields, so its SHA-256 is a dictionary away from the
+  // user id inside it. The rest travel with it and say nothing worth keeping.
+  /^x-oa-(scheme|key-id|audience|issued-at|expires-at|nonce|body-sha256)$/i,
+  /body[-_]?sha256/i,
+  // Per-person pseudonyms of visitor search: the hashed user ids a search
+  // binds, and the identity context a user-id search hands out.
+  /^user[-_]?ids$/i,
+  /^identity[-_]?context$/i,
 ]
 
 /**

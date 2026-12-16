@@ -388,8 +388,9 @@ services:
       APP_BASE_URL: https://${APP_DOMAIN}
       COLLECTOR_BASE_URL: https://${COLLECTOR_DOMAIN}
       # Visitor search hashes the site's own user id on the collector, which
-      # holds the identity key; the api calls it on the internal network.
-      COLLECTOR_INTERNAL_URL: http://collector:8083
+      # holds the identity key; the api calls its internal listener (8086) on
+      # the internal network. Never the public collector URL.
+      COLLECTOR_INTERNAL_URL: http://collector:8086
       AUTH_TRUSTED_ORIGINS: https://${APP_DOMAIN}
       PRODUCT_NAME: Open Analytics
       AUTH_SECRET: ${AUTH_SECRET}
@@ -438,6 +439,10 @@ services:
       # here: the identify() lookup behind visitor search. The gateway's key
       # volume holds that public half and nothing else, so it is shared.
       QUERY_SIGNING_PUBLIC_KEY_FILE: /keys/query.public.pem
+      # That lookup's own listener. Not the routed PORT, and not exposed: the
+      # proxy only ever routes this host to 8083, so 8086 is reachable from the
+      # api on the internal network and from nowhere else.
+      IDENTIFY_LOOKUP_PORT: 8086
     volumes:
       # Not read-only: `docker cp` into the running container is the documented
       # way to refresh the database or swap in MaxMind.

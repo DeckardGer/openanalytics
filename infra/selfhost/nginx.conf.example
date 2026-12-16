@@ -132,6 +132,13 @@ server {
         add_header Access-Control-Allow-Origin "*";
     }
 
+    # Nothing under /internal/ is public. The collector's internal listener
+    # (8086, the api's identify() lookup) is never proxied; this refuses the
+    # path on the public port as well.
+    location /internal/ {
+        return 404;
+    }
+
     location / {
         proxy_pass http://collector:8083;
 
