@@ -288,6 +288,31 @@ describe('the `order_id` exemption (M12 CP7 defect 1)', () => {
     expect(sanitizeProperties({ order_id: withRun }).properties['order_id']).not.toBe(withRun)
   })
 
+  it('keeps a UUID-shaped id whole, even with nine digits in a row (Polar)', () => {
+    // Polar's ids are UUIDs: hex, so a decimal digit is ten chances in sixteen,
+    // and a run of nine through the dashes is common rather than a few in a
+    // million. Each of these was partly redacted and so could never match its
+    // order. A UUID has a fixed 8-4-4-4-12 shape that no card or phone number
+    // is written in, so that shape is safe to keep whole.
+    for (const id of [
+      '12345678-9abc-4def-8123-456789abcdef',
+      '0f1e2d3c-4b5a-4968-8776-655443322110',
+      '01935a6e-1234-7567-8901-234567890123',
+      'oa_01935a6e-1234-7567-8901-234567890123',
+    ]) {
+      expect(sanitizeProperties({ order_id: id }).properties['order_id'], id).toBe(id)
+    }
+    // Only under `order_id`, and only the exact shape.
+    expect(
+      sanitizeProperties({ note: '12345678-9abc-4def-8123-456789abcdef' }).properties['note'],
+    ).toBe('[redacted]')
+    expect(
+      sanitizeProperties({ order_id: '123456789-9abc-4def-8123-456789abcdef' }).properties[
+        'order_id'
+      ],
+    ).not.toBe('123456789-9abc-4def-8123-456789abcdef')
+  })
+
   it('leaves every other key behaving exactly as before', () => {
     // The regression guard. One key changed; nothing else may have.
     const { properties, dropped } = sanitizeProperties({
