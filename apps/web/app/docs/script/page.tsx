@@ -111,6 +111,14 @@ export default function ScriptOptionsPage() {
           long number reads <Code>[redacted]</Code>.
         </p>
         <p>
+          For a site with Attributed revenue on, a page whose address carries
+          a Polar <Code>checkout_id</Code> (a checkout&apos;s success page)
+          sends one <Code>oa:purchase</Code> conversion with that id, and{" "}
+          <Code>oa.checkoutRef()</Code> sends one <Code>oa:checkout</Code>{" "}
+          conversion with the reference it returns. That is how a payment is
+          linked to its visit; see <DocLink slug="revenue">revenue</DocLink>.
+        </p>
+        <p>
           Site-level behaviour (heartbeat cadence, redacted query keys,
           no-code rules, sampling) comes from your site&apos;s configuration
           and updates without touching the snippet.

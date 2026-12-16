@@ -43,11 +43,85 @@ export default function RevenueDocsPage() {
         </p>
       </DocSection>
 
+      <DocSection title="Linking Polar payments to visits">
+        <p>
+          A payment counts toward a source, a campaign, a funnel or lifetime
+          value by channel only when it is linked to the visit that produced
+          it. For Polar there are two links, and you can use both: they name
+          the same visitor, so a payment is never counted twice. Turn{" "}
+          <strong>Attributed revenue</strong> on first (below); until you do,
+          neither is sent. A subscription&apos;s renewals and plan changes
+          need nothing of their own: each one takes the link of the
+          subscription&apos;s first payment.
+        </p>
+        <p>
+          <strong>1. The success page (no code).</strong> Send the buyer back
+          to a page that has the script on it, with Polar&apos;s{" "}
+          <Code>checkout_id</Code> in the address. The script sees it and
+          sends an <Code>oa:purchase</Code> conversion carrying that id, and
+          the order Polar creates carries the same id. On a checkout you
+          create, set the success URL; on a checkout link, set it in the
+          link&apos;s settings in Polar. The <Code>@polar-sh/nextjs</Code>{" "}
+          Checkout handler adds <Code>checkout_id</Code> for you.
+        </p>
+        <DocCode caption="success URL">{`https://example.com/thanks?checkout_id={CHECKOUT_ID}`}</DocCode>
+        <p>
+          <strong>2. A checkout reference (survives a closed tab).</strong>{" "}
+          <Code>oa.checkoutRef()</Code> returns a reference for this page
+          (<Code>oa_</Code> and a random id; it names the checkout, not the
+          person) and records it against the visitor. Put it in the
+          checkout&apos;s metadata as <Code>oa_ref</Code>, or in a checkout
+          link&apos;s <Code>reference_id</Code>; Polar copies it onto the
+          order and the subscription. Call it when the visitor starts
+          checkout, after the script has loaded.
+        </p>
+        <DocCode caption="Next.js, app/api/checkout/route.ts (your own route)">{`export async function POST(request: Request) {
+  const { productId, ref } = await request.json();
+  const response = await fetch("https://api.polar.sh/v1/checkouts/", {
+    method: "POST",
+    headers: {
+      authorization: \`Bearer \${process.env.POLAR_ACCESS_TOKEN}\`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      products: [productId],
+      success_url: "https://example.com/thanks?checkout_id={CHECKOUT_ID}",
+      metadata: typeof ref === "string" ? { oa_ref: ref } : {},
+    }),
+  });
+  const checkout = await response.json();
+  return Response.json({ url: checkout.url });
+}`}</DocCode>
+        <DocCode caption="browser, on the buy button">{`const res = await fetch("/api/checkout", {
+  method: "POST",
+  body: JSON.stringify({ productId: "<product id>", ref: window.oa?.checkoutRef?.() }),
+});
+location.href = (await res.json()).url;`}</DocCode>
+        <DocCode caption="with the @polar-sh/nextjs Checkout handler">{`const metadata = encodeURIComponent(JSON.stringify({ oa_ref: window.oa?.checkoutRef?.() }));
+location.href = \`/api/checkout?products=<product id>&metadata=\${metadata}\`;`}</DocCode>
+        <DocCode caption="a Polar checkout link">{`<a href="https://buy.polar.sh/polar_cl_..." data-polar-link>Buy</a>
+<script>
+  document.querySelectorAll("a[data-polar-link]").forEach((a) =>
+    a.addEventListener("click", () => {
+      const ref = window.oa?.checkoutRef?.();
+      if (ref) a.href = a.href.split("?")[0] + "?reference_id=" + ref;
+    }),
+  );
+</script>`}</DocCode>
+        <p>
+          Only a value of exactly that shape is read back, so a reference
+          your own code stores under <Code>reference_id</Code> is left alone.
+          You don&apos;t need to fire <Code>oa.conversion</Code> yourself on a
+          Polar success page: the script already does, and a second one would
+          count the purchase twice.
+        </p>
+      </DocSection>
+
       <DocSection title="Attribution is opt-in, and it asks something of you">
         <p>
           Revenue totals need nothing from your visitors. Tying a payment back
           to the visit that produced it is different on both counts: you turn{" "}
-          <strong>Attributed revenue</strong> on when connecting Stripe — until
+          <strong>Attributed revenue</strong> on when connecting Stripe or Polar — until
           you do, the script sends no <Code>order_id</Code> at all and the
           conversion is just a count — and the linking itself carries a consent
           obligation you meet as the controller of your site.
@@ -106,7 +180,10 @@ export default function RevenueDocsPage() {
 });`}</DocCode>
         <p>
           Both sides are hashed with the same site-scoped derivation and
-          joined without either value ever being stored raw. This yields
+          joined on the hash. The reference your server gives the payment
+          provider arrives with the payment and is kept as received beside
+          it (the service that receives it cannot hash it); it is never
+          shown or returned. This yields
           confidence &quot;linked&quot;: it identifies the person rather
           than the order, which is exactly what makes it the fallback. See{" "}
           <DocLink slug="identify">identify</DocLink> for the rules.
@@ -119,6 +196,7 @@ export default function RevenueDocsPage() {
             "Net revenue with its parts printed: gross, refunds, disputes, fees. A flat month of quiet trading and a flat month of heavy refunds look different here, on purpose.",
             "Gross and net share one chart; the gap between the lines is the cost of doing business.",
             "Payments the join could not attribute still count in every total; they simply have no journey. There is no IP matching and no time-proximity guessing, by policy.",
+            "A subscription's later payments (renewals and plan changes) take the visitor and touches of its first linked payment, so recurring revenue stays with the source that brought the subscriber. The transaction says it was matched through the subscription.",
             "Currencies that could not be converted are listed beside the totals rather than silently dropped.",
             "Revenue by source or entry page groups paid orders by the first or last touch's referrer, UTM source, medium, campaign or landing page. Subscription renewals and plan changes count toward a row's revenue but not its orders or buyers, so the conversion rate is about first purchases. For ranges up to 92 days each row also shows visitors, conversion rate and revenue per visitor.",
             "On the overview, the Sources card and the Entry pages cut show each row's last-touch revenue beside its visitors, and can rank the rows by it. Only the site's owner sees it, and it is hidden while a filter is on.",
