@@ -294,6 +294,29 @@ function parseClientAddress(raw: string): ParsedAddress | null {
   return address === null ? null : unmapped(address)
 }
 
+/**
+ * One bare IPv4 or IPv6 address in its single canonical spelling, or `null`.
+ *
+ * For an address a caller *states* rather than one a socket reported — the
+ * first-party proxy's `X-OA-Client-IP`. The same address has many spellings
+ * (`::ffff:203.0.113.7` and `203.0.113.7`, `2001:DB8:0::7` and
+ * `2001:db8::7`), and everything keyed on the text — the visitor id, the
+ * rate-limit bucket — would otherwise count one visitor as several. So the
+ * result is IPv4 dotted decimal for an IPv4 or IPv4-mapped address, and
+ * RFC 5952 for every other IPv6 address.
+ *
+ * Stricter than `parseClientAddress` on purpose: no port, no brackets, no zone
+ * id, no surrounding whitespace. A stated address has no reason to carry any
+ * of them, and accepting them would be a second way to spell one address.
+ */
+export function canonicalIpAddress(raw: string): string | null {
+  if (raw.length === 0 || raw.length > 45 || raw.trim() !== raw) return null
+  const address = parseAddress(raw)
+  if (address === null) return null
+  const plain = unmapped(address)
+  return plain.version === 4 ? formatIpv4(plain.value) : formatIpv6(plain.value)
+}
+
 /* ------------------------------------------------------------------ */
 /* Paths, hosts, countries                                            */
 /* ------------------------------------------------------------------ */

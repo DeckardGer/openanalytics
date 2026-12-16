@@ -1,5 +1,5 @@
 import { FIRST_PARTY_PROXY } from '@openanalytics/contracts'
-import { createIpRangeMatcher } from '@openanalytics/domain'
+import { canonicalIpAddress } from '@openanalytics/domain'
 import type { Context } from 'hono'
 import { trustForwardedAddress } from './client-identity.ts'
 import type { CollectorDeps } from './deps.ts'
@@ -23,8 +23,13 @@ import { COLLECTOR_METRICS } from './metrics.ts'
  *    through the same cached resolver `/v1/server/*` authenticates with;
  * 2. it belongs to the site the request's tracking key resolved to — a key for
  *    site A vouches for nothing on site B;
- * 3. the address parses as one IPv4 or IPv6 address — not a list, not a
- *    hostname.
+ * 3. the address parses as one bare IPv4 or IPv6 address — not a list, not a
+ *    hostname, not an address with a port, brackets or a zone id.
+ *
+ * A believed address is used in its canonical spelling (`canonicalIpAddress`):
+ * IPv4 for an IPv4-mapped IPv6 address, RFC 5952 for any other IPv6. One
+ * visitor sent as `::ffff:203.0.113.7` by one hop and `203.0.113.7` by another
+ * is one visitor, one rate-limit bucket and one exclusion match, not two.
  *
  * Anything less and the request is judged exactly as it would be without the
  * headers: by the connecting address. That is the fail-safe direction. A proxy
@@ -61,16 +66,6 @@ const CLIENT_IP_HEADER = FIRST_PARTY_PROXY.clientIpHeader.toLowerCase()
  */
 const PROXY_KEY_SHAPE = /^oa_ik_[A-Za-z0-9_-]{16,128}$/
 
-/** The longest textual IPv6 address, with room for a zone id. */
-const ADDRESS_MAX_LENGTH = 64
-
-const addressProbe = createIpRangeMatcher([])
-
-function usableAddress(value: string): string | null {
-  if (value.length === 0 || value.length > ADDRESS_MAX_LENGTH) return null
-  return addressProbe.matches(value) === null ? null : value
-}
-
 /**
  * Decide whether this request's visitor address is the one its proxy
  * forwarded, and if so make it the address every later read returns.
@@ -88,9 +83,9 @@ export async function vouchForwardedAddress(
   const forwarded = c.req.header(CLIENT_IP_HEADER)?.trim()
   if (!key && !forwarded) return null
 
-  const outcome = await decide(deps, input, key, forwarded)
-  if (outcome === 'trusted' && forwarded) {
-    trustForwardedAddress(c, forwarded)
+  const { outcome, address } = await decide(deps, input, key, forwarded)
+  if (outcome === 'trusted' && address !== null) {
+    trustForwardedAddress(c, address)
   }
 
   deps.metrics.increment(COLLECTOR_METRICS.proxyForwarded, {
@@ -106,10 +101,11 @@ async function decide(
   input: { readonly siteId: string; readonly now: Date },
   key: string | undefined,
   forwarded: string | undefined,
-): Promise<ProxyOutcome> {
+): Promise<{ outcome: ProxyOutcome; address: string | null }> {
+  const outcome = (value: ProxyOutcome) => ({ outcome: value, address: null })
   const keyStore = deps.server?.keyStore
-  if (!keyStore) return 'unverifiable'
-  if (!key || !PROXY_KEY_SHAPE.test(key)) return 'rejected'
+  if (!keyStore) return outcome('unverifiable')
+  if (!key || !PROXY_KEY_SHAPE.test(key)) return outcome('rejected')
 
   let resolved
   try {
@@ -117,14 +113,17 @@ async function decide(
   } catch {
     // The resolver's store is down. The request is still a valid browser
     // request, judged by its connecting address like one.
-    return 'unverifiable'
+    return outcome('unverifiable')
   }
-  if (resolved === null || resolved.config.siteId !== input.siteId) return 'rejected'
+  if (resolved === null || resolved.config.siteId !== input.siteId) return outcome('rejected')
   // A cache may hold a key past its expiry for the length of its TTL; the
   // expiry itself travels with the entry, so it is checked here, every time.
   const expiresAt = resolved.config.keyExpiresAt
-  if (expiresAt !== null && expiresAt.getTime() <= input.now.getTime()) return 'rejected'
+  if (expiresAt !== null && expiresAt.getTime() <= input.now.getTime()) {
+    return outcome('rejected')
+  }
 
-  if (!forwarded || usableAddress(forwarded) === null) return 'invalid_address'
-  return 'trusted'
+  const address = forwarded ? canonicalIpAddress(forwarded) : null
+  if (address === null) return outcome('invalid_address')
+  return { outcome: 'trusted', address }
 }

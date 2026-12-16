@@ -372,6 +372,51 @@ describe('first-party proxy — a forwarded address the site vouches for', () =>
   })
 })
 
+describe('first-party proxy — one visitor, however the address is spelled', () => {
+  // Proxies spell the same address differently: a dual-stack socket reports
+  // an IPv4 visitor as `::ffff:a.b.c.d`, and IPv6 has many textual forms. Each
+  // spelling of one address must be one visitor, one bucket, one geo lookup.
+  it.each([
+    ['an IPv4-mapped IPv6 address', `::ffff:${VISITOR_IP}`, VISITOR_IP],
+    ['the mapped form in hex', '::ffff:cb00:714d', VISITOR_IP],
+    ['IPv6 in upper case, uncompressed', '2001:DB8:0:0:0:0:0:7', '2001:db8::7'],
+  ])('reads %s as its canonical form', async (_label, sent, canonical) => {
+    const seen: string[] = []
+    const h = harness({
+      geo: (address) => {
+        seen.push(address)
+        return null
+      },
+    })
+    await h.post('/v1/events', batch(), proxied(sent))
+    expect(proxyOutcomes(h)).toEqual(['trusted'])
+    expect(h.events()[0]?.anonymous_id).toBe(visitorOf(canonical))
+    expect(h.realtime.charges.map((charge) => charge.ipHash)).toEqual([bucketOf(canonical)])
+    expect(seen).toEqual([canonical])
+  })
+
+  it('matches an IPv4 exclusion against a mapped spelling of the address', async () => {
+    const h = harness({
+      exclusions: { ...EMPTY_INGEST_EXCLUSIONS, ipRanges: [`${VISITOR_IP}/32`] },
+    })
+    await h.post('/v1/events', batch(), proxied(`::ffff:${VISITOR_IP}`))
+    expect(h.queue.stream).toHaveLength(0)
+  })
+
+  it.each([
+    ['an IPv4 address with a port', `${VISITOR_IP}:5555`],
+    ['a bracketed IPv6 address with a port', '[2001:db8::7]:443'],
+    ['a bracketed IPv6 address', '[2001:db8::7]'],
+    ['an address with a zone id', 'fe80::1%eth0'],
+    ['an IPv4 address with leading zeros', '203.000.113.077'],
+  ])('refuses %s: the contract is one bare address', async (_label, sent) => {
+    const h = harness()
+    await h.post('/v1/events', batch(), proxied(sent))
+    expect(proxyOutcomes(h)).toEqual(['invalid_address'])
+    expect(h.events()[0]?.anonymous_id).toBe(visitorOf(PROXY_IP))
+  })
+})
+
 describe('first-party proxy — anything less is the connecting address', () => {
   it('ignores a forwarded address that comes without a key', async () => {
     const h = harness()

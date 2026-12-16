@@ -1171,7 +1171,11 @@ export {
   type StoredCrawlerRanges,
 } from './crawler-verification.ts'
 
-export { createIpRangeMatcher, type IpRangeMatcher } from './ingest-exclusions.ts'
+export {
+  canonicalIpAddress,
+  createIpRangeMatcher,
+  type IpRangeMatcher,
+} from './ingest-exclusions.ts'
 
 export {
   INGEST_SCOPE,

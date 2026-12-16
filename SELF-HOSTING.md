@@ -914,10 +914,12 @@ proxy sends the visitor's address in `X-OA-Client-IP` and one of the site's
 `server_ingest` keys in `X-OA-Proxy-Key`. The collector uses the forwarded
 address for geo, the rate limits, the cookieless visitor hash and the IP
 exclusions only when that key is live, unexpired and belongs to the site the
-tracking key resolved to, and the address parses as one IP. Otherwise it uses
-the connecting address as always — which, for a proxy, is the proxy's, so a
-proxy without its key is held to one visitor's rate limit rather than let
-through. The site-wide and daily ceilings apply either way. Neither header is
+tracking key resolved to, and the address is one bare IP — no port, brackets
+or zone id. It then uses the address in one canonical spelling (IPv4 for an
+IPv4-mapped IPv6 address), so two hops that spell one visitor differently still
+count one visitor. Otherwise it uses the connecting address as always — which,
+for a proxy, is the proxy's, so a proxy without its key is held to one
+visitor's rate limit rather than let through. The site-wide and daily ceilings apply either way. Neither header is
 logged, and `client_identity_hygiene` needs no change: a client that sends
 `X-OA-Client-IP` without the key is treated exactly as one that does not.
 

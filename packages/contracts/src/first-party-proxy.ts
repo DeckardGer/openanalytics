@@ -51,7 +51,11 @@ export const FIRST_PARTY_PROXY = {
    * collector. Its presence is what makes `clientIpHeader` believable.
    */
   keyHeader: 'X-OA-Proxy-Key',
-  /** The visitor's address, as the proxy saw the connection. */
+  /**
+   * The visitor's address, as the proxy saw the connection: one bare IPv4 or
+   * IPv6 address, without a port, brackets or a zone id. Anything else is not
+   * believed. The collector reads it in its canonical spelling.
+   */
   clientIpHeader: 'X-OA-Client-IP',
 } as const
 
