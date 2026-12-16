@@ -66,7 +66,7 @@ const hasherFor = (
     privateKeyPem,
     keyId: 'k1',
     audience,
-    fetch: (input, init) => app.fetch(new Request(input as string, init)),
+    fetch: async (input, init) => app.fetch(new Request(input as string, init)),
   })
 
 describe('the collector’s identify() lookup', () => {

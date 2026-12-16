@@ -2,6 +2,7 @@ import { loadServiceEnv } from '@openanalytics/domain'
 import type { Auth } from '@openanalytics/auth'
 import type { Database } from '@openanalytics/postgres'
 import type * as PostgresModule from '@openanalytics/postgres'
+import type { components } from '@openanalytics/contracts'
 import type { AnalyticsGateway } from '../../apps/api/src/gateway-client.ts'
 import type { IdentifyHasher } from '../../apps/api/src/identify-lookup.ts'
 import { createServiceMetadata } from '@openanalytics/observability'
@@ -33,6 +34,8 @@ const OAUTH_TOKEN_REVENUE = 'IIIIIIIIJJJJJJJJKKKKKKKKLLLLLLLL'
 const COOKIE = 'oa_session=live-session-value'
 const USER = 'ff33a1c0-1111-4222-8333-999900001111'
 const RAW_USER_ID = 'ana@customer.example'
+
+type Profile = components['schemas']['AnalyticsVisitorProfileResponse']
 const HASHED = 'a'.repeat(64)
 
 const membershipRole = { value: 'owner' as 'owner' | 'admin' | 'viewer' }
@@ -485,7 +488,7 @@ describe('the visitor profile on the dashboard', () => {
       new Request(dashboard('visitor-profile?hash=v_cookie123&days=30'), { headers: asSession }),
     )
     expect(res.status).toBe(200)
-    const body = (await res.json()) as Record<string, any>
+    const body = (await res.json()) as Profile
     expect(body['found']).toBe(true)
     expect(body['identity']).toEqual({
       id_kind: 'stable',
@@ -507,17 +510,14 @@ describe('the visitor profile on the dashboard', () => {
       entry_page: '/',
       channel: 'organic_search',
     })
-    expect(body['sessions'].map((s: { session_id: string }) => s.session_id)).toEqual([
-      's-2',
-      's-1',
-    ])
-    expect(body['sessions'][0].entries.map((e: { label: string }) => e.label)).toEqual([
+    expect(body.sessions.map((s) => s.session_id)).toEqual(['s-2', 's-1'])
+    expect(body.sessions[0]!.entries.map((e) => e.label)).toEqual([
       '/docs',
       'Converted: purchase',
       'Scrolled 75% of the page',
       'Clicked a link to github.com/openlabs',
     ])
-    expect(body['sessions'][0].entries[1].properties).toEqual({ plan: 'pro', seats: 3 })
+    expect(body.sessions[0]!.entries[1]!.properties).toEqual({ plan: 'pro', seats: 3 })
     expect(body['goals']).toEqual([
       { name: 'purchase', count: 1, last_at: '2026-07-23T14:00:30.000Z' },
     ])
@@ -538,13 +538,10 @@ describe('the visitor profile on the dashboard', () => {
     const res = await app.fetch(
       new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
     )
-    const body = (await res.json()) as Record<string, any>
+    const body = (await res.json()) as Profile
     expect(body['revenue']).toEqual({ amount_minor: 2900, currency: 'EUR', transaction_count: 1 })
-    expect(body['payments'].map((p: { object_id: string }) => p.object_id)).toEqual([
-      'ch_secret_order',
-      'ch_unconverted',
-    ])
-    expect(body['payments'][1].reporting_amount_minor).toBeNull()
+    expect(body.payments?.map((p) => p.object_id)).toEqual(['ch_secret_order', 'ch_unconverted'])
+    expect(body.payments?.[1]?.reporting_amount_minor).toBeNull()
     expect(body['subscriptions']).toEqual([
       expect.objectContaining({ subscription_id: 'sub_secret', status: 'active', mrr_minor: 2900 }),
     ])
