@@ -697,7 +697,14 @@ const serviceSchemas = {
     // (infra/fly/clickhouse), so the gateway gives up before ClickHouse does and
     // the caller gets a typed timeout rather than a connection reset.
     QUERY_TIMEOUT_MS: z.coerce.number().int().min(100).max(29_000).default(15_000),
-    QUERY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(1_024).default(16),
+    // Sized from one page's fan-out, counted from the api's routes: the
+    // Overview asks for about 33 reads in its first wave and up to 38, the
+    // Revenue page 21 to 26, a Revenue filter change 24. Sixteen shed every
+    // one of those. Most are cheap rollup reads, many cache hits; the costly
+    // families are held to their own small limits below, so this bounds the
+    // number of requests in flight, not the memory ClickHouse is asked for.
+    // Requests waiting for one of those classes do not count against it.
+    QUERY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(1_024).default(64),
     // How many of those may be new-vs-returning reads at once: the split, and
     // any filtered read whose filters name `visitor_type`. Each holds sets the
     // size of the range's visitors and reads a second table, so on a small
@@ -709,7 +716,7 @@ const serviceSchemas = {
     // And how many may be heavy reads at once: the visitor search, the profile
     // reads, the funnels and the filtered lifetime-value family. Each
     // aggregates the raw events of its whole range per visitor, and most are
-    // never cached, so behind the door limit alone sixteen of them could run
+    // never cached, so behind the door limit alone dozens of them could run
     // together. A separate limiter from the one above: a profile does not
     // queue behind a dashboard's new-vs-returning burst, and the two together
     // are four reads of at most the oa_read profile's per-read memory ceiling

@@ -1156,6 +1156,14 @@ Found in review of the release candidate, in features this release adds.
   range, and ran behind the door limit alone (16). The gateway now gives them
   their own limit, `QUERY_HEAVY_MAX_CONCURRENCY` (default `2`), and queues the
   rest inside the request's timeout, as it does new-vs-returning reads.
+- **A dashboard page no longer sheds its own reads at the query gateway.**
+  `QUERY_MAX_CONCURRENCY` defaults to `64`, up from `16`: one Overview load
+  asks for about 33 reads at once and a Revenue filter change for 24. A read
+  whose browser request was dropped (a filter changed) now stops in the api,
+  the gateway and ClickHouse and frees its slot; a read waiting for its
+  admission class no longer holds a door slot; and the api retries a shed
+  read twice, with jittered backoff, inside its deadline. An install that set
+  `QUERY_MAX_CONCURRENCY` keeps its value.
 - **A filtered read holds one table of sessions, however many page and
   event clauses it has.** Tying each event to the visit it happened in (see
   Fixed, below) built a hash table of every session of the window per clause,
@@ -1224,6 +1232,29 @@ Found in review of the release candidate, in features this release adds.
 
 - **Hovering a note popover on the overview chart no longer throws the
   crosshair back to the chart's first day.**
+- **An unsigned request to the collector's identify lookup logs one line.**
+  It was logged as `request_failed` with the error's stack; it is now a
+  warning, `identify_lookup_refused`, with its `code` and `reason`.
+- **The OpenAPI document says a webhook channel needs its secret.**
+  `CreateAlertChannelRequest` marked only `kind` required, while the api
+  refuses a webhook without `url` or `signing_secret`. It is now one schema
+  per kind, chosen by `kind`; the api's behaviour is unchanged.
+- **A revenue alert is dated by the payment.** A sale, renewal or new
+  subscription alert, a trial and a cancellation carried the time the worker
+  evaluated it — minutes after the payment, while it waited for the invoice
+  and source — in the alert feed and the webhook's `occurred_at`. They now
+  carry the payment's, the trial's or the cancellation's own time.
+- **Crawler hits are verified from the first minutes of a fresh install.**
+  The worker fetched the vendors' address ranges up to an hour after the
+  first server ingest key was created, and the collector reloaded them up to
+  five minutes later; every crawler hit in between was recorded `unknown`
+  for good. The worker now notices the first key within a minute, and a
+  collector holding no ranges looks again every 30 seconds.
+- **Revenue by source names a source once.** `facebook.com` and
+  `l.facebook.com`, or `reddit.com` and `old.reddit.com`, were two rows both
+  labelled Facebook or Reddit, each with part of the money. Revenue by source
+  and lifetime value by referrer now fold a source's hosts into one row, as
+  the Sources card does, under the host that earned the most.
 - **An application reads revenue only when its authorization carries
   `revenue:read`.** The Search Console landing pages on
   `/v1/sites/{site_id}/marketing/search-console/landing-pages` open to an

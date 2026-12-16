@@ -22,7 +22,7 @@ import { createServiceMetadata } from '@openanalytics/observability'
 import { createCapturedLogger, testEnv } from '@openanalytics/testkit'
 import { randomBytes } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AnalyticsGateway } from '../../apps/api/src/gateway-client.ts'
+import { currentCallerSignal, type AnalyticsGateway } from '../../apps/api/src/gateway-client.ts'
 import {
   GSC_ACCESS_TOKEN,
   GSC_AUTH_CODE,
@@ -74,6 +74,7 @@ const world = {
   records: [] as { error: string | null }[],
   audits: [] as { action: string; metadata?: Record<string, unknown> }[],
   gatewayCalls: [] as { operation: string; params: Record<string, unknown> }[],
+  callerSignals: [] as (AbortSignal | undefined)[],
   apiKey: false,
 }
 
@@ -234,6 +235,7 @@ const gatewayRows: Record<string, Record<string, unknown>[]> = {}
 const gateway: AnalyticsGateway = {
   query: <TRow = Record<string, unknown>>(operation: string, params?: unknown) => {
     world.gatewayCalls.push({ operation, params: (params ?? {}) as Record<string, unknown> })
+    world.callerSignals.push(currentCallerSignal())
     const rows = gatewayRows[operation] ?? []
     return Promise.resolve({
       operation,
@@ -340,6 +342,7 @@ beforeEach(() => {
   world.records = []
   world.audits = []
   world.gatewayCalls = []
+  world.callerSignals = []
   world.apiKey = false
   google.exchange = { ok: true, refreshToken: GSC_REFRESH_TOKEN, accessToken: GSC_ACCESS_TOKEN }
   google.refresh = { ok: true, accessToken: GSC_ACCESS_TOKEN }
@@ -938,6 +941,27 @@ describe('a session filter', () => {
       expect(body.error.message).toBe('Search Console does not take a filter')
     }
     expect(world.gatewayCalls).toEqual([])
+  })
+})
+
+describe("the caller's hang-up", () => {
+  // The browser drops a read it no longer wants (a filter changed). Every
+  // gateway call the read made is handed the request's own signal, so the
+  // client stops them and their gateway slots are freed for the next burst.
+  it('reaches every gateway call a read makes', async () => {
+    world.connection = stored()
+    const caller = new AbortController()
+    const res = await app.fetch(
+      new Request(`http://api.test${BASE}/report?${RANGE}&compare=true`, {
+        headers: { 'x-test-user': VIEWER },
+        signal: caller.signal,
+      }),
+    )
+    expect(res.status).toBe(200)
+    expect(world.callerSignals.length).toBeGreaterThan(0)
+    expect(world.callerSignals.every((signal) => signal?.aborted === false)).toBe(true)
+    caller.abort()
+    expect(world.callerSignals.every((signal) => signal?.aborted === true)).toBe(true)
   })
 })
 

@@ -144,6 +144,30 @@ describe('the collector’s identify() lookup', () => {
     expect(tampered.status).toBe(401)
   })
 
+  it('logs a refused signature as one short warning with its reason, never a stack', async () => {
+    const keys = keyPair()
+    const { app, captured } = collector(keys.publicKeyPem)
+    const body = JSON.stringify({ site_id: SITE, external_user_id: RAW })
+    const unsigned = await app.fetch(new Request(LOOKUP_URL, { method: 'POST', body }))
+    expect(unsigned.status).toBe(401)
+    expect(((await unsigned.json()) as { error: { code: string } }).error.code).toBe(
+      'UNAUTHENTICATED',
+    )
+
+    const refused = captured.find('identify_lookup_refused')
+    expect(refused).toHaveLength(1)
+    expect(refused[0]).toMatchObject({
+      level: 'warn',
+      code: 'UNAUTHENTICATED',
+      reason: 'MISSING_SIGNATURE',
+      retryable: false,
+    })
+    // Not the generic failure line, which carries the whole error object.
+    expect(captured.find('request_failed')).toEqual([])
+    expect(JSON.stringify(captured.lines)).not.toContain('stack')
+    expect(JSON.stringify(captured.lines)).not.toContain(RAW)
+  })
+
   it('is never served on the public listener', async () => {
     const keys = keyPair()
     const app = publicCollector()

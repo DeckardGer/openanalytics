@@ -14462,13 +14462,28 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
-        CreateAlertChannelRequest: {
-            /** @enum {string} */
-            kind: "email" | "webhook";
-            /** @description Webhook only. `https`, no credentials in the URL. */
-            url?: string;
-            /** @description Webhook only. Never returned; keep your own copy. */
-            signing_secret?: string;
+        /** @description By `kind`: an email channel needs nothing more; a webhook needs its `url` and its `signing_secret`, and is refused with `400 VALIDATION_FAILED` without either. */
+        CreateAlertChannelRequest: components["schemas"]["CreateEmailAlertChannelRequest"] | components["schemas"]["CreateWebhookAlertChannelRequest"];
+        CreateEmailAlertChannelRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "email";
+            label?: string;
+            /** @description Ignored: email is gated per recipient, owners only for revenue. */
+            include_revenue?: boolean;
+        };
+        CreateWebhookAlertChannelRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "webhook";
+            /** @description `https`, no credentials in the URL. */
+            url: string;
+            /** @description Never returned; keep your own copy. */
+            signing_secret: string;
             label?: string;
             include_revenue?: boolean;
         };
@@ -17515,7 +17530,10 @@ export interface components {
             /**
              * @description The touch's value for this dimension. `null` is the unattributed
              *     row (no matched attribution); the empty string is a real value
-             *     (no referrer, no UTM tag).
+             *     (no referrer, no UTM tag). For `referrer_domain`, one row is one
+             *     source as the Sources card names it: the hosts of one source
+             *     (`facebook.com` and `l.facebook.com`) are summed into the row of
+             *     the one that earned the most, whose host this is.
              */
             value: string | null;
             /**
@@ -17911,7 +17929,7 @@ export interface components {
         };
         /** @description One value of the dimension and the customers it acquired. */
         LifetimeValueAcquisitionRow: {
-            /** @description The dimension value of the customers' first touch. An empty string is a real value: no referrer (Direct), no UTM tag, unknown country or device. For `channel`, one of the Sources card's channels. */
+            /** @description The dimension value of the customers' first touch. An empty string is a real value: no referrer (Direct), no UTM tag, unknown country or device. For `channel`, one of the Sources card's channels. For `referrer_domain`, one row is one source as the Sources card names it: the hosts of one source are summed into the row of the first of them by revenue, whose host this is. */
             value: string;
             /**
              * Format: int64

@@ -1651,6 +1651,11 @@ and the headers `X-OpenAnalytics-Event` (the `type`), `X-OpenAnalytics-Delivery`
 and `X-OpenAnalytics-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is
 HMAC-SHA256 over `"<t>.<raw body>"` with the secret.
 
+`occurred_at` is when the thing happened, not when the alert was sent: a
+payment's own time for a sale, a renewal or a new subscription, a trial's
+start and a cancellation's time, which can be several minutes before the
+alert while the worker waits for the payment's invoice and source.
+
 **Deduplicate on the body's `delivery_id`, after verifying the signature.** A
 delivery is retried when your endpoint was slow or answered 5xx, so the same
 alert can arrive more than once; `delivery_id` is the same on every attempt
@@ -1746,7 +1751,10 @@ The hosts are `openai.com`, `claude.com`, `www.perplexity.ai`,
 `amzndevresources.com`, `mistral.ai`, `duckduckgo.com` and
 `index.commoncrawl.org`; allow outbound HTTPS to them from the worker if your
 network restricts egress. With no ingest key on the install it fetches
-nothing. A list that cannot be refreshed keeps serving for a week and then
+nothing. The first fetch starts within a minute of the install's first server
+ingest key and reaches the collector within half a minute of finishing; a hit
+received before then is recorded `unknown`, and stays so, because its address
+was never kept to judge it again. A list that cannot be refreshed keeps serving for a week and then
 stops being used, at which point that vendor's hits are recorded `unknown`
 rather than `unverified`.
 

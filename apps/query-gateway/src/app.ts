@@ -3,10 +3,10 @@ import type { ServiceEnv } from '@openanalytics/domain'
 import type { Logger, Metrics, ServiceMetadata } from '@openanalytics/observability'
 import { createServiceApp } from '@openanalytics/observability/hono'
 import { Hono } from 'hono'
-import { boundedBody, signedRequestAuth, type SignedRequestVariables } from './auth.ts'
+import { boundedBody, signedRequestAuth } from './auth.ts'
 import type { ClickHouseReader } from './clickhouse.ts'
 import { createHttpClickHouseReader, createUnconfiguredReader } from './clickhouse-http.ts'
-import { concurrencyLimit, createAdmission, rateLimit } from './limits.ts'
+import { concurrencyLimit, createAdmission, rateLimit, type DoorVariables } from './limits.ts'
 import { InMemoryNonceStore, type NonceStore } from './nonce-store.ts'
 import { QueryCache } from './query-cache.ts'
 import { createQueryRoute } from './route.ts'
@@ -28,7 +28,9 @@ import { loadVerifyKey } from '@openanalytics/auth'
  *    them, so an oversized payload is cheap to refuse.
  * 2. `signedRequestAuth` — no unauthenticated request may consume a query slot.
  * 3. `rateLimit` (only when configured) — keyed by the now-known signing key ID.
- * 4. `concurrencyLimit` — held for the duration of the ClickHouse call only.
+ * 4. `concurrencyLimit` — held for the duration of the request, put down while
+ *    it waits in an admission queue (`DoorSlot`), and given back as soon as a
+ *    caller that hung up has its read stopped.
  */
 
 export interface AppDeps {
@@ -71,7 +73,7 @@ export function createApp(deps: AppDeps) {
     ...(deps.metrics ? { metrics: deps.metrics } : {}),
   })
 
-  const v1 = new Hono<{ Variables: SignedRequestVariables }>()
+  const v1 = new Hono<{ Variables: DoorVariables }>()
 
   const publicKey = deps.env.QUERY_SIGNING_PUBLIC_KEY
   if (publicKey === undefined) {
@@ -126,14 +128,20 @@ export function createApp(deps: AppDeps) {
           // each operation's own LIMIT/maxRows keeps well under the cap, so
           // hitting it means something unexpected produced too many rows.
           result_overflow_mode: 'throw',
+          // The gateway closes its connection when the caller hangs up or the
+          // deadline passes; without this ClickHouse would finish the read
+          // anyway and the slot would be free here but busy there.
+          cancel_http_readonly_queries_on_client_close: 1,
         },
         finalizedCacheTtlMs: deps.env.QUERY_CACHE_FINALIZED_TTL_MS,
         admission: {
           visitor_lookup: createAdmission({
             maxConcurrent: deps.env.QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY,
+            maxWaiting: deps.env.QUERY_MAX_CONCURRENCY,
           }),
           heavy: createAdmission({
             maxConcurrent: deps.env.QUERY_HEAVY_MAX_CONCURRENCY,
+            maxWaiting: deps.env.QUERY_MAX_CONCURRENCY,
           }),
         },
         ...(cache ? { cache } : {}),

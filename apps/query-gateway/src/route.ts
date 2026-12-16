@@ -1,8 +1,7 @@
 import { ApiError } from '@openanalytics/contracts'
 import { Hono } from 'hono'
-import type { SignedRequestVariables } from './auth.ts'
 import type { ClickHouseReader } from './clickhouse.ts'
-import { withTimeout, type Admission } from './limits.ts'
+import { withTimeout, type Admission, type DoorVariables } from './limits.ts'
 import { findOperation, queryRequestSchema, type AdmissionClass } from './operations.ts'
 import { queryCacheKey, type QueryCache } from './query-cache.ts'
 
@@ -40,10 +39,8 @@ function parseBody(rawBody: string): unknown {
   }
 }
 
-export function createQueryRoute(
-  deps: QueryRouteDeps,
-): Hono<{ Variables: SignedRequestVariables }> {
-  const route = new Hono<{ Variables: SignedRequestVariables }>()
+export function createQueryRoute(deps: QueryRouteDeps): Hono<{ Variables: DoorVariables }> {
+  const route = new Hono<{ Variables: DoorVariables }>()
 
   route.post('/query', async (c) => {
     const parsed = queryRequestSchema.safeParse(parseBody(c.get('rawBody')))
@@ -70,6 +67,10 @@ export function createQueryRoute(
 
     const parameters = operation.bindParams(parsed.data.params)
     const logger = c.get('logger')
+    // Aborted when the caller hangs up — the api drops its call when the
+    // browser drops its request. A read nobody will receive stops there, in
+    // the queue or in ClickHouse, and gives its slots back.
+    const caller = c.req.raw.signal
     const startedAt = performance.now()
 
     // Cache lookup happens after binding, so the key is built from validated,
@@ -120,22 +121,39 @@ export function createQueryRoute(
           details: { admission: true },
         })
       }
-      return await withTimeout(remainingMs, (signal) =>
-        deps.reader.query({
-          sql: operation.sql,
-          parameters,
-          signal,
-          queryId: c.get('requestId'),
-          settings: deps.clickhouseSettings,
-        }),
+      return await withTimeout(
+        remainingMs,
+        (signal) =>
+          deps.reader.query({
+            sql: operation.sql,
+            parameters,
+            signal,
+            queryId: c.get('requestId'),
+            settings: deps.clickhouseSettings,
+          }),
+        caller,
       )
     }
 
     let result
     try {
       result =
-        admission === undefined ? await execute(0) : await admission.run(deps.timeoutMs, execute)
+        admission === undefined
+          ? await execute(0)
+          : await admission.run(deps.timeoutMs, execute, {
+              signal: caller,
+              // Optional only for a route mounted without the door, in a test.
+              ...(c.get('doorSlot') ? { doorSlot: c.get('doorSlot') } : {}),
+            })
     } catch (error) {
+      if (caller.aborted) {
+        // Nobody is listening for this answer, so it is neither a failure
+        // nor a shed: one line, and a status the gone caller never sees.
+        logger.info('query_abandoned', { operation: operation.id })
+        throw new ApiError('SERVICE_UNAVAILABLE', 'The caller went away', {
+          details: { operation: operation.id, abandoned: true },
+        })
+      }
       if (error instanceof ApiError && admissionClass !== null) {
         logger.warn('query_shed', { operation: operation.id, admission: admissionClass })
       }

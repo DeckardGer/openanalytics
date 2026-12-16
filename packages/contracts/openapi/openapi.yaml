@@ -11271,21 +11271,51 @@ components:
           format: date-time
 
     CreateAlertChannelRequest:
+      description: >-
+        By `kind`: an email channel needs nothing more; a webhook needs its
+        `url` and its `signing_secret`, and is refused with `400
+        VALIDATION_FAILED` without either.
+      oneOf:
+        - $ref: '#/components/schemas/CreateEmailAlertChannelRequest'
+        - $ref: '#/components/schemas/CreateWebhookAlertChannelRequest'
+      discriminator:
+        propertyName: kind
+        mapping:
+          email: '#/components/schemas/CreateEmailAlertChannelRequest'
+          webhook: '#/components/schemas/CreateWebhookAlertChannelRequest'
+
+    CreateEmailAlertChannelRequest:
       type: object
       additionalProperties: false
       required: [kind]
       properties:
         kind:
           type: string
-          enum: [email, webhook]
+          enum: [email]
+        label:
+          type: string
+          maxLength: 128
+        include_revenue:
+          type: boolean
+          description: >-
+            Ignored: email is gated per recipient, owners only for revenue.
+
+    CreateWebhookAlertChannelRequest:
+      type: object
+      additionalProperties: false
+      required: [kind, url, signing_secret]
+      properties:
+        kind:
+          type: string
+          enum: [webhook]
         url:
           type: string
-          description: Webhook only. `https`, no credentials in the URL.
+          description: '`https`, no credentials in the URL.'
         signing_secret:
           type: string
           minLength: 24
           maxLength: 256
-          description: Webhook only. Never returned; keep your own copy.
+          description: Never returned; keep your own copy.
         label:
           type: string
           maxLength: 128
@@ -16263,7 +16293,10 @@ components:
           description: |
             The touch's value for this dimension. `null` is the unattributed
             row (no matched attribution); the empty string is a real value
-            (no referrer, no UTM tag).
+            (no referrer, no UTM tag). For `referrer_domain`, one row is one
+            source as the Sources card names it: the hosts of one source
+            (`facebook.com` and `l.facebook.com`) are summed into the row of
+            the one that earned the most, whose host this is.
         revenue_minor:
           type: integer
           format: int64
@@ -16870,7 +16903,10 @@ components:
           description: >-
             The dimension value of the customers' first touch. An empty string is
             a real value: no referrer (Direct), no UTM tag, unknown country or
-            device. For `channel`, one of the Sources card's channels.
+            device. For `channel`, one of the Sources card's channels. For
+            `referrer_domain`, one row is one source as the Sources card names
+            it: the hosts of one source are summed into the row of the first of
+            them by revenue, whose host this is.
         customers:
           type: integer
           format: int64

@@ -38,8 +38,18 @@ export interface CrawlerRangeStoreOptions {
 /** Five minutes: the lists change daily at most, and a new one is not urgent. */
 export const CRAWLER_RANGE_STORE_TTL_MS = 5 * 60 * 1000
 
+/**
+ * Half a minute while the store holds no list at all. On a fresh install the
+ * first one arrives minutes after the first server-ingest key, and every hit
+ * judged before it reaches here is `unknown` for good (the address is not
+ * kept), so the wait for it is short. One small query per half minute, only
+ * on an install with nothing loaded.
+ */
+export const CRAWLER_RANGE_STORE_EMPTY_TTL_MS = 30 * 1000
+
 export function createCrawlerRangeStore(options: CrawlerRangeStoreOptions): CrawlerRangeStore {
   const ttlMs = options.ttlMs ?? CRAWLER_RANGE_STORE_TTL_MS
+  const emptyTtlMs = Math.min(ttlMs, CRAWLER_RANGE_STORE_EMPTY_TTL_MS)
   const now = options.now ?? Date.now
 
   let verifier: CrawlerVerifier | null = null
@@ -74,7 +84,7 @@ export function createCrawlerRangeStore(options: CrawlerRangeStoreOptions): Craw
     async current(): Promise<CrawlerVerifier> {
       if (verifier === null) {
         await load()
-      } else if (now() - loadedAtMs > ttlMs) {
+      } else if (now() - loadedAtMs > (verifier.loadedSources.length === 0 ? emptyTtlMs : ttlMs)) {
         void load()
       }
       return verifier ?? empty()

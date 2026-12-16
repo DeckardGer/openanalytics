@@ -11,7 +11,7 @@ import type {
   ClickHouseReader,
 } from '../../apps/query-gateway/src/clickhouse.ts'
 import { InMemoryNonceStore } from '../../apps/query-gateway/src/nonce-store.ts'
-import { HttpAnalyticsGateway } from '../../apps/api/src/gateway-client.ts'
+import { HttpAnalyticsGateway, withCallerSignal } from '../../apps/api/src/gateway-client.ts'
 
 /**
  * Milestone 7 item 5: the API's signed service client and the gateway's
@@ -62,8 +62,9 @@ function buildGateway() {
   return { app, reader, fetchShim }
 }
 
-function clientFor(fetchImpl: typeof globalThis.fetch) {
+function clientFor(fetchImpl: typeof globalThis.fetch, extra: { retryBackoffMs?: number } = {}) {
   return new HttpAnalyticsGateway({
+    ...extra,
     gatewayUrl: GATEWAY_URL,
     privateKeyPem: PRIVATE_KEY_PEM,
     keyId: KEY_ID,
@@ -123,5 +124,121 @@ describe('HttpAnalyticsGateway (D-208 signing half)', () => {
 
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).code).toBe('VALIDATION_FAILED')
+  })
+})
+
+const OVERVIEW = {
+  site_id: '3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77',
+  from: '2026-07-01T00:00:00.000Z',
+  to: '2026-07-21T00:00:00.000Z',
+  import_run_id: NIL_IMPORT_RUN_ID,
+  import_cutover: EPOCH_IMPORT_CUTOVER,
+  timezone: 'UTC',
+}
+
+const shed = (): Response =>
+  Response.json(
+    {
+      error: {
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Gateway is at capacity',
+        request_id: 'req_1',
+        details: { max_concurrent: 16 },
+      },
+    },
+    { status: 503 },
+  )
+
+const answered = (): Response =>
+  Response.json({
+    operation: 'analytics.overview_hour',
+    rows: [{ events: 1 }],
+    meta: { row_count: 1, truncated: false, elapsed_ms: 1, cached: false },
+  })
+
+/**
+ * A dashboard that changes a filter drops the requests it no longer wants.
+ * The api's calls for them must stop too: a gateway read nobody will receive
+ * still holds one of the gateway's slots, and enough of them refuse the
+ * page's next burst.
+ */
+describe('HttpAnalyticsGateway and its caller', () => {
+  it("stops the gateway call when the api request's caller hangs up", async () => {
+    const seen: AbortSignal[] = []
+    const hanging: typeof globalThis.fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        const signal = init?.signal as AbortSignal
+        seen.push(signal)
+        signal.addEventListener('abort', () => {
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+        })
+      })
+    const client = clientFor(hanging)
+    const caller = new AbortController()
+
+    const pending = withCallerSignal(caller.signal, () =>
+      client.query('analytics.overview_hour', OVERVIEW),
+    ).catch((error: unknown) => error)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.aborted).toBe(false)
+
+    caller.abort()
+    const error = await pending
+    expect(seen[0]?.aborted).toBe(true)
+    expect(error).toBeInstanceOf(ApiError)
+    // Not a timeout: nobody waited for this answer, so it is not one.
+    expect((error as ApiError).details).toMatchObject({ abandoned: true })
+  })
+
+  it('retries a gateway that shed the call, with a fresh signature', async () => {
+    const nonces: (string | null)[] = []
+    let calls = 0
+    const busyOnce: typeof globalThis.fetch = (_input, init) => {
+      calls += 1
+      nonces.push(new Headers(init?.headers).get('x-oa-nonce'))
+      return Promise.resolve(calls === 1 ? shed() : answered())
+    }
+    const client = clientFor(busyOnce, { retryBackoffMs: 1 })
+
+    const result = await client.query('analytics.overview_hour', OVERVIEW)
+    expect(result.rows).toEqual([{ events: 1 }])
+    expect(calls).toBe(2)
+    // The gateway refuses a replayed nonce, so a retry is a new signature.
+    expect(new Set(nonces).size).toBe(2)
+  })
+
+  it('gives up after two retries, and does not retry what was not a shed', async () => {
+    let calls = 0
+    const alwaysBusy: typeof globalThis.fetch = () => {
+      calls += 1
+      return Promise.resolve(shed())
+    }
+    await expect(
+      clientFor(alwaysBusy, { retryBackoffMs: 1 }).query('analytics.overview_hour', OVERVIEW),
+    ).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+    expect(calls).toBe(3)
+
+    calls = 0
+    const failed: typeof globalThis.fetch = () => {
+      calls += 1
+      return Promise.resolve(
+        Response.json(
+          {
+            error: {
+              code: 'SERVICE_UNAVAILABLE',
+              message: 'Analytics query could not be completed',
+              request_id: 'req_2',
+              details: { operation: 'analytics.overview_hour' },
+            },
+          },
+          { status: 503 },
+        ),
+      )
+    }
+    await expect(
+      clientFor(failed, { retryBackoffMs: 1 }).query('analytics.overview_hour', OVERVIEW),
+    ).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+    expect(calls).toBe(1)
   })
 })

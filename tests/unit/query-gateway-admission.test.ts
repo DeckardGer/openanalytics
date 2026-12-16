@@ -158,6 +158,10 @@ class HeldReader implements ClickHouseReader {
   releaseOne(): void {
     this.#release.shift()?.()
   }
+
+  releaseAll(): void {
+    for (const release of this.#release.splice(0)) release()
+  }
 }
 
 function buildApp(env: Record<string, string>) {
@@ -182,7 +186,7 @@ function buildApp(env: Record<string, string>) {
     nonceStore: new InMemoryNonceStore({ now: () => SIGNED_AT.getTime() }),
     now: () => SIGNED_AT,
   })
-  const post = async (body: unknown): Promise<Response> => {
+  const post = async (body: unknown, signal?: AbortSignal): Promise<Response> => {
     const signedBody = JSON.stringify(body)
     const headers = signRequest({
       privateKeyPem: PRIVATE_KEY_PEM,
@@ -199,6 +203,7 @@ function buildApp(env: Record<string, string>) {
       method: 'POST',
       body: signedBody,
       headers: { 'content-type': 'application/json', ...headers },
+      ...(signal ? { signal } : {}),
     })
   }
   return { post, reader }
@@ -358,5 +363,129 @@ describe('the gateway admits heavy reads a few at a time', () => {
     for (const response of await Promise.all([second, lookup, other])) {
       expect(response.status).toBe(200)
     }
+  })
+})
+
+/**
+ * A dashboard page asks for its cards in one burst, and a filter change asks
+ * again before the first burst has finished: the browser drops the old
+ * requests and the api drops its calls here. Work nobody will read must give
+ * its slot back at once, or the page's second burst finds the door full of
+ * its own abandoned first one and is refused (the release-candidate check saw
+ * exactly that on the Revenue page).
+ */
+describe('the door limit is spent on work somebody is waiting for', () => {
+  const ordinary = (day: number) =>
+    filtered([{ dimension: 'country', operator: 'is', values: [`C${day}`] }])
+
+  const settle = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  }
+
+  it('answers a burst whose predecessors were abandoned, and stops their ClickHouse reads', async () => {
+    const { post, reader } = buildApp({ QUERY_MAX_CONCURRENCY: '8' })
+    const callers = Array.from({ length: 8 }, () => new AbortController())
+    const first = callers.map(async (caller, index) => {
+      await post(ordinary(index), caller.signal).catch(() => undefined)
+    })
+    await settle()
+    expect(reader.running).toHaveLength(8)
+
+    for (const caller of callers) caller.abort()
+    await settle()
+    // The ClickHouse side of each abandoned read was told to stop.
+    expect(reader.running.every((query) => query.signal.aborted)).toBe(true)
+
+    const second = Array.from({ length: 8 }, (_, index) => post(ordinary(100 + index)))
+    await settle()
+    expect(reader.running).toHaveLength(16)
+    reader.releaseAll()
+    for (const response of await Promise.all(second)) expect(response.status).toBe(200)
+    await Promise.all(first)
+  })
+
+  it("lets one Overview load's first wave through on the default door", async () => {
+    // Counted from the api's routes: the Overview asks for about 33 reads at
+    // once and up to 38 in all, a Revenue filter change for 24. The default
+    // carries one of those with room for a second tab beside it.
+    const { post, reader } = buildApp({})
+    const burst = Array.from({ length: 40 }, (_, index) => post(ordinary(index)))
+    await settle()
+    expect(reader.running).toHaveLength(40)
+    reader.releaseAll()
+    for (const response of await Promise.all(burst)) expect(response.status).toBe(200)
+  })
+
+  it('asks ClickHouse to cancel a read whose connection the gateway closes', async () => {
+    const { post, reader } = buildApp({})
+    const response = post(ordinary(1))
+    await settle()
+    expect(reader.running[0]?.settings).toMatchObject({
+      cancel_http_readonly_queries_on_client_close: 1,
+    })
+    reader.releaseAll()
+    expect((await response).status).toBe(200)
+  })
+
+  it('does not count a read waiting for its admission class against the door', async () => {
+    const { post, reader } = buildApp({
+      QUERY_MAX_CONCURRENCY: '4',
+      QUERY_HEAVY_MAX_CONCURRENCY: '1',
+    })
+    const searches = [1, 2, 3, 4].map(
+      async (day) =>
+        await post({
+          operation: 'analytics.visitor_search',
+          params: {
+            site_id: SITE,
+            from: `2026-07-${String(day).padStart(2, '0')}T00:00:00.000Z`,
+            to: `2026-07-${String(day + 7).padStart(2, '0')}T00:00:00.000Z`,
+          },
+        }),
+    )
+    await settle()
+    // One search runs and three wait: they hold no door slot while they do,
+    // so the same page's ordinary reads go past them.
+    const others = [1, 2, 3].map(async (day) => await post(ordinary(day)))
+    await settle()
+    expect(reader.running).toHaveLength(4)
+
+    for (let round = 0; round < 8; round += 1) {
+      reader.releaseAll()
+      await settle()
+    }
+    for (const response of await Promise.all([...searches, ...others])) {
+      expect(response.status).toBe(200)
+    }
+  })
+
+  it('drops a waiter whose caller went away, so it never reaches ClickHouse', async () => {
+    const { post, reader } = buildApp({ QUERY_HEAVY_MAX_CONCURRENCY: '1' })
+    const search = (day: number) => ({
+      operation: 'analytics.visitor_search',
+      params: {
+        site_id: SITE,
+        from: `2026-07-${String(day).padStart(2, '0')}T00:00:00.000Z`,
+        to: `2026-07-${String(day + 7).padStart(2, '0')}T00:00:00.000Z`,
+      },
+    })
+    const first = post(search(1))
+    const caller = new AbortController()
+    const abandoned = post(search(2), caller.signal).catch(() => undefined)
+    const third = post(search(3))
+    await settle()
+    expect(reader.running).toHaveLength(1)
+
+    caller.abort()
+    await settle()
+    reader.releaseOne()
+    await settle()
+    // The third search took the slot; the abandoned one was never sent.
+    expect(reader.running).toHaveLength(2)
+    expect(reader.running[1]?.parameters['from']).toBe('2026-07-03 00:00:00.000')
+    reader.releaseAll()
+    expect((await first).status).toBe(200)
+    expect((await third).status).toBe(200)
+    await abandoned
   })
 })
