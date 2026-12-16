@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { revenueBackfillWindowStart } from '../../apps/worker/src/jobs/revenue-backfill.ts'
 
 /**
- * The backfill's window start. Postgres 0056 enqueues a re-list for a Polar
- * credential whose stored subscription orders lack a field the adapter now
- * reads, and names the oldest such order: the walk has to reach it even when
+ * The backfill's window start. The worker's re-normalization sweep asks for a
+ * re-list of a Polar credential whose stored subscription orders lack a field
+ * the adapter now reads, and names the oldest such order: the walk has to reach it even when
  * it is older than the connect-time window.
  */
 describe('revenueBackfillWindowStart', () => {

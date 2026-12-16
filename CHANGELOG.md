@@ -32,23 +32,24 @@ take them.
 own in detail.**
 
 1. **Back up first** (`upgrade.sh` does), as for every migration.
-2. **Migrations run on the upgrade**, all additive: Postgres 0047–0057 and
+2. **Migrations run on the upgrade**, all additive: Postgres 0047–0060 and
    ClickHouse 0030–0035.
    - Postgres **0047–0055**: perierhq's, then this release's 0053 Search
      Console, 0054 server ingest and crawler ranges, 0055 visitor identity.
-   - Postgres **0056** (attribution history replay state, and a Polar
-     re-list backfill where stored orders need it) and **0057** (alerts:
-     seven `alert_*` tables and two indexes on `revenue_objects` and
-     `revenue_subscriptions`, built in the migration and blocking writes to
-     those tables while they build: seconds on most installs, a quiet hour on
-     one with millions of charges).
+   - Postgres **0056** (attribution history replay state, and
+     `revenue_credentials.renormalized_generation`; it enqueues nothing) and
+     **0057** (alerts: seven `alert_*` tables, DDL only, milliseconds).
+   - Postgres **0058** and **0059** each build one index for the revenue
+     alerts' scan, on `revenue_objects` and then `revenue_subscriptions`.
+     Each blocks writes (not reads) to that one table while it builds:
+     seconds on most installs, a quiet hour on one with millions of charges.
+   - Postgres **0060** adds the site-deletion vocabulary fence (milliseconds).
    - ClickHouse **0030–0033**: perierhq's, then 0032 Search Console and 0033
      crawler hits.
    - ClickHouse **0034** (`revenue_events.checkout_reference`,
      `revenue_attributions.subscription_id` and its skip index) and **0035**
      (`visitor_first_seen` and its materialized view). These two need no new
      grant of their own; the recreate in step 3 is for 0030–0033's.
-   <!-- r2-fixes-a notes: migration lines from the round-2 fixes (e.g. a Postgres 0058) go here. -->
 3. **Recreate ClickHouse, do not restart it**, when upgrading from 0.11.1 or
    earlier, so its entrypoint renders the new grants (subscription lifecycle,
    `search_console_rows`, `crawler_hits`). `upgrade.sh` and a platform
@@ -96,8 +97,9 @@ own in detail.**
 --if-needed`, once, recorded in `backfill_ledger`); if you run migrations
    yourself, run it once after ClickHouse 0035. Every site's revenue
    attribution is replayed in the background in bounded chunks (watch
-   `worker_revenue_attribution_replay`), and Postgres 0056 enqueues the Polar
-   re-list it needs.
+   `worker_revenue_attribution_replay`). Existing Polar connections have
+   their stored subscription orders re-read once by the upgraded worker,
+   within an hour of its start; only a 0.12.0 worker can complete that.
 10. **API changes to read:** event names starting with `oa:` are refused
     except the tracker's own; a read that cannot apply a filter now answers
     `400 VALIDATION_FAILED` instead of ignoring it; ingest settings and
@@ -110,7 +112,11 @@ own in detail.**
     disk; `infra/selfhost/clickhouse/config.d/small-host.xml` lists the
     `DROP` statements that free them.
 
-<!-- r2-fixes-a notes: operator steps from the round-2 fixes, if any, go here as further numbered items. -->
+12. **Start the 0.12.0 worker with the migrations.** Until it runs, site
+    deletions are accepted and worked but cannot finish: an older worker's
+    final step fails with `OA003` in its log. A deletion left that way for
+    about an hour is marked failed with the site still `deleting`; delete the
+    site again to resume it.
 
 ### Polar linking and revenue under a filter
 
@@ -124,10 +130,11 @@ and revenue follows the dashboard's filters.
    - ClickHouse 0034 adds `revenue_events.checkout_reference` and
      `revenue_attributions.subscription_id` with a skip index. No new grant,
      so a restart is enough.
-   - Postgres 0056 adds two columns to `revenue_attribution_state` and, for a
-     Polar credential whose stored subscription orders lack a field the
-     adapter now reads, enqueues one backfill that re-lists them from Polar.
-     It does **not** move any watermark.
+   - Postgres 0056 adds two columns to `revenue_attribution_state` and
+     `revenue_credentials.renormalized_generation`. It enqueues nothing: the
+     upgraded worker re-lists a Polar credential's stored subscription orders
+     once, within an hour of start, and only a backfill run by a 0.12.0
+     worker marks that done. It does **not** move any watermark.
 2. **Attribution is recomputed in the background, in bounded steps.** The
    linking rules changed (attribution model 2), so every site's older payments
    are replayed under them: one chunk per attribution pass, oldest first, at
@@ -376,13 +383,13 @@ adjustments_outside_reach }`. `left_out` counts payments, or customers on the
 
 **Upgrade notes (alerts).** A minor release: it adds a migration and variables.
 
-1. **Migration.** Postgres 0057 runs on the upgrade: seven new `alert_*`
-   tables, one widened CHECK on `deployment_settings`, and two indexes on
-   `revenue_objects` and `revenue_subscriptions` for the revenue alerts' scan.
-   Additive; nothing is evaluated or sent until a site adds a channel. The two
-   indexes are built inside the migration and block writes to those tables
-   while they build — seconds on most installs; with millions of stored
-   charges, upgrade in a quiet hour.
+1. **Migrations.** Postgres 0057 runs on the upgrade: seven new `alert_*`
+   tables and one widened CHECK on `deployment_settings` (milliseconds).
+   Postgres 0058 and 0059 each build one index for the revenue alerts' scan,
+   on `revenue_objects` and then `revenue_subscriptions`; each blocks writes
+   (not reads) to that one table while it builds — seconds on most installs;
+   with millions of stored charges, upgrade in a quiet hour. Additive;
+   nothing is evaluated or sent until a site adds a channel.
 2. **Set `APP_BASE_URL` on the worker** (the same value as on the api) so
    alerts link to the dashboard. The Coolify and Dokploy blueprints and
    `env/worker.env.example` now do; an existing `worker.env` needs the line
@@ -1100,7 +1107,14 @@ Found in review of the release candidate, in features this release adds.
   as the visitor reads already did, and the MCP endpoint keeps that policy on
   the envelope it wraps a visitor read in.
 
-<!-- r2-fixes-a notes: Changed lines from the round-2 fixes go here. -->
+- **A filter or funnel step may not compare against a linking hint.** A
+  filter `where` condition or a funnel step condition on an order, checkout,
+  payment, invoice, subscription, customer or reference id — or on a value
+  that is a checkout reference — is refused with `400 VALIDATION_FAILED`,
+  naming the property and never the value. Output already hid these; a
+  predicate could still find which visitor matched a known order. A funnel
+  saved before 0.12.0 with such a step answers 400 until edited.
+- **Site deletion targets: 86 → 87** (`alert_email_outbox`).
 
 #### Fixed
 
@@ -1124,7 +1138,17 @@ Found in review of the release candidate, in features this release adds.
   `order_id`, and a value is dropped when a checkout reference appears
   anywhere in it (a note, a thank-you URL), not only as the whole value.
 
-<!-- r2-fixes-a notes: Fixed lines from the round-2 fixes go here. -->
+- **Deleting a site removes its alert emails** from the shared outbox,
+  queued and sent, and an alert in flight when the deletion starts queues
+  nothing.
+- **A deletion started or partly worked by a pre-0.12.0 api or worker is
+  completed and redone by the 0.12.0 worker** before the site is marked
+  deleted: missing targets are added, untrusted completions reopened, and an
+  older worker can no longer mark the request completed (Postgres 0060).
+- **The Polar re-list can no longer be consumed by an older worker** with
+  the old adapter; only a 0.12.0 backfill marks it done.
+- **Alerts' revenue indexes build outside the alerts migration**, so
+  `sites` and `site_members` are no longer locked while they build.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
