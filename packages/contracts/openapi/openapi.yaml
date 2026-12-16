@@ -11260,21 +11260,51 @@ components:
           format: date-time
 
     CreateAlertChannelRequest:
+      description: >-
+        By `kind`: an email channel needs nothing more; a webhook needs its
+        `url` and its `signing_secret`, and is refused with `400
+        VALIDATION_FAILED` without either.
+      oneOf:
+        - $ref: '#/components/schemas/CreateEmailAlertChannelRequest'
+        - $ref: '#/components/schemas/CreateWebhookAlertChannelRequest'
+      discriminator:
+        propertyName: kind
+        mapping:
+          email: '#/components/schemas/CreateEmailAlertChannelRequest'
+          webhook: '#/components/schemas/CreateWebhookAlertChannelRequest'
+
+    CreateEmailAlertChannelRequest:
       type: object
       additionalProperties: false
       required: [kind]
       properties:
         kind:
           type: string
-          enum: [email, webhook]
+          enum: [email]
+        label:
+          type: string
+          maxLength: 128
+        include_revenue:
+          type: boolean
+          description: >-
+            Ignored: email is gated per recipient, owners only for revenue.
+
+    CreateWebhookAlertChannelRequest:
+      type: object
+      additionalProperties: false
+      required: [kind, url, signing_secret]
+      properties:
+        kind:
+          type: string
+          enum: [webhook]
         url:
           type: string
-          description: Webhook only. `https`, no credentials in the URL.
+          description: '`https`, no credentials in the URL.'
         signing_secret:
           type: string
           minLength: 24
           maxLength: 256
-          description: Webhook only. Never returned; keep your own copy.
+          description: Never returned; keep your own copy.
         label:
           type: string
           maxLength: 128

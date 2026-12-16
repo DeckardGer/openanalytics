@@ -14451,13 +14451,28 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
-        CreateAlertChannelRequest: {
-            /** @enum {string} */
-            kind: "email" | "webhook";
-            /** @description Webhook only. `https`, no credentials in the URL. */
-            url?: string;
-            /** @description Webhook only. Never returned; keep your own copy. */
-            signing_secret?: string;
+        /** @description By `kind`: an email channel needs nothing more; a webhook needs its `url` and its `signing_secret`, and is refused with `400 VALIDATION_FAILED` without either. */
+        CreateAlertChannelRequest: components["schemas"]["CreateEmailAlertChannelRequest"] | components["schemas"]["CreateWebhookAlertChannelRequest"];
+        CreateEmailAlertChannelRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "email";
+            label?: string;
+            /** @description Ignored: email is gated per recipient, owners only for revenue. */
+            include_revenue?: boolean;
+        };
+        CreateWebhookAlertChannelRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "webhook";
+            /** @description `https`, no credentials in the URL. */
+            url: string;
+            /** @description Never returned; keep your own copy. */
+            signing_secret: string;
             label?: string;
             include_revenue?: boolean;
         };

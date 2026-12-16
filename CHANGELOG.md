@@ -1206,6 +1206,10 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **The OpenAPI document says a webhook channel needs its secret.**
+  `CreateAlertChannelRequest` marked only `kind` required, while the api
+  refuses a webhook without `url` or `signing_secret`. It is now one schema
+  per kind, chosen by `kind`; the api's behaviour is unchanged.
 - **A revenue alert is dated by the payment.** A sale, renewal or new
   subscription alert, a trial and a cancellation carried the time the worker
   evaluated it — minutes after the payment, while it waited for the invoice
