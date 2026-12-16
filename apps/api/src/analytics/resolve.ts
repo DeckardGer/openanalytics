@@ -711,6 +711,10 @@ export const TIMEZONE_OPERATIONS: ReadonlySet<string> = new Set([
   // bound to any of the three is a "bound unused parameter" rejection.
   'analytics.revenue_timeseries_hour',
   'analytics.revenue_timeseries_day_local',
+  // The recurring part of those buckets (the chart's new/recurring split),
+  // cut in the same zone.
+  'analytics.revenue_recurring_hour',
+  'analytics.revenue_recurring_day_local',
   // The subscription MRR chart (Perier gap 7) buckets in the site's local day.
   'analytics.subscription_timeseries_day',
   // Lifetime value cohorts group by the site's local calendar month.
