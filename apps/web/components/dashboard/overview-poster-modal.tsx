@@ -492,10 +492,9 @@ export function OverviewPosterModal({ onClose }: { onClose: () => void }) {
   // Only the slices published for *this* screen count; the rest is the
   // previous range still sitting in the store.
   const key = posterKey(slug, range, filtersParam);
-  const revenueKey = posterKey(slug, range);
   const totals = store.totals?.key === key ? store.totals : null;
   const sessions = store.sessions?.key === key ? store.sessions : null;
-  const revenue = store.revenue?.key === revenueKey ? store.revenue : null;
+  const revenue = store.revenue?.key === key ? store.revenue : null;
   const series = store.series?.key === key ? store.series : null;
   const site = store.site?.slug === slug ? store.site : null;
   const sourcesSlice = store.sources?.key === key ? store.sources : null;
@@ -522,13 +521,13 @@ export function OverviewPosterModal({ onClose }: { onClose: () => void }) {
         "overview");
 
   // Bounce rides the sessions read, which takes no filter; the tile shows a
-  // dash under one, so the poster offers nothing there either. Revenue is
-  // the same population problem: an unfiltered figure beside filtered
-  // counts would read as one row of facts.
+  // dash under one, so the poster offers nothing there either. Revenue
+  // follows the filter (the payments of the visits it selects), so it sits
+  // beside the filtered counts as one row of facts.
   const bounceAvailable =
     !filtersActive && sessions !== null && sessions.bounceRate !== null;
   const revenueOffered = revenue !== null && revenue.netMinor !== null;
-  const revenueAvailable = revenueOffered && !filtersActive;
+  const revenueAvailable = revenueOffered;
   const chartAvailable = series !== null && series.visitors.length >= 2;
 
   // The page's own type, loaded before the first draw.
@@ -1241,9 +1240,6 @@ export function OverviewPosterModal({ onClose }: { onClose: () => void }) {
                       prefs.metrics.includes("revenue") && revenueAvailable
                     }
                     disabled={!revenueAvailable}
-                    hint={
-                      filtersActive ? "Paused while filters are on" : undefined
-                    }
                     label={METRIC_LABEL.revenue}
                     onChange={(on) => toggleMetric("revenue", on)}
                   />

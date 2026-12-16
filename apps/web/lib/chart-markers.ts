@@ -42,7 +42,7 @@ export type ChartMarkerDeps = {
   revenueTransactions: (
     siteId: string,
     range: AnalyticsRange,
-    options: { limit: number; signal?: AbortSignal }
+    options: { limit: number; signal?: AbortSignal; filters?: string }
   ) => Promise<Pick<RevenueTransactionsResponse, "items">>;
 };
 
@@ -120,13 +120,17 @@ async function loadSales(
   role: SiteRole,
   range: AnalyticsRange,
   deps: ChartMarkerDeps,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  filters?: string
 ): Promise<RevenueTransaction[]> {
   try {
     if (!(await hasRevenueAccess(siteId, role, deps.revenueState, signal))) return [];
     const page = await deps.revenueTransactions(siteId, range, {
       limit: MARKER_PAGE_LIMIT,
       signal,
+      // Under a filter the markers are the sales of the visits it selects,
+      // like the bars and the tiles beside them.
+      ...(filters !== undefined ? { filters } : {}),
     });
     return page.items.filter(isSale);
   } catch {
@@ -157,14 +161,16 @@ export async function loadChartMarkers(
     siteId: string;
     role: SiteRole;
     range: AnalyticsRange;
+    /** The screen's filter. Mentions take none; the sales follow it. */
+    filters?: string;
     signal?: AbortSignal;
   },
   deps: ChartMarkerDeps
 ): Promise<ChartMarkerData> {
-  const { siteId, role, range, signal } = request;
+  const { siteId, role, range, signal, filters } = request;
   const [mentions, sales] = await Promise.all([
     loadMentions(siteId, range, deps, signal),
-    loadSales(siteId, role, range, deps, signal),
+    loadSales(siteId, role, range, deps, signal, filters),
   ]);
   return { mentions, sales };
 }

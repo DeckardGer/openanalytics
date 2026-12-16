@@ -628,6 +628,8 @@ export const MOCK_REVENUE_SUMMARY: RevenueSummaryResponse = {
       last_synced_at: "2026-08-01T09:40:00.000Z",
       last_webhook_at: "2026-08-01T09:44:00.000Z",
       rollup_through: "2026-08-01T09:40:00.000Z",
+      // Mock mode is unfiltered: nothing was left out.
+      filter: null,
     },
   },
   totals: {

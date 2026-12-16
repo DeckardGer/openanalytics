@@ -13,7 +13,9 @@ import {
   revenue,
   type RevenueAttributionDimension,
   type RevenueConnectionState,
+  type RevenueFilterMeta,
 } from "@/lib/api";
+import { revenueLeftOutNote } from "@/lib/revenue-filter";
 import { mockRevenueAttribution } from "@/lib/mock";
 import {
   loadRowRevenue,
@@ -56,14 +58,16 @@ const MOCK_DEPS: RowRevenueDeps = {
 /**
  * The card's revenue for `dimension`, or `null` for "show no revenue". When it
  * reads nothing at all is `rowRevenueHold` (a cut revenue is not about, a
- * pending range, an active filter, a range the read does not serve).
+ * pending range, a range the read does not serve).
  */
 export function useRowRevenue(
   dimension: RevenueAttributionDimension | null
 ): RowRevenue | null {
   const site = useSiteSummary().site;
   const { range, rangePending } = useAnalyticsInterval();
-  const { active } = useAnalyticsFilters();
+  // Under a filter the rows' revenue is the selected visits', beside their
+  // visitors: the attribution takes the same chips the card's rows do.
+  const { active, filtersParam } = useAnalyticsFilters();
   const hold = rowRevenueHold({
     dimension,
     rangePending,
@@ -75,11 +79,18 @@ export function useRowRevenue(
       if (dimension === null || hold) return null;
       if (!site) return new Promise<RowRevenue | null>(() => {});
       return loadRowRevenue(
-        { siteId: site.site_id, role: site.role, range, dimension, signal },
+        {
+          siteId: site.site_id,
+          role: site.role,
+          range,
+          dimension,
+          signal,
+          ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+        },
         LIVE_API ? LIVE_DEPS : MOCK_DEPS
       );
     },
-    [site, range, dimension, hold]
+    [site, range, dimension, hold, filtersParam]
   );
   const resource = useApiResource(load);
   return resource.status === "ready" ? resource.data : null;
@@ -138,13 +149,23 @@ export function RowSortToggle({
 export function RowRevenueCaveat({
   entryPages = false,
   unconverted,
+  filter = null,
 }: {
   entryPages?: boolean;
   /** A row of the card leaves orders in other currencies out. */
   unconverted: boolean;
+  /** The revenue read's `filter` meta (`RowRevenue.filter`), when filtered. */
+  filter?: RevenueFilterMeta | null;
 }) {
   return (
-    <InfoTip text={rowRevenueCaveat({ entryPages, unconverted })} width="w-60" />
+    <InfoTip
+      text={rowRevenueCaveat({
+        entryPages,
+        unconverted,
+        leftOut: revenueLeftOutNote(filter)?.text ?? null,
+      })}
+      width="w-60"
+    />
   );
 }
 

@@ -20,6 +20,7 @@ import type {
   RevenueAttributionDimension,
   RevenueAttributionResponse,
   RevenueAttributionTouch,
+  RevenueFilterMeta,
   SiteRole,
 } from "./api";
 import { hasRevenueAccess, type ChartMarkerDeps } from "./chart-markers";
@@ -44,6 +45,14 @@ export const ROW_REVENUE_LIMIT = 500;
  * so the card does not send it.
  */
 export const ROW_REVENUE_MAX_SPAN_DAYS = 400;
+
+/**
+ * The longest range any revenue read serves under a filter: the filtered
+ * reads' cap. A filtered read is answered from the money, attribution and
+ * session facts rather than a rollup, so it covers 92 days where the
+ * unfiltered one covers a year or ten.
+ */
+export const FILTERED_REVENUE_MAX_SPAN_DAYS = 92;
 
 /** Numbers and money on the rows, in the locale the visitor counts use. */
 const LOCALE = "en-US";
@@ -90,12 +99,19 @@ export type RowRevenue = {
   /** The site's reporting currency. */
   currency: string;
   byKey: ReadonlyMap<string, RowRevenueEntry>;
+  /**
+   * What the read left out under the screen's filter (`meta.revenue.filter`),
+   * or `null` when it was not filtered.
+   */
+  filter: RevenueFilterMeta | null;
 };
 
 type AttributionAnswer = Pick<
   RevenueAttributionResponse,
   "currency" | "dimension" | "rows" | "visitors_available"
->;
+> & {
+  meta?: { revenue?: { filter?: RevenueFilterMeta | null } | undefined };
+};
 
 /** Attribution rows summed onto the card's row keys. */
 export function joinAttribution(response: AttributionAnswer): RowRevenue {
@@ -125,7 +141,11 @@ export function joinAttribution(response: AttributionAnswer): RowRevenue {
       entry.visitors === null || visitors === null ? null : entry.visitors + visitors;
     entry.unconvertedOrders += row.unconverted_orders;
   }
-  return { currency: response.currency, byKey };
+  return {
+    currency: response.currency,
+    byKey,
+    filter: response.meta?.revenue?.filter ?? null,
+  };
 }
 
 /** A row's revenue, or `null` when it has none to show. */
@@ -205,17 +225,26 @@ export function hasUnconvertedOrders(
 export function rowRevenueCaveat({
   entryPages,
   unconverted,
+  leftOut = null,
 }: {
   entryPages: boolean;
   /** A row leaves orders out (`hasUnconvertedOrders`). */
   unconverted: boolean;
+  /**
+   * Under a filter: the line saying how many payments had no visit to check
+   * (`revenueLeftOutNote`), or `null` when nothing was left out.
+   */
+  leftOut?: string | null;
 }): string {
   const credit = entryPages
     ? "Revenue, including renewals, is credited to the entry page of the visit's last session before the purchase."
     : "Revenue, including renewals, is credited to the visit's last source before the purchase.";
-  return unconverted
-    ? `${credit} Orders in a currency with no exchange rate are not included.`
-    : credit;
+  const sentences = [credit];
+  if (unconverted) {
+    sentences.push("Orders in a currency with no exchange rate are not included.");
+  }
+  if (leftOut !== null) sentences.push(`Filtered like the rows: ${leftOut}.`);
+  return sentences.join(" ");
 }
 
 /** What the rows are ranked by, picked in the card header. */
@@ -268,16 +297,19 @@ export type RowRevenueDeps = {
       touch: RevenueAttributionTouch;
       limit: number;
       signal?: AbortSignal;
+      /** The screen's filter, serialized; absent for the unfiltered read. */
+      filters?: string;
     }
   ) => Promise<AttributionAnswer>;
 };
 
 /**
  * Whether the card holds its revenue read, so nothing is sent: a cut revenue
- * is not about (`null`), a range still pending, an active filter (the
- * attribution takes no filters, so its revenue would sit beside filtered
- * visitors as if it were filtered), or a range longer than the read serves.
- * The span is snapped outward to quarter hours as the api snaps it.
+ * is not about (`null`), a range still pending, or a range longer than the
+ * read serves. Under a filter the attribution is the selected visits' (their
+ * revenue beside their visitors), and the range it serves is the filtered
+ * reads' 92 days rather than 400. The span is snapped outward to quarter
+ * hours as the api snaps it.
  */
 export function rowRevenueHold(request: {
   dimension: RevenueAttributionDimension | null;
@@ -285,11 +317,12 @@ export function rowRevenueHold(request: {
   filtered: boolean;
   range: AnalyticsRange;
 }): boolean {
-  if (request.dimension === null || request.rangePending || request.filtered) {
-    return true;
-  }
+  if (request.dimension === null || request.rangePending) return true;
   const days = snappedSpanDays(request.range);
-  return days === null || days > ROW_REVENUE_MAX_SPAN_DAYS;
+  const cap = request.filtered
+    ? FILTERED_REVENUE_MAX_SPAN_DAYS
+    : ROW_REVENUE_MAX_SPAN_DAYS;
+  return days === null || days > cap;
 }
 
 const QUARTER_HOUR_MS = 15 * 60_000;
@@ -335,6 +368,7 @@ export function sharedAttribution(
       request.dimension,
       request.touch,
       request.limit,
+      request.filters ?? "",
     ]);
     const cached = cache.get(key);
     if (cached && now() - cached.at < ttlMs) return cached.pending;
@@ -360,11 +394,13 @@ export async function loadRowRevenue(
     role: SiteRole;
     range: AnalyticsRange;
     dimension: RevenueAttributionDimension;
+    /** The screen's filter: the rows' revenue is then the selected visits'. */
+    filters?: string;
     signal?: AbortSignal;
   },
   deps: RowRevenueDeps
 ): Promise<RowRevenue | null> {
-  const { siteId, role, range, dimension, signal } = request;
+  const { siteId, role, range, dimension, filters, signal } = request;
   try {
     if (!(await hasRevenueAccess(siteId, role, deps.revenueState, signal))) return null;
     const response = await deps.attribution(siteId, range, {
@@ -372,6 +408,7 @@ export async function loadRowRevenue(
       touch: ROW_REVENUE_TOUCH,
       limit: ROW_REVENUE_LIMIT,
       signal,
+      ...(filters !== undefined ? { filters } : {}),
     });
     return joinAttribution(response);
   } catch {

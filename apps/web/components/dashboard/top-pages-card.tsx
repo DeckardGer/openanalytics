@@ -217,6 +217,7 @@ export function TopPagesCard() {
           revenue !== null && resource.status === "ready" ? (
             <RowRevenueCaveat
               entryPages
+              filter={revenue.filter}
               unconverted={hasUnconvertedOrders(
                 revenue,
                 resource.data.items.map((page) => page.page_path)

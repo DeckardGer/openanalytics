@@ -39,7 +39,7 @@ export type ChartRevenueDeps = {
   revenueTimeseries: (
     siteId: string,
     range: AnalyticsRange,
-    options: { resolution: RevenueResolution; signal?: AbortSignal }
+    options: { resolution: RevenueResolution; signal?: AbortSignal; filters?: string }
   ) => Promise<Pick<RevenueTimeseriesResponse, "series">>;
 };
 
@@ -54,16 +54,22 @@ export async function loadChartRevenue(
     role: SiteRole;
     range: AnalyticsRange;
     grain: ChartGrain;
+    /** The screen's filter: the bars are then the selected visits' revenue. */
+    filters?: string;
     signal?: AbortSignal;
   },
   deps: ChartRevenueDeps
 ): Promise<RevenueTimeseriesPoint[] | null> {
-  const { siteId, role, range, grain, signal } = request;
+  const { siteId, role, range, grain, filters, signal } = request;
   const resolution = revenueResolutionFor(grain);
   if (resolution === null) return null;
   try {
     if (!(await hasRevenueAccess(siteId, role, deps.revenueState, signal))) return null;
-    const response = await deps.revenueTimeseries(siteId, range, { resolution, signal });
+    const response = await deps.revenueTimeseries(siteId, range, {
+      resolution,
+      signal,
+      ...(filters !== undefined ? { filters } : {}),
+    });
     return response.series;
   } catch {
     return null;
@@ -241,18 +247,15 @@ function perVisitorMoney(netMinor: number, visitors: number, currency: string): 
 }
 
 /**
- * What the day tooltip says about one bucket's revenue. `filtered`: the
- * traffic is narrowed by a dashboard filter while revenue is site-wide, so
- * a per-visitor figure would divide one by the other; it is left out and the
- * footer says why.
+ * What the day tooltip says about one bucket's revenue. Under a dashboard
+ * filter both the traffic and the revenue are the selected visits', so the
+ * per-visitor figure divides like by like and needs no caveat.
  */
 export function revenueTooltipModel(
   bucket: RevenueBucket,
-  visitors: number,
-  options: { filtered?: boolean } = {}
+  visitors: number
 ): RevenueTooltipModel {
   const { currency } = bucket;
-  const filtered = options.filtered ?? false;
   const lines: RevenueTooltipModel["lines"] = [];
   if (bucket.grossMinor !== 0) {
     lines.push({ label: "Gross", value: formatMoney(bucket.grossMinor, currency) });
@@ -260,7 +263,7 @@ export function revenueTooltipModel(
   if (bucket.refundMinor !== 0) {
     lines.push({ label: "Refunds", value: signedMoney(-bucket.refundMinor, currency) });
   }
-  if (bucket.netMinor !== 0 && !filtered) {
+  if (bucket.netMinor !== 0) {
     lines.push({
       label: "Revenue per visitor",
       value: perVisitorMoney(bucket.netMinor, visitors, currency),
@@ -272,7 +275,6 @@ export function revenueTooltipModel(
     notes.push(`${plural(bucket.unconverted, "sale", "sales")} could not be converted`);
   }
   if (bucket.otherCurrencies) notes.push("Other currencies not shown");
-  if (filtered) notes.push("Revenue isn't filtered.");
 
   return { net: signedMoney(bucket.netMinor, currency), lines, notes };
 }

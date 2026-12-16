@@ -295,6 +295,7 @@ export function TopSourcesCard() {
       titleAside={
         revenue !== null ? (
           <RowRevenueCaveat
+            filter={revenue.filter}
             unconverted={hasUnconvertedOrders(
               revenue,
               (folded ?? []).map((row) => row.label)
