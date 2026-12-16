@@ -1,6 +1,7 @@
 import type { EventMarkerKind } from "@/components/charts/event-markers";
 import { MentionGlyph, NoteGlyph, SaleGlyph } from "@/components/dashboard/chart-marker-glyphs";
 import { MentionAvatar } from "@/components/dashboard/mention-avatar";
+import { FlagIcon } from "@/components/icons/hugeicons";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import type { ChartNote, Mention, RevenueTransaction } from "@/lib/api";
 import { MARKER_BADGE, type EventMarkerItem } from "@/lib/event-markers";
@@ -10,10 +11,10 @@ import { mentionFace, type SaleFace, saleFace } from "@/lib/marker-faces";
  * The overview chart's three marker kinds: their words, their glyphs and their
  * faces. Shared by the marker layer (`chart-markers.tsx`) and its tests.
  *
- * **A note never wears a face.** It is the team's own words, not a person
- * arriving from outside, so it keeps its flag in faces mode too. Its flag has
- * a pole of its own, so a bucket with only a note sits just above the line
- * without a stem (`stemless`).
+ * **A note's face is its flag.** It is the team's own words, not a person
+ * arriving from outside, so it has no picture: in faces mode it is a neutral
+ * disc the size of a face with the app's flag icon in it, standing on a stem
+ * to its point like a sale or a mention, so the three line up on the plot.
  *
  * **A sale wears its buyer's face** when it matched a visitor: `UserAvatar`
  * seeded with the transaction's `visitor`, the same seed the realtime views
@@ -95,6 +96,21 @@ function SaleMarkerFace({ face }: { face: SaleFace }) {
   );
 }
 
+/**
+ * A bucket's notes as one face: the flag on a disc in the chart's marker
+ * colours, a face's size with the same halo, and "+N" for the other notes.
+ */
+function NoteMarkerFace({ count }: { count: number }) {
+  return (
+    <span className="relative flex">
+      <span className="flex size-5 items-center justify-center rounded-full bg-chart-marker-background text-chart-marker-foreground shadow-[0_0_0_2.5px_var(--chart-background)] ring-1 ring-chart-marker-border">
+        <FlagIcon aria-hidden="true" className="block" size={12} strokeWidth={2} />
+      </span>
+      <FaceBadge more={count - 1} />
+    </span>
+  );
+}
+
 /** Stacking order, bottom first: sales sit nearest the axis, notes on top. */
 export const OVERVIEW_MARKER_KINDS: Record<
   OverviewMarkerKind,
@@ -124,6 +140,6 @@ export const OVERVIEW_MARKER_KINDS: Record<
   note: {
     describe: (count) => plural(count, "note", "notes"),
     glyph: <NoteGlyph />,
-    stemless: true,
+    face: (items) => <NoteMarkerFace count={items.length} />,
   },
 };

@@ -2,7 +2,7 @@ import { createElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
-import type { Mention, RevenueTransaction } from "@/lib/api"
+import type { ChartNote, Mention, RevenueTransaction } from "@/lib/api"
 import { MentionGlyph, NoteGlyph, SaleGlyph } from "./chart-marker-glyphs"
 import { OVERVIEW_MARKER_KINDS, type OverviewMarkerItem } from "./chart-marker-kinds"
 
@@ -42,27 +42,47 @@ const saleItem = (id: number, visitor: string | null): OverviewMarkerItem => {
   }
 }
 
+const noteItem = (id: number): OverviewMarkerItem => {
+  const note = { id: `n${id}`, at: `2026-07-11T0${id}:00:00.000Z`, text: `note ${id}` } as ChartNote
+  return { id: note.id, kind: "note", at: Date.parse(note.at), payload: { kind: "note", note } }
+}
+
 describe("the overview chart's marker kinds", () => {
   it("stacks sales first, nearest the axis, so a buyer's face sits under a mention's", () => {
     expect(Object.keys(OVERVIEW_MARKER_KINDS)).toEqual(["sale", "mention", "note"])
   })
 
-  it("draws a note as its own glyph, a different shape from the diamond and the dot, and never a face", () => {
+  it("draws a note as the app's Hugeicons flag, centred in its slot, a different shape from the diamond and the dot", () => {
     const note = renderToStaticMarkup(createElement(NoteGlyph))
     expect(markup(OVERVIEW_MARKER_KINDS.note.glyph)).toContain(note)
     expect(note).not.toBe(renderToStaticMarkup(createElement(SaleGlyph)))
     expect(note).not.toBe(renderToStaticMarkup(createElement(MentionGlyph)))
-    // A drawn flag, not a round or rotated box.
+    // The same flag the rest of the app draws (`FlagIcon`, Hugeicons'
+    // Flag03), not a hand-drawn one: its pennant's path, on the 24px grid.
     expect(note).toContain("<svg")
-    expect(note).not.toContain("rounded-full")
-    expect(note).not.toContain("rotate-45")
-    // Faces mode keeps notes as glyphs: the kind has no face at all.
-    expect(OVERVIEW_MARKER_KINDS.note.face).toBeUndefined()
+    expect(note).toContain('viewBox="0 0 24 24"')
+    expect(note).toContain("M15.8785 3L10.2827 3")
+    // Square, so the slot centres it on the marker's x like the other marks.
+    const width = /<svg[^>]*\swidth="([\d.]+)"/.exec(note)?.[1]
+    const height = /<svg[^>]*\sheight="([\d.]+)"/.exec(note)?.[1]
+    expect(width).toBeDefined()
+    expect(width).toBe(height)
   })
 
-  it("stands a lone note's flag on the line without a stem, and keeps the stem for sales and mentions", () => {
-    // The flag has a pole of its own; a stem under it would be a second one.
-    expect(OVERVIEW_MARKER_KINDS.note.stemless).toBe(true)
+  it("gives a note a round face with the flag in it, centred on the stem like a sale's", () => {
+    const face = OVERVIEW_MARKER_KINDS.note.face
+    expect(face).toBeDefined()
+    const one = markup(face?.([noteItem(1)]))
+    expect(one).toContain("rounded-full")
+    expect(one).toContain("size-5")
+    expect(one).toContain("M15.8785 3L10.2827 3")
+    expect(one).not.toContain("+")
+    // "+N" counts the bucket's other notes.
+    expect(markup(face?.([noteItem(1), noteItem(2), noteItem(3)]))).toContain("+2")
+  })
+
+  it("stands a note on a stem to its point, as sales and mentions do", () => {
+    expect(OVERVIEW_MARKER_KINDS.note.stemless).toBeFalsy()
     expect(OVERVIEW_MARKER_KINDS.sale.stemless).toBeFalsy()
     expect(OVERVIEW_MARKER_KINDS.mention.stemless).toBeFalsy()
   })

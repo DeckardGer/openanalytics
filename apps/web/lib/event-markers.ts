@@ -151,7 +151,7 @@ export const MARKER_GAP = 3;
  * as touching on a busy day.
  */
 export const MARKER_FACE_GAP = 2 * MARKER_FACE_HALO + 2;
-/** A glyph beside a face (a note's flag over it): clear of the face's halo. */
+/** A glyph beside a face (a faceless sale's diamond under it): clear of the face's halo. */
 export const MARKER_FACE_GLYPH_GAP = MARKER_FACE_HALO + MARKER_GAP;
 
 /**
