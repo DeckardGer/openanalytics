@@ -555,6 +555,7 @@ export {
   getEventDefinition,
   getEventDefinitionVersion,
   getEventPropertyAllowlist,
+  listEventPropertyAllowlists,
   listEventDefinitionVersions,
   listEventDefinitions,
   listEventDisplayNames,

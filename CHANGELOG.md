@@ -16,16 +16,31 @@ Releases before 0.6.0 have their notes on the
 
 1. **Give the collector the api's public query-signing key** if you want to
    search visitors by your own user id. The Coolify and Dokploy blueprints and
-   `docker-compose.keys.yml` mount it (the gateway's key volume, read-only) and
-   set `COLLECTOR_INTERNAL_URL` on the api; redeploy from the new blueprint. A
+   `docker-compose.keys.yml` mount it (the gateway's key volume, read-only); a
    plain Compose install whose `docker-compose.override.yml` predates this
    release needs a `collector:` block with the same `QUERY_SIGNING_PUBLIC_KEY`
-   as the `gateway:` block (`generate-secrets.sh` now writes it), and
-   `COLLECTOR_INTERNAL_URL=http://collector:8083` in `env/api.env`. Without
-   them only that one search answers `503`; everything else works.
-2. **Upgrade the collector with the api**, as `upgrade.sh` does: the api's
+   as the `gateway:` block (`generate-secrets.sh` now writes it). Without it
+   only that one search answers `503`; everything else works.
+2. **The api reaches that lookup on the collector's internal port, 8086,
+   never through the public collector URL.** The lookup has a listener of its
+   own (`IDENTIFY_LOOKUP_PORT`, default `8086`) that no proxy routes to; the
+   collector's public port answers `404` for `/internal/*`. Every blueprint
+   and `docker-compose.yml` now set `COLLECTOR_INTERNAL_URL:
+http://collector:8086` on the api — redeploy from the new blueprint (and
+   for Dokploy, re-import or re-apply the template: its Caddyfile refuses
+   `/internal/*` too). **If you set `COLLECTOR_INTERNAL_URL` by hand, change
+   `:8083` to `:8086`.** The api no longer falls back to `COLLECTOR_BASE_URL`:
+   unset, user-id search answers `503`. A proxy of your own in front of the
+   collector (nginx, a CDN) should refuse `/internal/*` as
+   `infra/selfhost/nginx.conf.example` now does, and must not route to 8086.
+   On a bare host with a public address, bind the listener to the private
+   interface with `IDENTIFY_LOOKUP_HOSTNAME`.
+3. **Upgrade the collector with the api**, as `upgrade.sh` does: the api's
    user-id search calls a collector route this release adds.
-3. **MCP:** the `visitor` tool now returns the visitor's profile (`hash`,
+4. **`READ_MAX_RANGE_DAYS` now holds the visitor reads on `/v1/read` too**,
+   default `days` included: under a ceiling below 90, a profile needs an
+   explicit narrower `days`.
+5. **MCP:** the `visitor` tool now returns the visitor's profile (`hash`,
    `days` up to 92) instead of the hours-deep trail, and `visitor_search` is
    new. No migration.
 
@@ -41,9 +56,13 @@ Releases before 0.6.0 have their notes on the
   events, tracker events in words ("Scrolled 75% of the page", "Clicked a link
   to …"), and goals. A profile includes every other visitor ID the same
   `identify()` user was seen under; a cookieless ID without `identify()` is one
-  UTC day, and the profile says so.
-- **Money on a profile, owner-only:** lifetime value to date, every attributed
-  payment and the state of the subscriptions behind them. On `/v1/read` and
+  UTC day, and the profile says so. A visitor ID that signed in as more than
+  one of your users (a shared device, or cookieless visitors behind one
+  network) is marked as shared and never merged with any of them; opened from
+  a user-id search, it follows only the user you searched for.
+- **Money on a profile, owner-only:** lifetime value to date (every
+  attributed charge, however many), the newest 200 attributed payments and up
+  to 50 subscriptions behind them, each list saying when it was cut. On `/v1/read` and
   MCP only the summed lifetime value travels, to an owner whose token carries
   `revenue:read`.
 - **API:** `POST /v1/sites/{site_id}/analytics/visitors/search` and
@@ -53,6 +72,13 @@ Releases before 0.6.0 have their notes on the
   still never holds `ANONYMOUS_IDENTITY_SECRET` — and never stored or logged.
 - **MCP:** `visitor_search`; `visitor` returns the profile. Neither reaches the
   in-app assistant.
+- **Order and checkout references never leave in a read.** A profile's events,
+  a custom event's sample properties and its property breakdown drop
+  `order_id`, checkout, payment and reference ids, `oa_*` keys and checkout
+  references — for every reader, stored rows included — and an event
+  definition that declares its properties is an allowlist on all three. They
+  are still stored, for attribution. The sample properties and the breakdown
+  showed `order_id` before this release.
 - The realtime board's visitor card and a transaction's journey link to the
   visitor's profile.
 

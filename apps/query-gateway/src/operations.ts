@@ -2568,6 +2568,8 @@ export const VISITOR_PROFILE_MAX_SPAN_MS = 92 * MS_PER_DAY
 const VISITOR_SEARCH_MAX_ROWS = 100
 /** Most anonymous ids one profile spans (the visitor plus identify() links). */
 export const VISITOR_IDENTITY_MAX_IDS = 50
+/** (id, hash) rows the identity read returns: an id may carry several hashes. */
+const VISITOR_IDENTITY_MAX_ROWS = 100
 const VISITOR_TIMELINE_MAX_ROWS = 1000
 const VISITOR_PAYMENTS_MAX_ROWS = 200
 const VISITOR_SUBSCRIPTIONS_MAX_ROWS = 50
@@ -2685,6 +2687,9 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     // The identify() fold: the api's revenue join key and the `identified`
     // flag. Never a response field.
     "  argMaxIf(er.user_id, er.occurred_at, er.user_id != '') AS user_id,",
+    // How many distinct users this id signed in as: more than one is a shared
+    // device, and the api will not fold its revenue into any one of them.
+    "  uniqExactIf(er.user_id, er.user_id != '') AS user_hashes,",
     '  min(er.occurred_at) AS first_seen,',
     '  max(er.occurred_at) AS last_seen,',
     "  countIf(er.type = 'page_view') AS pageviews,",
@@ -2718,7 +2723,9 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     "HAVING ({kind:String} != 'identified' OR user_id != '')",
     "  AND ({kind:String} != 'revenue' OR visitor IN (",
     indentSql(REVENUE_VISITOR_KEYS, '    '),
-    "  ) OR (user_id != '' AND user_id IN (",
+    // Through its identify() user only when it signed in as one: a shared
+    // id is not whoever signed in on it last, and is not paying as them.
+    "  ) OR (user_id != '' AND user_hashes <= 1 AND user_id IN (",
     indentSql(REVENUE_VISITOR_KEYS, '    '),
     '  )))',
     "  AND (last_seen < toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
@@ -2771,9 +2778,41 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
 }
 
 /**
- * The profile's identity set: the anonymous ids paired, in the range, with any
+ * The prefix of an identity context: `sha256(prefix + identify() hash)`, hex.
+ * The api computes the same digest (`apps/api/src/analytics/visitor-profiles.ts`)
+ * for the rows of a user-id search, so a profile opened from one can say which
+ * user it was opened for without the hash ever leaving the api.
+ */
+export const IDENTITY_CONTEXT_PREFIX = 'oa-identity-context:'
+
+/**
+ * The identify() hashes the asked-for id signed in as in the range, optionally
+ * only the one an identity context names. Used twice below.
+ */
+const OWN_IDENTIFY_HASHES = [
+  'SELECT own.user_id FROM events_raw AS own',
+  'WHERE own.site_id = {site_id:UUID}',
+  "  AND own.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+  "  AND own.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+  "  AND own.type = 'identify'",
+  '  AND own.anonymous_id = {visitor:String}',
+  "  AND own.user_id != ''",
+  "  AND ({context:String} = ''",
+  `    OR lower(hex(SHA256(concat('${IDENTITY_CONTEXT_PREFIX}', own.user_id)))) = {context:String})`,
+].join('\n')
+
+/**
+ * The profile's identity set: the anonymous ids paired, in the range, with an
  * identify() hash the asked-for id was paired with. One row per (id, hash);
  * an id that never identified returns nothing and the profile is that id alone.
+ *
+ * Every row also carries `user_hashes`: how many **distinct** hashes that id
+ * signed in as in the range. More than one is a shared device, or cookieless
+ * visitors behind one address — an id that is not one person. The api never
+ * expands a profile through such an id (`visitor-profiles.ts`), so opening one
+ * profile cannot pull in another account's activity or payments. With an
+ * identity `context` (a user-id search result opened as that user), only that
+ * user's hash is followed.
  */
 const visitorIdentityOperation = defineOperation({
   id: 'analytics.visitor_identity',
@@ -2786,41 +2825,66 @@ const visitorIdentityOperation = defineOperation({
       from: utcInstantSchema,
       to: utcInstantSchema,
       visitor: z.string().min(1).max(128),
+      /** An identity context digest, or '' for none. */
+      context: z.union([z.literal(''), z.string().regex(/^[0-9a-f]{64}$/)]).default(''),
     })
     .superRefine(profileSpan),
   sql: [
     'SELECT',
-    '  ix.anonymous_id AS visitor,',
-    '  ix.user_id AS user_id,',
-    '  max(ix.occurred_at) AS last_identified',
-    'FROM events_raw AS ix',
-    'WHERE ix.site_id = {site_id:UUID}',
-    "  AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "  AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "  AND ix.type = 'identify'",
-    "  AND ix.user_id != ''",
-    "  AND ix.anonymous_id != ''",
-    '  AND ix.user_id IN (',
-    '    SELECT own.user_id FROM events_raw AS own',
-    '    WHERE own.site_id = {site_id:UUID}',
-    "      AND own.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "      AND own.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "      AND own.type = 'identify'",
-    '      AND own.anonymous_id = {visitor:String}',
-    "      AND own.user_id != ''",
-    '  )',
-    'GROUP BY visitor, user_id',
+    '  l.visitor AS visitor,',
+    '  l.user_id AS user_id,',
+    '  l.last_identified AS last_identified,',
+    '  h.user_hashes AS user_hashes',
+    'FROM (',
+    '  SELECT',
+    '    ix.anonymous_id AS visitor,',
+    '    ix.user_id AS user_id,',
+    '    max(ix.occurred_at) AS last_identified',
+    '  FROM events_raw AS ix',
+    '  WHERE ix.site_id = {site_id:UUID}',
+    "    AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "    AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "    AND ix.type = 'identify'",
+    "    AND ix.user_id != ''",
+    "    AND ix.anonymous_id != ''",
+    '    AND ix.user_id IN (',
+    indentSql(OWN_IDENTIFY_HASHES, '      '),
+    '    )',
+    '  GROUP BY visitor, user_id',
+    ') AS l',
+    'INNER JOIN (',
+    '  SELECT hx.anonymous_id AS anonymous_id, uniqExact(hx.user_id) AS user_hashes',
+    '  FROM events_raw AS hx',
+    '  WHERE hx.site_id = {site_id:UUID}',
+    "    AND hx.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "    AND hx.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "    AND hx.type = 'identify'",
+    "    AND hx.user_id != ''",
+    '    AND hx.anonymous_id IN (',
+    '      SELECT lx.anonymous_id FROM events_raw AS lx',
+    '      WHERE lx.site_id = {site_id:UUID}',
+    "        AND lx.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "        AND lx.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "        AND lx.type = 'identify'",
+    '        AND lx.user_id IN (',
+    indentSql(OWN_IDENTIFY_HASHES, '          '),
+    '        )',
+    '    )',
+    '  GROUP BY anonymous_id',
+    ') AS h ON h.anonymous_id = l.visitor',
     // The asked-for id first, so the cap can never drop it; then the newest links.
-    'ORDER BY (visitor = {visitor:String}) DESC, last_identified DESC, visitor ASC',
-    `LIMIT ${VISITOR_IDENTITY_MAX_IDS}`,
+    'ORDER BY (visitor = {visitor:String}) DESC, last_identified DESC, visitor ASC, user_id ASC',
+    // One past the cap, so the gateway can say the set was cut.
+    `LIMIT ${VISITOR_IDENTITY_MAX_ROWS + 1}`,
   ].join('\n'),
-  maxRows: VISITOR_IDENTITY_MAX_IDS,
+  maxRows: VISITOR_IDENTITY_MAX_ROWS,
   cacheable: false,
   bind: (params) => ({
     site_id: params.site_id,
     from: toClickHouseInstant(params.from),
     to: toClickHouseInstant(params.to),
     visitor: params.visitor,
+    context: params.context,
   }),
 })
 
@@ -2904,7 +2968,8 @@ const visitorTimelineOperation = defineOperation({
     "  AND er.type IN ('page_view', 'custom_event', 'conversion', 'identify')",
     PROFILE_IDENTITY_PREDICATE,
     'ORDER BY er.occurred_at DESC, er.event_id DESC',
-    `LIMIT ${VISITOR_TIMELINE_MAX_ROWS}`,
+    // One past the cap, so the gateway can say the oldest were dropped.
+    `LIMIT ${VISITOR_TIMELINE_MAX_ROWS + 1}`,
   ].join('\n'),
   maxRows: VISITOR_TIMELINE_MAX_ROWS,
   cacheable: false,
@@ -3029,7 +3094,8 @@ const visitorPaymentsOperation = defineOperation({
     VISITOR_REVENUE_ELIGIBLE,
     '  AND att.visitor_id IN {keys:Array(String)}',
     'ORDER BY cur.occurred_at DESC, cur.object_id DESC',
-    `LIMIT ${VISITOR_PAYMENTS_MAX_ROWS}`,
+    // One past the cap, so the gateway can say the list was cut.
+    `LIMIT ${VISITOR_PAYMENTS_MAX_ROWS + 1}`,
   ].join('\n'),
   maxRows: VISITOR_PAYMENTS_MAX_ROWS,
   cacheable: false,
@@ -3039,18 +3105,29 @@ const visitorPaymentsOperation = defineOperation({
 /**
  * The current state of the subscriptions a visitor's charges belong to: the
  * latest provider status, interval and MRR, from 0031's current facts.
+ *
+ * Keyed by the profile's identity keys, not by a list of subscription ids the
+ * api lifted from a page of payments: the subscription set is every eligible
+ * attributed charge's, however many payments there are.
  */
+const KEYED_SUBSCRIPTION_IDS = [
+  'SELECT DISTINCT cur.subscription_id',
+  'FROM (',
+  KEYED_FACTS,
+  ') AS cur',
+  'INNER JOIN (',
+  KEYED_ATTRIBUTIONS,
+  ') AS att ON att.object_id = cur.object_id',
+  VISITOR_REVENUE_ELIGIBLE,
+  '  AND att.visitor_id IN {keys:Array(String)}',
+  "  AND cur.subscription_id != ''",
+].join('\n')
+
 const visitorSubscriptionsOperation = defineOperation({
   id: 'analytics.visitor_subscriptions',
   summary: "The current state of the subscriptions behind one visitor's charges.",
   requiresSiteScope: true,
-  params: z.strictObject({
-    site_id: z.uuid(),
-    subscription_ids: z
-      .array(z.string().min(1).max(255))
-      .min(1)
-      .max(VISITOR_SUBSCRIPTIONS_MAX_ROWS),
-  }),
+  params: revenueKeysSchema,
   sql: [
     'SELECT',
     '  s.subscription_id AS subscription_id,',
@@ -3072,7 +3149,9 @@ const visitorSubscriptionsOperation = defineOperation({
     '    max(sl.generation) AS generation',
     '  FROM subscription_lifecycle AS sl',
     '  WHERE sl.site_id = {site_id:UUID}',
-    '    AND sl.subscription_id IN {subscription_ids:Array(String)}',
+    '    AND sl.subscription_id IN (',
+    indentSql(KEYED_SUBSCRIPTION_IDS, '      '),
+    '    )',
     '  GROUP BY sl.provider, sl.subscription_id, sl.seq',
     ') AS s',
     // 0031's head rule: only the facts of each subscription's newest generation.
@@ -3080,20 +3159,20 @@ const visitorSubscriptionsOperation = defineOperation({
     '  SELECT h.subscription_id AS subscription_id, max(h.generation) AS head_generation',
     '  FROM subscription_lifecycle AS h',
     '  WHERE h.site_id = {site_id:UUID}',
-    '    AND h.subscription_id IN {subscription_ids:Array(String)}',
+    '    AND h.subscription_id IN (',
+    indentSql(KEYED_SUBSCRIPTION_IDS, '      '),
+    '    )',
     '  GROUP BY h.provider, h.subscription_id',
     ') AS heads ON heads.subscription_id = s.subscription_id',
     'WHERE s.generation = heads.head_generation',
     'GROUP BY s.subscription_id',
     'ORDER BY updated_at DESC, subscription_id ASC',
-    `LIMIT ${VISITOR_SUBSCRIPTIONS_MAX_ROWS}`,
+    // One past the cap, so the gateway can say the list was cut.
+    `LIMIT ${VISITOR_SUBSCRIPTIONS_MAX_ROWS + 1}`,
   ].join('\n'),
   maxRows: VISITOR_SUBSCRIPTIONS_MAX_ROWS,
   cacheable: false,
-  bind: (params) => ({
-    site_id: params.site_id,
-    subscription_ids: toClickHouseStringArray(params.subscription_ids),
-  }),
+  bind: (params) => ({ site_id: params.site_id, keys: toClickHouseStringArray(params.keys) }),
 })
 
 function visitorProfileOperations(): readonly QueryOperation[] {

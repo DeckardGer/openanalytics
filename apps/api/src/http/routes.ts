@@ -195,6 +195,8 @@ export interface RoutesDeps {
   readonly searchConsole?: GoogleSearchConsoleClient
   /** The deployment test-send ceiling. `app.ts` always supplies one. */
   readonly testEmailRateLimiter: RateLimiter
+  /** The dashboard's per-person visitor-search ceiling. `app.ts` always supplies one. */
+  readonly visitorSearchRateLimiter: RateLimiter
 }
 
 type Env = { Variables: ApiVariables }
@@ -646,7 +648,14 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
   // session-authenticated subtree; each route adds its own membership + billing
   // entitlement guard (docs snapshot 02 §19).
   if (deps.analytics) {
-    authed.route('/', createAnalyticsRoutes({ db, service: deps.analytics }))
+    authed.route(
+      '/',
+      createAnalyticsRoutes({
+        db,
+        service: deps.analytics,
+        visitorSearchRateLimiter: deps.visitorSearchRateLimiter,
+      }),
+    )
     // The revenue read surface (ADR-0033, D7). Gated on the same gateway and
     // mounted separately, because it is the first consumer of `revenue:read` and
     // that capability is owner-only: the analytics subtree above is deliberately

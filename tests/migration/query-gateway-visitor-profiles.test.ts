@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@clickhouse/client'
 import { migrateClickHouse } from '@openanalytics/clickhouse'
@@ -131,6 +131,11 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
 
   const site = randomUUID()
   const other = randomUUID()
+  // A third site for the shared-device case, so its ids stay out of the
+  // browse lists the tests above pin.
+  const shared = randomUUID()
+  const contextOf = (hash: string) =>
+    createHash('sha256').update(`oa-identity-context:${hash}`).digest('hex')
 
   beforeAll(async () => {
     const { logger } = createCapturedLogger()
@@ -272,6 +277,49 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
         user_id: 'uh-ana',
         session_id: 's-x',
       }),
+      // One shared device (or one NAT, cookieless): Dee and Eve both sign in
+      // under `v_shared`, and each has a device of their own as well. Eve's
+      // own device was also once shared with Fay.
+      raw({
+        site_id: shared,
+        occurred_at: '2026-07-02T08:00:00.000Z',
+        type: 'identify',
+        anonymous_id: 'v_shared',
+        user_id: 'uh-dee',
+        session_id: 's-sh-1',
+      }),
+      raw({
+        site_id: shared,
+        occurred_at: '2026-07-03T08:00:00.000Z',
+        type: 'identify',
+        anonymous_id: 'v_shared',
+        user_id: 'uh-eve',
+        session_id: 's-sh-2',
+      }),
+      raw({
+        site_id: shared,
+        occurred_at: '2026-07-04T08:00:00.000Z',
+        type: 'identify',
+        anonymous_id: 'v_dee',
+        user_id: 'uh-dee',
+        session_id: 's-dee',
+      }),
+      raw({
+        site_id: shared,
+        occurred_at: '2026-07-05T08:00:00.000Z',
+        type: 'identify',
+        anonymous_id: 'v_eve',
+        user_id: 'uh-eve',
+        session_id: 's-eve',
+      }),
+      raw({
+        site_id: shared,
+        occurred_at: '2026-07-05T09:00:00.000Z',
+        type: 'identify',
+        anonymous_id: 'v_eve',
+        user_id: 'uh-fay',
+        session_id: 's-eve',
+      }),
     ])
 
     await insert('revenue_events', [
@@ -317,6 +365,10 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
       charge({ site_id: site, object_id: 'ch_moved', occurred_at: '2026-07-03 10:00:00.000' }),
       // Another site's money under Ana's hash.
       charge({ site_id: other, object_id: 'ch_other', occurred_at: '2026-07-04 10:00:00.000' }),
+      // On the shared-device site: Eve paid (and was the last to sign in on
+      // `v_shared`), and so did Dee.
+      charge({ site_id: shared, object_id: 'ch_eve', occurred_at: '2026-07-03 09:00:00.000' }),
+      charge({ site_id: shared, object_id: 'ch_dee', occurred_at: '2026-07-04 09:00:00.000' }),
     ])
     await insert('revenue_attributions', [
       attribution({
@@ -366,6 +418,18 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
         object_id: 'ch_other',
         occurred_at: '2026-07-04 10:00:00.000',
         visitor_id: 'uh-ana',
+      }),
+      attribution({
+        site_id: shared,
+        object_id: 'ch_eve',
+        occurred_at: '2026-07-03 09:00:00.000',
+        visitor_id: 'uh-eve',
+      }),
+      attribution({
+        site_id: shared,
+        object_id: 'ch_dee',
+        occurred_at: '2026-07-04 09:00:00.000',
+        visitor_id: 'uh-dee',
       }),
     ])
 
@@ -626,11 +690,92 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
   it('reads the current state of the subscriptions behind the charges', async () => {
     const rows = await run('analytics.visitor_subscriptions', {
       site_id: site,
-      subscription_ids: ['sub_ana'],
+      keys: ['uh-ana'],
     })
     expect(rows).toHaveLength(1)
     expect(rows[0]!['status']).toBe('active')
     expect(rows[0]!['billing_interval']).toBe('month')
     expect(Number(rows[0]!['mrr_minor'])).toBe(2900)
+  })
+
+  it('counts the distinct identify() hashes of each id in the identity set', async () => {
+    const rows = await run('analytics.visitor_identity', {
+      site_id: shared,
+      from: FROM,
+      to: TO,
+      visitor: 'v_shared',
+    })
+    const hashes = (visitor: string) =>
+      new Set(rows.filter((row) => row['visitor'] === visitor).map((row) => row['user_id']))
+    expect(hashes('v_shared')).toEqual(new Set(['uh-dee', 'uh-eve']))
+    for (const row of rows) {
+      const expected = row['visitor'] === 'v_dee' ? 1 : 2
+      expect(Number(row['user_hashes']), String(row['visitor'])).toBe(expected)
+    }
+    // The asked-for id first, whatever the cap drops.
+    expect(rows[0]!['visitor']).toBe('v_shared')
+  })
+
+  it('restricts the identity set to the user an identity context names', async () => {
+    const rows = await run('analytics.visitor_identity', {
+      site_id: shared,
+      from: FROM,
+      to: TO,
+      visitor: 'v_shared',
+      context: contextOf('uh-dee'),
+    })
+    expect(rows.map((row) => [row['visitor'], row['user_id']])).toEqual([
+      ['v_shared', 'uh-dee'],
+      ['v_dee', 'uh-dee'],
+    ])
+    // A context the id never identified as: nothing to expand through.
+    expect(
+      await run('analytics.visitor_identity', {
+        site_id: shared,
+        from: FROM,
+        to: TO,
+        visitor: 'v_dee',
+        context: contextOf('uh-eve'),
+      }),
+    ).toEqual([])
+    expect(() =>
+      findOperation('analytics.visitor_identity')!.bindParams({
+        site_id: shared,
+        from: FROM,
+        to: TO,
+        visitor: 'v_dee',
+        context: 'not-a-digest',
+      }),
+    ).toThrow()
+  })
+
+  it('reports how many identify() hashes each search row signed in as', async () => {
+    const rows = await run('analytics.visitor_search', { site_id: shared, from: FROM, to: TO })
+    const byVisitor = Object.fromEntries(
+      rows.map((row) => [row['visitor'], Number(row['user_hashes'])]),
+    )
+    expect(byVisitor).toEqual({ v_shared: 2, v_dee: 1, v_eve: 2 })
+  })
+
+  it('never lists a shared id as paying through whichever user signed in on it last', async () => {
+    const rows = await run('analytics.visitor_search', {
+      site_id: shared,
+      from: FROM,
+      to: TO,
+      kind: 'revenue',
+    })
+    // `v_shared`'s latest sign-in is Eve, who paid; it is still not Eve.
+    expect(rows.map((row) => row['visitor'])).toEqual(['v_dee'])
+  })
+
+  it('reads subscriptions from every eligible charge of the keys, not a page of payments', async () => {
+    const rows = await run('analytics.visitor_subscriptions', {
+      site_id: site,
+      keys: ['d3-ana', 'd1-ana', 'uh-ana'],
+    })
+    expect(rows.map((row) => row['subscription_id'])).toEqual(['sub_ana'])
+    expect(await run('analytics.visitor_subscriptions', { site_id: site, keys: ['v_bo'] })).toEqual(
+      [],
+    )
   })
 })

@@ -51,6 +51,8 @@ import {
   type MoneyEntryInput,
   type SessionMeasures,
   type SessionMetrics,
+  propertiesForOutput,
+  propertyEntryForOutput,
 } from '@openanalytics/domain'
 import type { AnalyticsGateway } from '../gateway-client.ts'
 import {
@@ -1740,13 +1742,24 @@ export class AnalyticsService {
     const byKey = new Map<string, Schemas['CustomEventPropertyBreakdown']>()
     for (const row of result.rows) {
       const key = str(row['property_key'])
+      // The output policy (`propertiesForOutput`'s rule, per row): a linking
+      // hint's key is never listed, nor a checkout reference under any key.
+      // The `other` row has no value of its own; its key decides.
+      const isOther = num(row['is_other']) === 1
+      if (
+        !propertyEntryForOutput(key, isOther ? '' : str(row['property_value']), {
+          allowedKeys: req.allowedKeys,
+        })
+      ) {
+        continue
+      }
       let entry = byKey.get(key)
       if (entry === undefined) {
         entry = { key, values: [], other: null }
         byKey.set(key, entry)
       }
       const counts = { events: num(row['events']), visitors: num(row['visitors']) }
-      if (num(row['is_other']) === 1) entry.other = counts
+      if (isOther) entry.other = counts
       else entry.values.push({ value: str(row['property_value']), ...counts })
     }
     const properties = [...byKey.values()].sort(
@@ -3938,8 +3951,11 @@ function parseSampleProperties(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'string' || value === '') return null
   try {
     const parsed: unknown = JSON.parse(value)
+    // Through the output policy, stored rows included: the sample MVs keep
+    // the whole bag, `order_id` and checkout references with it, and those
+    // never reach a reader. The route narrows to a declared allowlist on top.
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
+      ? { ...propertiesForOutput(parsed as Record<string, unknown>) }
       : null
   } catch {
     return null

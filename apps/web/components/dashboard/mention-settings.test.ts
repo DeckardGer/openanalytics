@@ -6,6 +6,7 @@ import type { SiteMentionSettings } from "@/lib/api"
 import { MentionSettingsForm, mentionStatusLine } from "./mention-settings-form"
 
 const settings = (overrides: Partial<SiteMentionSettings> = {}): SiteMentionSettings => ({
+  available: true,
   domain: "getopen.so",
   x_enabled: true,
   terms: ["OpenAnalytics"],

@@ -84,6 +84,7 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
       input.id === STORED_FUNNEL && input.siteId === SITE ? storedFunnel : null,
     getEventPropertyAllowlist: async (_db: unknown, input: { eventName: string }) =>
       input.eventName === 'plan_selected' ? ['plan'] : null,
+    listEventPropertyAllowlists: async () => new Map([['download', ['file']]]),
     listEventDisplayNames: async () => [
       { eventName: 'signup', displayName: 'Signed up', displayTemplate: '{{plan}} signup' },
     ],
@@ -115,6 +116,13 @@ const sessionAuth = {
   handler: async () => new Response(null),
 } as unknown as Auth
 
+/** The custom-event sample rows; empty unless a test sets them. */
+const sampleRows = { value: [] as Record<string, unknown>[] }
+/** The property breakdown rows, when a test replaces the default ones. */
+const propertyRows = { value: null as Record<string, unknown>[] | null }
+const ORDER_REF = 'pi_3PqSecretOrderReference'
+const CHECKOUT_REF = '0b6c6c8e-6d0e-4b8e-9a43-3f1f8a7f0c11'
+
 let gatewayCalls: string[] = []
 let gatewayParams: Record<string, Record<string, unknown>> = {}
 
@@ -123,7 +131,7 @@ function rowsFor(operation: string): Record<string, unknown>[] {
   if (operation === 'analytics.freshness') {
     return [{ watermark: '2026-07-23 14:35:00.000', buckets: '5' }]
   }
-  if (operation.startsWith('analytics.custom_event_samples')) return []
+  if (operation.startsWith('analytics.custom_event_samples')) return sampleRows.value
   if (operation.startsWith('analytics.custom_events')) {
     return [
       {
@@ -188,6 +196,7 @@ function rowsFor(operation: string): Record<string, unknown>[] {
     ]
   }
   if (operation.startsWith('analytics.custom_event_properties')) {
+    if (propertyRows.value !== null) return propertyRows.value
     return [
       { property_key: 'plan', property_value: 'yearly', is_other: 0, events: '7', visitors: '6' },
       { property_key: 'plan', property_value: 'monthly', is_other: 0, events: '3', visitors: '3' },
@@ -289,6 +298,8 @@ beforeEach(() => {
   siteBasics.value = activeSite()
   membershipRole.value = 'owner'
   charges.length = 0
+  sampleRows.value = []
+  propertyRows.value = null
 })
 
 describe('custom events and performance, for a person', () => {
@@ -758,5 +769,112 @@ describe('the MCP tools are these routes', () => {
     )
     const envelope = (await res.json()) as { error?: { message: string } }
     expect(envelope.error?.message).toBe('visitor requires hash')
+  })
+})
+
+describe('order and checkout references in custom-event properties', () => {
+  const leakingSamples = () => [
+    {
+      event_name: 'signup',
+      event_type: 'custom',
+      last_seen_at: '2026-07-23 14:00:00.000',
+      sample_page_path: '/thanks',
+      sample_properties: `{"plan":"pro","order_id":"${ORDER_REF}","checkoutId":"${CHECKOUT_REF}","ref":"oa_${CHECKOUT_REF}"}`,
+    },
+    {
+      event_name: 'download',
+      event_type: 'custom',
+      last_seen_at: '2026-07-23 14:00:00.000',
+      sample_page_path: '/files',
+      sample_properties: '{"file":"a.pdf","size":3}',
+    },
+  ]
+  const noLinkingHint = (text: string) => {
+    expect(text).not.toContain(ORDER_REF)
+    expect(text).not.toContain(CHECKOUT_REF)
+  }
+  const samplesOf = (body: unknown) =>
+    Object.fromEntries(
+      (body as { items: { event_name: string; sample_properties: unknown }[] }).items.map(
+        (item) => [item.event_name, item.sample_properties],
+      ),
+    )
+
+  for (const [who, headers] of [
+    ['an OAuth token', () => asToken(OAUTH_TOKEN)],
+    ['a viewer’s session', () => asSession()],
+  ] as const) {
+    it(`strips them from sample properties for ${who}, stored rows included`, async () => {
+      membershipRole.value = who.includes('viewer') ? 'viewer' : 'owner'
+      sampleRows.value = leakingSamples()
+      const res = await get(buildApp(), `/v1/read/analytics/custom-events?${RANGE}`, headers())
+      expect(res.status).toBe(200)
+      const text = await res.text()
+      noLinkingHint(text)
+      expect(samplesOf(JSON.parse(text))).toEqual({
+        signup: { plan: 'pro' },
+        // `download` declares `file` only.
+        download: { file: 'a.pdf' },
+      })
+    })
+  }
+
+  it('strips them through the MCP custom_events tool', async () => {
+    sampleRows.value = leakingSamples()
+    const result = await callTool(buildApp(), 'custom_events', {
+      site_id: SITE,
+      from: '2026-07-16T00:00:00.000Z',
+      to: '2026-07-23T00:00:00.000Z',
+    })
+    expect(result.isError).toBe(false)
+    noLinkingHint(JSON.stringify(result.body))
+    expect(samplesOf(result.body)['signup']).toEqual({ plan: 'pro' })
+  })
+
+  it('never lists a linking-hint key or a checkout reference in a breakdown', async () => {
+    propertyRows.value = [
+      {
+        property_key: 'order_id',
+        property_value: ORDER_REF,
+        is_other: 0,
+        events: '9',
+        visitors: '9',
+      },
+      { property_key: 'order_id', property_value: '', is_other: 1, events: '1', visitors: '1' },
+      { property_key: 'plan', property_value: 'pro', is_other: 0, events: '5', visitors: '4' },
+      {
+        property_key: 'plan',
+        property_value: `oa_${CHECKOUT_REF}`,
+        is_other: 0,
+        events: '1',
+        visitors: '1',
+      },
+    ]
+    for (const run of [
+      async () =>
+        (
+          await get(
+            buildApp(),
+            `/v1/read/analytics/custom-events/properties?${RANGE}&event_name=signup`,
+            asToken(OAUTH_TOKEN),
+          )
+        ).text(),
+      async () =>
+        JSON.stringify(
+          (
+            await callTool(buildApp(), 'custom_event_properties', {
+              site_id: SITE,
+              from: '2026-07-16T00:00:00.000Z',
+              to: '2026-07-23T00:00:00.000Z',
+              event_name: 'signup',
+            })
+          ).body,
+        ),
+    ]) {
+      const text = await run()
+      noLinkingHint(text)
+      const body = JSON.parse(text) as { properties: { key: string; values: unknown[] }[] }
+      expect(body.properties.map((p) => [p.key, p.values.length])).toEqual([['plan', 1]])
+    }
   })
 })

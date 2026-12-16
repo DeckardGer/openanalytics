@@ -126,6 +126,8 @@ export interface AppDeps {
   readonly setupRateLimiter?: RateLimiter
   /** The deployment test-send ceiling. Same arrangement as `setupRateLimiter`. */
   readonly testEmailRateLimiter?: RateLimiter
+  /** The dashboard's per-person visitor-search ceiling. Same arrangement. */
+  readonly visitorSearchRateLimiter?: RateLimiter
   /**
    * The anonymous widget read's budget and its two `max-age` values (ADR-0045,
    * D5 and D12). Optional for the reason `readKey` is: a bare test app should
@@ -331,6 +333,19 @@ function defaultSetupLimiter(): RateLimiter {
  */
 function defaultTestEmailLimiter(): RateLimiter {
   return new InProcessRateLimiter({ requestsPerMinute: 5, burst: 5 })
+}
+
+/**
+ * The dashboard's visitor search, per person.
+ *
+ * A search is a raw-event scan over up to 92 days and, by user id, a signed
+ * call to the collector; the dashboard has no cost ledger the way `/v1/read`
+ * does, so this is its bound. Thirty a minute is a person typing and paging
+ * with room to spare, and far below what a script enumerating user ids would
+ * want — which is the use this exists to make slow.
+ */
+function defaultVisitorSearchLimiter(): RateLimiter {
+  return new InProcessRateLimiter({ requestsPerMinute: 30, burst: 30 })
 }
 
 /**
@@ -706,6 +721,7 @@ export function createApp(deps: AppDeps) {
         ...(deps.metaAds ? { metaAds: deps.metaAds } : {}),
         ...(deps.searchConsole ? { searchConsole: deps.searchConsole } : {}),
         testEmailRateLimiter: deps.testEmailRateLimiter ?? defaultTestEmailLimiter(),
+        visitorSearchRateLimiter: deps.visitorSearchRateLimiter ?? defaultVisitorSearchLimiter(),
         // The same extension object; `createBusinessRoutes` reads only its
         // `businessRoutes` half, and mounts it last on the authenticated router.
         ...(deps.cloud ? { cloud: deps.cloud } : {}),

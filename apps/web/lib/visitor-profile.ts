@@ -18,6 +18,8 @@ export type SearchMode = "user" | "visitor";
 
 /** Visitor ids are searched by their start; shorter than this matches noise. */
 const MIN_VISITOR_PREFIX = 6;
+/** The tracker sends at most this much of an `identify()` id; the server refuses longer. */
+const MAX_USER_ID_LENGTH = 128;
 
 /** One page of the list. */
 export const VISITOR_PAGE_SIZE = 50;
@@ -46,6 +48,9 @@ export function searchBodyFor(input: {
       return { ok: false, message: "Type at least 6 characters of a visitor ID." };
     }
     return { ok: true, body: { visitor: query, ...base } };
+  }
+  if (query.length > MAX_USER_ID_LENGTH) {
+    return { ok: false, message: `A user ID is at most ${MAX_USER_ID_LENGTH} characters.` };
   }
   // The site's own id travels in a POST body; the server hashes it the way
   // ingest stored it and never echoes it back.
@@ -92,8 +97,19 @@ export function acquisitionLabel(
   return source === "" ? channel : `${source} · ${channel}`;
 }
 
-export function profileHref(slug: string, visitor: string): string {
-  return `/dashboard/${encodeURIComponent(slug)}/visitors/${encodeURIComponent(visitor)}`;
+/**
+ * A visitor's profile. From a user-id search row, with its `identity_context`:
+ * the profile then follows that user's links even if the visitor ID was
+ * shared with someone else. The context is an opaque digest, never the user ID.
+ */
+export function profileHref(slug: string, visitor: string, context?: string | null): string {
+  const path = `/dashboard/${encodeURIComponent(slug)}/visitors/${encodeURIComponent(visitor)}`;
+  return context ? `${path}?context=${encodeURIComponent(context)}` : path;
+}
+
+/** The `context` search parameter, if it is one the server could have issued. */
+export function identityContextFrom(value: string | null): string | undefined {
+  return value !== null && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
 }
 
 /* Mock data — what the screens were designed against (`NEXT_PUBLIC_MOCK_API`). */
@@ -128,6 +144,7 @@ export const MOCK_VISITOR_SEARCH: VisitorSearchResponse = {
       events: 9,
       conversions: 1,
       revenue: { amount_minor: 4900, currency: "EUR", transaction_count: 2 },
+      identity_context: null,
     },
     {
       visitor: "4c1e9b0a77d2e5f3",
@@ -143,6 +160,7 @@ export const MOCK_VISITOR_SEARCH: VisitorSearchResponse = {
       sessions: 1,
       events: 2,
       conversions: 0,
+      identity_context: null,
     },
   ],
   next_cursor: null,
@@ -150,12 +168,14 @@ export const MOCK_VISITOR_SEARCH: VisitorSearchResponse = {
 
 export const MOCK_VISITOR_PROFILE: VisitorProfile = {
   meta: MOCK_VISITOR_SEARCH.meta,
+  truncation: { timeline: false, linked_visitors: false, payments: false, subscriptions: false },
   visitor: "v_8f3a2c71d0e94b5a",
   found: true,
   identity: {
     id_kind: "stable",
     identified: true,
     linked_visitors: [],
+    ambiguous: false,
     first_seen: "2026-07-02T09:14:00.000Z",
     last_seen: "2026-07-23T14:41:00.000Z",
     country: "NL",

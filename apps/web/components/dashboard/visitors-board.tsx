@@ -327,7 +327,7 @@ export function VisitorsBoard() {
         <ul className="flex flex-col">
           {page.items.map((row) => (
             <VisitorRow
-              href={profileHref(slug, row.visitor)}
+              href={profileHref(slug, row.visitor, row.identity_context)}
               key={row.visitor}
               row={row}
               showRevenue={isOwner}

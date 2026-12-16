@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { loadServiceEnv } from '@openanalytics/domain'
 import type { Auth } from '@openanalytics/auth'
 import type { Database } from '@openanalytics/postgres'
@@ -39,6 +40,14 @@ type Profile = components['schemas']['AnalyticsVisitorProfileResponse']
 const HASHED = 'a'.repeat(64)
 
 const membershipRole = { value: 'owner' as 'owner' | 'admin' | 'viewer' }
+/** Declared property allowlists by event name (`listEventPropertyAllowlists`). */
+const allowlists = { value: new Map<string, string[]>() }
+/** Per-test gateway rows, replacing `rowsFor`'s defaults for one operation. */
+let overrides: Record<string, Record<string, unknown>[]> = {}
+/** Operations the fake gateway reports as cut at their cap. */
+let truncatedOps = new Set<string>()
+const ORDER_REF = 'pi_3PqSecretOrderReference'
+const CHECKOUT_REF = '0b6c6c8e-6d0e-4b8e-9a43-3f1f8a7f0c11'
 const siteBasics = {
   value: {
     siteId: SITE,
@@ -71,6 +80,7 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
         ? { role: membershipRole.value, isBillingOwner: membershipRole.value === 'owner' }
         : null,
     getSiteBasics: async () => siteBasics.value,
+    listEventPropertyAllowlists: async () => allowlists.value,
     getFinalizerState: async () => null,
     readCostSpent: async () => 0,
     chargeReadCost: async () => undefined,
@@ -150,8 +160,18 @@ function rowsFor(operation: string): Record<string, unknown>[] {
       ]
     case 'analytics.visitor_identity':
       return [
-        { visitor: 'v_cookie123', user_id: HASHED, last_identified: '2026-07-23 14:00:00.000' },
-        { visitor: 'older-day-id', user_id: HASHED, last_identified: '2026-07-01 10:00:00.000' },
+        {
+          visitor: 'v_cookie123',
+          user_id: HASHED,
+          last_identified: '2026-07-23 14:00:00.000',
+          user_hashes: '1',
+        },
+        {
+          visitor: 'older-day-id',
+          user_id: HASHED,
+          last_identified: '2026-07-01 10:00:00.000',
+          user_hashes: '1',
+        },
       ]
     case 'analytics.visitor_profile':
       return [
@@ -209,7 +229,7 @@ function rowsFor(operation: string): Record<string, unknown>[] {
           page_path: '/checkout',
           page_title: 'Checkout',
           referrer_domain: '',
-          properties: '{"plan":"pro","seats":3}',
+          properties: `{"plan":"pro","seats":3,"order_id":"${ORDER_REF}","CheckoutId":"${CHECKOUT_REF}","oa_ref":"oa_${CHECKOUT_REF}"}`,
         },
         {
           session_id: 's-2',
@@ -288,7 +308,15 @@ const MONEY_OPERATIONS = [
   'analytics.visitor_subscriptions',
 ]
 
-function buildApp(options: { hasher?: IdentifyHasher | null } = {}) {
+function buildApp(
+  options: {
+    hasher?: IdentifyHasher | null
+    maxRangeDays?: number
+    visitorSearchRateLimiter?: {
+      check: (key: string) => { allowed: boolean; retryAfterSeconds: number }
+    }
+  } = {},
+) {
   gatewayCalls = []
   gatewayParams = {}
   hashed = []
@@ -296,11 +324,16 @@ function buildApp(options: { hasher?: IdentifyHasher | null } = {}) {
     query: <TRow = Record<string, unknown>>(operation: string, params?: unknown) => {
       gatewayCalls.push(operation)
       gatewayParams[operation] = (params ?? {}) as Record<string, unknown>
-      const rows = rowsFor(operation)
+      const rows = overrides[operation] ?? rowsFor(operation)
       return Promise.resolve({
         operation,
         rows: rows as unknown as readonly TRow[],
-        meta: { row_count: rows.length, truncated: false, elapsed_ms: 1, cached: false },
+        meta: {
+          row_count: rows.length,
+          truncated: truncatedOps.has(operation),
+          elapsed_ms: 1,
+          cached: false,
+        },
       })
     },
   }
@@ -323,8 +356,11 @@ function buildApp(options: { hasher?: IdentifyHasher | null } = {}) {
     }),
     readKey: {
       rateLimiter: { check: () => ({ allowed: true, retryAfterSeconds: 0 }) },
-      cost: { maxRangeDays: 400, dailyBudgetMs: 600_000 },
+      cost: { maxRangeDays: options.maxRangeDays ?? 400, dailyBudgetMs: 600_000 },
     },
+    ...(options.visitorSearchRateLimiter === undefined
+      ? {}
+      : { visitorSearchRateLimiter: options.visitorSearchRateLimiter }),
   })
   return { app, records: captured }
 }
@@ -348,6 +384,9 @@ const search = (
 
 beforeEach(() => {
   membershipRole.value = 'owner'
+  allowlists.value = new Map()
+  overrides = {}
+  truncatedOps = new Set()
 })
 
 describe('visitor search on the dashboard', () => {
@@ -494,6 +533,7 @@ describe('the visitor profile on the dashboard', () => {
       id_kind: 'stable',
       identified: true,
       linked_visitors: ['older-day-id'],
+      ambiguous: false,
       first_seen: '2026-07-01T10:00:00.000Z',
       last_seen: '2026-07-23T14:02:00.000Z',
       country: 'NL',
@@ -539,7 +579,9 @@ describe('the visitor profile on the dashboard', () => {
       new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
     )
     const body = (await res.json()) as Profile
-    expect(body['revenue']).toEqual({ amount_minor: 2900, currency: 'EUR', transaction_count: 1 })
+    // Lifetime value is the lifetime read's, summed over every key — never a
+    // sum of the (capped) payment rows.
+    expect(body['revenue']).toEqual({ amount_minor: 3900, currency: 'EUR', transaction_count: 2 })
     expect(body.payments?.map((p) => p.object_id)).toEqual(['ch_secret_order', 'ch_unconverted'])
     expect(body.payments?.[1]?.reporting_amount_minor).toBeNull()
     expect(body['subscriptions']).toEqual([
@@ -612,7 +654,7 @@ describe('visitor search and profiles on /v1/read', () => {
     expect(res.status).toBe(200)
     const text = await res.text()
     const body = JSON.parse(text) as Record<string, unknown>
-    expect(body['revenue']).toEqual({ amount_minor: 2900, currency: 'EUR', transaction_count: 1 })
+    expect(body['revenue']).toEqual({ amount_minor: 3900, currency: 'EUR', transaction_count: 2 })
     expect(body).not.toHaveProperty('payments')
     expect(body).not.toHaveProperty('subscriptions')
     expect(text).not.toContain('ch_secret_order')
@@ -709,6 +751,406 @@ describe('the MCP tools are these routes', () => {
       expect(profile.body).toEqual(await profileRoute.json())
     } finally {
       vi.useRealTimers()
+    }
+  })
+})
+
+const contextOf = (hash: string) =>
+  createHash('sha256').update(`oa-identity-context:${hash}`).digest('hex')
+
+describe('order and checkout references never reach a reader', () => {
+  const asToken = (token: string) => ({ authorization: `Bearer ${token}`, 'x-oa-site': SITE })
+  const linking = (text: string) => {
+    expect(text).not.toContain(ORDER_REF)
+    expect(text).not.toContain(CHECKOUT_REF)
+    expect(text).not.toMatch(/order_id|checkoutid|oa_ref/i)
+  }
+
+  for (const role of ['viewer', 'owner'] as const) {
+    it(`strips them from a ${role}’s profile timeline on the dashboard`, async () => {
+      membershipRole.value = role
+      const { app } = buildApp()
+      const res = await app.fetch(
+        new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+      )
+      expect(res.status).toBe(200)
+      const text = await res.text()
+      linking(text)
+      const body = JSON.parse(text) as Profile
+      expect(body.sessions[0]!.entries[1]!.properties).toEqual({ plan: 'pro', seats: 3 })
+    })
+  }
+
+  it('strips them for an OAuth token, revenue scope or not', async () => {
+    for (const token of [OAUTH_TOKEN, OAUTH_TOKEN_REVENUE]) {
+      const { app } = buildApp()
+      const res = await app.fetch(
+        new Request('http://api.test/v1/read/analytics/visitor-profile?hash=v_cookie123', {
+          headers: asToken(token),
+        }),
+      )
+      expect(res.status).toBe(200)
+      linking(await res.text())
+    }
+  })
+
+  it('strips them through the MCP visitor tool', async () => {
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request('http://api.test/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${OAUTH_TOKEN}` },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'visitor', arguments: { site_id: SITE, hash: 'v_cookie123' } },
+        }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    const text = await res.text()
+    expect(text).toContain('Converted: purchase')
+    linking(text)
+  })
+
+  it('applies an event definition’s declared properties as an allowlist', async () => {
+    allowlists.value = new Map([['purchase', ['plan', 'order_id']]])
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    const body = (await res.json()) as Profile
+    // `seats` is not declared; `order_id` is, and is still a linking hint.
+    expect(body.sessions[0]!.entries[1]!.properties).toEqual({ plan: 'pro' })
+  })
+})
+
+describe('a shared anonymous id is never one person', () => {
+  const SHARED_IDENTITY = [
+    {
+      visitor: 'v_cookie123',
+      user_id: HASHED,
+      last_identified: '2026-07-23 14:00:00.000',
+      user_hashes: '2',
+    },
+    {
+      visitor: 'v_cookie123',
+      user_id: 'b'.repeat(64),
+      last_identified: '2026-07-22 14:00:00.000',
+      user_hashes: '2',
+    },
+    {
+      visitor: 'older-day-id',
+      user_id: HASHED,
+      last_identified: '2026-07-01 10:00:00.000',
+      user_hashes: '1',
+    },
+    {
+      visitor: 'other-account-id',
+      user_id: 'b'.repeat(64),
+      last_identified: '2026-07-02 10:00:00.000',
+      user_hashes: '1',
+    },
+  ]
+
+  it('does not expand an id that signed in as two users, and says so', async () => {
+    overrides['analytics.visitor_identity'] = SHARED_IDENTITY
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    const body = (await res.json()) as Profile
+    expect(body.identity.ambiguous).toBe(true)
+    expect(body.identity.linked_visitors).toEqual([])
+    expect(gatewayParams['analytics.visitor_timeline']!['visitors']).toEqual(['v_cookie123'])
+    // No account's identify() hash is a revenue key of a shared id.
+    for (const op of ['analytics.visitor_payments', 'analytics.visitor_lifetime_revenue']) {
+      expect(gatewayParams[op]!['keys'], op).toEqual(['v_cookie123'])
+    }
+    expect(gatewayParams['analytics.visitor_identity']!['context']).toBe('')
+  })
+
+  it('expands only through the user a search result was opened for', async () => {
+    overrides['analytics.visitor_identity'] = SHARED_IDENTITY.filter(
+      (row) => row.user_id === HASHED,
+    )
+    const { app } = buildApp()
+    const context = contextOf(HASHED)
+    const res = await app.fetch(
+      new Request(dashboard(`visitor-profile?hash=v_cookie123&context=${context}`), {
+        headers: asSession,
+      }),
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as Profile
+    expect(gatewayParams['analytics.visitor_identity']!['context']).toBe(context)
+    expect(body.identity.ambiguous).toBe(true)
+    expect(body.identity.linked_visitors).toEqual(['older-day-id'])
+    expect(gatewayParams['analytics.visitor_payments']!['keys']).toEqual([
+      'v_cookie123',
+      'older-day-id',
+      HASHED,
+    ])
+  })
+
+  it('never links through an id that is itself shared', async () => {
+    overrides['analytics.visitor_identity'] = [
+      { visitor: 'v_cookie123', user_id: HASHED, last_identified: '2026-07-23', user_hashes: '1' },
+      { visitor: 'older-day-id', user_id: HASHED, last_identified: '2026-07-01', user_hashes: '1' },
+      { visitor: 'kiosk', user_id: HASHED, last_identified: '2026-07-02', user_hashes: '3' },
+    ]
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    const body = (await res.json()) as Profile
+    expect(body.identity.ambiguous).toBe(false)
+    expect(body.identity.linked_visitors).toEqual(['older-day-id'])
+  })
+
+  it('refuses a context that is not a digest, before the gateway', async () => {
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123&context=abc'), {
+        headers: asSession,
+      }),
+    )
+    expect(res.status).toBe(400)
+    expect(gatewayCalls.filter((op) => op.startsWith('analytics.visitor_'))).toEqual([])
+  })
+
+  it('gives user-id search rows the context to open them with, and nothing else does', async () => {
+    const { app } = buildApp()
+    const found = await search(app, dashboard('visitors/search'), asSession, {
+      user_id: RAW_USER_ID,
+    })
+    const body = (await found.json()) as { items: Record<string, unknown>[] }
+    for (const item of body.items) expect(item['identity_context']).toBe(contextOf(HASHED))
+    expect(JSON.stringify(body)).not.toContain(HASHED)
+
+    const browse = await search(app, dashboard('visitors/search'), asSession, {})
+    const browsed = (await browse.json()) as { items: Record<string, unknown>[] }
+    for (const item of browsed.items) expect(item['identity_context']).toBeNull()
+  })
+
+  it('does not fold a shared row’s latest account into its revenue marker', async () => {
+    overrides['analytics.visitor_search'] = [
+      { ...rowsFor('analytics.visitor_search')[0], user_hashes: '2' },
+    ]
+    const { app } = buildApp()
+    const res = await search(app, dashboard('visitors/search'), asSession, {})
+    const body = (await res.json()) as { items: Record<string, unknown>[] }
+    expect(gatewayParams['analytics.visitor_lifetime_revenue']!['keys']).toEqual(['v_cookie123'])
+    expect(body.items[0]!['revenue']).toEqual({
+      amount_minor: 1000,
+      currency: 'EUR',
+      transaction_count: 1,
+    })
+  })
+})
+
+describe('profile money and caps', () => {
+  it('reads lifetime value from the lifetime read even when payments are cut', async () => {
+    truncatedOps = new Set(['analytics.visitor_payments'])
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    const body = (await res.json()) as Profile
+    expect(gatewayParams['analytics.visitor_lifetime_revenue']!['keys']).toEqual([
+      'v_cookie123',
+      'older-day-id',
+      HASHED,
+    ])
+    expect(body.revenue).toEqual({ amount_minor: 3900, currency: 'EUR', transaction_count: 2 })
+    expect(body.truncation).toEqual({
+      timeline: false,
+      linked_visitors: false,
+      payments: true,
+      subscriptions: false,
+    })
+    expect(body.meta.truncated).toBe(true)
+  })
+
+  it('reads subscriptions by the identity keys, not from a page of payments', async () => {
+    const { app } = buildApp()
+    await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    expect(gatewayParams['analytics.visitor_subscriptions']).toEqual({
+      site_id: SITE,
+      keys: ['v_cookie123', 'older-day-id', HASHED],
+    })
+  })
+
+  it('flags each cap on its own', async () => {
+    truncatedOps = new Set([
+      'analytics.visitor_identity',
+      'analytics.visitor_timeline',
+      'analytics.visitor_subscriptions',
+    ])
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    const body = (await res.json()) as Profile
+    expect(body.truncation).toEqual({
+      timeline: true,
+      linked_visitors: true,
+      payments: false,
+      subscriptions: true,
+    })
+  })
+
+  it('does not report a cut timeline at exactly the cap when nothing was cut', async () => {
+    overrides['analytics.visitor_timeline'] = Array.from({ length: 1000 }, (_, i) => ({
+      session_id: 's',
+      event_id: `e-${i}`,
+      type: 'page_view',
+      name: '',
+      occurred_at: '2026-07-23 14:00:00.000',
+      page_path: '/',
+      page_title: '',
+      referrer_domain: '',
+      properties: '',
+    }))
+    membershipRole.value = 'viewer'
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    const body = (await res.json()) as Profile
+    expect(body.meta.truncated).toBe(false)
+  })
+})
+
+describe('the read surface’s range ceiling covers the visitor reads', () => {
+  const asToken = { authorization: `Bearer ${OAUTH_TOKEN}`, 'x-oa-site': SITE }
+
+  it('refuses the profile’s default 90 days under a 30-day ceiling', async () => {
+    const { app } = buildApp({ maxRangeDays: 30 })
+    const res = await app.fetch(
+      new Request('http://api.test/v1/read/analytics/visitor-profile?hash=v_cookie123', {
+        headers: asToken,
+      }),
+    )
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('RANGE_TOO_LARGE')
+    expect(gatewayCalls.filter((op) => op.startsWith('analytics.visitor_'))).toEqual([])
+
+    const narrow = await app.fetch(
+      new Request('http://api.test/v1/read/analytics/visitor-profile?hash=v_cookie123&days=30', {
+        headers: asToken,
+      }),
+    )
+    expect(narrow.status).toBe(200)
+  })
+
+  it('refuses a search past the ceiling, including the default days', async () => {
+    const { app } = buildApp({ maxRangeDays: 7 })
+    const url = 'http://api.test/v1/read/analytics/visitors/search'
+    expect((await search(app, url, asToken, { days: 8 })).status).toBe(400)
+    // The default is 30 days: past a 7-day ceiling too.
+    expect((await search(app, url, asToken, {})).status).toBe(400)
+    expect((await search(app, url, asToken, { days: 7 })).status).toBe(200)
+  })
+})
+
+describe('the dashboard search is throttled per person', () => {
+  it('answers 429 with Retry-After once the person’s budget is spent', async () => {
+    const keys: string[] = []
+    const { app } = buildApp({
+      visitorSearchRateLimiter: {
+        check: (key) => {
+          keys.push(key)
+          return keys.length > 2
+            ? { allowed: false, retryAfterSeconds: 42 }
+            : { allowed: true, retryAfterSeconds: 0 }
+        },
+      },
+    })
+    const statuses: number[] = []
+    let last: Response | undefined
+    for (let i = 0; i < 3; i += 1) {
+      last = await search(app, dashboard('visitors/search'), asSession, {})
+      statuses.push(last.status)
+    }
+    expect(statuses).toEqual([200, 200, 429])
+    expect(last!.headers.get('retry-after')).toBe('42')
+    expect(new Set(keys)).toEqual(new Set([`user:${USER}`]))
+  })
+})
+
+describe('search parsing and response hygiene', () => {
+  it('never echoes an unknown field’s name', async () => {
+    const { app, records } = buildApp()
+    const res = await search(app, dashboard('visitors/search'), asSession, {
+      'ana@customer.example': 1,
+    })
+    expect(res.status).toBe(400)
+    const everything = JSON.stringify({ body: await res.text(), logs: records.lines })
+    expect(everything).not.toContain('ana@customer.example')
+  })
+
+  it('validates a visitor prefix after trimming, so padding is not a browse', async () => {
+    const { app } = buildApp()
+    const res = await search(app, dashboard('visitors/search'), asSession, {
+      visitor: '   v_c   ',
+    })
+    expect(res.status).toBe(400)
+    expect(gatewayCalls.filter((op) => op.startsWith('analytics.visitor_'))).toEqual([])
+  })
+
+  it('takes a user id as long as the tracker sends, and no longer', async () => {
+    const { app } = buildApp()
+    const ok = await search(app, dashboard('visitors/search'), asSession, {
+      user_id: 'u'.repeat(128),
+    })
+    expect(ok.status).toBe(200)
+    const tooLong = await search(app, dashboard('visitors/search'), asSession, {
+      user_id: 'u'.repeat(129),
+    })
+    expect(tooLong.status).toBe(400)
+    expect(hashed).toEqual([{ siteId: SITE, value: 'u'.repeat(128) }])
+  })
+
+  it('marks person-level responses private and unstorable on both doors', async () => {
+    const { app } = buildApp()
+    const responses = [
+      await search(app, dashboard('visitors/search'), asSession, {}),
+      await app.fetch(
+        new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+      ),
+      await search(
+        app,
+        'http://api.test/v1/read/analytics/visitors/search',
+        { authorization: `Bearer ${OAUTH_TOKEN}`, 'x-oa-site': SITE },
+        {},
+      ),
+      await app.fetch(
+        new Request('http://api.test/v1/read/analytics/visitor-profile?hash=v_cookie123', {
+          headers: { authorization: `Bearer ${OAUTH_TOKEN}`, 'x-oa-site': SITE },
+        }),
+      ),
+    ]
+    // The hours-deep visitor reads are person-level too.
+    for (const path of [
+      'recent-visitors?hours=2&timezone=UTC',
+      'visitor?hash=v_cookie123&timezone=UTC',
+    ]) {
+      responses.push(await app.fetch(new Request(dashboard(path), { headers: asSession })))
+      responses.push(
+        await app.fetch(
+          new Request(`http://api.test/v1/read/analytics/${path}`, {
+            headers: { authorization: `Bearer ${OAUTH_TOKEN}`, 'x-oa-site': SITE },
+          }),
+        ),
+      )
+    }
+    for (const res of responses) {
+      expect(res.status, res.url).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('private, no-store')
     }
   })
 })

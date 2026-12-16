@@ -19,6 +19,7 @@ import {
   getLiveTrackingToken,
   getMembership,
   getSiteBasics,
+  listEventPropertyAllowlists,
   listSitesForUser,
   readCostSpent,
   resolveOAuthAccessToken,
@@ -43,8 +44,10 @@ import {
   parseRecentLimit,
   parseTimezone,
   parseVisitorHash,
+  personLevelResponse,
   readSearchBody,
   recentWindow,
+  visitorProfileQuery,
   visitorSearchInput,
   type FunnelQuery,
   crawlerRequest,
@@ -59,7 +62,6 @@ import {
   parseSourcesGroupBy,
 } from './analytics.ts'
 import { parseCrawlerKey, parseCrawlerPurpose } from '../analytics/crawlers.ts'
-import { parseProfileDays, trailingDays } from '../analytics/visitor-profiles.ts'
 import type { CredentialUseRecorder } from './credential-events.ts'
 import { bearerToken, canonicalSiteId } from './middleware.ts'
 import {
@@ -842,6 +844,27 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
    * turn a Postgres blip into an outage on a surface whose data is already in
    * the response.
    */
+  /**
+   * The declared-range half of the gate, for a range a handler resolves
+   * itself: the visitor reads take `days` (in a body, for the search), so
+   * there is no `from`/`to` in the query for the gate to see. Called with the
+   * range as resolved — the default `days` included — before any read.
+   */
+  const refuseRangeOverCeiling = (range: { from: Date; to: Date }): void => {
+    const verdict = checkDeclaredRange({ ...range, maxDays: deps.cost.maxRangeDays })
+    if (!verdict.allowed) {
+      throw new ApiError(
+        'RANGE_TOO_LARGE',
+        `This surface serves at most ${verdict.maxDays} days per request; ask for a narrower window`,
+        {
+          details: { requested_days: verdict.requestedDays, max_days: verdict.maxDays },
+        },
+      )
+    }
+  }
+  const refuseResolvedRange = (range: { from: string; to: string }): void =>
+    refuseRangeOverCeiling({ from: new Date(range.from), to: new Date(range.to) })
+
   const costGate: MiddlewareHandler<Env> = async (c, next) => {
     const principal = c.get('readPrincipal')
     // Three prefixes, one ledger. The session's key is the *person* (ADR-0046
@@ -860,16 +883,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
       const from = new Date(query['from'])
       const to = new Date(query['to'])
       if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime())) {
-        const verdict = checkDeclaredRange({ from, to, maxDays: deps.cost.maxRangeDays })
-        if (!verdict.allowed) {
-          throw new ApiError(
-            'RANGE_TOO_LARGE',
-            `This surface serves at most ${verdict.maxDays} days per request; ask for a narrower window`,
-            {
-              details: { requested_days: verdict.requestedDays, max_days: verdict.maxDays },
-            },
-          )
-        }
+        refuseRangeOverCeiling({ from, to })
       }
       // A malformed instant is left to `parseRange`, which names the field. A
       // `RANGE_TOO_LARGE` for `from=yesterday` would send an integrator looking
@@ -1242,6 +1256,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
    */
   reads.get('/recent-visitors', async (c) => {
     const principal = c.get('readPrincipal')
+    personLevelResponse(c)
     const query = c.req.query()
     refuseFilters(query, 'The recent-visitor feed')
     const timezone = parseTimezone(query)
@@ -1261,6 +1276,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
 
   reads.get('/visitor', async (c) => {
     const principal = c.get('readPrincipal')
+    personLevelResponse(c)
     const query = c.req.query()
     refuseFilters(query, 'A visitor trail')
     const timezone = parseTimezone(query)
@@ -1287,11 +1303,14 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
    */
   reads.post('/visitors/search', async (c) => {
     const principal = c.get('readPrincipal')
+    personLevelResponse(c)
+    const input = visitorSearchInput(await readSearchBody(c.req.raw), new Date())
+    refuseResolvedRange(input)
     return c.json(
       await analytics().visitorSearch({
         siteId: principal.siteId,
         cacheEpoch: c.get('siteCacheEpoch'),
-        ...visitorSearchInput(await readSearchBody(c.req.raw), new Date()),
+        ...input,
         includeRevenue: servesVisitorRevenue(principal),
       }),
     )
@@ -1299,14 +1318,17 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
 
   reads.get('/visitor-profile', async (c) => {
     const principal = c.get('readPrincipal')
+    personLevelResponse(c)
     const query = c.req.query()
     refuseFilters(query, 'A visitor profile')
+    const profile = visitorProfileQuery(query, new Date())
+    refuseResolvedRange(profile)
     return c.json(
       await analytics().visitorProfile({
         siteId: principal.siteId,
         cacheEpoch: c.get('siteCacheEpoch'),
-        ...trailingDays(parseProfileDays(query['days']), new Date()),
-        visitor: parseVisitorHash(query),
+        ...profile,
+        propertyAllowlists: await listEventPropertyAllowlists(db, principal.siteId),
         includeRevenue: servesVisitorRevenue(principal),
         includeMoneyRows: false,
       }),

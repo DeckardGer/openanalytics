@@ -11,6 +11,14 @@ export {
 } from './public-dashboard.ts'
 
 export {
+  isLinkingHintPropertyKey,
+  propertiesForOutput,
+  propertyEntryForOutput,
+  type OutputPropertyValue,
+  type PropertyOutputOptions,
+} from './property-output.ts'
+
+export {
   checkDeclaredRange,
   costRetryAfterSeconds,
   loadReadCostConfig,

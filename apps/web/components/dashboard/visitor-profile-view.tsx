@@ -8,7 +8,7 @@ import {
   UserCheck01Icon,
 } from "hugeicons-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import * as React from "react";
 import { anonName } from "@/components/dashboard/anon-identity";
 import {
@@ -38,6 +38,7 @@ import {
   MOCK_VISITOR_PROFILE,
   acquisitionLabel,
   idKindNote,
+  identityContextFrom,
   profileHref,
   sessionSummary,
 } from "@/lib/visitor-profile";
@@ -104,15 +105,21 @@ export function VisitorProfileView() {
   const params = useParams<{ site: string; visitor: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
   const visitor = params.visitor ? decodeURIComponent(params.visitor) : "";
+  // Opened from a user-id search: follow that user, even on a shared ID.
+  const context = identityContextFrom(useSearchParams().get("context"));
   const [days, setDays] = React.useState<number>(90);
 
   const profile = useApi(
     () =>
       resolveSiteSlugCached(slug).then((found) =>
-        getVisitorProfile(found.site_id, { hash: visitor, days })
+        getVisitorProfile(found.site_id, {
+          hash: visitor,
+          days,
+          ...(context === undefined ? {} : { context }),
+        })
       ),
     () => ({ ...MOCK_VISITOR_PROFILE, visitor }),
-    `${slug}#${visitor}#${days}`
+    `${slug}#${visitor}#${days}#${context ?? ""}`
   );
 
   const back = (
@@ -166,7 +173,12 @@ export function VisitorProfileView() {
           <SkeletonBar className="h-3 w-64 max-w-full" />
         </div>
       ) : (
-        <ProfileBody days={days} profile={profile.data} slug={slug} />
+        <ProfileBody
+          days={days}
+          openedForUser={context !== undefined}
+          profile={profile.data}
+          slug={slug}
+        />
       )}
     </div>
   );
@@ -176,10 +188,13 @@ function ProfileBody({
   profile,
   slug,
   days,
+  openedForUser,
 }: {
   profile: VisitorProfile;
   slug: string;
   days: number;
+  /** Opened from a user-id search, with that row's identity context. */
+  openedForUser: boolean;
 }) {
   const { identity, activity, acquisition } = profile;
   const countryNames = React.useMemo(
@@ -220,6 +235,13 @@ function ProfileBody({
         <p className="max-w-md text-xs leading-5 text-muted-foreground">
           {idKindNote(identity.id_kind, identity.linked_visitors.length)}
         </p>
+        {identity.ambiguous ? (
+          <p className="max-w-md text-xs leading-5 text-muted-foreground">
+            {!openedForUser
+              ? "More than one of your users signed in on this visitor ID — a shared device, or visitors behind one network. Its activity may be several people's, so it is not linked to any of them."
+              : "More than one of your users signed in on this visitor ID. Shown for the user you searched for; its activity may include other people's."}
+          </p>
+        ) : null}
       </div>
 
       {!profile.found ? (
@@ -315,7 +337,9 @@ function ProfileBody({
           {profile.payments !== undefined ? (
             <PaymentsSection
               payments={profile.payments}
+              paymentsCut={profile.truncation.payments}
               subscriptions={profile.subscriptions ?? []}
+              subscriptionsCut={profile.truncation.subscriptions}
             />
           ) : null}
 
@@ -323,6 +347,7 @@ function ProfileBody({
             <Section title="Also seen as">
               <p className="text-xs text-muted-foreground">
                 The same signed-in user under other visitor IDs in this range.
+                {profile.truncation.linked_visitors ? " The most recent 49 are shown." : ""}
               </p>
               <ul className="flex flex-wrap gap-1.5">
                 {identity.linked_visitors.map((linked) => (
@@ -342,7 +367,7 @@ function ProfileBody({
 
           <Section
             aside={
-              profile.meta.truncated ? (
+              profile.truncation.timeline ? (
                 <span className="text-xs text-muted-foreground">Newest 1,000 entries</span>
               ) : null
             }
@@ -454,13 +479,28 @@ const PURCHASE_KIND: Record<VisitorPayment["purchase_kind"], string> = {
 
 function PaymentsSection({
   payments,
+  paymentsCut,
   subscriptions,
+  subscriptionsCut,
 }: {
   payments: readonly VisitorPayment[];
+  paymentsCut: boolean;
   subscriptions: readonly VisitorSubscription[];
+  subscriptionsCut: boolean;
 }) {
+  const cut = [
+    paymentsCut ? "the newest 200 payments" : null,
+    subscriptionsCut ? "the 50 most recently updated subscriptions" : null,
+  ].filter((part): part is string => part !== null);
   return (
-    <Section title="Payments">
+    <Section
+      aside={
+        cut.length > 0 ? (
+          <span className="text-xs text-muted-foreground">Showing {cut.join(" and ")}</span>
+        ) : null
+      }
+      title="Payments"
+    >
       {payments.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No payment is attributed to this visitor.

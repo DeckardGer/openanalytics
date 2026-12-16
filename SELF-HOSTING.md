@@ -645,24 +645,24 @@ Nothing here refuses to boot. Every one of these degrades a surface and says so
 in the log, which is the deliberate shape: a deployment must not fail over a
 feature it has not enabled.
 
-| Missing                                                                  | What breaks                                                                                                                                                                                                                                                                                |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Mail transport (stored settings, `RESEND_API_KEY` or SMTP) on the worker | **Magic-link sign-in cannot complete**; invitations never arrive. Nothing is sent and the link is written nowhere. Sign in with the account the first-run screen made, then configure a relay in Account → Deployment.                                                                     |
-| `AUTH_TRUSTED_ORIGINS` on the api                                        | **Every browser call from the dashboard is refused.** No `Access-Control-Allow-Origin` is emitted at all — fail-closed by design.                                                                                                                                                          |
-| `APP_BASE_URL` on the api                                                | Human-facing links (invitation acceptance, billing returns) point at pages the api does not serve.                                                                                                                                                                                         |
-| `GOOGLE_*` / `GITHUB_*`                                                  | No Google/GitHub button. A provider appears only when both its id and secret are present.                                                                                                                                                                                                  |
-| `GEOIP_DB_PATH`                                                          | Every event carries null geo. No country, no city.                                                                                                                                                                                                                                         |
-| `CLICKHOUSE_MAINTENANCE_*` on the worker                                 | **Site and account deletion queue and retry forever** instead of erasing anything. A wait, not a loss — but a silent one.                                                                                                                                                                  |
-| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET`                            | Billing surfaces disable themselves. Normally what a self-hosted install wants.                                                                                                                                                                                                            |
-| `OPENAI_API_KEY` **and** no stored provider                              | The AI assistant answers `503 not configured` — _before_ any question is charged — and the dashboard draws its chat button disabled.                                                                                                                                                       |
-| `OA_CREDENTIAL_KEYRING`                                                  | Revenue-connection routes that encrypt are not mounted (404); reading and disconnecting still work. Account → Deployment closes with `no_keyring`, because it would be storing secrets it cannot protect. The Meta Ads connect route is not mounted and the worker does not sync ad spend. |
-| `CREDENTIAL_SOURCE_SECRET`                                               | No credential events are journalled at all. Reads are untouched.                                                                                                                                                                                                                           |
-| `OBJECT_STORAGE_*`                                                       | Data import and export are not mounted.                                                                                                                                                                                                                                                    |
-| `REALTIME_CACHE_REDIS_URL` on the gateway                                | Replay defence becomes per-process — correct only with a single gateway instance. It warns.                                                                                                                                                                                                |
-| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_NOTIFY_CHAT_ID`                         | Notifications use the log transport.                                                                                                                                                                                                                                                       |
-| `METRICS_REMOTE_WRITE_*`                                                 | No metrics pipeline; the structured-log metrics floor remains.                                                                                                                                                                                                                             |
-| `GOOGLE_SEARCH_CONSOLE_CLIENT_ID` / `_SECRET` (api and worker)           | Google Search Console is not offered: its routes answer 404, the dashboard draws nothing for it, and the worker does not sync. It also needs `OA_CREDENTIAL_KEYRING`.                                                                                                                      |
-| `QUERY_SIGNING_PUBLIC_KEY` on the collector                              | Visitor search by your own user id answers `503 identify_lookup_unavailable`. Search by visitor ID, the browse lists and profiles still work. The api also needs to reach the collector: `COLLECTOR_INTERNAL_URL`, else `COLLECTOR_BASE_URL`.                                              |
+| Missing                                                                          | What breaks                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Mail transport (stored settings, `RESEND_API_KEY` or SMTP) on the worker         | **Magic-link sign-in cannot complete**; invitations never arrive. Nothing is sent and the link is written nowhere. Sign in with the account the first-run screen made, then configure a relay in Account → Deployment.                                                                     |
+| `AUTH_TRUSTED_ORIGINS` on the api                                                | **Every browser call from the dashboard is refused.** No `Access-Control-Allow-Origin` is emitted at all — fail-closed by design.                                                                                                                                                          |
+| `APP_BASE_URL` on the api                                                        | Human-facing links (invitation acceptance, billing returns) point at pages the api does not serve.                                                                                                                                                                                         |
+| `GOOGLE_*` / `GITHUB_*`                                                          | No Google/GitHub button. A provider appears only when both its id and secret are present.                                                                                                                                                                                                  |
+| `GEOIP_DB_PATH`                                                                  | Every event carries null geo. No country, no city.                                                                                                                                                                                                                                         |
+| `CLICKHOUSE_MAINTENANCE_*` on the worker                                         | **Site and account deletion queue and retry forever** instead of erasing anything. A wait, not a loss — but a silent one.                                                                                                                                                                  |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET`                                    | Billing surfaces disable themselves. Normally what a self-hosted install wants.                                                                                                                                                                                                            |
+| `OPENAI_API_KEY` **and** no stored provider                                      | The AI assistant answers `503 not configured` — _before_ any question is charged — and the dashboard draws its chat button disabled.                                                                                                                                                       |
+| `OA_CREDENTIAL_KEYRING`                                                          | Revenue-connection routes that encrypt are not mounted (404); reading and disconnecting still work. Account → Deployment closes with `no_keyring`, because it would be storing secrets it cannot protect. The Meta Ads connect route is not mounted and the worker does not sync ad spend. |
+| `CREDENTIAL_SOURCE_SECRET`                                                       | No credential events are journalled at all. Reads are untouched.                                                                                                                                                                                                                           |
+| `OBJECT_STORAGE_*`                                                               | Data import and export are not mounted.                                                                                                                                                                                                                                                    |
+| `REALTIME_CACHE_REDIS_URL` on the gateway                                        | Replay defence becomes per-process — correct only with a single gateway instance. It warns.                                                                                                                                                                                                |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_NOTIFY_CHAT_ID`                                 | Notifications use the log transport.                                                                                                                                                                                                                                                       |
+| `METRICS_REMOTE_WRITE_*`                                                         | No metrics pipeline; the structured-log metrics floor remains.                                                                                                                                                                                                                             |
+| `GOOGLE_SEARCH_CONSOLE_CLIENT_ID` / `_SECRET` (api and worker)                   | Google Search Console is not offered: its routes answer 404, the dashboard draws nothing for it, and the worker does not sync. It also needs `OA_CREDENTIAL_KEYRING`.                                                                                                                      |
+| `QUERY_SIGNING_PUBLIC_KEY` on the collector, `COLLECTOR_INTERNAL_URL` on the api | Visitor search by your own user id answers `503 identify_lookup_unavailable`. Search by visitor ID, the browse lists and profiles still work. The api never falls back to `COLLECTOR_BASE_URL`.                                                                                            |
 
 ---
 
@@ -1417,16 +1417,48 @@ and the worker, never on the api), and only the hash is compared. The api asks
 the collector over a signed request — the query-signing key, under its own
 audience — so the collector needs the **public** query key
 (`QUERY_SIGNING_PUBLIC_KEY`, which `generate-secrets.sh` and every blueprint now
-give it) and the api needs to reach it (`COLLECTOR_INTERNAL_URL`, defaulting to
-`COLLECTOR_BASE_URL`). A user id hashed under an identity key you have since
-rotated cannot be found.
+give it) and the api needs to reach it (`COLLECTOR_INTERNAL_URL`). A user id
+hashed under an identity key you have since rotated cannot be found.
+
+**The lookup is never on the internet.** The collector serves it on a listener
+of its own, `IDENTIFY_LOOKUP_PORT` (default `8086`), separate from the public
+`PORT` that Caddy, Coolify and Dokploy route the collector's host to; no
+blueprint publishes 8086, and the public port — and the bundled Caddyfile —
+answer `404` for `/internal/*`. Every blueprint sets
+`COLLECTOR_INTERNAL_URL: http://collector:8086` on the api, and the api never
+falls back to the public `COLLECTOR_BASE_URL`: the request carries a raw user
+id. A public endpoint is accepted only over `https:` and only with
+`IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL=true`, for an operator who deliberately fronts
+the internal listener with TLS. The api refuses redirects from it and bounds
+the whole exchange to 5 seconds and 1 KB of response; the collector checks the
+signature headers before reading a body, stops reading at 2 KB, and serves a
+few requests at a time. On a bare host with a public address, set
+`IDENTIFY_LOOKUP_HOSTNAME` to the private interface the api reaches, and if
+you put your own proxy in front of the collector, refuse `/internal/*` there as
+`infra/selfhost/nginx.conf.example` does.
 
 **What a profile can cover.** A profile reaches back at most 92 days and is the
-visitor's ID **plus every other ID the same `identify()` user was seen under**.
+visitor's ID **plus every other ID the same `identify()` user was seen under**
+— with one exception that protects your users from each other: an ID that
+signed in as **more than one** user (a shared device, or cookieless visitors
+behind one network address) is not one person. Its profile is marked as
+shared, is that ID alone, and carries only the money attributed to the ID
+itself; no other user's IDs, activity or payments are pulled in. Opened from a
+user-id search result, the profile follows only the user you searched for. An
+ID that is itself shared is never linked into anyone's profile.
 A cookieless ID changes at UTC midnight, so without `identify()` a cookieless
 profile is one day of one browser, and the dashboard says so. Cookie mode
 (`v_…` IDs, with consent) covers the same browser across days. No profile
-carries an IP address, a city or a user id.
+carries an IP address, a city or a user id, and no event in it carries an
+order, checkout, payment or reference id: those properties are stored for
+attribution and dropped from every read — profiles, custom-event samples and
+property breakdowns alike. An event definition that declares its properties is
+an allowlist on all of them.
+
+**Limits.** On `/v1/read` the visitor reads are held to `READ_MAX_RANGE_DAYS`
+like every other read, the default `days` included. On the dashboard, search is
+throttled per person (30 a minute). Person-level responses are sent
+`Cache-Control: private, no-store`.
 
 **Deletion.** Profiles are read from the same event and revenue facts as every
 other report: deleting a site removes them with it, and a deleted site answers

@@ -1672,3 +1672,20 @@ describe('in-memory nonce store', () => {
     expect(store.size).toBe(1)
   })
 })
+
+describe('visitor profile reads say when a cap cut them', () => {
+  // The gateway reports `truncated` when an operation returns more rows than
+  // `maxRows`, so a capped read must ask for one more than its cap — a LIMIT
+  // equal to the cap can never be seen to have been reached.
+  for (const id of [
+    'analytics.visitor_identity',
+    'analytics.visitor_timeline',
+    'analytics.visitor_payments',
+    'analytics.visitor_subscriptions',
+  ]) {
+    it(`${id} reads one row past its cap`, () => {
+      const operation = findOperation(id)!
+      expect(operation.sql).toMatch(new RegExp(`LIMIT ${operation.maxRows + 1}\\s*$`))
+    })
+  }
+})

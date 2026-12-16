@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   acquisitionLabel,
   idKindNote,
+  identityContextFrom,
   profileHref,
   searchBodyFor,
   sessionSummary,
@@ -129,5 +130,32 @@ describe("acquisitionLabel and profileHref", () => {
 
   it("links a visitor's profile under the site's slug, encoded", () => {
     expect(profileHref("my site", "v_a/b")).toBe("/dashboard/my%20site/visitors/v_a%2Fb");
+  });
+
+  it("carries a user-id search row's identity context, so the profile follows that user", () => {
+    const context = "c".repeat(64);
+    expect(profileHref("s", "v_1", context)).toBe(`/dashboard/s/visitors/v_1?context=${context}`);
+    expect(profileHref("s", "v_1", null)).toBe("/dashboard/s/visitors/v_1");
+  });
+});
+
+describe("identityContextFrom", () => {
+  it("takes only a well-formed context from the address", () => {
+    const context = "0123456789abcdef".repeat(4);
+    expect(identityContextFrom(context)).toBe(context);
+    for (const bad of [null, "", "abc", "Z".repeat(64), `${context}0`]) {
+      expect(identityContextFrom(bad)).toBeUndefined();
+    }
+  });
+});
+
+describe("searchBodyFor and the user id's length", () => {
+  it("refuses a user id longer than the tracker ever sends", () => {
+    expect(
+      searchBodyFor({ mode: "user", query: "u".repeat(129), kind: "recent", days: 30 })
+    ).toEqual({ ok: false, message: "A user ID is at most 128 characters." });
+    expect(
+      searchBodyFor({ mode: "user", query: "u".repeat(128), kind: "recent", days: 30 }).ok
+    ).toBe(true);
   });
 });

@@ -4515,7 +4515,9 @@ export interface paths {
          *     written to an access log the way a query string is.
          *
          *     A person's read, not a key's: a private key gets `403`, as on every
-         *     per-visitor read.
+         *     per-visitor read. `days`, default included, is held to this surface's
+         *     configured range ceiling (`READ_MAX_RANGE_DAYS`): past it is `400`
+         *     `RANGE_TOO_LARGE`.
          *
          *     `kind: revenue` and the rows' `revenue` marker need an **owner** whose
          *     credential also carries `revenue:read` — the visitor reads' rule. Anyone
@@ -4545,6 +4547,11 @@ export interface paths {
                  *     funnel's 92 days: a profile reads the event facts per visitor.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
+                /**
+                 * @description A user-id search row's `identity_context`: the profile follows that
+                 *     user's `identify()` links only, even when the id was shared. Opaque.
+                 */
+                context?: components["parameters"]["VisitorIdentityContext"];
             };
             header?: {
                 /**
@@ -4587,7 +4594,10 @@ export interface paths {
          *     the rule `recent-visitors` gives: an owner whose credential carries
          *     `revenue:read`, absent for anyone else.
          *
-         *     A person's read, not a key's: a private key gets `403`.
+         *     A person's read, not a key's: a private key gets `403`. `days`,
+         *     default included, is held to this surface's configured range ceiling
+         *     (`READ_MAX_RANGE_DAYS`): past it is `400` `RANGE_TOO_LARGE`, and the
+         *     default of 90 needs a narrower `days` under a ceiling below 90.
          *
          *     Requires the `analytics:read` scope.
          */
@@ -7507,8 +7517,9 @@ export interface paths {
          *
          *     **Browsing.** `kind` narrows the list: `recent` (everyone), `identified`
          *     (visitors who called `identify()` in the range), or `revenue` (visitors
-         *     with at least one attributed charge, at any time). `revenue` is
-         *     owner-only: a member who may not see revenue gets `403`.
+         *     with at least one attributed charge, at any time — to the id itself,
+         *     or to its `identify()` user when the id signed in as only one).
+         *     `revenue` is owner-only: a member who may not see revenue gets `403`.
          *
          *     `filters` (the `AnalyticsFilters` grammar) narrows the list to the
          *     visitors of the sessions the filter selects, and the counts on each row
@@ -7524,7 +7535,12 @@ export interface paths {
          *
          *     For a caller holding `revenue:read` (owner-only) each row may carry a
          *     `revenue` marker — attributed revenue at any time, lifetime to date.
-         *     Absent, never zero, for anyone else.
+         *     Absent, never zero, for anyone else. A row whose id signed in as more
+         *     than one user (a shared device) is never credited with any one
+         *     account's revenue, except the searched user's on a `user_id` search.
+         *
+         *     Searching is throttled per person: past the budget is `429` with
+         *     `Retry-After`. Responses are `Cache-Control: private, no-store`.
          */
         post: operations["searchAnalyticsVisitors"];
         delete?: never;
@@ -7547,6 +7563,11 @@ export interface paths {
                  *     funnel's 92 days: a profile reads the event facts per visitor.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
+                /**
+                 * @description A user-id search row's `identity_context`: the profile follows that
+                 *     user's `identify()` links only, even when the id was shared. Opaque.
+                 */
+                context?: components["parameters"]["VisitorIdentityContext"];
             };
             header?: never;
             path: {
@@ -7565,7 +7586,16 @@ export interface paths {
          *     **"The visitor" is the asked-for id plus every anonymous id the same
          *     `identify()` user was seen under in the range** (`identity.linked_visitors`,
          *     at most 49). That is what `identify()` is for: a signed-in person whose
-         *     cookieless id rotated every day is one profile. Without `identify()`,
+         *     cookieless id rotated every day is one profile.
+         *
+         *     **An id that signed in as more than one user is not one person** — a
+         *     shared device, or cookieless visitors behind one address.
+         *     `identity.ambiguous` is true, and the profile is not expanded through
+         *     any of its users: it is that id alone, and its money is only what is
+         *     attributed to the id itself. Opened with a user-id search row's
+         *     `identity_context` (`context`), the profile follows that one user's
+         *     links instead. A linked id that itself signed in as several users is
+         *     never part of a profile. Without `identify()`,
          *     a cookieless visitor's profile is the one UTC day their id lived —
          *     `identity.id_kind` says which kind of id this is, and the dashboard says
          *     so. No IP address, city or raw user id is part of a profile.
@@ -7577,16 +7607,22 @@ export interface paths {
          *     **Sessions** are the client-hinted sessions the visitor trail groups by,
          *     newest first, each with its page views and events oldest first. The
          *     timeline is capped at 1,000 entries; past that the *oldest* are dropped
-         *     and `meta.truncated` is true. Tracker events (`oa:` names) carry a
-         *     `label` in words.
+         *     and `truncation.timeline` is true. Tracker events (`oa:` names) carry a
+         *     `label` in words. An event's `properties` never include a linking hint
+         *     (`order_id`, checkout, payment and reference ids, `oa_*` keys), and an
+         *     event definition that declares its properties is an allowlist.
          *
          *     **Money** (`revenue`, `payments`, `subscriptions`) is served to an
          *     **owner** only, and absent — never zero or empty — for any other
          *     member. It is lifetime to date, not range-bound: every attributed
          *     charge whose attribution names one of the profile's anonymous ids or
-         *     its `identify()` user. Unconverted charges are listed but stay out of
-         *     the sum, as on the visitor trail. Refunds have no visitor and are not
-         *     netted.
+         *     its `identify()` user. `revenue` sums every such converted charge, not
+         *     only the listed ones; `payments` is capped at 200 and
+         *     `subscriptions` at 50, each with its own `truncation` flag.
+         *     Unconverted charges are listed but stay out of the sum, as on the
+         *     visitor trail. Refunds have no visitor and are not netted.
+         *
+         *     Responses are `Cache-Control: private, no-store`.
          *
          *     An unknown id answers `200` with `found: false`. A deleted site is
          *     `404` like every site read; its events are gone with it.
@@ -13510,10 +13546,14 @@ export interface components {
              */
             sample_page_path?: string | null;
             /**
-             * @description That newest event's properties **as stored**: scalar values, at most
-             *     32 keys, already through the collector's redaction pass — which is
-             *     the only writer of the column, so there is no path by which an
-             *     unredacted value is in it (ADR-0038, D7).
+             * @description That newest event's properties: scalar values, at most 32 keys,
+             *     already through the collector's redaction pass — which is the only
+             *     writer of the column, so there is no path by which an unredacted
+             *     value is in it (ADR-0038, D7) — and then through the read-time
+             *     output policy: a linking hint (`order_id`, checkout, payment and
+             *     reference ids, `oa_*` keys, checkout references) is never
+             *     returned, stored rows included, and an event definition that
+             *     declares its properties is an allowlist.
              *
              *     It is one property bag per event name per range, never a per-visitor
              *     stream, and it carries no visitor, session or user identifier. `null`
@@ -13533,6 +13573,11 @@ export interface components {
             event_name: string;
             properties: components["schemas"]["CustomEventPropertyBreakdown"][];
         };
+        /**
+         * @description One property key's values. A linking-hint key (`order_id`, checkout,
+         *     payment and reference ids, `oa_*` keys) is never listed, and a
+         *     checkout-reference value is never listed under any key.
+         */
         CustomEventPropertyBreakdown: {
             key: string;
             values: components["schemas"]["CustomEventPropertyValue"][];
@@ -15985,11 +16030,15 @@ export interface components {
             /**
              * @description The site's own identifier for a person, exactly as the site passed
              *     it to `identify()` (surrounding whitespace is ignored, as it is at
-             *     ingest). Hashed server-side and compared as a hash; never stored,
+             *     ingest). At most 128 characters after trimming, the tracker's own
+             *     limit. Hashed server-side and compared as a hash; never stored,
              *     logged or returned.
              */
             user_id?: string;
-            /** @description An anonymous visitor id, or its first 6 or more characters. */
+            /**
+             * @description An anonymous visitor id, or its first 6 or more characters,
+             *     counted after trimming surrounding whitespace.
+             */
             visitor?: string;
             /**
              * @description `recent`: everyone. `identified`: visitors who called `identify()`
@@ -16023,9 +16072,9 @@ export interface components {
             requested_range: components["schemas"]["DateRange"];
             freshness: components["schemas"]["AnalyticsFreshness"];
             /**
-             * @description True when a row cap was reached — a full search page, or 1,000
-             *     timeline entries on a profile (the oldest are dropped). "There may
-             *     be more behind this."
+             * @description True when a row cap was reached — a full search page, or on a
+             *     profile any of `truncation`'s caps. "There may be more behind
+             *     this."
              */
             truncated: boolean;
             /**
@@ -16066,10 +16115,20 @@ export interface components {
             conversions: number;
             /**
              * @description Lifetime to date: attributed, converted charges at any time for this
-             *     id or its `identify()` user. Otherwise `VisitorRevenue`'s rules —
-             *     owner-only, a marker that is absent (never zero) for anyone else.
+             *     id or its `identify()` user — the user only when the id signed in
+             *     as one (or the searched user, on a `user_id` search). Otherwise
+             *     `VisitorRevenue`'s rules — owner-only, a marker that is absent
+             *     (never zero) for anyone else.
              */
             revenue?: components["schemas"]["VisitorRevenue"];
+            /**
+             * @description On a `user_id` search: an opaque token naming the searched user.
+             *     Pass it as the profile's `context` so the profile follows that
+             *     user's links even when this id was shared with someone else. A
+             *     one-way digest — never the user id or its hash. Null on every
+             *     other search.
+             */
+            identity_context?: string | null;
         };
         VisitorSearchResponse: {
             meta: components["schemas"]["VisitorReadMeta"];
@@ -16084,8 +16143,16 @@ export interface components {
             /**
              * @description The other anonymous ids the same `identify()` user was seen under in
              *     the range, newest first. Their activity is part of this profile.
+             *     Empty when the id is `ambiguous` and no `context` named a user; an
+             *     id that itself signed in as several users is never listed.
              */
             linked_visitors: string[];
+            /**
+             * @description True when this id signed in as more than one of the site's users
+             *     in the range — a shared device, or cookieless visitors behind one
+             *     address. Its activity may be several people's.
+             */
+            ambiguous: boolean;
             first_seen: components["schemas"]["UtcInstant"] | null;
             last_seen: components["schemas"]["UtcInstant"] | null;
             /** @description The latest known country code, or empty. */
@@ -16135,7 +16202,10 @@ export interface components {
             referrer_domain: string;
             /**
              * @description A custom event's or conversion's properties, as sanitized at ingest
-             *     (strings, numbers and booleans). Empty for other entries.
+             *     (strings, numbers and booleans), less any linking hint (`order_id`,
+             *     checkout, payment and reference ids, `oa_*` keys, checkout
+             *     references) and narrowed to the event definition's declared
+             *     properties when it declares any. Empty for other entries.
              */
             properties: {
                 [key: string]: string | number | boolean;
@@ -16203,6 +16273,7 @@ export interface components {
         };
         AnalyticsVisitorProfileResponse: {
             meta: components["schemas"]["VisitorReadMeta"];
+            truncation: components["schemas"]["VisitorProfileTruncation"];
             /** @description Echoed back. The dashboard draws the visitor's generated name from it. */
             visitor: string;
             /** @description False when no id of the profile has activity in the range. */
@@ -16222,15 +16293,31 @@ export interface components {
              */
             revenue?: components["schemas"]["VisitorRevenue"];
             /**
-             * @description Every attributed charge, newest first, at most 200. Owner-only and
+             * @description Every attributed charge, newest first, at most 200
+             *     (`truncation.payments` says when there were more). Owner-only and
              *     dashboard-only: absent on `/v1/read` and for any other member.
              */
             payments?: components["schemas"]["VisitorPayment"][];
             /**
-             * @description The subscriptions the payments belong to. Owner-only and
-             *     dashboard-only, like `payments`.
+             * @description The subscriptions behind every attributed charge — not only the
+             *     listed payments — at most 50 (`truncation.subscriptions`).
+             *     Owner-only and dashboard-only, like `payments`.
              */
             subscriptions?: components["schemas"]["VisitorSubscription"][];
+        };
+        /**
+         * @description Which of a profile's caps was reached, each on its own. `meta.truncated`
+         *     is true when any is.
+         */
+        VisitorProfileTruncation: {
+            /** @description More than 1,000 timeline entries; the oldest were dropped. */
+            timeline: boolean;
+            /** @description More linked ids than the profile spans (49). */
+            linked_visitors: boolean;
+            /** @description More than 200 attributed charges; the oldest are not listed. */
+            payments: boolean;
+            /** @description More than 50 subscriptions; the least recently updated are not listed. */
+            subscriptions: boolean;
         };
         /**
          * @description Where a mention was posted. `x` only for now; the column and this enum
@@ -17651,6 +17738,11 @@ export interface components {
          *     and daily by default. Consented cookie identities can persist across days.
          */
         VisitorHash: string;
+        /**
+         * @description A user-id search row's `identity_context`: the profile follows that
+         *     user's `identify()` links only, even when the id was shared. Opaque.
+         */
+        VisitorIdentityContext: string;
         /**
          * @description How many days back a visitor profile reaches, ending now. Capped at the
          *     funnel's 92 days: a profile reads the event facts per visitor.
@@ -22478,6 +22570,11 @@ export interface operations {
                  *     funnel's 92 days: a profile reads the event facts per visitor.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
+                /**
+                 * @description A user-id search row's `identity_context`: the profile follows that
+                 *     user's `identify()` links only, even when the id was shared. Opaque.
+                 */
+                context?: components["parameters"]["VisitorIdentityContext"];
             };
             header?: {
                 /**
@@ -25609,6 +25706,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["SiteSuspended"];
             404: components["responses"]["SiteNotFound"];
+            429: components["responses"]["RateLimited"];
             503: components["responses"]["AnalyticsUnavailable"];
         };
     };
@@ -25626,6 +25724,11 @@ export interface operations {
                  *     funnel's 92 days: a profile reads the event facts per visitor.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
+                /**
+                 * @description A user-id search row's `identity_context`: the profile follows that
+                 *     user's `identify()` links only, even when the id was shared. Opaque.
+                 */
+                context?: components["parameters"]["VisitorIdentityContext"];
             };
             header?: never;
             path: {

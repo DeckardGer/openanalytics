@@ -696,6 +696,51 @@ export async function getEventPropertyAllowlist(
   return keys.length === 0 ? null : keys
 }
 
+/**
+ * Every declared property allowlist of a site, by event name: the
+ * `getEventPropertyAllowlist` rule for all of a site's definitions in one read,
+ * for the surfaces that return properties of many events at once — a visitor
+ * profile's timeline and the custom events' sample properties.
+ *
+ * A name is absent when no allowlist applies (no definition, or a definition
+ * that declares no property), exactly as `getEventPropertyAllowlist` answers
+ * `null` for it.
+ */
+export async function listEventPropertyAllowlists(
+  db: Database,
+  siteId: string,
+): Promise<Map<string, string[]>> {
+  const rows = await db
+    .select({
+      eventName: eventDefinitions.eventName,
+      propertySchema: eventDefinitionVersions.propertySchema,
+      version: eventDefinitionVersions.version,
+      publishedVersion: eventDefinitions.publishedVersion,
+    })
+    .from(eventDefinitions)
+    .innerJoin(
+      eventDefinitionVersions,
+      eq(eventDefinitionVersions.definitionId, eventDefinitions.id),
+    )
+    .where(eq(eventDefinitions.siteId, siteId))
+    .orderBy(asc(eventDefinitions.eventName), desc(eventDefinitionVersions.version))
+
+  // Per name: the published version when there is one, otherwise the newest —
+  // the same choice the single-event read makes.
+  const chosen = new Map<string, (typeof rows)[number]>()
+  for (const row of rows) {
+    const current = chosen.get(row.eventName)
+    const isPublished = row.publishedVersion !== null && row.publishedVersion === row.version
+    if (current === undefined || isPublished) chosen.set(row.eventName, row)
+  }
+  const out = new Map<string, string[]>()
+  for (const [eventName, row] of chosen) {
+    const keys = row.propertySchema.map((entry) => entry.key)
+    if (keys.length > 0) out.set(eventName, keys)
+  }
+  return out
+}
+
 /** A published rule, joined to the definition that gives it its event name. */
 export interface PublishedRuleRecord {
   readonly definitionId: string

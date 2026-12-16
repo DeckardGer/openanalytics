@@ -124,7 +124,7 @@ const SUBJECT_ONLY: Readonly<Record<string, Record<string, unknown>>> = {
   // A visitor's money is lifetime value: keyed by their identity keys, no range.
   'analytics.visitor_lifetime_revenue': { keys: ['v1', 'uh1'] },
   'analytics.visitor_payments': { keys: ['v1', 'uh1'] },
-  'analytics.visitor_subscriptions': { subscription_ids: ['sub_1'] },
+  'analytics.visitor_subscriptions': { keys: ['v1', 'uh1'] },
   'analytics.revenue_transaction_journey': { object_id: 'ch_1' },
   // Google Search Console (ClickHouse 0032): Pacific days, not instants, and
   // the connection's property. The comparison read names its keys.

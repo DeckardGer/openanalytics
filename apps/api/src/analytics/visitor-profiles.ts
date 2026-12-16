@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto'
 import { ApiError, OUTBOUND_LINK_EVENT, type components } from '@openanalytics/contracts'
 import {
   classifyChannel,
+  propertiesForOutput,
   STABLE_VISITOR_PREFIX,
   type AnalyticsFilter,
+  type OutputPropertyValue,
   type ResolvedAnalyticsFilter,
 } from '@openanalytics/domain'
 import type { AnalyticsGateway } from '../gateway-client.ts'
@@ -23,6 +26,15 @@ import { identifyLookupUnavailable, type IdentifyHasher } from '../identify-look
  *   the `revenue:read` scope on `/v1/read`) and `includeMoneyRows` (the
  *   dashboard only); a caller who may not see revenue never has it *read*, not
  *   merely not shown.
+ * - **who "the visitor" is.** An anonymous id that signed in as more than one
+ *   of the site's users is a shared device (or cookieless visitors behind one
+ *   address), not a person. A profile never expands through such an id, and
+ *   never folds one account's money into it — unless it was opened from a
+ *   user-id search, whose rows carry an identity context naming the user.
+ * - **what of an event is shown.** Every property bag goes through the one
+ *   output policy (`propertiesForOutput`): linking hints such as `order_id`
+ *   and checkout references are never returned, and an event definition's
+ *   declared properties are an allowlist.
  */
 
 type Schemas = components['schemas']
@@ -31,7 +43,29 @@ export const VISITOR_SEARCH_MAX_DAYS = 92
 export const VISITOR_SEARCH_DEFAULT_DAYS = 30
 export const VISITOR_PROFILE_DEFAULT_DAYS = 90
 const VISITOR_SEARCH_DEFAULT_LIMIT = 50
-const TIMELINE_CAP = 1000
+/** The tracker's own ceiling on an `identify()` id (`EXTERNAL_USER_ID_MAX_LENGTH`). */
+export const VISITOR_USER_ID_MAX_LENGTH = 128
+/** The contract's `linked_visitors` ceiling: the gateway's 50 ids, less the asked-for one. */
+const LINKED_VISITORS_MAX = 49
+
+/**
+ * The identity context a user-id search hands each row: a one-way digest of
+ * the identify() hash it searched, never the hash. The gateway computes the
+ * same digest in SQL (`IDENTITY_CONTEXT_PREFIX` in the gateway's operations)
+ * to follow only that user's links when the row is opened.
+ */
+export function identityContextOf(userHash: string): string {
+  return createHash('sha256').update(`oa-identity-context:${userHash}`).digest('hex')
+}
+
+/** The profile's `context` parameter: a 64-hex digest, or absent. */
+export function parseProfileContext(raw: string | undefined): string | undefined {
+  if (raw === undefined || raw === '') return undefined
+  if (!/^[0-9a-f]{64}$/.test(raw)) {
+    throw invalid('context', 'context must be the identity_context of a search row')
+  }
+  return raw
+}
 
 export type VisitorSearchKind = 'recent' | 'identified' | 'revenue'
 
@@ -74,6 +108,10 @@ export interface VisitorProfileInput {
   readonly from: string
   readonly to: string
   readonly visitor: string
+  /** A user-id search row's `identity_context`: follow only that user's links. */
+  readonly context?: string | undefined
+  /** Declared property allowlists by event name; an absent name has none. */
+  readonly propertyAllowlists?: ReadonlyMap<string, readonly string[]> | undefined
   /** Owner-only lifetime value (and, with the next flag, its rows). */
   readonly includeRevenue: boolean
   /** Payments and subscriptions — the dashboard's, never `/v1/read`'s. */
@@ -123,17 +161,21 @@ export function parseSearchBody(body: unknown): ParsedSearchBody {
     throw invalid('(root)', 'the body must be a JSON object')
   }
   const record = body as Record<string, unknown>
-  for (const key of Object.keys(record)) {
-    if (!SEARCH_FIELDS.has(key)) throw invalid(key, `unknown field ${key}`)
+  // Never the field's name: an unknown key is caller input like any value, and
+  // a client that put an address where a key goes would find it in our logs.
+  if (Object.keys(record).some((key) => !SEARCH_FIELDS.has(key))) {
+    throw invalid('(root)', `the body may carry only ${[...SEARCH_FIELDS].join(', ')}`)
   }
+  /** Trimmed first, then measured: padding never turns a value into another. */
   const optionalString = (key: string, min: number, max: number): string | undefined => {
     const value = record[key]
     if (value === undefined) return undefined
-    if (typeof value !== 'string' || value.length < min || value.length > max) {
+    const trimmed = typeof value === 'string' ? value.trim() : undefined
+    if (trimmed === undefined || trimmed.length < min || trimmed.length > max) {
       // Never the value itself: `user_id` is somebody's identifier.
       throw invalid(key, `${key} must be a string of ${min}–${max} characters`)
     }
-    return value
+    return trimmed
   }
   const integer = (key: string, min: number, max: number, fallback: number): number => {
     const value = record[key]
@@ -144,12 +186,8 @@ export function parseSearchBody(body: unknown): ParsedSearchBody {
     return value
   }
 
-  const rawUserId = optionalString('user_id', 1, 256)
-  const userId = rawUserId?.trim()
-  if (rawUserId !== undefined && userId === '') {
-    throw invalid('user_id', 'user_id must not be blank')
-  }
-  const visitor = optionalString('visitor', 6, 128)?.trim()
+  const userId = optionalString('user_id', 1, VISITOR_USER_ID_MAX_LENGTH)
+  const visitor = optionalString('visitor', 6, 128)
   if (userId !== undefined && visitor !== undefined) {
     throw invalid('user_id', 'search by user_id or by visitor, not both')
   }
@@ -161,10 +199,10 @@ export function parseSearchBody(body: unknown): ParsedSearchBody {
   const cursor = optionalString('cursor', 1, 512)
   return {
     ...(userId === undefined ? {} : { userId }),
-    ...(visitor === undefined || visitor.length < 6 ? {} : { visitor }),
+    ...(visitor === undefined ? {} : { visitor }),
     kind: kindRaw,
     days: integer('days', 1, VISITOR_SEARCH_MAX_DAYS, VISITOR_SEARCH_DEFAULT_DAYS),
-    ...(filters === undefined || filters.trim() === '' ? {} : { filters }),
+    ...(filters === undefined || filters === '' ? {} : { filters }),
     ...(cursor === undefined ? {} : { cursor }),
     limit: integer('limit', 1, 100, VISITOR_SEARCH_DEFAULT_LIMIT),
   }
@@ -311,6 +349,21 @@ export async function searchVisitors(
     deps.freshness(req.siteId, req.cacheEpoch),
   ])
   const rows = result.rows
+  // A user-id search names the user every row is about; each row carries that
+  // as an opaque context to open it with. No other search names anyone.
+  const searchedHash = userIds[0]
+  const context = searchedHash === undefined ? null : identityContextOf(searchedHash)
+
+  /**
+   * The identify() hash whose money a row's marker may include: the searched
+   * user's, or else the row's own — but only when the row signed in as one
+   * user. A shared id's latest sign-in is not who the id is.
+   */
+  const userKeyOf = (row: Record<string, unknown>): string | undefined => {
+    if (searchedHash !== undefined) return searchedHash
+    const userId = str(row['user_id'])
+    return userId !== '' && num(row['user_hashes']) <= 1 ? userId : undefined
+  }
 
   // Lifetime markers for this page only: its ids and their identify() folds.
   const markers = new Map<string, Schemas['VisitorRevenue']>()
@@ -318,7 +371,8 @@ export async function searchVisitors(
     const keys = new Set<string>()
     for (const row of rows) {
       keys.add(str(row['visitor']))
-      if (str(row['user_id']) !== '') keys.add(str(row['user_id']))
+      const userKey = userKeyOf(row)
+      if (userKey !== undefined) keys.add(userKey)
     }
     const revenue = await deps.gateway.query<Record<string, unknown>>(
       'analytics.visitor_lifetime_revenue',
@@ -351,10 +405,12 @@ export async function searchVisitors(
       sessions: num(row['sessions']),
       events: num(row['events']),
       conversions: num(row['conversions']),
+      identity_context: context,
     }
+    const userKey = userKeyOf(row)
     const revenue = sumMarkers([
       markers.get(visitor),
-      userId === '' ? undefined : markers.get(userId),
+      userKey === undefined ? undefined : markers.get(userKey),
     ])
     if (revenue !== undefined) item.revenue = revenue
     return item
@@ -374,22 +430,27 @@ export async function searchVisitors(
 
 const SCROLL_EVENT = /^oa:scroll_(\d{1,3})$/i
 
-function parseProperties(raw: string): Record<string, string | number | boolean> {
+/**
+ * One stored bag, through the output policy: linking hints never leave, and a
+ * declared allowlist narrows what does. Copied onto a plain object so the
+ * response serializes as every other one does.
+ */
+function parseProperties(
+  raw: string,
+  allowedKeys: readonly string[] | undefined,
+): Record<string, OutputPropertyValue> {
   if (raw === '' || raw === '{}') return {}
+  let value: unknown
   try {
-    const value: unknown = JSON.parse(raw)
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
-    const out: Record<string, string | number | boolean> = {}
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean') {
-        out[key] = entry
-      }
-    }
-    return out
+    value = JSON.parse(raw)
   } catch {
-    // Truncated at the gateway's cap, or not an object: no properties rather
-    // than a broken entry.
+    // Truncated at the gateway's cap, or not JSON: no properties rather than
+    // a broken entry.
     return {}
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  return {
+    ...propertiesForOutput(value as Record<string, unknown>, { allowedKeys: allowedKeys ?? null }),
   }
 }
 
@@ -421,11 +482,12 @@ export function describeTimelineEntry(entry: {
 
 function groupTimeline(
   rows: readonly Record<string, unknown>[],
+  allowlists: ReadonlyMap<string, readonly string[]> | undefined,
 ): Schemas['VisitorProfileSession'][] {
   const bySession = new Map<string, Schemas['VisitorTimelineEntry'][]>()
   for (const row of rows) {
     const type = str(row['type']) as Schemas['VisitorTimelineEntry']['type']
-    const properties = parseProperties(str(row['properties']))
+    const properties = parseProperties(str(row['properties']), allowlists?.get(str(row['name'])))
     const entry: Schemas['VisitorTimelineEntry'] = {
       event_id: str(row['event_id']),
       occurred_at: iso(row['occurred_at']),
@@ -509,35 +571,60 @@ export async function visitorProfile(
   const range = { from: req.from, to: req.to }
   const scope = { cacheEpoch: req.cacheEpoch }
 
-  // 1. Who "the visitor" is: the id plus its identify() links.
+  // 1. Who "the visitor" is: the id plus its identify() links — through one
+  //    user only, and never through an id that signed in as several.
   const [identity, freshness] = await Promise.all([
     deps.gateway.query<Record<string, unknown>>(
       'analytics.visitor_identity',
-      { site_id: req.siteId, ...range, visitor: req.visitor },
+      { site_id: req.siteId, ...range, visitor: req.visitor, context: req.context ?? '' },
       scope,
     ),
     deps.freshness(req.siteId, req.cacheEpoch),
   ])
+  const own = identity.rows.filter((row) => str(row['visitor']) === req.visitor)
+  const ownHashes = new Set(own.map((row) => str(row['user_id'])).filter((id) => id !== ''))
+  // A shared device, or cookieless visitors behind one address: not one person.
+  const ambiguous = ownHashes.size > 1 || own.some((row) => num(row['user_hashes']) > 1)
+  // The user the profile follows: the one a context names (the gateway has
+  // already narrowed the rows to it), or the id's only user. Otherwise nobody.
+  const followed =
+    ownHashes.size === 1 && (req.context !== undefined || !ambiguous)
+      ? [...ownHashes][0]!
+      : undefined
   const ids: string[] = [req.visitor]
-  const userHashes = new Set<string>()
-  for (const row of identity.rows) {
-    const id = str(row['visitor'])
-    if (id !== '' && !ids.includes(id)) ids.push(id)
-    if (str(row['user_id']) !== '') userHashes.add(str(row['user_id']))
+  let linksCut = identity.meta.truncated
+  if (followed !== undefined) {
+    for (const row of identity.rows) {
+      const id = str(row['visitor'])
+      if (str(row['user_id']) !== followed || id === '' || ids.includes(id)) continue
+      // A linked id that is itself shared would bring its other users along.
+      if (num(row['user_hashes']) > 1) continue
+      if (ids.length > LINKED_VISITORS_MAX) {
+        linksCut = true
+        break
+      }
+      ids.push(id)
+    }
   }
 
-  // 2. Everything about that set, in parallel. Money only when it may be seen.
+  // 2. Everything about that set, in parallel. Money only when it may be seen,
+  //    and its rows only where they may be shown.
   const set = { site_id: req.siteId, ...range, visitors: ids }
-  const keys = [...ids, ...userHashes]
-  const [summary, timeline, payments] = await Promise.all([
-    deps.gateway.query<Record<string, unknown>>('analytics.visitor_profile', set, scope),
-    deps.gateway.query<Record<string, unknown>>('analytics.visitor_timeline', set, scope),
+  const keys = followed === undefined ? [...ids] : [...ids, followed]
+  const moneyKeys = { site_id: req.siteId, keys }
+  const query = (operation: string, params: Record<string, unknown>) =>
+    deps.gateway.query<Record<string, unknown>>(operation, params, scope)
+  const [summary, timeline, lifetime, payments, subscriptions] = await Promise.all([
+    query('analytics.visitor_profile', set),
+    query('analytics.visitor_timeline', set),
     req.includeRevenue
-      ? deps.gateway.query<Record<string, unknown>>(
-          'analytics.visitor_payments',
-          { site_id: req.siteId, keys },
-          scope,
-        )
+      ? query('analytics.visitor_lifetime_revenue', moneyKeys)
+      : Promise.resolve(null),
+    req.includeRevenue && req.includeMoneyRows
+      ? query('analytics.visitor_payments', moneyKeys)
+      : Promise.resolve(null),
+    req.includeRevenue && req.includeMoneyRows
+      ? query('analytics.visitor_subscriptions', moneyKeys)
       : Promise.resolve(null),
   ])
 
@@ -548,14 +635,22 @@ export async function visitorProfile(
   const ftAt = iso(row['ft_at'])
   const hasPageView = found && num(row['pageviews']) > 0 && !isEpoch(ftAt)
 
+  const truncation: Schemas['VisitorProfileTruncation'] = {
+    timeline: timeline.meta.truncated,
+    linked_visitors: followed !== undefined && linksCut,
+    payments: payments?.meta.truncated ?? false,
+    subscriptions: subscriptions?.meta.truncated ?? false,
+  }
+
   const response: Schemas['AnalyticsVisitorProfileResponse'] = {
-    meta: meta(range, freshness, timeline.rows.length >= TIMELINE_CAP, deps.now()),
+    meta: meta(range, freshness, Object.values(truncation).some(Boolean), deps.now()),
     visitor: req.visitor,
     found,
     identity: {
       id_kind: idKindOf(req.visitor),
-      identified: userHashes.size > 0 || num(row['identifies']) > 0,
+      identified: ownHashes.size > 0 || num(row['identifies']) > 0,
       linked_visitors: ids.slice(1),
+      ambiguous,
       first_seen: found && !isEpoch(firstSeen) ? firstSeen : null,
       last_seen: found && !isEpoch(lastSeen) ? lastSeen : null,
       country: str(row['country']),
@@ -584,50 +679,34 @@ export async function visitorProfile(
           }),
         }
       : null,
-    sessions: groupTimeline(timeline.rows),
+    sessions: groupTimeline(timeline.rows, req.propertyAllowlists),
     goals: goalsOf(timeline.rows),
+    truncation,
   }
 
-  if (payments !== null) {
-    const charges = payments.rows
-    const converted = charges.filter((charge) => str(charge['conversion_source']) !== 'unavailable')
-    // A marker, not a column (`VisitorRevenue`): only when something converted.
-    if (converted.length > 0) {
-      response.revenue = {
-        amount_minor: converted.reduce(
-          (sum, charge) => sum + num(charge['reporting_gross_minor']),
-          0,
-        ),
-        currency: str((converted[0] ?? charges[0])!['reporting_currency']),
-        transaction_count: converted.length,
-      }
-    }
-    if (req.includeMoneyRows) {
-      response.payments = charges.map(paymentOf)
-      const subscriptionIds = [
-        ...new Set(
-          charges.map((charge) => str(charge['subscription_id'])).filter((id) => id !== ''),
-        ),
-      ].slice(0, 50)
-      response.subscriptions =
-        subscriptionIds.length === 0
-          ? []
-          : (
-              await deps.gateway.query<Record<string, unknown>>(
-                'analytics.visitor_subscriptions',
-                { site_id: req.siteId, subscription_ids: subscriptionIds },
-                scope,
-              )
-            ).rows.map((sub) => ({
-              subscription_id: str(sub['subscription_id']),
-              status: str(sub['status']),
-              billing_interval: str(sub['billing_interval']),
-              started_at: iso(sub['started_at']),
-              updated_at: iso(sub['updated_at']),
-              mrr_minor: Math.max(0, num(sub['mrr_minor'])),
-              currency: str(sub['currency']),
-            }))
-    }
+  if (lifetime !== null) {
+    // The lifetime read's totals, one row per key: every eligible, converted
+    // charge, however many there are. A marker, never zero (`VisitorRevenue`).
+    const revenue = sumMarkers(
+      lifetime.rows.map((total) => ({
+        amount_minor: num(total['amount_minor']),
+        currency: str(total['currency']),
+        transaction_count: num(total['transaction_count']),
+      })),
+    )
+    if (revenue !== undefined && revenue.transaction_count > 0) response.revenue = revenue
+  }
+  if (payments !== null) response.payments = payments.rows.map(paymentOf)
+  if (subscriptions !== null) {
+    response.subscriptions = subscriptions.rows.map((sub) => ({
+      subscription_id: str(sub['subscription_id']),
+      status: str(sub['status']),
+      billing_interval: str(sub['billing_interval']),
+      started_at: iso(sub['started_at']),
+      updated_at: iso(sub['updated_at']),
+      mrr_minor: Math.max(0, num(sub['mrr_minor'])),
+      currency: str(sub['currency']),
+    }))
   }
 
   return response
