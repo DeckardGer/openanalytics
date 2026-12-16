@@ -161,6 +161,8 @@ describe('operation registry', () => {
       'analytics.filtered_timeseries_minute',
       'analytics.filtered_timeseries_week',
       'analytics.filtered_timeseries_week_utc',
+      // New and returning visitors among the sessions a filter set selects.
+      'analytics.filtered_visitor_types',
       'analytics.freshness',
       'analytics.funnel_session',
       'analytics.funnel_visitor',
@@ -279,6 +281,9 @@ describe('operation registry', () => {
       'analytics.visitor_revenue',
       'analytics.visitor_revenue_entries',
       'analytics.visitor_trail',
+      // New and returning visitors of a range (ClickHouse migration 0035):
+      // the session facts and `visitor_first_seen`, never the raw events.
+      'analytics.visitor_types',
       'health.clickhouse_roundtrip',
     ])
   })
@@ -325,6 +330,8 @@ describe('operation registry', () => {
       'analytics.filtered_sessions_hour',
       'analytics.filtered_sessions_day',
       'analytics.filtered_sessions_day_local',
+      // The visitor-type split of a filter set's sessions: a session read too.
+      'analytics.filtered_visitor_types',
       'analytics.filtered_page_sessions_hour',
       'analytics.filtered_page_sessions_day',
       'analytics.filtered_timeseries_minute',

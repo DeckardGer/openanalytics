@@ -2,8 +2,8 @@ import { ApiError } from '@openanalytics/contracts'
 import { Hono } from 'hono'
 import type { SignedRequestVariables } from './auth.ts'
 import type { ClickHouseReader } from './clickhouse.ts'
-import { withTimeout } from './limits.ts'
-import { findOperation, queryRequestSchema } from './operations.ts'
+import { withTimeout, type Admission } from './limits.ts'
+import { findOperation, queryRequestSchema, type AdmissionClass } from './operations.ts'
 import { queryCacheKey, type QueryCache } from './query-cache.ts'
 
 /**
@@ -25,6 +25,11 @@ export interface QueryRouteDeps {
   /** TTL for a `cacheProfile: 'finalized'` operation; falls back to the cache
    * default when unset. The long band for provably-finalized session ranges. */
   readonly finalizedCacheTtlMs?: number
+  /**
+   * The limiter of each admission class (`QueryOperation.admissionClass`). A
+   * read of a class with no limiter here runs under the door limit alone.
+   */
+  readonly admission?: Readonly<Partial<Record<AdmissionClass, Admission>>>
 }
 
 function parseBody(rawBody: string): unknown {
@@ -100,9 +105,22 @@ export function createQueryRoute(
       }
     }
 
-    let result
-    try {
-      result = await withTimeout(deps.timeoutMs, (signal) =>
+    // After the cache, so an answer already held costs no slot. The wait for a
+    // slot is charged to the request's one deadline: a read admitted late has
+    // that much less time to run, and the caller never waits past it.
+    const admissionClass = operation.admissionClass(parameters)
+    const admission = admissionClass === null ? undefined : deps.admission?.[admissionClass]
+    const execute = async (waitedMs: number) => {
+      // Admitted with nothing left of the deadline: the slot came free as the
+      // budget ran out. Sending ClickHouse a statement it has a millisecond to
+      // answer is work for nothing, so it is refused like a wait that timed out.
+      const remainingMs = deps.timeoutMs - waitedMs
+      if (remainingMs < 1) {
+        throw new ApiError('SERVICE_UNAVAILABLE', 'Gateway is at capacity', {
+          details: { admission: true },
+        })
+      }
+      return await withTimeout(remainingMs, (signal) =>
         deps.reader.query({
           sql: operation.sql,
           parameters,
@@ -111,7 +129,16 @@ export function createQueryRoute(
           settings: deps.clickhouseSettings,
         }),
       )
+    }
+
+    let result
+    try {
+      result =
+        admission === undefined ? await execute(0) : await admission.run(deps.timeoutMs, execute)
     } catch (error) {
+      if (error instanceof ApiError && admissionClass !== null) {
+        logger.warn('query_shed', { operation: operation.id, admission: admissionClass })
+      }
       if (error instanceof ApiError) throw error
       // A timeout and a dead ClickHouse are both "try again later" to the
       // caller; the distinguishing detail belongs in the log, keyed by

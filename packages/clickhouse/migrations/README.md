@@ -462,3 +462,87 @@ the provider's checkout metadata, so the attribution job can join a payment to
 the `oa:checkout` conversion that recorded the same reference. Only that exact
 shape is ever stored. No new grant: the worker already inserts into
 `revenue_events`.
+
+### 0035 — per-visitor first seen (new and returning visitors)
+
+| Version | Subject                                                                                                 |
+| ------- | ------------------------------------------------------------------------------------------------------- |
+| 0035    | `visitor_first_seen` (ReplacingMergeTree by fact version) fed by `visitor_first_seen_mv` over the facts |
+
+One row per (site, stable identity, session): this version of this session was
+carried by this identity and began at this instant. A stable identity is a
+cookie-mode visitor id (an anonymous id with the `v_` prefix) or an identify()
+user hash, stored as its 128-bit sipHash; a cookieless daily id is never
+written, and its visitors are reported as `unknown`. A session carrying both
+writes both rows, which is how a cookie visitor who identifies later, and a
+known user on a new browser, are both returning rather than new.
+
+A visitor's first seen is the earliest start among the sessions that carry
+them NOW: the latest row of each (identity, session) pair, tombstones dropped
+after. It is not a stored minimum, and the migration's header says why. A
+minimum assumes a session's start only ever moves earlier, and the identity
+stitch breaks that: a sign-in that arrives late but happened sooner takes an
+anonymous prefix from the account that held it, and that account's session
+then starts later than the record said.
+
+This is the one materialized view over `session_facts_versions`, and the rule
+above ("session and bounce are not an incremental view") still stands. That
+rule exists because a late event must be able to undo what a view recorded,
+and here it can: every row carries the version of the fact it came from, the
+engine keeps the highest version per pair, and a tombstone writes
+`retracted = 1` for the identities it carries. So the table is last-writer-wins
+on the fact version, and the view, a retried insert, a replayed batch and the
+history fill all write the same row for the same fact version.
+
+**The write contract this adds.** A view sees the row being inserted and not
+the one it replaces. So a fact version that drops a stable identity its
+predecessor carried must be preceded by a tombstone of the predecessor, one
+version below, in the same insert. The finalizer does that
+(`apps/worker/src/sessions/plan.ts`), for the one case there is: a session
+that keeps its id and changes its user. Any other writer of
+`session_facts_versions` owes the same.
+
+**The read contract.** The latest version of a pair first, `retracted` and the
+start tested after, never before: 0013's rule on a smaller key. No `FINAL`.
+`firstSeenBySiteSelect` in `src/backfill-first-seen.ts` is that read in one
+statement. The gateway takes it literally only for identities that have a
+retracted row, and uses a plain filter for the rest, where the two are the
+same thing (`apps/query-gateway/src/operations.ts`).
+
+Not partitioned, because the key has no time in it.
+
+No new grant: the view fires inside the finalizer's insert into
+`session_facts_versions`, which `oa_ingest` already inserts into and selects
+from, and the reader has `SELECT ON analytics.*`. The table is a site deletion
+target (41 → 42 ClickHouse targets). There is no per-visitor erasure path in
+the product to register it with.
+
+History is a separate, explicit step, and it does not live in this package's
+CLI: `node apps/worker/dist/sessions/backfill-first-seen.js [--dry-run] [--if-needed] [--site <uuid>]...`.
+It needs Postgres as well, because a site being deleted still has every one of
+its facts until the purge, and a deletion that began before this migration has
+no target for this table: a fill that enumerated sites from the facts alone
+would write rows nothing ever removes. So each site is filled under its
+finalizer lease, the one a deletion takes before it purges, and only while
+Postgres calls it `active` or `suspended`; every statement is capped at half
+the lease.
+
+The fill is a reconcile, one statement per site and month: it writes the rows
+the facts hold and the table does not, and retracts live rows the facts no
+longer vouch for (what a writer that broke the contract above leaves behind).
+A second run writes nothing. A complete run records itself in
+`backfill_ledger` as `visitor_first_seen` with the model it filled, and
+`--if-needed`, which the self-hosted migrate container passes, reads that row
+and returns without opening a fact. It is the one fill whose ledger row is a
+decision input, because the alternative is reading every site's history on
+every start. Measured on 3.6M sessions: 5.0 s for the first run (4.2M rows),
+2.2 s for a run that finds nothing to do, 16 ms for a start after it completed.
+
+A rebuild is a delete and a refill:
+`ALTER TABLE visitor_first_seen DELETE WHERE site_id = '<uuid>'`, then
+`backfill-first-seen --site <uuid>`. The rebuilt table answers every read as
+the live one did; `tests/migration/visitor-first-seen.test.ts` and
+`session-finalizer.test.ts` compare the two.
+
+Rollback: drop the view, then the table, and take the name out of
+`DELETION_CLICKHOUSE_TARGETS` in the same release.

@@ -76,6 +76,13 @@ interface SeedSession {
   readonly engaged: 0 | 1
   readonly attributes: Readonly<Partial<Record<SessionColumnDimension, string>>>
   readonly events: readonly SeedEvent[]
+  /**
+   * Set on the sessions of a cookie visitor, who can be recognised across
+   * days: the anonymous id carries the stable `v_` prefix, and the type is
+   * what the first-seen record makes of it over the range. Every other
+   * session here is a cookieless one, which is `unknown`.
+   */
+  readonly visitorType?: 'new' | 'returning'
 }
 
 const pv = (at: string, hint: string, pagePath: string, hostname = 'example.com'): SeedEvent => ({
@@ -104,6 +111,8 @@ const SESSIONS: readonly SeedSession[] = [
     start: '2026-08-10 09:00:00.000',
     hints: ['h-organic'],
     engaged: 1,
+    // A cookie visitor whose first session this is.
+    visitorType: 'new',
     attributes: {
       referrer_domain: 'google.com',
       country: 'US',
@@ -168,6 +177,8 @@ const SESSIONS: readonly SeedSession[] = [
     start: '2026-08-10 12:00:00.000',
     hints: ['h-social'],
     engaged: 0,
+    // A cookie visitor who was here the week before (seeded in `beforeAll`).
+    visitorType: 'returning',
     attributes: {
       referrer_domain: 'x.com',
       country: 'US',
@@ -283,7 +294,12 @@ const inRange = (at: string): boolean => {
 const subjectOf = (session: SeedSession): FilterSubject => ({
   attributes: session.attributes,
   events: session.events,
+  visitorType: session.visitorType,
 })
+
+/** `v_…` for a cookie visitor, a plain id for a cookieless one. */
+const anonymousIdOf = (session: SeedSession): string =>
+  session.visitorType === undefined ? `v-${session.id}` : `v_${session.id}`
 
 /** The sessions a filter set selects, by the domain's rule. */
 function selected(filters: readonly AnalyticsFilter[]): readonly SeedSession[] {
@@ -327,6 +343,7 @@ const PROBES: Record<FilterDimension, { is: string[]; contains: string[] }> = {
   page: { is: ['/pricing'], contains: ['/DOCS', '/blog'] },
   hostname: { is: ['app.example.com'], contains: ['BLOG.'] },
   event: { is: ['signup'], contains: ['OUTBOUND'] },
+  visitor_type: { is: ['new', 'returning'], contains: [] },
 }
 
 describeIfClickHouse('rich filters on the gateway', () => {
@@ -409,9 +426,9 @@ describeIfClickHouse('rich filters on the gateway', () => {
     site_id: siteId,
     session_id: `sess-${session.id}`,
     version: 1,
-    visitor_id: `v-${session.id}`,
+    visitor_id: anonymousIdOf(session),
     user_id: '',
-    anonymous_id: `v-${session.id}`,
+    anonymous_id: anonymousIdOf(session),
     session_hint: session.hints[0] ?? '',
     midnight_bridged: 0,
     session_start: session.start,
@@ -458,7 +475,7 @@ describeIfClickHouse('rich filters on the gateway', () => {
     usage_window_start: '2026-08-01 00:00:00.000',
     billing_grace: 0,
     billable: 1,
-    anonymous_id: event.visitor ?? `v-${session.id}`,
+    anonymous_id: event.visitor ?? anonymousIdOf(session),
     session_id: event.hint,
     user_id: '',
     page_url:
@@ -517,6 +534,13 @@ describeIfClickHouse('rich filters on the gateway', () => {
         factRow(site, ghost),
         factRow(site, ghost, { version: 2, retracted: 1 }),
         factRow(otherSite, stranger),
+        // The earlier visit that makes `social` a returning visitor: the
+        // same cookie id, a week before the range.
+        factRow(
+          site,
+          { ...SESSIONS.find((session) => session.id === 'social')!, hints: ['h-social-before'] },
+          { session_id: 'sess-social-before', session_start: '2026-08-03 12:00:00.000' },
+        ),
       ],
       format: 'JSONEachRow',
     })
@@ -560,8 +584,8 @@ describeIfClickHouse('rich filters on the gateway', () => {
         checked += 1
       }
     }
-    // 16 dimensions × 4 operators, and channel × 2.
-    expect(checked).toBe(66)
+    // 16 dimensions × 4 operators, and channel and visitor_type × 2.
+    expect(checked).toBe(68)
   })
 
   it('reports everything the selected sessions did, not just the matching page', async () => {

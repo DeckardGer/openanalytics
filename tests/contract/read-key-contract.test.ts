@@ -61,18 +61,20 @@ const ANALYTICS_READS = [
   'geography',
   'devices',
   'sessions',
+  // New and returning visitors: counts only, so a key reads it.
+  'new-vs-returning',
 ] as const
 
 describe('the read-key surface (ADR-0042)', () => {
   /**
-   * The seven reads, pinned in the generated client.
+   * The eight reads, pinned in the generated client.
    *
    * If a path leaves `openapi.yaml`, its entry in `paths` disappears, the
    * intersection with `keyof paths` collapses to `never`, and the literal below
    * stops being assignable. That is the whole point of writing it this way
    * rather than as a list of strings the compiler never looks at.
    */
-  it('documents seven analytics reads plus the site context, keyed by the credential', () => {
+  it('documents eight analytics reads plus the site context, keyed by the credential', () => {
     const documented: readonly (keyof paths)[] = [
       '/v1/read/site',
       '/v1/read/analytics/overview',
@@ -82,8 +84,9 @@ describe('the read-key surface (ADR-0042)', () => {
       '/v1/read/analytics/geography',
       '/v1/read/analytics/devices',
       '/v1/read/analytics/sessions',
+      '/v1/read/analytics/new-vs-returning',
     ]
-    expect(documented).toHaveLength(8)
+    expect(documented).toHaveLength(9)
   })
 
   it('authenticates every read with the private key and nothing else', () => {

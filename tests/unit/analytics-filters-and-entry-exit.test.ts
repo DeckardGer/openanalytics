@@ -624,6 +624,7 @@ describe('every read surface can ask the same question', () => {
     '/read/analytics/geography',
     '/read/analytics/devices',
     '/read/analytics/sessions',
+    '/read/analytics/new-vs-returning',
     '/read/analytics/custom-events',
     '/read/analytics/custom-events/properties',
     '/read/analytics/funnel',

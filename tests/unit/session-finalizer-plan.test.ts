@@ -680,3 +680,88 @@ describe('planSessionFacts — the migration 0017 session-fact widening', () => 
     expect(tombstone.utm_term).toBe('analytics')
   })
 })
+
+describe('a session that changes owner (ClickHouse migration 0035)', () => {
+  // The first-seen record is fed by a view over the fact inserts, and a view
+  // cannot know what the previous version of a session carried. So a version
+  // that drops a stable identity is preceded by a tombstone of the version it
+  // replaces: the tombstone carries the old identities and retracts them.
+  const anon = 'd'.repeat(64)
+  const accountA = 'a'.repeat(64)
+  const accountB = 'b'.repeat(64)
+  const prefix: SessionizerEvent = {
+    eventId: 'e-anon',
+    type: 'page_view',
+    occurredAt: '2026-05-07T11:55:00.000Z',
+    anonymousId: anon,
+    sessionHint: 'h',
+    pagePath: '/',
+  }
+  const signIn = (id: string, iso: string, userId: string): SessionizerEvent => ({
+    eventId: id,
+    type: 'identify',
+    occurredAt: iso,
+    anonymousId: anon,
+    sessionHint: 'h',
+    userId,
+  })
+  const nowMs = Date.parse('2026-05-07T12:30:00.000Z')
+  const plan = (recomputed: readonly CanonicalSession[], stored: readonly StoredSessionFact[]) =>
+    planSessionFacts({
+      siteId: SITE,
+      recomputed,
+      stored,
+      nowMs,
+      inactivityMs: INACTIVITY_MS,
+      latenessMs: LATENESS_MS,
+    })
+
+  it('writes a tombstone of the old owner one version below the new owner', () => {
+    const before = sessionize(SITE, [prefix, signIn('e-a', '2026-05-07T12:10:00.000Z', accountA)])
+    expect(before).toHaveLength(1)
+    const stored = [storedFrom(before[0]!, 4)]
+
+    // Account B's sign-in happened sooner and arrives late: it takes the prefix.
+    const after = sessionize(SITE, [
+      prefix,
+      signIn('e-a', '2026-05-07T12:10:00.000Z', accountA),
+      signIn('e-b', '2026-05-07T12:05:00.000Z', accountB),
+    ])
+    expect(after.map((session) => session.userId)).toEqual([accountB, accountA])
+    expect(after[0]!.sessionId).toBe(before[0]!.sessionId)
+
+    const planned = plan(after, stored)
+    const sameId = planned.factRows.filter((row) => row.session_id === before[0]!.sessionId)
+    expect(
+      sameId.map((row) => ({ version: row.version, user: row.user_id, retracted: row.retracted })),
+    ).toEqual([
+      { version: 5, user: accountA, retracted: 1 },
+      { version: 6, user: accountB, retracted: 0 },
+    ])
+    // The session A is left with is new, and takes the plan's ordinary version.
+    const left = planned.factRows.filter((row) => row.session_id === after[1]!.sessionId)
+    expect(left.map((row) => ({ version: row.version, user: row.user_id }))).toEqual([
+      { version: 5, user: accountA },
+    ])
+    // A changed session, not a vanished one.
+    expect(planned.changed).toBe(2)
+    expect(planned.retracted).toBe(0)
+    expect(planned.version).toBe(6)
+  })
+
+  it('writes no tombstone when a session only gains an identity', () => {
+    const before = sessionize(SITE, [prefix])
+    const after = sessionize(SITE, [prefix, signIn('e-a', '2026-05-07T12:10:00.000Z', accountA)])
+    expect(after[0]!.sessionId).toBe(before[0]!.sessionId)
+    const planned = plan(after, [storedFrom(before[0]!, 1)])
+    expect(planned.factRows.map((row) => [row.version, row.retracted])).toEqual([[2, 0]])
+  })
+
+  it('does not look at a daily anonymous id, which is nobody’s first seen', () => {
+    // Same session id, same content, but the stored row says a different
+    // cookieless anonymous id: a change, and not an ownership change.
+    const [session] = sessionize(SITE, [prefix])
+    const planned = plan([session!], [{ ...storedFrom(session!, 1), anonymousId: 'e'.repeat(64) }])
+    expect(planned.factRows.map((row) => [row.version, row.retracted])).toEqual([[2, 0]])
+  })
+})

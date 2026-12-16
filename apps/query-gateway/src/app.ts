@@ -6,7 +6,7 @@ import { Hono } from 'hono'
 import { boundedBody, signedRequestAuth, type SignedRequestVariables } from './auth.ts'
 import type { ClickHouseReader } from './clickhouse.ts'
 import { createHttpClickHouseReader, createUnconfiguredReader } from './clickhouse-http.ts'
-import { concurrencyLimit, rateLimit } from './limits.ts'
+import { concurrencyLimit, createAdmission, rateLimit } from './limits.ts'
 import { InMemoryNonceStore, type NonceStore } from './nonce-store.ts'
 import { QueryCache } from './query-cache.ts'
 import { createQueryRoute } from './route.ts'
@@ -128,6 +128,11 @@ export function createApp(deps: AppDeps) {
           result_overflow_mode: 'throw',
         },
         finalizedCacheTtlMs: deps.env.QUERY_CACHE_FINALIZED_TTL_MS,
+        admission: {
+          visitor_lookup: createAdmission({
+            maxConcurrent: deps.env.QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY,
+          }),
+        },
         ...(cache ? { cache } : {}),
       }),
     )

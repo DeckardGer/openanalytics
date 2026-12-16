@@ -978,6 +978,7 @@ they do in the dashboard. The read tools:
 | `custom_event_properties`                                                                          | `analytics:read` | One custom event's top property values per key, plus an `other` row                                                           |
 | `referrer_paths`                                                                                   | `analytics:read` | The pages on a referring site that sent visits, at most 92 days                                                               |
 | `outbound_links`                                                                                   | `analytics:read` | Where visitors left by a link: destination hosts, or URLs under one                                                           |
+| `new_vs_returning`                                                                                 | `analytics:read` | New, returning and unknown visitors of a range, at most 92 days                                                               |
 | `ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`                                        | `analytics:read` | AI crawler hits by purpose and crawler, the pages they fetched, and crawled vs. sent visitors                                 |
 | `funnel_results`                                                                                   | `analytics:read` | A stored funnel by id, or ad-hoc steps: counts and conversion per step                                                        |
 | `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's page trail                                                                 |
@@ -1672,6 +1673,71 @@ so the container has to be **recreated**, not restarted
 (`docker compose up -d --force-recreate clickhouse`), as for every migration
 that adds a worker-written table. Until it is, a batch carrying crawler hits
 fails its insert and is retried; visitor events are unaffected.
+
+### New and returning visitors
+
+The overview's New vs returning card, the `visitor_type` filter and the
+`new-vs-returning` read all answer from one table, `visitor_first_seen`: for
+each visitor the site can recognise, the sessions that carry them and when
+each began. A visitor is new in a range when the earliest of those is inside
+it and returning when one is before it. The type is the visitor's, decided
+once over all of their sessions in the range, so a row of the card and the
+list its click opens are the same visitors and sessions, whatever else is
+filtered.
+
+**Who is recognised.** A visitor with the first-party cookie (Settings →
+General, per site) and an identified user, in either identity mode. A
+cookieless visitor is a different id every UTC day by design, so nothing is
+recorded for them and they are counted as Unknown, never as new. Recognition
+starts when a stable identity is first seen: on the day a site turns the
+cookie on, its existing audience is new once more.
+
+**Upgrading into it.** ClickHouse migration 0035 creates the table and a
+materialized view that keeps it from then on. It needs no new grant, so the
+ClickHouse container does not have to be recreated for it. The view only sees
+sessions written after it exists, so history is a separate fill:
+`backfill-first-seen` reads the stored session facts and writes what the
+table is missing. It needs both stores, because only Postgres knows whether a
+site is being deleted: each site is filled under its finalizer lease, the one
+a deletion takes before it purges, and a site that is being deleted is left
+out, so nothing is ever written for a site on its way out.
+
+The `migrate` container runs it with `--if-needed` after the migrations. The
+first fill that completes is recorded in `backfill_ledger`, and every start
+after that reads the one row and no session history. A failure, or a site
+whose lease a finalizer run held at that moment, is logged (`history fill
+backfill-first-seen failed or has a site left`) and the next start comes back
+for it rather than stopping the stack. To run it by hand, or to see what it
+would write:
+
+```sh
+docker compose run --rm migrate node apps/worker/dist/sessions/backfill-first-seen.js --dry-run
+docker compose run --rm migrate node apps/worker/dist/sessions/backfill-first-seen.js
+```
+
+`--site <uuid>` limits it to one site. Exit code 2 means it finished and left
+a site for later. Until it has run, a visitor the install already knew counts
+as new on their next visit.
+
+**What it costs.** The reads scan the range's session facts and the site's
+first-seen rows, so they are capped at 92 days. On a site with 1.2M sessions
+in 92 days the card took 0.7 s and about 410 MB of ClickHouse memory, and
+0.1 s and 63 MB for a week. A filter set that does not name `visitor_type`
+never opens the table. One that does is the heaviest read the dashboard makes,
+and a filtered dashboard asks for a dozen at once, so the query gateway runs
+only `QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY` of them at a time (default `2`)
+and queues the rest inside the request's own timeout. On a host where
+ClickHouse has under 2 GB and a site has more than a million sessions a
+quarter, set it to `1`. The table itself is a row per session of a
+recognisable visitor, about 45 bytes each.
+
+**Deleting and rebuilding.** `visitor_first_seen` is purged with the site. The
+fill is a reconcile, so running it again repairs a site in place: it writes
+what is missing and retracts what the session facts no longer vouch for. To
+rebuild one site from nothing, delete its rows and refill:
+`ALTER TABLE analytics.visitor_first_seen DELETE WHERE site_id = '<uuid>'`,
+then `backfill-first-seen --site <uuid>`. The rebuilt table answers every read
+as the live one did.
 
 ### Health
 

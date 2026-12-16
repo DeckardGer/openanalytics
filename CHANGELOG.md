@@ -298,6 +298,128 @@ adjustments_outside_reach }`. `left_out` counts payments, or customers on the
    `ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true` lets webhooks reach your LAN
    (and plain `http`). Set either on the api **and** the worker.
 
+### New and returning visitors
+
+**Operator steps.**
+
+1. **ClickHouse migration 0035 runs on the upgrade** (`visitor_first_seen` and
+   its view over `session_facts_versions`). Additive. No new grant, so
+   ClickHouse does not need recreating for it.
+2. **History is filled for you** on a Compose, Coolify or Dokploy install: the
+   migrate container runs `backfill-first-seen --if-needed` after the
+   migrations. It fills each site under that site's finalizer lease and leaves
+   out a site that is being deleted, so it is safe with the worker running.
+   Once a fill has completed it is recorded in `backfill_ledger`, and every
+   later start reads that one row and no session history. If it fails, or a
+   site's lease was held by a finalizer run at that moment, the stack starts
+   anyway, the log says `history fill backfill-first-seen failed or has a site
+left`, and the next start comes back for it.
+3. **If you run migrations yourself**, run it once after 0035, in the migrate
+   image, with the migration credentials for both stores:
+   `node apps/worker/dist/sessions/backfill-first-seen.js --dry-run` counts
+   what it would write, and the same command without `--dry-run` writes it
+   (`--site <uuid>` limits it to one site). It exits 2 when a site was left
+   for later. Until it has run, every visitor the install already knew counts
+   as new on their next visit. Run it again without `--if-needed` if a
+   worker older than this release kept running after 0035 was applied: only
+   this release's finalizer keeps the record exact when a session changes
+   owner, and the plain run is what repairs anything the old one left.
+4. **Upgrade the query gateway before or with the api**, as always: the api
+   asks for two new gateway operations.
+5. **Cookieless sites see mostly "Unknown".** That is the feature being honest,
+   not a fault: turning on the first-party cookie (Settings → General) is what
+   makes visitors recognisable, from that day on.
+6. **One new setting, optional.** `QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY`
+   (query gateway, default `2`) is how many new-vs-returning reads run at
+   once; the rest of a burst wait their turn inside the request's own timeout.
+   Lower it to `1` if ClickHouse has under 2 GB and a site has more than a
+   million sessions a quarter, raise it on a larger host. See Cost below.
+
+#### Added
+
+- **A New vs returning card on the overview.** Over the range, a visitor is
+  **new** when their first visit ever to the site starts inside it and
+  **returning** when they had a visit before it. "First visit ever" is read
+  from a per-visitor first-seen record, not from the range, so a longer range
+  does not change who is new. Each row shows its share, and on hover its
+  visits, engagement and pages per visit.
+- **A type belongs to a visitor, once.** It is decided over all of a visitor's
+  sessions in the range and by nothing else, so every one of their sessions
+  carries it, and another filter does not change it. A row of the card and
+  the list its click opens are the same visitors and the same sessions.
+- **Only recognisable visitors are classified.** A cookie-mode visitor or an
+  identified user can be told apart across days. A cookieless visitor is a
+  different id every day, so they are counted as **Unknown** and never guessed
+  to be new; on a cookieless site the card says so and points at the
+  first-party cookie setting. A cookie visitor who signs up is not new that
+  day, and neither is a known user on a new browser: either identity seen
+  before the range makes the visitor returning.
+- **`visitor_type` is a filter on every filterable read**, with `is` and
+  `is_not` over `new`, `returning` and `unknown`. Click a row of the card, or
+  pick Visitor type in the Filter builder, and pages, sources, locations,
+  devices, sessions, custom events, outbound links and funnels describe that
+  group. It is relative to the range being read, so a comparison period is
+  classified against its own start. Not accepted on a public share.
+  - **Revenue follows it too.** A payment is typed by the visitor of the
+    visit it is credited to (its last touch), against the range's start. A
+    payment credited to a visit from before the range, such as a renewal of
+    a subscription started months ago, is a returning visitor's when the
+    visitor is recognisable, and unknown when not.
+- **`GET /v1/sites/{site_id}/analytics/new-vs-returning`** and
+  **`GET /v1/read/analytics/new-vs-returning`** (a private key may read it:
+  counts only), and the MCP tool **`new_vs_returning`**, also offered to the
+  assistant. Per type: visitors, sessions, engaged sessions and page views;
+  `visits` reads the same sessions as first, repeat and unknown visits (a
+  first visit is counted only when the filter set kept it); and
+  `visitor_identity` says which identity mode the site is in. At most 92
+  days, with or without filters (`RANGE_TOO_LARGE` past it), live data only.
+- **`backfill-first-seen`**, a worker script
+  (`apps/worker/dist/sessions/backfill-first-seen.js`), and
+  `visitor_first_seen` as a site deletion target (a deleted site's first-seen
+  rows go with it). The fill is a reconcile: it writes what the session facts
+  hold and the record does not, retracts what the facts no longer vouch for,
+  and writes nothing on a second run.
+- **The first-seen record can take a sighting back.** It holds one row per
+  identity and session, last version wins, so a session that is retracted or
+  changes owner stops dating the visitor it left, and the record always
+  agrees with a rebuild from the session facts. The finalizer writes a
+  tombstone before a session changes owner, which is what lets a view keep it.
+
+#### Cost
+
+Measured on a synthetic cookie-mode site: 3.6M sessions of history, 1.2M of
+them in the last 92 days (742k visitors), and a first-seen record of 4.2M rows
+for 1.36M identities (189 MiB on disk). ClickHouse 26.3 in a 1.5 GB container
+with the small-host config, warm, best of three:
+
+| Read                                  | 7 days        | 30 days        | 92 days        |
+| ------------------------------------- | ------------- | -------------- | -------------- |
+| New vs returning                      | 0.10 s, 63 MB | 0.25 s, 169 MB | 0.66 s, 413 MB |
+| New vs returning, with a filter       | 0.13 s, 69 MB | 0.30 s, 174 MB | 1.3 s, 427 MB  |
+| Sessions filtered by `visitor_type`   | 0.15 s, 72 MB | 0.29 s, 182 MB | 0.78 s, 318 MB |
+| Sessions filtered by country (before) | 0.04 s, 24 MB | 0.07 s, 62 MB  | 0.81 s, 99 MB  |
+
+The last row is an existing filtered read, for scale. A filter set that does
+not name `visitor_type` leaves the lookup closed: that read touched the session
+facts and not one first-seen row.
+
+- **A read that does name it reads the site's first-seen rows once**, three
+  narrow columns, whatever the range: the record is keyed by a hash, so even a
+  one-day range touches most of it. That was 0.1 to 0.2 s here and is linear
+  in the site's sessions by recognisable visitors.
+- **Memory is the window's visitors, not the site's.** At 92 days one such read
+  peaks near 400 MB, and on the 1.5 GB container two at once fit and four did
+  not. That is what `QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY` is for: a dashboard
+  filtered by visitor type asks for a dozen reads together, and they now run
+  two at a time instead of all at once.
+- **The view adds a row per session of a recognisable visitor to every fact
+  insert.** On 400 inserts of 500 rows, all cookie visitors, that was about
+  3 ms an insert (roughly +60% on a workload that is nothing but tiny fact
+  inserts; the finalizer makes one such insert per site every five minutes).
+  A cookieless site with no `identify()` writes no row at all.
+- **The history fill** took 5.0 s for the 3.6M sessions, a repeat run that
+  finds nothing to do 2.2 s, and a start after it completed 16 ms.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

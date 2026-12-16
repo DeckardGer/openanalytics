@@ -26,10 +26,11 @@ import type { RateLimiter } from './rate-limit.ts'
  * share accepts a filter on a dimension only when the owner has opted in to
  * the surface that would have shown that dimension anyway.
  *
- * Two are never accepted. `city`, because the public geography report hides a
+ * Three are never accepted. `city`, because the public geography report hides a
  * city below a visitor threshold (ADR-0017) and a city filter would read the
- * count the threshold exists to withhold. And `event`, because no public
- * surface shows custom events at all.
+ * count the threshold exists to withhold. `event`, because no public
+ * surface shows custom events at all. And `visitor_type`, because no public
+ * surface shows new and returning visitors.
  */
 const PUBLIC_FILTER_SURFACE: Readonly<Record<FilterDimension, PublicSurface | null>> = {
   referrer_domain: 'sources',
@@ -49,6 +50,7 @@ const PUBLIC_FILTER_SURFACE: Readonly<Record<FilterDimension, PublicSurface | nu
   page: 'pages',
   hostname: 'pages',
   event: null,
+  visitor_type: null,
 }
 
 /**

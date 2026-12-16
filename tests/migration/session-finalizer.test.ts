@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { createClient } from '@clickhouse/client'
 import {
   BackfillRefusedError,
+  backfillFirstSeen,
+  firstSeenBySiteSelect,
   backfillSessionRollups15m,
   createSessionFactsStore,
   migrateClickHouse,
@@ -11,6 +13,7 @@ import { DEFAULT_SESSION_CONFIG } from '@openanalytics/domain'
 import { createRecordingMetrics } from '@openanalytics/observability'
 import { createCapturedLogger } from '@openanalytics/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { findOperation } from '../../apps/query-gateway/src/operations.ts'
 import { finalizeSite } from '../../apps/worker/src/sessions/finalizer.ts'
 import type { FinalizerDeps } from '../../apps/worker/src/sessions/deps.ts'
 import type { FinalizerState } from '../../apps/worker/src/sessions/state.ts'
@@ -139,6 +142,50 @@ describeIfClickHouse('session finalizer behaviour', () => {
     metrics: createRecordingMetrics(),
     now: () => new Date(nowRef.ms),
   })
+
+  /**
+   * Each identity's first seen as the record holds it (migration 0035): the
+   * earliest start among the latest, live rows of its sessions. The record
+   * stores a hash, so the identities to name are given.
+   */
+  const firstSeenOf = async (
+    siteId: string,
+    identities: readonly string[],
+  ): Promise<Map<string, number>> => {
+    const names = new Map<string, string>()
+    for (const identity of identities) {
+      const [row] = await queryRows<{ h: string }>(`SELECT hex(sipHash128('${identity}')) AS h`)
+      names.set(row!.h, identity)
+    }
+    const held = await queryRows<{ identity: string; first_seen_ms: string }>(
+      firstSeenBySiteSelect(siteId),
+    )
+    return new Map(
+      held.map((row) => [names.get(row.identity) ?? row.identity, Number(row.first_seen_ms)]),
+    )
+  }
+
+  /** The history fill of the first-seen record, for one site. */
+  const rebuildFirstSeen = async (siteId: string): Promise<void> => {
+    await backfillFirstSeen({
+      url,
+      username: USERNAME,
+      password: PASSWORD,
+      database,
+      logger: createCapturedLogger().logger,
+      sites: [siteId],
+      // No Postgres in this suite, and no deletion to keep out: every site is
+      // writable and its lease is free. `first-seen-backfill.test.ts` drives
+      // the real fence.
+      fence: {
+        writable: async (siteIds) => await Promise.resolve(siteIds),
+        hold: async () => await Promise.resolve(true),
+        release: async () => {
+          await Promise.resolve()
+        },
+      },
+    })
+  }
 
   /** The current (latest-version, non-retracted) fact of a session. */
   const currentFact = (siteId: string, sessionId: string) =>
@@ -279,6 +326,198 @@ describeIfClickHouse('session finalizer behaviour', () => {
     const [finalRow] = await currentFact(site, sessionId)
     expect(Number(finalRow!.finalized)).toBe(1)
     expect(Number(finalRow!.engaged)).toBe(1)
+  })
+
+  it('keeps each visitor’s first seen through a re-key, a sign-in and a second day (migration 0035)', async () => {
+    // The first-seen view is fed by this finalizer's own inserts, so its
+    // correctness argument is about what the finalizer writes: a late earlier
+    // event retracts a session id and mints one that starts sooner, and a
+    // mid-visit sign-in turns an anonymous session into an identified one.
+    const site = randomUUID()
+    const state = memoryState()
+    const cookie = `v_${'c'.repeat(64)}`
+    const user = 'u'.repeat(64)
+    const baseMs = Date.parse('2026-05-03T10:00:00.000Z')
+    const now = { ms: baseMs + 5 * 60_000 }
+    const deps = makeDeps(state, now)
+
+    const firstSeen = async (): Promise<Map<string, number>> =>
+      await firstSeenOf(site, [cookie, user])
+    const split = async (from: string, to: string) => {
+      const operation = findOperation('analytics.visitor_types')!
+      const resultSet = await client.query({
+        query: operation.sql,
+        query_params: operation.bindParams({ site_id: site, from, to }) as Record<string, unknown>,
+        format: 'JSONEachRow',
+      })
+      const [row] = await resultSet.json<Record<string, string>>()
+      return {
+        new: Number(row?.['new_visitors']),
+        returning: Number(row?.['returning_visitors']),
+        unknown: Number(row?.['unknown_visitors']),
+      }
+    }
+
+    // A cookie visitor's first page view.
+    await insertEvents(site, [
+      { type: 'page_view', occurredMs: baseMs, anonymousId: cookie, sessionHint: 'h-cookie' },
+    ])
+    await finalizeSite(deps, site)
+    expect(await firstSeen()).toEqual(new Map([[cookie, baseMs]]))
+
+    // An offline flush ten minutes OLDER than that arrives late: the session
+    // id is retracted and a new one starts sooner. The first seen follows it.
+    await insertEvents(site, [
+      {
+        type: 'page_view',
+        occurredMs: baseMs - 10 * 60_000,
+        anonymousId: cookie,
+        sessionHint: 'h-cookie',
+      },
+    ])
+    now.ms = baseMs + 6 * 60_000
+    const rekeyed = await finalizeSite(deps, site)
+    expect(rekeyed.retracted).toBe(1)
+    expect(await firstSeen()).toEqual(new Map([[cookie, baseMs - 10 * 60_000]]))
+
+    // They sign in during the same visit. The account is now on record too,
+    // and no earlier than the visit it joined.
+    await insertEvents(site, [
+      {
+        type: 'page_view',
+        occurredMs: baseMs + 7 * 60_000,
+        anonymousId: cookie,
+        sessionHint: 'h-cookie',
+        userId: user,
+      },
+    ])
+    now.ms = baseMs + 12 * 60_000
+    await finalizeSite(deps, site)
+    const afterSignIn = await firstSeen()
+    expect(afterSignIn.get(cookie)).toBe(baseMs - 10 * 60_000)
+    expect(afterSignIn.get(user)).toBeGreaterThanOrEqual(baseMs - 10 * 60_000)
+    expect(afterSignIn.get(user)).toBeLessThanOrEqual(baseMs + 7 * 60_000)
+
+    // That day they are one new visitor, however many session ids it took.
+    expect(await split('2026-05-03T00:00:00.000Z', '2026-05-04T00:00:00.000Z')).toEqual({
+      new: 1,
+      returning: 0,
+      unknown: 0,
+    })
+
+    // The next day, signed out on the same browser, they are returning. And a
+    // cookieless stranger that day is unknown, not new.
+    const nextDay = baseMs + 86_400_000
+    await insertEvents(site, [
+      { type: 'page_view', occurredMs: nextDay, anonymousId: cookie, sessionHint: 'h-day-2' },
+      { type: 'page_view', occurredMs: nextDay, anonymousId: 'a'.repeat(64), sessionHint: 'h-x' },
+    ])
+    now.ms = nextDay + 5 * 60_000
+    await finalizeSite(deps, site)
+    expect(await split('2026-05-04T00:00:00.000Z', '2026-05-05T00:00:00.000Z')).toEqual({
+      new: 0,
+      returning: 1,
+      unknown: 1,
+    })
+    expect((await firstSeen()).size).toBe(2)
+  })
+
+  it('answers the same live and after a rebuild when a late sign-in takes an anonymous prefix from another account', async () => {
+    // The identity stitch gives an anonymous prefix to the EARLIEST identified
+    // session that continues it. So an account whose sign-in arrives late, but
+    // happened sooner, takes the prefix from the account that held it: one
+    // session id changes owner, and the first account's visit now starts at
+    // its own sign-in. A record of first seen has to follow that, or the
+    // account stays "seen at 11:55" for ever on the strength of a session it
+    // no longer has -- and a rebuild from the stored facts says otherwise.
+    const site = randomUUID()
+    const state = memoryState()
+    const anon = 'd'.repeat(64)
+    const accountA = 'a'.repeat(64)
+    const accountB = 'b'.repeat(64)
+    const noon = Date.parse('2026-05-07T12:00:00.000Z')
+    const now = { ms: noon + 15 * 60_000 }
+    const deps = makeDeps(state, now)
+
+    const split = async () => {
+      const operation = findOperation('analytics.visitor_types')!
+      const resultSet = await client.query({
+        query: operation.sql,
+        query_params: operation.bindParams({
+          site_id: site,
+          from: '2026-05-07T12:00:00.000Z',
+          to: '2026-05-08T00:00:00.000Z',
+        }) as Record<string, unknown>,
+        format: 'JSONEachRow',
+      })
+      const [row] = await resultSet.json<Record<string, string>>()
+      return {
+        new: Number(row?.['new_visitors']),
+        returning: Number(row?.['returning_visitors']),
+        unknown: Number(row?.['unknown_visitors']),
+      }
+    }
+
+    // 11:55 anonymous, 12:10 account A signs in: A's visit starts at 11:55.
+    await insertEvents(site, [
+      { type: 'page_view', occurredMs: noon - 5 * 60_000, anonymousId: anon, sessionHint: 'h-1' },
+      {
+        type: 'identify',
+        occurredMs: noon + 10 * 60_000,
+        anonymousId: anon,
+        sessionHint: 'h-1',
+        userId: accountA,
+      },
+    ])
+    await finalizeSite(deps, site)
+    expect(
+      await queryRows(
+        `SELECT session_id FROM session_facts_versions
+          WHERE site_id = '${site}' AND user_id = '${accountA}' AND retracted = 0
+            AND session_start = fromUnixTimestamp64Milli(${noon - 5 * 60_000})`,
+      ),
+    ).toHaveLength(1)
+
+    // A sign-in by account B at 12:05 arrives late. B takes the prefix, and
+    // A's only session now starts at 12:10 -- inside a range from noon.
+    await insertEvents(site, [
+      {
+        type: 'identify',
+        occurredMs: noon + 5 * 60_000,
+        anonymousId: anon,
+        sessionHint: 'h-1',
+        userId: accountB,
+      },
+    ])
+    now.ms = noon + 20 * 60_000
+    await finalizeSite(deps, site)
+
+    const current = await queryRows<{ user_id: string; start_ms: string }>(
+      `SELECT argMax(user_id, version) AS user_id,
+              toString(toUnixTimestamp64Milli(argMax(session_start, version))) AS start_ms
+         FROM session_facts_versions WHERE site_id = '${site}'
+        GROUP BY session_id HAVING argMax(retracted, version) = 0 ORDER BY start_ms`,
+    )
+    expect(current).toEqual([
+      { user_id: accountB, start_ms: String(noon - 5 * 60_000) },
+      { user_id: accountA, start_ms: String(noon + 10 * 60_000) },
+    ])
+
+    // From noon: A's session is the only one in the range, and it is A's first.
+    const live = await split()
+
+    // The rebuild: superseded versions merged away, the record emptied, and
+    // filled again from the facts that are left.
+    await client.command({ query: 'OPTIMIZE TABLE session_facts_versions FINAL' })
+    await client.command({
+      query: `ALTER TABLE visitor_first_seen DELETE WHERE site_id = '${site}'`,
+      clickhouse_settings: { mutations_sync: '2' },
+    })
+    await rebuildFirstSeen(site)
+    const rebuilt = await split()
+
+    expect(rebuilt).toEqual({ new: 1, returning: 0, unknown: 0 })
+    expect(live).toEqual(rebuilt)
   })
 
   it('changes nothing and adds no duplicates on a re-run over a finalized range (criterion 2)', async () => {

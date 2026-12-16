@@ -579,7 +579,7 @@ describe('the published fixture is what the route actually returns', () => {
   })
 })
 
-describe('the deletion registry, at 79 after ClickHouse 0030/0031/0032/0033 and Postgres 0047/0048/0049/0050/0052/0053', () => {
+describe('the deletion registry, at 86 after ClickHouse 0030/0031/0032/0033/0035 and Postgres 0047/0048/0049/0050/0052/0053/0057', () => {
   /**
    * Pinned here as well as in the migration suite because that suite needs a
    * database and therefore only runs in CI: a widget table that is not a
@@ -588,7 +588,7 @@ describe('the deletion registry, at 79 after ClickHouse 0030/0031/0032/0033 and 
    */
   it('names the widget table as a Postgres target', () => {
     expect(DELETION_POSTGRES_TARGETS).toContain('widgets')
-    // 85, not 86: `billing_transfer_offers` is registered by the hosted surface
+    // 86, not 87: `billing_transfer_offers` is registered by the hosted surface
     // (`CLOUD_DELETION_EXTENSION`), so what this pins is the set a build with no
     // such surface erases. 62 became 72 when ADR-0079 booked the ten `*_15m`
     // rollups (ClickHouse migrations 0025/0026), 72 became 62 again when
@@ -602,9 +602,10 @@ describe('the deletion registry, at 79 after ClickHouse 0030/0031/0032/0033 and 
     // connection and daily spend tables (0052), 75 became 77 when Google
     // Search Console added its connection (Postgres 0053) and its rows
     // (ClickHouse 0032), and 77 became 79 when AI crawler tracking added its
-    // two ClickHouse tables (0033), and 79 became 85 when alerts added six
-    // Postgres tables (0057).
-    expect(SITE_DELETION_TARGETS).toHaveLength(85)
+    // two ClickHouse tables (0033), 79 became 85 when alerts added six
+    // Postgres tables (0057), and 85 became 86 when new and returning visitors
+    // added the per-visitor first-seen table (ClickHouse 0035).
+    expect(SITE_DELETION_TARGETS).toHaveLength(86)
     expect(SITE_DELETION_TARGETS.filter((t) => t.store === 'postgres')).toHaveLength(38)
     expect(SITE_DELETION_TARGETS).toContainEqual({ store: 'postgres', target: 'widgets' })
     expect(SITE_DELETION_TARGETS).toContainEqual({

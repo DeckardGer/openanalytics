@@ -49,6 +49,83 @@ export function concurrencyLimit(
   }
 }
 
+export interface AdmissionOptions {
+  /** How many reads of the class may run at once. */
+  readonly maxConcurrent: number
+}
+
+export interface Admission {
+  /**
+   * Run `work` once a slot is free, waiting at most `waitBudgetMs` for one.
+   * `work` is told how long it waited, so the caller can charge the wait to
+   * the request's own deadline.
+   */
+  run<T>(waitBudgetMs: number, work: (waitedMs: number) => Promise<T>): Promise<T>
+  /** In flight and waiting, for a log line or a test. */
+  readonly depth: () => { readonly running: number; readonly waiting: number }
+}
+
+/**
+ * Admission for one class of expensive read: a few at a time, the rest wait.
+ *
+ * The door limit above sheds, and this does not, for a reason: the reads of
+ * one class arrive together. A dashboard filtered by visitor type asks for a
+ * dozen of them in one burst and nothing retries a 503, so shedding the tenth
+ * would blank a card that would have been answered a second later. They are
+ * queued in arrival order instead.
+ *
+ * The queue cannot grow without bound, which is what the door limit's own
+ * comment warns about: every waiter is already holding one of the door's
+ * slots, so there are never more of them than `QUERY_MAX_CONCURRENCY`, and a
+ * waiter that is not admitted inside its budget — the request's own timeout —
+ * is refused with the same retryable 503.
+ */
+export function createAdmission(options: AdmissionOptions): Admission {
+  let running = 0
+  const waiting: (() => void)[] = []
+
+  // A finished read hands its slot straight to the longest waiter, without
+  // the count dipping in between: a waiter resumes a tick later, and a read
+  // arriving in that tick would otherwise take the slot as well.
+  const release = (): void => {
+    const next = waiting.shift()
+    if (next === undefined) running -= 1
+    else next()
+  }
+
+  return {
+    depth: () => ({ running, waiting: waiting.length }),
+    async run<T>(waitBudgetMs: number, work: (waitedMs: number) => Promise<T>): Promise<T> {
+      const startedAt = performance.now()
+      if (running < options.maxConcurrent) {
+        running += 1
+      } else {
+        await new Promise<void>((resolve, reject) => {
+          const admit = (): void => {
+            clearTimeout(timer)
+            resolve()
+          }
+          const timer = setTimeout(() => {
+            const index = waiting.indexOf(admit)
+            if (index >= 0) waiting.splice(index, 1)
+            reject(
+              new ApiError('SERVICE_UNAVAILABLE', 'Gateway is at capacity', {
+                details: { max_concurrent: options.maxConcurrent, admission: true },
+              }),
+            )
+          }, waitBudgetMs)
+          waiting.push(admit)
+        })
+      }
+      try {
+        return await work(performance.now() - startedAt)
+      } finally {
+        release()
+      }
+    },
+  }
+}
+
 export interface RateLimitOptions {
   readonly requestsPerMinute: number
   readonly now?: () => number

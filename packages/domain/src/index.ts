@@ -445,6 +445,7 @@ export {
   serializeAnalyticsFilters,
   sessionMatchesFilters,
   sourceTupleKey,
+  visitorTypeSelection,
   type AnalyticsFilter,
   type EventFilterDimension,
   type FilterAcceptance,
@@ -460,6 +461,15 @@ export {
   type SessionColumnDimension,
   type SourceTuple,
 } from './analytics-filters.ts'
+
+export {
+  VISITOR_TYPES,
+  classifyVisitor,
+  classifyVisitorType,
+  isVisitorType,
+  stableVisitorIdentities,
+  type VisitorType,
+} from './visitor-type.ts'
 
 export {
   MAX_EVENT_AGE_MS,

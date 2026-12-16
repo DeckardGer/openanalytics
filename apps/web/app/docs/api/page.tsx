@@ -77,6 +77,7 @@ export default function ReadApiDocsPage() {
             [<Code key="g">GET /v1/read/analytics/geography</Code>, "Countries and cities."],
             [<Code key="h">GET /v1/read/analytics/devices</Code>, "Device types, browsers, operating systems."],
             [<Code key="i">GET /v1/read/analytics/sessions</Code>, "Bounce rate and visit duration."],
+            [<Code key="nr">GET /v1/read/analytics/new-vs-returning</Code>, "New, returning and unknown visitors of a range, with their visits. New: the first visit ever starts in the range. Returning: a visit before it. Unknown: a cookieless visitor, who cannot be recognised across days and is never guessed. At most 92 days. Every other read takes the same split as a filter: visitor_type is new."],
             [<Code key="p">GET /v1/read/analytics/custom-events/properties</Code>, "One custom event's top values per property key, plus an other row. Person credentials only, never an API key."],
             [<Code key="o">GET /v1/read/analytics/outbound-links</Code>, "Where visitors left by a link: destination hosts, or with host= the URLs under one. Person credentials only, never an API key."],
             [<Code key="j">GET /v1/read/revenue/…</Code>, "Revenue aggregates (summary, timeseries, attribution by source or entry page, events before purchase, customer lifetime value with its acquisition and cohort breakdowns) and subscription MRR and churn (subscriptions/summary, subscriptions/timeseries), for the site owner."],

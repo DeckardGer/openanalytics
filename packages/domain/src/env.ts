@@ -636,6 +636,14 @@ const serviceSchemas = {
     // the caller gets a typed timeout rather than a connection reset.
     QUERY_TIMEOUT_MS: z.coerce.number().int().min(100).max(29_000).default(15_000),
     QUERY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(1_024).default(16),
+    // How many of those may be new-vs-returning reads at once: the split, and
+    // any filtered read whose filters name `visitor_type`. Each holds sets the
+    // size of the range's visitors and reads a second table, so on a small
+    // host a burst of them is what would exhaust ClickHouse, not the count of
+    // reads as such. The rest of a burst waits its turn inside the request's
+    // own timeout instead of being refused. An engineering value, measured on
+    // a 1.5 GB ClickHouse, not a gate item.
+    QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(1_024).default(2),
     QUERY_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).optional(),
 
     // ClickHouse-side cost guards applied to every rollup read (plan Milestone 7

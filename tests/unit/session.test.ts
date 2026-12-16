@@ -665,3 +665,50 @@ describe('sessionize — 24h session cap (ADR-0018)', () => {
     expect(forward[1]!.entryPagePath).toBe('/a')
   })
 })
+
+describe('identity stitch — a prefix changing hands', () => {
+  // The behaviour the first-seen record has to survive (ClickHouse migration
+  // 0035): pinned here so a change to the stitch that removes it, or makes it
+  // more common, is a decision and not an accident.
+  const anon = 'd'.repeat(64)
+  const prefix: SessionizerEvent = {
+    eventId: 'e-anon',
+    type: 'page_view',
+    occurredAt: '2026-05-07T11:55:00.000Z',
+    anonymousId: anon,
+    sessionHint: 'h',
+    pagePath: '/',
+  }
+  const signIn = (id: string, iso: string, userId: string): SessionizerEvent => ({
+    eventId: id,
+    type: 'identify',
+    occurredAt: iso,
+    anonymousId: anon,
+    sessionHint: 'h',
+    userId,
+  })
+
+  it('gives the prefix to the earliest sign-in, so a late earlier one takes it and the other starts later', () => {
+    const before = sessionize('site', [prefix, signIn('e-a', '2026-05-07T12:10:00.000Z', 'user-a')])
+    expect(before).toHaveLength(1)
+    expect(before[0]).toMatchObject({
+      userId: 'user-a',
+      startIso: '2026-05-07T11:55:00.000Z',
+      identityStitched: true,
+    })
+
+    const after = sessionize('site', [
+      prefix,
+      signIn('e-a', '2026-05-07T12:10:00.000Z', 'user-a'),
+      signIn('e-b', '2026-05-07T12:05:00.000Z', 'user-b'),
+    ])
+    expect(
+      after.map((session) => [session.userId, session.startIso, session.identityStitched]),
+    ).toEqual([
+      ['user-b', '2026-05-07T11:55:00.000Z', true],
+      ['user-a', '2026-05-07T12:10:00.000Z', false],
+    ])
+    // The same session id, under another user.
+    expect(after[0]!.sessionId).toBe(before[0]!.sessionId)
+  })
+})

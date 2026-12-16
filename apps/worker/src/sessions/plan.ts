@@ -1,4 +1,4 @@
-import type { CanonicalSession } from '@openanalytics/domain'
+import { stableVisitorIdentities, type CanonicalSession } from '@openanalytics/domain'
 import type {
   RollupBucketAggregate,
   SessionFactRow,
@@ -326,6 +326,17 @@ function storedToTombstoneRow(
   }
 }
 
+/**
+ * Whether the recomputed session no longer carries a stable identity its
+ * stored version did -- a cookie visitor id or an identify() hash, the two
+ * things a first seen is kept for (`stableVisitorIdentities`). A daily
+ * anonymous id is nobody's first seen, so losing one is not this.
+ */
+function dropsIdentity(stored: StoredSessionFact, session: CanonicalSession): boolean {
+  const kept = new Set(stableVisitorIdentities(session))
+  return stableVisitorIdentities(stored).some((identity) => !kept.has(identity))
+}
+
 export interface SessionFactsPlanInput {
   readonly siteId: string
   readonly recomputed: readonly CanonicalSession[]
@@ -374,6 +385,11 @@ export interface SessionFactsPlanInput {
 export interface SessionFactsPlan {
   /** New versions and tombstones to insert. Empty when nothing changed. */
   readonly factRows: readonly SessionFactRow[]
+  /**
+   * The highest version this plan writes. Every row takes the window's highest
+   * stored version plus one, except a session that changes owner: its
+   * tombstone takes that version and its new row the next one up.
+   */
   readonly version: number
   readonly changed: number
   readonly retracted: number
@@ -441,6 +457,7 @@ export function planSessionFacts(input: SessionFactsPlanInput): SessionFactsPlan
   const dayBuckets = new Set<number>()
   let changed = 0
   let retracted = 0
+  let ownerChanged = false
 
   // The watermark starts at the horizon and is pulled back to the earliest
   // still-provisional session so the next window fully re-reads every session
@@ -461,7 +478,30 @@ export function planSessionFacts(input: SessionFactsPlanInput): SessionFactsPlan
       !fingerprintsEqual(fingerprintOfSession(session, finalized), fingerprintOfStored(stored))
     if (!isNew) continue
 
-    factRows.push(sessionToFactRow(input.siteId, session, { version, finalized, computedAtMs }))
+    // An ownership change (ClickHouse migration 0035). The first-seen record is
+    // a view over these inserts, and a view sees the row being written and not
+    // the one it replaces, so it cannot retract an identity this session
+    // carried and no longer does. The stored row can: a tombstone of it, one
+    // version below the new row and in the same insert, retracts every
+    // identity the session had, and the new row restores the ones it kept.
+    //
+    // The case is the identity stitch giving an anonymous prefix to an
+    // EARLIER sign-in that arrived late: the session keeps its id (its
+    // earliest event did not move) and changes its user.
+    const changesOwner =
+      stored !== undefined && stored.retracted === 0 && dropsIdentity(stored, session)
+    if (changesOwner) {
+      factRows.push(storedToTombstoneRow(input.siteId, stored, { version, computedAtMs }))
+      ownerChanged = true
+    }
+
+    factRows.push(
+      sessionToFactRow(input.siteId, session, {
+        version: changesOwner ? version + 1 : version,
+        finalized,
+        computedAtMs,
+      }),
+    )
     quarterBuckets.add(quarterBucketMs(session.startMs))
     dayBuckets.add(dayBucketMs(session.startMs))
     changed += 1
@@ -509,7 +549,7 @@ export function planSessionFacts(input: SessionFactsPlanInput): SessionFactsPlan
 
   return {
     factRows,
-    version,
+    version: ownerChanged ? version + 1 : version,
     changed,
     retracted,
     affectedQuarterBucketsMs: [...quarterBuckets].sort((a, b) => a - b),

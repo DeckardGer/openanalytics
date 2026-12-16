@@ -207,6 +207,21 @@ export const DELETION_CLICKHOUSE_TARGETS = [
   // literals, per this list's standing rule.
   'crawler_hits',
   'crawler_hits_15m',
+  // Per-visitor first seen (ClickHouse migration 0035): what new and
+  // returning visitors are read from.
+  //
+  // One row per stable identity -- a cookie visitor id or an identify() hash,
+  // as a hash -- and session that carried it, with that session's start.
+  // Site-scoped, so the existing delete-by-site statement covers it
+  // unchanged. A target in its own right, and of all the derived tables the
+  // one that most needs to be: it is fed by a view over
+  // `session_facts_versions`, and nothing reads the facts back out of it, so
+  // purging the facts would leave a row for every visit of every recognisable
+  // visitor a site ever had, in a table nothing else points at. Its history
+  // fill is fenced against a deletion for the same reason
+  // (`packages/clickhouse/src/backfill-first-seen.ts`). Listed as a literal,
+  // per this list's standing rule.
+  'visitor_first_seen',
 ] as const
 export type DeletionClickhouseTarget = (typeof DELETION_CLICKHOUSE_TARGETS)[number]
 
@@ -454,8 +469,8 @@ export interface DeletionTargetName {
 }
 
 /**
- * The full snapshot a site deletion writes: 41 ClickHouse + 5 Redis + 38
- * Postgres + 1 object target, in that order. **85**, and the number changes on
+ * The full snapshot a site deletion writes: 42 ClickHouse + 5 Redis + 38
+ * Postgres + 1 object target, in that order. **86**, and the number changes on
  * purpose as stores are added — the assertions that name it are the contract.
  *
  * How it got here, kept because each step is a decision somebody can check:
@@ -578,7 +593,11 @@ export interface DeletionTargetName {
  *   migration 0057), so Postgres 32 became **38** and the site total 79
  *   became **85** (80 became **86** on hosted). The opt-ins reference a
  *   membership, not a user, and memberships are already an account target,
- *   so account deletion did not move.
+ *   so account deletion did not move;
+ * - new and returning visitors added `visitor_first_seen` (ClickHouse
+ *   migration 0035), so ClickHouse 41 became **42** and the site total 85
+ *   became **86** (86 became **87** on hosted). Nothing in Postgres holds a
+ *   first seen, so Postgres did not move.
  *
  * `currency_rates` (migration 0034) is deliberately **not** here and never will
  * be. It is global reference data — one row per `(rate_date, currency)`, with no

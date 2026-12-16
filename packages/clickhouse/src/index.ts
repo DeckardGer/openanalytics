@@ -47,6 +47,24 @@ export {
   type BackfillEventPropertiesTableReport,
   type EventPropertyRollupSpec,
 } from './backfill-event-properties.ts'
+export {
+  FIRST_SEEN_IDENTITY_HASHES,
+  FIRST_SEEN_MODEL,
+  FIRST_SEEN_WHERE,
+  VISITOR_FIRST_SEEN_TABLE,
+  backfillFirstSeen,
+  firstSeenBySiteSelect,
+  firstSeenDiffCount,
+  firstSeenDiffSelect,
+  firstSeenFillRecorded,
+  firstSeenFillStatement,
+  firstSeenRetractStatement,
+  type BackfillFirstSeenOptions,
+  type BackfillFirstSeenResult,
+  type FirstSeenFence,
+  type FirstSeenSkipReason,
+  type FirstSeenWindow,
+} from './backfill-first-seen.ts'
 
 export {
   SESSION_BACKFILL_GENERATION,

@@ -13,6 +13,7 @@ import {
 import { IntervalProvider } from "@/components/dashboard/interval-context";
 import { IntervalSelect } from "@/components/dashboard/interval-select";
 import { LocationsCard } from "@/components/dashboard/locations-card";
+import { NewVsReturningCard } from "@/components/dashboard/new-vs-returning-card";
 import { OutboundLinksCard } from "@/components/dashboard/outbound-links-card";
 import { OverviewChart } from "@/components/dashboard/overview-chart";
 import { OverviewStats } from "@/components/dashboard/overview-stats";
@@ -156,6 +157,12 @@ export default async function OverviewPage({
         {/* brings its own SquircleCard: the header carries the cut picker
             (Browsers / OS / Devices), which needs the card state */}
         <TechCard />
+
+        {/* new, returning and unknown visitors of the range, each row a
+            filter door. Beside the other cuts of who the visitors are. Needs
+            cookie mode or identified users to tell anyone apart, and says
+            so when a site has neither */}
+        <NewVsReturningCard />
 
         {/* realtime has a whole page — its "See all" is a door, not a modal */}
         {/* Realtime is the one card no filter reaches: it is a live stream

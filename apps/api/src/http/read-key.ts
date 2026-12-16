@@ -50,6 +50,7 @@ import {
   refuseFilters,
   parseLimit,
   parseOutboundLinksQuery,
+  siteVisitorIdentity,
   parsePagesSort,
   parseRange,
   parseReferrerPathsQuery,
@@ -1105,6 +1106,25 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         ...parseRange(query),
         filters,
         finalizedThrough: state ? state.finalizedThrough : null,
+      }),
+    )
+  })
+
+  // New and returning visitors: counts only, so a key reads it like the
+  // session totals above.
+  reads.get('/new-vs-returning', async (c) => {
+    const { siteId } = c.get('readPrincipal')
+    const query = c.req.query()
+    const range = parseRange(query)
+    const filters = parseFilters(query)
+    return c.json(
+      await analytics().visitorTypes({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        importPointer: c.get('siteImportPointer'),
+        ...range,
+        filters,
+        visitorIdentity: await siteVisitorIdentity(db, siteId),
       }),
     )
   })

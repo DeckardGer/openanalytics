@@ -49,7 +49,12 @@ describe("the URL round trip", () => {
         const clause: FilterClause = {
           dimension,
           operator,
-          values: dimension === "channel" ? ["paid", "organic_search"] : ["a", "b c"],
+          values:
+            dimension === "channel"
+              ? ["paid", "organic_search"]
+              : dimension === "visitor_type"
+                ? ["new", "returning"]
+                : ["a", "b c"],
         }
         expect(throughUrl([clause]), `${dimension} ${operator}`).toEqual([clause])
       }
@@ -327,5 +332,40 @@ describe("how a clause reads", () => {
     // Typed text is shown as typed, and a site's own event keeps its name.
     expect(filterValueLabel("event", "oa:scroll", false)).toBe("oa:scroll")
     expect(filterValueLabel("event", "signup")).toBe("signup")
+  })
+})
+
+describe("visitor type", () => {
+  it("is a dimension with two operators and three values", () => {
+    expect(FILTER_DIMENSIONS.at(-1)).toBe("visitor_type")
+    expect(operatorsFor("visitor_type")).toEqual(["is", "is_not"])
+  })
+
+  it("survives the URL, and drops a value that is not a type", () => {
+    const clause: FilterClause = {
+      dimension: "visitor_type",
+      operator: "is",
+      values: ["returning"],
+    }
+    expect(throughUrl([clause])).toEqual([clause])
+    expect(
+      parseFilters(
+        JSON.stringify([
+          { dimension: "visitor_type", operator: "is", values: ["loyal", "new"] },
+          { dimension: "visitor_type", operator: "contains", values: ["new"] },
+        ])
+      )
+    ).toEqual([{ dimension: "visitor_type", operator: "is", values: ["new"] }])
+  })
+
+  it("reads as a sentence on a chip", () => {
+    expect(filterValueLabel("visitor_type", "new")).toBe("New")
+    expect(
+      describeClause({
+        dimension: "visitor_type",
+        operator: "is_not",
+        values: ["unknown", "new"],
+      })
+    ).toBe("Visitor type is not Unknown or New")
   })
 })

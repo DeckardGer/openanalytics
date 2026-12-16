@@ -57,6 +57,11 @@ import { migrateClickHouse } from './migrate.ts'
  * (site, bucket) pairs with no row only, one UTC day per statement, never the
  * live bucket. Safe beside a running worker and idempotent. Exit 0 done
  * (including nothing to fill), 1 any failure.
+ *
+ * The history half of migration 0035 (`visitor_first_seen`) is NOT here. It has
+ * to ask Postgres which sites are being deleted and hold each site's finalizer
+ * lease while it writes, and this command has ClickHouse only, so it lives with
+ * the worker: `node apps/worker/dist/sessions/backfill-first-seen.js`.
  */
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -162,6 +167,11 @@ if (args[0] === 'ledger') {
     process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`)
     process.exit(1)
   }
+} else if (args[0] === 'backfill-first-seen') {
+  process.stderr.write(
+    'backfill-first-seen needs Postgres as well: run node apps/worker/dist/sessions/backfill-first-seen.js\n',
+  )
+  process.exit(64)
 } else if (args[0] === 'backfill-15m') {
   const settle = optionValues('--settle-seconds')[0]
   const settleSeconds = settle === undefined ? undefined : Number(settle)

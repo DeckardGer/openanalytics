@@ -52,6 +52,7 @@ import {
   type MoneyEntryInput,
   type SessionMeasures,
   type SessionMetrics,
+  type VisitorType,
 } from '@openanalytics/domain'
 import type { AnalyticsGateway } from '../gateway-client.ts'
 import {
@@ -378,6 +379,15 @@ export interface AnalyticsOutboundLinksRequest extends AnalyticsRequest {
   /** A destination host: the URLs under it. Absent: the hosts. */
   readonly host?: string | undefined
   readonly limit: number
+}
+
+export interface AnalyticsVisitorTypesRequest extends AnalyticsRequest {
+  /**
+   * The site's identity mode now, read from Postgres by the route (the
+   * gateway cannot). Reported with the split, because `cookieless` is the
+   * reason most of a range is `unknown`.
+   */
+  readonly visitorIdentity: Schemas['VisitorIdentity']
 }
 
 export interface AnalyticsFunnelRequest extends CacheEpochScoped, ImportScoped {
@@ -1854,6 +1864,95 @@ export class AnalyticsService {
       }),
       host,
       items,
+    }
+  }
+
+  /**
+   * New, returning and unknown visitors of a range (ClickHouse migration
+   * 0035; the definition is `packages/domain/src/visitor-type.ts`).
+   *
+   * Answered from the session facts and the per-visitor first-seen record,
+   * never from a rollup, so it takes the filtered family's 92-day cap whether
+   * or not a filter is set and refuses a longer range by name. A filter set
+   * routes to the twin over the selected sessions, resolved by
+   * `#gatewayFilters` like every other filtered read.
+   *
+   * Live data only: an imported day carries no session, so a range reaching
+   * one is `partial`, filtered or not.
+   */
+  async visitorTypes(req: AnalyticsVisitorTypesRequest): Promise<Schemas['VisitorTypesResponse']> {
+    const resolved = resolveAggregate(req)
+    if (!resolved.servable) this.#notServable(resolved.reason)
+    const effective = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
+
+    const spanDays = (Date.parse(effective.to) - Date.parse(effective.from)) / 86_400_000
+    if (spanDays > FILTERED_MAX_SPAN_DAYS) {
+      throw new ApiError(
+        'RANGE_TOO_LARGE',
+        `new and returning visitors cover at most ${FILTERED_MAX_SPAN_DAYS} days`,
+        {
+          details: {
+            max_span_days: FILTERED_MAX_SPAN_DAYS,
+            requested_span_days: Number(spanDays.toFixed(2)),
+            reason: 'a visitor type is answered from the session facts, not from a rollup',
+          },
+        },
+      )
+    }
+
+    const filters = this.#filtersOf(req)
+    const [result, freshness] = await Promise.all([
+      this.#gateway.query<Record<string, unknown>>(
+        filters.length > 0 ? 'analytics.filtered_visitor_types' : 'analytics.visitor_types',
+        {
+          site_id: req.siteId,
+          ...effective,
+          ...(filters.length > 0
+            ? {
+                filters: await this.#gatewayFilters(req.siteId, filters, effective, req.cacheEpoch),
+              }
+            : {}),
+        },
+        { cacheEpoch: req.cacheEpoch },
+      ),
+      this.#freshness(req.siteId, req.cacheEpoch, null),
+    ])
+
+    const row = result.rows[0] ?? {}
+    const counts = (type: VisitorType): Schemas['VisitorTypeCounts'] => ({
+      visitors: num(row[`${type}_visitors`]),
+      sessions: num(row[`${type}_sessions`]),
+      engaged_sessions: num(row[`${type}_engaged_sessions`]),
+      pageviews: num(row[`${type}_pageviews`]),
+    })
+    const types = { new: counts('new'), returning: counts('returning'), unknown: counts('unknown') }
+    const firstVisits = num(row['first_visits'])
+
+    return {
+      meta: this.#meta({
+        requested: { from: req.from, to: req.to },
+        effective,
+        timezone: req.timezone,
+        resolution: resolved.grain,
+        freshness,
+        comparisonRange: null,
+        truncated: result.meta.truncated,
+        cached: result.meta.cached,
+        partial: this.#filteredPartial(effective, req),
+      }),
+      visitor_identity: req.visitorIdentity,
+      types,
+      // A new visitor has exactly one first-ever session, and it began in the
+      // range by the definition of new. Whether it is among the SELECTED
+      // sessions is another matter: a filter can keep a new visitor's second
+      // session and drop their first, so the gateway counts the first visits
+      // itself rather than this assuming one per new visitor. Every other
+      // session of a recognised visitor is a repeat.
+      visits: {
+        first: firstVisits,
+        repeat: types.new.sessions + types.returning.sessions - firstVisits,
+        unknown: types.unknown.sessions,
+      },
     }
   }
 
