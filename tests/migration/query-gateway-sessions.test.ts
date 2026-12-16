@@ -1235,6 +1235,56 @@ describeIfClickHouse('session-read and funnel gateway operations', () => {
       revenue: [0, 0],
       currency: '',
     })
+
+    // "Never read" as the server counts it. The switch is one condition on
+    // the joined revenue rows, outside the subqueries that scan the tables,
+    // so that a funnel without money opens none of them is the planner's
+    // doing (it carries a constant false down to every scan) and not the
+    // statement's. Held here because it is most of what a funnel costs:
+    // measured on 200k events and 160k revenue rows, 400,000 rows read and
+    // 51 MiB without revenue, 600,000 and 110 MiB with.
+    const rowsRead = async (operationId: string, withRevenue: boolean): Promise<number> => {
+      const operation = findOperation(operationId)!
+      const resultSet = await client.query({
+        query: operation.sql,
+        query_params: operation.bindParams({ ...base, with_revenue: withRevenue }),
+        format: 'JSON',
+        clickhouse_settings: { wait_end_of_query: 1 },
+      })
+      await resultSet.json()
+      const summary = resultSet.response_headers['x-clickhouse-summary']
+      return Number((JSON.parse(String(summary)) as { read_rows: string }).read_rows)
+    }
+    const revenueRows = Number(
+      (
+        await (
+          await client.query({
+            query: `SELECT (SELECT count() FROM revenue_events) + (SELECT count() FROM revenue_attributions) AS n`,
+            format: 'JSONEachRow',
+          })
+        ).json<{ n: string }>()
+      )[0]?.n,
+    )
+    expect(revenueRows).toBeGreaterThanOrEqual(4)
+    for (const operationId of ['analytics.funnel_visitor', 'analytics.funnel_session']) {
+      const withMoney = await rowsRead(operationId, true)
+      const without = await rowsRead(operationId, false)
+      // This site's four revenue rows at the least; the tables are shared
+      // with the other tests of this file, so it may be more.
+      expect(withMoney - without, operationId).toBeGreaterThanOrEqual(4)
+      // And nothing but the two passes over the raw events.
+      const events = Number(
+        (
+          await (
+            await client.query({
+              query: 'SELECT count() AS n FROM events_raw',
+              format: 'JSONEachRow',
+            })
+          ).json<{ n: string }>()
+        )[0]?.n,
+      )
+      expect(without, operationId).toBeLessThanOrEqual(2 * events)
+    }
   })
 
   it('does not count a renewal as a funnel buyer, and keeps its money in the step revenue', async () => {
