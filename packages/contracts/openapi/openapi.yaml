@@ -7376,9 +7376,11 @@ paths:
         - `revenue_minor` and `orders`: last-touch revenue (in `currency`,
           the reporting currency) whose last session entered on that path,
           the numbers `/revenue/attribution?touch=last&dimension=entry_page`
-          returns. **Owner-only**: for any other role `revenue_available` is
-          `false` and both are `null`. Read for the 500 entry pages with the
-          most revenue in the range.
+          returns. **Owner-only**, and through an OAuth grant only when the
+          grant also carries `revenue:read`: otherwise `revenue_available` is
+          `false` and both are `null`. Read for exactly the paths Google
+          returned, so a `0` is a page with no attributed revenue in the
+          range, not a page outside some top list.
 
         Visitors and revenue count every entry on the path, whatever brought
         the visitor; Google's clicks are search clicks only. The comparison is

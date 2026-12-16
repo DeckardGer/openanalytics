@@ -740,6 +740,50 @@ describe('the report', () => {
   })
 })
 
+describe('one page’s queries, compared', () => {
+  // With a limit of N the previous period used to be read as its own top N,
+  // so a query that rose into this period's top N had no previous value and
+  // read as new.
+  it('reads the previous period for exactly the queries this period returned', async () => {
+    world.connection = stored()
+    gatewayRows['analytics.search_console_page_queries'] = [
+      { key: 'rising query', clicks: 9, impressions: 90, position_weight: 180 },
+    ]
+    const page = 'https://www.example.com/pricing'
+    const res = await send(
+      'GET',
+      `${BASE}/report?${RANGE}&compare=true&limit=1&page=${encodeURIComponent(page)}`,
+      VIEWER,
+    )
+    expect(res.status).toBe(200)
+    const calls = world.gatewayCalls.filter(
+      (c) => c.operation === 'analytics.search_console_page_queries',
+    )
+    expect(calls).toHaveLength(2)
+    const current = calls.find((c) => c.params['from_day'] === '2026-12-01')?.params
+    const previous = calls.find((c) => c.params['from_day'] === '2026-11-24')?.params
+    expect(current).toMatchObject({ page, limit: 1 })
+    expect(current?.['keys']).toBeUndefined()
+    expect(previous).toMatchObject({ page, keys: ['rising query'], limit: 1 })
+    expect(
+      ((await res.json()) as { rows: { previous: unknown }[] }).rows[0]?.previous,
+    ).not.toBeNull()
+  })
+
+  it('reads no previous rows when this period has none', async () => {
+    world.connection = stored()
+    const page = 'https://www.example.com/pricing'
+    await send(
+      'GET',
+      `${BASE}/report?${RANGE}&compare=true&page=${encodeURIComponent(page)}`,
+      VIEWER,
+    )
+    expect(
+      world.gatewayCalls.filter((c) => c.operation === 'analytics.search_console_page_queries'),
+    ).toHaveLength(1)
+  })
+})
+
 describe('the landing pages', () => {
   beforeEach(() => {
     world.connection = stored()
@@ -795,6 +839,24 @@ describe('the landing pages', () => {
         (c) => c.operation === 'analytics.revenue_attribution_visitors_entry_page',
       )?.params,
     ).toMatchObject({ values: ['/pricing'] })
+  })
+
+  // The revenue used to be read as the site's own top 500 entry pages, on its
+  // own, and joined afterwards: a page Google ranks that is not among them
+  // came out as zero revenue, whatever it had sold.
+  it('asks for the revenue of exactly the paths Google returned, not the site’s own top list', async () => {
+    await send('GET', `${BASE}/landing-pages?${RANGE}`, OWNER)
+    const revenue = world.gatewayCalls.find(
+      (c) => c.operation === 'analytics.revenue_attribution_last_entry_page',
+    )?.params
+    expect(revenue).toMatchObject({ values: ['/pricing'], limit: 1 })
+  })
+
+  it('asks for no revenue at all when Google returned no pages', async () => {
+    gatewayRows['analytics.search_console_page'] = []
+    const res = await send('GET', `${BASE}/landing-pages?${RANGE}`, OWNER)
+    expect(((await res.json()) as { rows: unknown[] }).rows).toEqual([])
+    expect(world.gatewayCalls.map((c) => c.operation)).toEqual(['analytics.search_console_page'])
   })
 
   it('withholds revenue from a viewer without asking the gateway for it', async () => {

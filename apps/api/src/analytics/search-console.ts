@@ -138,7 +138,8 @@ export async function searchConsoleReport(
               from_day: range.fromDay,
               to_day: range.toDay,
               page,
-              limit: keys?.length || req.limit,
+              limit: keys === null ? req.limit : Math.max(1, keys.length),
+              ...(keys === null ? {} : { keys }),
             },
             options,
           )
@@ -187,15 +188,17 @@ export async function searchConsoleReport(
   const previousByKey = new Map<string, ReadRow>()
   if (req.compare) {
     const previous = previousSearchConsoleDayRange(range)
+    // The previous range is read for exactly the keys this range returned,
+    // on the page-scoped read as on the others. Read as its own top N, a
+    // query that rose into this range's top N would have no previous value
+    // and be shown as new.
     const [previousRows, previousDays] = await Promise.all([
-      rows.length > 0 && page === null
+      rows.length > 0
         ? readRows(
             previous,
             rows.map((row) => row.key),
           )
-        : page !== null
-          ? readRows(previous, null)
-          : Promise.resolve([]),
+        : Promise.resolve([]),
       readTotals(previous),
     ])
     for (const row of previousRows) previousByKey.set(row.key, row)
@@ -251,9 +254,12 @@ function quarterRange(req: { from: string; to: string }) {
 /**
  * Google's top pages beside the site's entry visitors and last-touch revenue.
  *
- * Three reads. Google's pages first; then, bound to the paths those pages
+ * Three reads. Google's pages first; then, both bound to the paths those pages
  * have, the entry visitors (session facts, 92 days at most) and the revenue
- * by entry page, each optional: a range too long for it, a caller who may
+ * by entry page. Bound, not joined to the site's own top entry pages: a page
+ * Google ranks that is outside that list would otherwise be reported as having
+ * earned nothing. A path the revenue read does not return had no attributed
+ * revenue in the range, and zero is then the true figure. Each is optional: a range too long for it, a caller who may
  * not read revenue, or a failed read leaves that column null and says so in
  * `visitors_available` / `revenue_available` rather than losing the Search
  * Console answer that was asked for.
@@ -306,7 +312,7 @@ export async function searchConsoleLandingPages(
 
   const facts = quarterRange(req)
   const visitorsWanted = paths.length > 0 && facts.spanMs <= MAX_FUNNEL_RANGE_MS
-  const revenueWanted = req.withRevenue && facts.spanMs <= REVENUE_MAX_SPAN_MS
+  const revenueWanted = req.withRevenue && paths.length > 0 && facts.spanMs <= REVENUE_MAX_SPAN_MS
   const [visitors, revenue] = await Promise.all([
     visitorsWanted
       ? gateway
@@ -325,7 +331,13 @@ export async function searchConsoleLandingPages(
       ? gateway
           .query<Record<string, unknown>>(
             'analytics.revenue_attribution_last_entry_page',
-            { site_id: req.siteId, from: facts.from, to: facts.to, limit: 500 },
+            {
+              site_id: req.siteId,
+              from: facts.from,
+              to: facts.to,
+              values: paths,
+              limit: paths.length,
+            },
             options,
           )
           .then(

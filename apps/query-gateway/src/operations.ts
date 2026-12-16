@@ -4114,6 +4114,12 @@ function defineRevenueAttribution(definition: {
         from: utcInstantSchema,
         to: utcInstantSchema,
         limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
+        // A caller that already has the values it wants money for (the Search
+        // Console landing pages: Google's paths) names them, and reads those
+        // rows whatever their rank. A top-N read joined afterwards reports a
+        // value outside the top N as having earned nothing. The unattributed
+        // row is not a value and is left out of a named read.
+        values: z.array(z.string().max(2048)).min(1).max(ATTRIBUTION_VISITOR_VALUES_MAX).optional(),
         ...(filtered ? { filters: filtersParamSchema } : {}),
       })
       .superRefine((value, ctx) =>
@@ -4152,6 +4158,7 @@ function defineRevenueAttribution(definition: {
       ') AS att ON att.object_id = cur.object_id',
       `WHERE ${ATTRIBUTION_CHARGE_ELIGIBLE.join('\n  AND ')}`,
       ...(filtered ? [`  AND cur.object_id IN (${revenueSelectedPaymentsSql()})`] : []),
+      "  AND ({use_values:UInt8} = 0 OR (att.visitor_id != '' AND att.dim_value IN {values:Array(String)}))",
       'GROUP BY value',
       'ORDER BY isNull(value) DESC, revenue_minor DESC, orders DESC, value ASC',
       'LIMIT {limit:UInt32}',
@@ -4162,6 +4169,8 @@ function defineRevenueAttribution(definition: {
       from: toClickHouseInstant(params.from),
       to: toClickHouseInstant(params.to),
       limit: params.limit,
+      use_values: params.values === undefined ? 0 : 1,
+      values: toClickHouseStringArray(params.values ?? []),
       ...(filtered ? bindRevenueFilters(params, false) : {}),
     }),
   })
@@ -8963,11 +8972,16 @@ function defineSearchConsoleReport(
 
 const searchConsolePageQueriesOperation = defineOperation({
   id: 'analytics.search_console_page_queries',
-  summary: 'Search Console top queries for one page URL, from the query-and-page read.',
+  summary:
+    'Search Console top queries for one page URL, from the query-and-page read; optionally only the named queries.',
   requiresSiteScope: true,
   params: searchConsoleRangeShape({
     page: z.string().min(1).max(2048),
     limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
+    // As on the top-N reports: the comparison read names the queries the
+    // current range returned, so the previous range is read for exactly
+    // those, not for its own top N.
+    keys: z.array(z.string().max(2048)).max(TOP_N_MAX).optional(),
   }),
   sql: [
     'SELECT',
@@ -8975,6 +8989,7 @@ const searchConsolePageQueriesOperation = defineOperation({
     SEARCH_CONSOLE_MEASURES,
     searchConsoleCurrentRows('query_page'),
     '  AND r.page = {page:String}',
+    '  AND ({use_keys:UInt8} = 0 OR r.query IN {keys:Array(String)})',
     'GROUP BY key',
     'ORDER BY clicks DESC, impressions DESC, key ASC',
     'LIMIT {limit:UInt32}',
@@ -8987,6 +9002,8 @@ const searchConsolePageQueriesOperation = defineOperation({
     to_day: params.to_day,
     page: params.page,
     limit: params.limit,
+    use_keys: params.keys === undefined ? 0 : 1,
+    keys: toClickHouseStringArray(params.keys ?? []),
   }),
 })
 

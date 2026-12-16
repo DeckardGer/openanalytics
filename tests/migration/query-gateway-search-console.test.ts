@@ -167,6 +167,27 @@ describeIfClickHouse('query gateway — Search Console reads (ClickHouse 0032)',
           position: 5,
         }),
       ])
+      // One page with two queries, for the comparison's key filter.
+      await s.insertRows([
+        row({
+          dataset: 'query_page',
+          date: '2026-12-03',
+          query: 'ranked first',
+          page: 'https://www.example.com/blog',
+          clicks: 6,
+          impressions: 60,
+          position: 2,
+        }),
+        row({
+          dataset: 'query_page',
+          date: '2026-12-03',
+          query: 'ranked second',
+          page: 'https://www.example.com/blog',
+          clicks: 1,
+          impressions: 10,
+          position: 8,
+        }),
+      ])
       // A retried insert of identical rows deduplicates by its token.
       const retry = [
         row({ dataset: 'device', device: 'mobile', clicks: 3, impressions: 30, position: 4 }),
@@ -270,6 +291,30 @@ describeIfClickHouse('query gateway — Search Console reads (ClickHouse 0032)',
         limit: 10,
       }),
     ).toEqual([{ key: 'open analytics', clicks: 9, impressions: 90, position_weight: 180 }])
+  })
+
+  it('reads the named queries of one page whatever their rank, for a comparison', async () => {
+    const page = 'https://www.example.com/blog'
+    // Without keys, the top one of the page's two queries.
+    expect(
+      (await run('analytics.search_console_page_queries', { page, limit: 1 })).map((r) => r['key']),
+    ).toEqual(['ranked first'])
+    // With keys, the one a comparison asks about, which a top-1 would cut.
+    expect(
+      await run('analytics.search_console_page_queries', {
+        page,
+        limit: 1,
+        keys: ['ranked second'],
+      }),
+    ).toEqual([{ key: 'ranked second', clicks: 1, impressions: 10, position_weight: 80 }])
+    // And never another page's query of the same name.
+    expect(
+      await run('analytics.search_console_page_queries', {
+        page: 'https://www.example.com/',
+        limit: 5,
+        keys: ['ranked second'],
+      }),
+    ).toEqual([])
   })
 
   it('deduplicated the retried insert', async () => {
