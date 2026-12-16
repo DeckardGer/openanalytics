@@ -159,6 +159,12 @@ describe("what counts as a sale", () => {
     expect(isSale(tx({ livemode: false }))).toBe(false)
   })
 
+  it("takes a Polar order, whose status for money that moved is paid", () => {
+    // Stripe says `succeeded`; Polar keeps its own order status, `paid`.
+    // Without it every Polar sale but a refunded one had no marker.
+    expect(isSale(tx({ status: "paid" }))).toBe(true)
+  })
+
   it("is worth its reporting amount, or its own net when no rate existed", () => {
     expect(saleAmount(tx())).toEqual(money(5200, "USD"))
     expect(saleAmount(tx({ reporting: null, conversion: null }))).toEqual(money(4825))

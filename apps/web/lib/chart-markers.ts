@@ -56,8 +56,12 @@ export function canReadRevenue(role: SiteRole): boolean {
   return role === "owner";
 }
 
-/** Charge statuses that mean the money moved. A later refund doesn't undo the sale. */
-const SALE_STATUSES = new Set(["succeeded", "partially_refunded", "refunded"]);
+/**
+ * Charge statuses that mean the money moved. A later refund doesn't undo the
+ * sale. Each provider keeps its own word: Stripe's charge says `succeeded`,
+ * Polar's order says `paid`.
+ */
+const SALE_STATUSES = new Set(["succeeded", "paid", "partially_refunded", "refunded"]);
 
 /**
  * A sale is a live charge that went through. Refunds and disputes are not

@@ -1198,6 +1198,11 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **Polar sales show on the overview chart.** A sale marker took only Stripe's
+  word for a charge that went through (`succeeded`); a Polar order says
+  `paid`, so every Polar sale but a refunded one had no marker beside its
+  revenue bar. A visitor profile's payment badge reads `paid` the same way.
+
 - **An application reads revenue only when its authorization carries
   `revenue:read`.** The Search Console landing pages on
   `/v1/sites/{site_id}/marketing/search-console/landing-pages` open to an
