@@ -40,3 +40,24 @@ export function chartWindow(input: {
   // past the last traffic bucket is dropped, not folded into that bucket.
   return { untilMs, layerEndMs: untilMs, readAtMs };
 }
+
+/**
+ * Where the revenue and marker layers stop, given the buckets actually drawn:
+ * the end of the last plotted bucket, never past the range's end.
+ *
+ * `layerEndMs` alone is the traffic read's `as_of`, which sits inside the
+ * last bucket. A note saved at the current minute, or a sale a moment after
+ * the read, falls between `as_of` and that bucket's end: it belongs to the
+ * bucket the chart already draws, and cutting at `as_of` made a just-saved
+ * note vanish. Anything past the last bucket is still dropped.
+ */
+export function layerEnd(
+  window: ChartWindow,
+  bucketStarts: readonly number[],
+  strideMs: number,
+  toMs: number
+): number {
+  const last = bucketStarts.at(-1);
+  if (last === undefined) return window.layerEndMs;
+  return Math.max(window.layerEndMs, Math.min(toMs, last + strideMs));
+}

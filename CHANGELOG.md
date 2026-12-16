@@ -1237,6 +1237,12 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **A note saved now shows on today's bucket.** The chart's markers and
+  revenue stopped at the traffic read's `as_of`, a few minutes behind the
+  clock, so a note saved at the current minute fell just after it and was
+  dropped from the bucket the chart already drew. They now run to the end of
+  the last drawn bucket; anything past it is still left out.
+
 - **Hovering a note popover on the overview chart no longer throws the
   crosshair back to the chart's first day.**
 - **A saved note always says where it went.** A note saved for a day the

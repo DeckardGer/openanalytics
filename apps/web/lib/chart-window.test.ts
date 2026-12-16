@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { bucketRevenue } from "./chart-revenue"
-import { chartWindow } from "./chart-window"
+import { chartWindow, layerEnd } from "./chart-window"
 import { bucketMarkers } from "./event-markers"
 import { relativeBucketLabel } from "./relative-bucket-label"
 
@@ -87,5 +87,25 @@ describe("where the revenue and marker layers stop", () => {
     expect(bucketMarkers(starts, window.layerEndMs, [sale]).map((b) => b.startMs)).toEqual([
       ms("2026-11-15T10:00:00.000Z"),
     ])
+  })
+
+  // A note saved at the current minute lands after the traffic read (10:20)
+  // but inside the bucket the chart already draws (10:00–11:00). It belongs
+  // to that bucket; dropping it made a just-saved note vanish.
+  const end = layerEnd(window, starts, 3_600_000, ms("2026-11-16T00:00:00.000Z"))
+
+  it("keeps a marker saved after the read but inside the last bucket", () => {
+    const note = { id: "n", kind: "note", at: ms("2026-11-15T10:25:00.000Z"), payload: null }
+    expect(bucketMarkers(starts, end, [note]).map((b) => b.startMs)).toEqual([
+      ms("2026-11-15T10:00:00.000Z"),
+    ])
+  })
+
+  it("still drops a marker past the last bucket, and never reaches past the range", () => {
+    const sale = { id: "s", kind: "sale", at: ms("2026-11-15T11:05:00.000Z"), payload: null }
+    expect(bucketMarkers(starts, end, [sale])).toEqual([])
+    expect(layerEnd(window, starts, 3_600_000, ms("2026-11-15T10:30:00.000Z"))).toBe(
+      ms("2026-11-15T10:30:00.000Z")
+    )
   })
 })

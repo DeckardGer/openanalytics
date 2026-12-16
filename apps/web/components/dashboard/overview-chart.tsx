@@ -80,7 +80,7 @@ import {
   type PlotPoint,
 } from "@/lib/chart-fill";
 import { rightAxisMargin } from "@/lib/chart-axis";
-import { chartWindow } from "@/lib/chart-window";
+import { chartWindow, layerEnd } from "@/lib/chart-window";
 import {
   effectiveChartMetric,
   isRevenueChartable,
@@ -750,8 +750,13 @@ export function OverviewChart({
   // Markers and revenue share the chart's own buckets and end where they do:
   // money after the last traffic bucket is dropped, not folded into it.
   // (Mock mode's `as_of` ends its fixed June series, so this holds there too.)
-  const layerEndMs = plotWindow?.layerEndMs ?? toMs;
   const bucketStarts = data.map((point) => point.date.getTime());
+  // A bucket's span, to find where the last drawn one ends (`layerEnd`). A
+  // calendar day or week off by a clock change's hour moves that end by an
+  // hour on the range's last day, never past the range's end.
+  const strideMs =
+    resolution === "week" ? 7 * 86_400_000 : resolution === "day" ? 86_400_000 : bucketMs;
+  const layerEndMs = plotWindow ? layerEnd(plotWindow, bucketStarts, strideMs, toMs) : toMs;
 
   // The last save, against the buckets just drawn: the marker layer's own
   // span, so "on the chart" means exactly what the layer would place.
