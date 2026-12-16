@@ -1,10 +1,12 @@
 "use client";
 
+import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import { UnfilteredBadge } from "@/components/dashboard/filter-context";
 import * as React from "react";
 import { Area, AreaChart } from "@/components/charts/area-chart";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { SquircleSurface } from "@/components/ui/squircle-card";
+import { useApiResource } from "@/hooks/use-api-resource";
 import {
   revenue,
   type SubscriptionSummaryResponse,
@@ -31,31 +33,29 @@ const MRR = "#296FF0";
 
 export function SubscriptionOverview({ siteId }: { siteId: string }) {
   const { range, rangePending } = useAnalyticsInterval();
-  const [summary, setSummary] =
-    React.useState<SubscriptionSummaryResponse | null>(null);
-  const [series, setSeries] =
-    React.useState<SubscriptionTimeseriesResponse | null>(null);
+  // Keyed on the selection, so a failed read for a new range is that range's
+  // error rather than the previous range's MRR left standing as its answer.
+  const load = React.useCallback(
+    (signal: AbortSignal) =>
+      rangePending
+        ? new Promise<[SubscriptionSummaryResponse, SubscriptionTimeseriesResponse]>(() => {})
+        : Promise.all([
+            revenue.subscriptionSummary(siteId, range, { signal }),
+            revenue.subscriptionTimeseries(siteId, range, { signal }),
+          ]),
+    [siteId, range, rangePending]
+  );
+  const resource = useApiResource(load);
+  const summary = resource.status === "ready" ? resource.data[0] : null;
+  const series = resource.status === "ready" ? resource.data[1] : null;
 
-  React.useEffect(() => {
-    let cancelled = false;
-    if (rangePending) return;
-    Promise.all([
-      revenue.subscriptionSummary(siteId, range),
-      revenue.subscriptionTimeseries(siteId, range),
-    ]).then(
-      ([summaryResponse, seriesResponse]) => {
-        if (cancelled) return;
-        setSummary(summaryResponse);
-        setSeries(seriesResponse);
-      },
-      () => {
-        /* The list below reports the failure; a third panel shouting is noise. */
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [siteId, range, rangePending]);
+  // The card is hidden on a site that has never had a subscription, so a
+  // failed read can only be told apart from "nothing to show" on a site this
+  // card has already been drawn for. There it says the read failed; anywhere
+  // else it stays out of the way, as it always has.
+  const [subscriberSite, setSubscriberSite] = React.useState<string | null>(null);
+  const drawn = summary !== null && hasSubscriptions(summary.totals);
+  if (drawn && subscriberSite !== siteId) setSubscriberSite(siteId);
 
   const points = React.useMemo(
     () =>
@@ -65,6 +65,21 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
       })),
     [series]
   );
+
+  if (resource.status === "error") {
+    if (subscriberSite !== siteId) return null;
+    return (
+      <SquircleSurface
+        className="flex flex-col border border-border p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+        render={<section />}
+      >
+        <div className="flex items-center gap-2 px-4 pb-1.5 pt-1">
+          <p className="text-sm font-medium text-foreground/80">Subscriptions</p>
+        </div>
+        <ApiErrorPanel error={resource.error} onRetry={resource.retry} />
+      </SquircleSurface>
+    );
+  }
 
   const totals = summary?.totals ?? null;
   if (!totals || !hasSubscriptions(totals)) return null;
@@ -118,7 +133,28 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
           ) : null}
         </div>
       </SquircleSurface>
+      <UnconvertedSubscriptionsNote totals={totals} />
     </SquircleSurface>
+  );
+}
+
+/**
+ * Never silent: a subscription whose currency had no usable rate is not in the
+ * MRR above, and the card says how many, as the money card does for charges.
+ */
+export function UnconvertedSubscriptionsNote({
+  totals,
+}: {
+  totals: SubscriptionTotals;
+}) {
+  const count = totals.unconverted_subscriptions;
+  if (count <= 0) return null;
+  return (
+    <p className="px-4 pb-1 pt-2 text-xs leading-5 text-muted-foreground">
+      Plus {count} {count === 1 ? "subscription" : "subscriptions"} we could
+      not convert to {totals.currency}; the MRR above leaves{" "}
+      {count === 1 ? "it" : "them"} out.
+    </p>
   );
 }
 

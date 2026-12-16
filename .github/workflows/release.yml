@@ -391,12 +391,22 @@ jobs:
           IMAGE: ${{ env.IMAGE_REPO }}/backend:${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail
-          for app in api collector query-gateway realtime worker; do
-            docker run --rm --entrypoint test "$IMAGE" -s "apps/$app/dist/main.js"
+          # Every file a compose file or blueprint runs with `node`, listed out
+          # so the guard test can hold this to the blueprints and to
+          # `scripts/backend-import-check.mjs`.
+          for entry in \
+            apps/api/dist/main.js \
+            apps/collector/dist/main.js \
+            apps/query-gateway/dist/main.js \
+            apps/realtime/dist/main.js \
+            apps/worker/dist/main.js \
+            apps/worker/dist/sessions/backfill-first-seen.js \
+            apps/worker/dist/revenue/seed-15m-reroll.js \
+            packages/postgres/dist/cli.js \
+            packages/clickhouse/dist/cli.js \
+            apps/tracker/bundle/oa.js; do
+            docker run --rm --entrypoint test "$IMAGE" -s "$entry"
           done
-          docker run --rm --entrypoint test "$IMAGE" -s apps/tracker/bundle/oa.js
-          docker run --rm --entrypoint test "$IMAGE" -s packages/postgres/dist/cli.js
-          docker run --rm --entrypoint test "$IMAGE" -s packages/clickhouse/dist/cli.js
 
       - name: Push
         if: needs.check.outputs.push == 'true'
@@ -461,11 +471,19 @@ jobs:
           {
             echo "## ${{ needs.check.outputs.version }}"
             echo
-            if [ "${{ needs.images.result }}" != "success" ]; then
-              echo "**Not every image was published.** Open the matrix above, find the"
+            # The matrix, the standalone backend image (the Coolify blueprint
+            # runs it instead of the per-service ones), and the ClickHouse
+            # image's policy boot. That last one only runs on a published
+            # release, so `skipped` is a dry run, not a failure.
+            if [ "${{ needs.images.result }}" != "success" ] \
+              || [ "${{ needs.backend.result }}" != "success" ] \
+              || [ "${{ needs.clickhouse-policy.result }}" = "failure" ] \
+              || [ "${{ needs.clickhouse-policy.result }}" = "cancelled" ]; then
+              echo "**Not every image was published, or one failed its check.** Open the"
+              echo "image matrix, \`backend\` and the ClickHouse policy job above, find the"
               echo "ones that failed, and re-run the failed jobs — a tag pointing at an"
               echo "incomplete image set fails somebody's \`docker compose pull\` on one"
-              echo "image and works on the other nine."
+              echo "image, or a Coolify deploy on the backend, and works everywhere else."
               echo
             fi
             if [ "${{ needs.check.outputs.push }}" = "true" ]; then

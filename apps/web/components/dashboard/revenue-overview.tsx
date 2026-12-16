@@ -1,12 +1,16 @@
 "use client";
 
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
-import { RevenueFilterNote } from "@/components/dashboard/revenue-filter-note";
+import {
+  RevenueFilterNote,
+  RevenueReadError,
+} from "@/components/dashboard/revenue-filter-note";
 import * as React from "react";
 import { Area, AreaChart } from "@/components/charts/area-chart";
 import { Background } from "@/components/charts/background";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { SquircleSurface } from "@/components/ui/squircle-card";
+import { useApiResource } from "@/hooks/use-api-resource";
 import {
   revenue,
   type RevenueSummaryResponse,
@@ -44,44 +48,34 @@ export function RevenueOverview({ siteId }: { siteId: string }) {
   // The dashboard's chips: this card is then the payments of the visits they
   // select, and it says what that could not cover.
   const { filtersParam } = useAnalyticsFilters();
-  const [summary, setSummary] = React.useState<RevenueSummaryResponse | null>(
-    null
+  // Keyed on the selection: an answer is only ever shown under the range and
+  // filter it was asked for. A failed read for a new selection is that
+  // selection's error, never the previous selection's figures left standing.
+  const load = React.useCallback(
+    (signal: AbortSignal) =>
+      // All-time's anchor is still on its way — hold, don't double-fetch.
+      rangePending
+        ? new Promise<[RevenueSummaryResponse, RevenueTimeseriesResponse]>(() => {})
+        : Promise.all([
+            // `compare` is what fills the delta beside the headline. The
+            // revenue grain picker is hour/day only — never the traffic
+            // chart's — so the resolution is left to the server rather than
+            // borrowed from it.
+            revenue.summary(siteId, range, {
+              compare: true,
+              signal,
+              ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+            }),
+            revenue.timeseries(siteId, range, {
+              signal,
+              ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+            }),
+          ]),
+    [siteId, range, rangePending, filtersParam]
   );
-  const [series, setSeries] = React.useState<RevenueTimeseriesResponse | null>(
-    null
-  );
-
-  React.useEffect(() => {
-    let cancelled = false;
-    // All-time's anchor is still on its way — hold, don't double-fetch.
-    if (rangePending) return;
-    Promise.all([
-      // `compare` is what fills the delta beside the headline. The revenue
-      // grain picker is hour/day only — never the traffic chart's — so the
-      // resolution is left to the server rather than borrowed from it.
-      revenue.summary(siteId, range, {
-        compare: true,
-        ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
-      }),
-      revenue.timeseries(
-        siteId,
-        range,
-        filtersParam !== undefined ? { filters: filtersParam } : undefined
-      ),
-    ]).then(
-      ([summaryResponse, seriesResponse]) => {
-        if (cancelled) return;
-        setSummary(summaryResponse);
-        setSeries(seriesResponse);
-      },
-      () => {
-        /* The list below reports the failure; two panels shouting is noise. */
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [siteId, range, rangePending, filtersParam]);
+  const resource = useApiResource(load);
+  const summary = resource.status === "ready" ? resource.data[0] : null;
+  const series = resource.status === "ready" ? resource.data[1] : null;
 
   const points: Point[] = React.useMemo(
     () =>
@@ -108,9 +102,15 @@ export function RevenueOverview({ siteId }: { siteId: string }) {
       >
         <SquircleSurface className="overflow-hidden rounded-[22px] border border-border bg-[#f6f6f6] shadow-[0_1px_2px_rgba(0,0,0,0.06)] [--card-clip-radius:12px] sm:rounded-[44px] sm:[--card-clip-radius:17px]">
           <div className="flex flex-col gap-5 px-5 py-4 sm:px-7 sm:py-5">
-            <Headline previous={previous} totals={totals} />
-            {totals ? <IdentityRow totals={totals} /> : null}
-            <RevenueFilterNote filter={summary?.meta.revenue?.filter} />
+            {resource.status === "error" ? (
+              <RevenueReadError error={resource.error} onRetry={resource.retry} />
+            ) : (
+              <>
+                <Headline previous={previous} totals={totals} />
+                {totals ? <IdentityRow totals={totals} /> : null}
+                <RevenueFilterNote filter={summary?.meta.revenue?.filter} />
+              </>
+            )}
           </div>
 
           {points.length > 0 ? (

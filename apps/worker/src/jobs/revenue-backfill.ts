@@ -255,6 +255,26 @@ const executeRevenueBackfill: JobExecutor = async (context) => {
     throw new Error(`revenue provider unavailable: ${outcome.detail}`)
   }
 
+  if (outcome.unavailable !== undefined) {
+    // The money walk finished but a lifecycle read (subscriptions, invoices)
+    // was refused transiently. Not complete: the subscriptions walk reads from
+    // the epoch only here, so stamping this backfill done would leave every
+    // subscription older than the sweep's trailing window out of MRR for good.
+    // The same split as a money failure — honour the provider's wait when it
+    // gave one, otherwise throw so the runner's backoff schedules it. The
+    // finished money resources cost no budget on the next claim.
+    if (outcome.unavailable.retryAfterMs !== undefined) {
+      context.logger.warn('revenue_backfill_rate_limited', {
+        ...fields,
+        retry_in_ms: outcome.unavailable.retryAfterMs,
+        retryable: true,
+      })
+      return { retry: { delayMs: outcome.unavailable.retryAfterMs } }
+    }
+    context.logger.warn('revenue_backfill_unavailable', { ...fields, retryable: true })
+    throw new Error(`revenue provider unavailable: ${outcome.unavailable.detail}`)
+  }
+
   if (!outcome.completed) {
     // Progress, not failure — a non-counting retry, so a large history cannot
     // exhaust the attempt guard without a single error having occurred.

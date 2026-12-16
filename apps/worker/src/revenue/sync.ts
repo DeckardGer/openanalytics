@@ -127,7 +127,20 @@ export interface RevenueSyncCounts {
 }
 
 export type RevenueSyncOutcome =
-  | { readonly ok: true; readonly counts: RevenueSyncCounts; readonly completed: boolean }
+  | {
+      readonly ok: true
+      readonly counts: RevenueSyncCounts
+      readonly completed: boolean
+      /**
+       * Set when a **lifecycle** read failed transiently (`unavailable`, with
+       * the provider's asked-for wait when it gave one). The money walk is
+       * unaffected — that is why the outcome is still `ok` — but `completed` is
+       * false: subscriptions left unread are not a finished walk, and a backfill
+       * that stamped itself done here would never read them again, because the
+       * reconcile sweep only looks at a trailing window. Callers honour the wait.
+       */
+      readonly unavailable?: { readonly detail: string; readonly retryAfterMs?: number }
+    }
   | {
       readonly ok: false
       readonly reason: 'unauthorized' | 'unavailable' | 'lease_lost'
@@ -448,6 +461,7 @@ export async function syncAllRevenueResources(
   const totals = emptyCounts()
   const budget: RevenuePageBudget = { remaining: input.maxPages }
   let allCompleted = true
+  let unavailable: { detail: string; retryAfterMs?: number } | undefined
 
   for (const [index, resource] of REVENUE_SYNC_RESOURCES.entries()) {
     const outcome = await syncRevenueResource(deps, resource, input, budget)
@@ -497,13 +511,34 @@ export async function syncAllRevenueResources(
           reason: outcome.reason,
           retryable: outcome.reason !== 'unauthorized',
         })
+        if (outcome.reason === 'unavailable') {
+          // Transient: the rows are unread, not absent. Not complete — a
+          // backfill that finished here would never come back for them, since
+          // the sweep's subscriptions window is a trailing one — and the walk
+          // stops rather than spending the provider's patience on the next
+          // lifecycle resource while it is asking us to wait.
+          allCompleted = false
+          unavailable = {
+            detail: outcome.detail,
+            ...(outcome.retryAfterMs === undefined ? {} : { retryAfterMs: outcome.retryAfterMs }),
+          }
+          break
+        }
+        // `unauthorized`: a key without the lifecycle scope. Retrying cannot
+        // change the answer, and the money half is complete, so the walk moves
+        // on (the failure is counted and logged above).
         continue
       }
       if (!outcome.completed) allCompleted = false
     }
   }
 
-  return { ok: true, counts: totals, completed: allCompleted }
+  return {
+    ok: true,
+    counts: totals,
+    completed: allCompleted,
+    ...(unavailable === undefined ? {} : { unavailable }),
+  }
 }
 
 /**

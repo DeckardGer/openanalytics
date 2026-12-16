@@ -29,7 +29,9 @@ import { cn } from '@/lib/utils'
  * - **Not connected**: what it does, what is sent where, and one button that
  *   goes to Google's consent screen.
  * - **Pick a property**: the properties the Google account can read, the one
- *   matching the site preselected.
+ *   matching the site preselected. A failed read says why, with "Try again"
+ *   where asking again could help; a failed or empty list also offers
+ *   reconnecting with another account, or disconnecting.
  * - **Connected**: the property, how much history is stored, when it last
  *   synced; change property or disconnect.
  * - **Needs reconnecting**: why Google stopped accepting the grant (with the
@@ -48,6 +50,15 @@ export function searchConsoleStatusLine(connection: SearchConsoleConnection): st
   return synced ? `Last synced ${synced}` : 'First sync in progress'
 }
 
+/**
+ * A failed read of the account's properties, and whether asking again could
+ * change the answer (a `403` or a grant that needs reconnecting cannot).
+ */
+export interface PropertiesFailure {
+  readonly error: ErrorPresentation
+  readonly retryable: boolean
+}
+
 /** What leaves the install, said where the owner decides to send it. */
 function WhatIsSent() {
   return (
@@ -60,31 +71,95 @@ function WhatIsSent() {
   )
 }
 
+/**
+ * The way out of a picker that has nothing to pick: another Google account, or
+ * none. Drawn where the property list failed or came back empty, which on a
+ * fresh connection is the only screen the owner has.
+ */
+function PickerWayOut({
+  busy,
+  onConnect,
+  onDisconnect,
+  onCancel,
+}: {
+  busy: boolean
+  onConnect: () => void
+  onDisconnect: () => void
+  onCancel?: () => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button loading={busy} onClick={onConnect} size="sm" variant="secondary">
+        Reconnect with Google
+      </Button>
+      <Button disabled={busy} onClick={onDisconnect} size="sm" variant="secondary">
+        Disconnect
+      </Button>
+      {onCancel ? (
+        <Button disabled={busy} onClick={onCancel} size="sm" type="button" variant="ghost">
+          Cancel
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
 function PropertyPicker({
   properties,
+  propertiesError,
   busy,
   current,
   onSelect,
   onCancel,
+  onRetry,
+  onConnect,
+  onDisconnect,
 }: {
   properties: SearchConsoleProperties | null
+  propertiesError: PropertiesFailure | null
   busy: boolean
   current: string | null
   onSelect: (property: string) => void
   onCancel?: () => void
+  onRetry: () => void
+  onConnect: () => void
+  onDisconnect: () => void
 }) {
   const [choice, setChoice] = React.useState<string | null>(null)
   const selected = choice ?? current ?? properties?.suggested ?? properties?.properties[0]?.site_url ?? null
+  const wayOut = (
+    <PickerWayOut busy={busy} onCancel={onCancel} onConnect={onConnect} onDisconnect={onDisconnect} />
+  )
 
+  if (properties === null && propertiesError !== null) {
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-xs leading-5 text-destructive-foreground" role="alert">
+          <strong>{propertiesError.error.title}</strong> {propertiesError.error.body}
+        </p>
+        {propertiesError.retryable ? (
+          <div>
+            <Button disabled={busy} onClick={onRetry} size="sm" type="button">
+              Try again
+            </Button>
+          </div>
+        ) : null}
+        {wayOut}
+      </div>
+    )
+  }
   if (properties === null) {
     return <p className="text-xs leading-5 text-muted-foreground">Asking Google for your properties…</p>
   }
   if (properties.properties.length === 0) {
     return (
-      <p className="text-xs leading-5 text-muted-foreground">
-        This Google account has no verified Search Console property. Add and verify the site in
-        Search Console, then reconnect, or reconnect with an account that has access.
-      </p>
+      <div className="flex flex-col gap-3">
+        <p className="text-xs leading-5 text-muted-foreground">
+          This Google account has no verified Search Console property. Add and verify the site in
+          Search Console, then reconnect, or reconnect with an account that has access.
+        </p>
+        {wayOut}
+      </div>
     )
   }
   return (
@@ -144,6 +219,7 @@ export function SearchConsoleSettingsForm({
   error,
   outcome,
   properties,
+  propertiesError = null,
   onConnect,
   onLoadProperties,
   onSelectProperty,
@@ -156,7 +232,10 @@ export function SearchConsoleSettingsForm({
   /** Where the OAuth callback just sent the owner back from, if anywhere. */
   outcome: CallbackOutcome | null
   properties: SearchConsoleProperties | null
+  /** The last property read failed; shown with its own retry, never re-sent unasked. */
+  propertiesError?: PropertiesFailure | null
   onConnect: () => void
+  /** Must be stable: the picker calls it once when it opens. */
   onLoadProperties: () => void
   onSelectProperty: (property: string) => void
   onDisconnect: () => void
@@ -165,7 +244,8 @@ export function SearchConsoleSettingsForm({
   const [confirming, setConfirming] = React.useState(false)
   const mine = state.status !== 'not_connected' && state.authorized_by_you
   const picking = mine && (state.status === 'needs_property' || changing)
-  const wantsProperties = canManage && picking && properties === null
+  // Not while a failure is on screen: the retry is the owner's to ask for.
+  const wantsProperties = canManage && picking && properties === null && propertiesError === null
   React.useEffect(() => {
     if (wantsProperties) onLoadProperties()
   }, [wantsProperties, onLoadProperties])
@@ -276,11 +356,15 @@ export function SearchConsoleSettingsForm({
           busy={busy}
           current={state.property}
           onCancel={state.status === 'needs_property' ? undefined : () => setChanging(false)}
+          onConnect={onConnect}
+          onDisconnect={onDisconnect}
+          onRetry={onLoadProperties}
           onSelect={(property) => {
             onSelectProperty(property)
             setChanging(false)
           }}
           properties={properties}
+          propertiesError={propertiesError}
         />
         {failure}
       </div>

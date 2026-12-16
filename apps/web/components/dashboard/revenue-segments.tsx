@@ -84,9 +84,9 @@ function mockSegments(range: AnalyticsRange): RevenueSegmentsResponse {
 
 /**
  * The segments of the screen's range, or nothing to ask for past 92 days.
- * `filters` is the overview's chip row: the card's segments are then the
- * selected visits', visitors and buyers alike. The Revenue page shows no
- * chips and passes none.
+ * `filters` is the dashboard's chip row: the card's segments are then the
+ * selected visits', visitors and buyers alike. Both the overview card and the
+ * Revenue page pass it — the page's chips stay in force on that route.
  */
 function useRevenueSegments(
   siteId: string | null,
@@ -280,7 +280,10 @@ function SegmentsBody({
 /* Revenue page ------------------------------------------------------------- */
 
 export function RevenueSegments({ siteId }: { siteId: string }) {
-  const { resource, tooLong } = useRevenueSegments(siteId);
+  // The chips stay in force on the Revenue page, and this card follows them
+  // like every other filterable card there.
+  const { filtersParam } = useAnalyticsFilters();
+  const { resource, tooLong } = useRevenueSegments(siteId, filtersParam);
   const [sort, setSort] = React.useState<SegmentSort>("value");
 
   return (
@@ -311,13 +314,19 @@ export function RevenueSegments({ siteId }: { siteId: string }) {
             isEmpty={() => false}
             resource={resource}
           >
-            {(data) =>
-              data.status === "insufficient_data" ? (
-                <SegmentsInsufficient className="px-1 py-6" data={data} />
-              ) : (
-                <SegmentsBody data={data} onSort={setSort} sort={sort} />
-              )
-            }
+            {(data) => (
+              <>
+                {data.status === "insufficient_data" ? (
+                  <SegmentsInsufficient className="px-1 py-6" data={data} />
+                ) : (
+                  <SegmentsBody data={data} onSort={setSort} sort={sort} />
+                )}
+                <RevenueFilterNote
+                  className="px-1 pt-1"
+                  filter={data.meta.revenue?.filter}
+                />
+              </>
+            )}
           </AnalyticsCardBody>
         )}
       </SquircleSurface>

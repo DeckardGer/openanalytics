@@ -69,7 +69,7 @@ describe('crawlerHitFrom', () => {
       { status: 200 },
     )
     expect(hit).toMatchObject({
-      path: '/pricing',
+      url: 'https://shop.example.com/pricing',
       user_agent: GPTBOT,
       ip: '132.196.86.17',
       status: 200,
@@ -80,6 +80,25 @@ describe('crawlerHitFrom', () => {
   it('sends the path without its query string', () => {
     const hit = crawlerHitFrom(request('/reset?token=abc123', { 'user-agent': GPTBOT }))
     expect(JSON.stringify(hit)).not.toContain('abc123')
+  })
+
+  it('sends the host with the path, so the site’s hostname exclusions apply', () => {
+    // A path alone left the collector unable to tell a staging host from the
+    // live one, so a hostname exclusion never applied to crawler traffic.
+    const hit = crawlerHitFrom(
+      new Request('https://staging.example.com/docs/setup?utm_source=x#top', {
+        headers: { 'user-agent': GPTBOT },
+      }),
+    )
+    expect(hit?.url).toBe('https://staging.example.com/docs/setup')
+    expect(JSON.stringify(hit)).not.toContain('utm_source')
+    expect(crawlerHitBatchSchema.safeParse({ hits: [hit] }).success).toBe(true)
+  })
+
+  it('keeps a very long address inside the contract’s bound', () => {
+    const hit = crawlerHitFrom(request(`/${'a'.repeat(3000)}`, { 'user-agent': GPTBOT }))
+    expect(hit?.url.length).toBeLessThanOrEqual(1024)
+    expect(crawlerHitBatchSchema.safeParse({ hits: [hit] }).success).toBe(true)
   })
 
   it('leaves out a status it was not given, or one that is not a status', () => {

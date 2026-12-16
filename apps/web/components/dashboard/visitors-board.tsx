@@ -94,7 +94,8 @@ export function VisitorsBoard() {
   const [error, setError] = React.useState<{ key: string; error: ErrorPresentation } | null>(
     null
   );
-  const [busy, setBusy] = React.useState(false);
+  /** The selection whose Load more is in flight, so another's button is not held. */
+  const [busyKey, setBusyKey] = React.useState<string | null>(null);
   const [attempt, setAttempt] = React.useState(0);
 
   const filters = filtered && useFilters ? filtersParam : undefined;
@@ -104,6 +105,11 @@ export function VisitorsBoard() {
       searchBodyFor({ mode: submitted.mode, query: submitted.query, kind, days, filters }),
     [submitted, kind, days, filters]
   );
+  // What is asked now, for an answer that arrives after the selection moved.
+  const currentKey = React.useRef(key);
+  React.useEffect(() => {
+    currentKey.current = key;
+  }, [key]);
   // Derived, not stored: a query too short to search is a sentence, not a request.
   const invalid = first.ok ? null : first.message;
 
@@ -139,7 +145,7 @@ export function VisitorsBoard() {
       cursor,
     });
     if (!next.ok) return;
-    setBusy(true);
+    setBusyKey(key);
     try {
       const response = LIVE_API ? await searchVisitors(siteId, next.body) : MOCK_VISITOR_SEARCH;
       setPages((previous) =>
@@ -154,11 +160,14 @@ export function VisitorsBoard() {
           : previous
       );
     } catch (raised) {
-      setError({ key, error: presentError(raised) });
+      // A late failure for a selection left behind is nobody's to show, and
+      // must not replace the current selection's own error.
+      if (currentKey.current === key) setError({ key, error: presentError(raised) });
     } finally {
-      setBusy(false);
+      setBusyKey((current) => (current === key ? null : current));
     }
   };
+  const busy = busyKey === key;
 
   const page = pages?.key === key ? pages.page : null;
   const failure = error?.key === key ? error.error : null;

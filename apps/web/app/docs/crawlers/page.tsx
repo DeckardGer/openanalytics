@@ -91,8 +91,8 @@ export default {
           head={["Sent", "Kept"]}
           rows={[
             [
-              "The path (or the URL)",
-              "The path, without its query string.",
+              "The URL, without its query string (or just the path)",
+              "The path, without its query string. The host is checked against your hostname exclusions and not stored.",
             ],
             [
               "The user agent",
@@ -185,7 +185,7 @@ export default {
           items={[
             "500 hits and 256 KiB per request.",
             "A hit_id makes a retry safe; without one a hit is stored each time it is sent. The helper sends one.",
-            "Your site's path, hostname and IP exclusions apply to crawler hits too.",
+            "Your site's path, hostname and IP exclusions apply to crawler hits too. A hostname exclusion needs the host, so it applies to hits sent with a url (the helper sends one), not to a bare path.",
             "The same rate limits and error answers as server-side events.",
           ]}
         />

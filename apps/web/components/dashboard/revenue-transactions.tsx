@@ -152,14 +152,30 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
    * means "start over", which is also what a rejected cursor falls back to —
    * the list is cleared first so a reader sees the restart happen.
    */
+  /**
+   * The one request this list is waiting on. A new load — the first page, the
+   * next one, or a restart — supersedes it, and so does a new range or filter
+   * before its own load has even started. An answer that is no longer the
+   * awaited one is dropped: a slow first page for the old filter must not
+   * replace the new list, and an old filter's next page must not be appended
+   * to it.
+   */
+  const inFlight = React.useRef<AbortController | null>(null);
+
   const load = React.useCallback(
     async (cursor: string | null) => {
+      inFlight.current?.abort();
+      const controller = new AbortController();
+      inFlight.current = controller;
+      const current = () => inFlight.current === controller;
       setBusy(true);
       try {
         const response = await revenue.transactions(siteId, range, {
+          signal: controller.signal,
           ...(cursor ? { cursor } : {}),
           ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
         });
+        if (!current()) return;
         setFilterMeta(response.meta.revenue?.filter ?? null);
         setPage((current) => ({
           cursor: response.next_cursor,
@@ -173,6 +189,8 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
         setStatus("ready");
         setError(null);
       } catch (raised) {
+        // Superseded (and usually aborted): the newer request owns the list.
+        if (!current()) return;
         // A cursor the server will not accept is the one error worth handling
         // rather than showing: drop it and restart from the top, visibly.
         const badCursor =
@@ -187,6 +205,7 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
         setError(presentError(raised));
         setStatus("error");
       }
+      inFlight.current = null;
       setBusy(false);
     },
     [siteId, range, filtersParam]
@@ -203,6 +222,10 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
   React.useEffect(() => {
     // All-time's anchor is still on its way — the list is already in its
     // loading state; fetching the placeholder range would run it twice.
+    // A new selection: whatever the previous one still has in flight is not
+    // an answer for this one, even before this one's own load starts.
+    inFlight.current?.abort();
+    inFlight.current = null;
     if (rangePending) return;
     const timer = setTimeout(() => {
       setStatus("loading");
@@ -211,6 +234,14 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
     }, 0);
     return () => clearTimeout(timer);
   }, [load, generation, rangePending]);
+
+  // Nothing is awaited by a list that is gone.
+  React.useEffect(
+    () => () => {
+      inFlight.current?.abort();
+    },
+    []
+  );
 
   if (status === "error" && error) {
     return (

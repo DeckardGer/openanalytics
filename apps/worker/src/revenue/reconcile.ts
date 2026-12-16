@@ -374,6 +374,16 @@ async function reconcileOne(
     return 'failed'
   }
 
+  if (outcome.unavailable !== undefined) {
+    // A lifecycle read was refused transiently. The money half is in, so the
+    // credential is not degraded — but nothing is stamped either (rule 1), and
+    // the provider's wait is honoured exactly as for a money failure.
+    backoffs.set(
+      credential.id,
+      now.getTime() + (outcome.unavailable.retryAfterMs ?? DEFAULT_PROVIDER_BACKOFF_MS),
+    )
+  }
+
   if (!outcome.completed) {
     // Progress without completion. **Nothing is stamped**: the budget ran out
     // with objects still unread, and the next tick continues from the persisted

@@ -236,6 +236,49 @@ describe('syncAllRevenueResources — the lifecycle half', () => {
     expect(store.invoiceWrites).toEqual([['in_1']])
   })
 
+  it('reports a rate-limited subscription read as incomplete, carrying the provider’s wait', async () => {
+    // A rate limit during the initial subscription backfill used to leave the
+    // walk `completed`: the backfill stamped itself done, the reconcile sweep's
+    // trailing window never reaches an old subscription, and MRR stayed short
+    // for good. A transient lifecycle failure is unread data, not a finished walk.
+    const adapter = lifecycleAdapter((resource) =>
+      resource === 'subscriptions'
+        ? {
+            ok: false,
+            reason: 'unavailable',
+            detail: 'polar responded 429',
+            retryAfterMs: 30_000,
+          }
+        : page({ invoiceHints: [{ invoiceId: 'in_1' }] }),
+    )
+    const result = await run(adapter).outcome
+    expect(result).toMatchObject({
+      ok: true,
+      completed: false,
+      unavailable: { detail: 'polar responded 429', retryAfterMs: 30_000 },
+    })
+    expect(result.counts.subscriptions).toBe(0)
+    expect(store.state.get('subscriptions')?.completedAt ?? null).toBeNull()
+    // The walk stops at the rate limit rather than spending the provider's
+    // patience on the next lifecycle resource.
+    expect(adapter.calls.map(([resource]) => resource)).toEqual(['subscriptions'])
+  })
+
+  it('reports an unavailable subscription read without a wait as incomplete too', async () => {
+    const adapter = lifecycleAdapter((resource) =>
+      resource === 'subscriptions'
+        ? { ok: false, reason: 'unavailable', detail: 'polar responded 503' }
+        : page(),
+    )
+    const result = await run(adapter).outcome
+    expect(result).toMatchObject({
+      ok: true,
+      completed: false,
+      unavailable: { detail: 'polar responded 503' },
+    })
+    expect(result.ok && result.unavailable).not.toHaveProperty('retryAfterMs')
+  })
+
   it('leaves an adapter without a lifecycle half exactly as before', async () => {
     const result = await run(fakeRevenueAdapter()).outcome
     expect(result).toMatchObject({ ok: true, completed: true })
