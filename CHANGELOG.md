@@ -1237,6 +1237,12 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **A request its caller abandoned is not a server error.** Changing a
+  filter stops the old reads, and the api answered each with a 503, logged
+  `request_failed` with a stack and counted it in `http_errors`, so ordinary
+  filter clicks read as a 5xx rate. It now answers 499 (client closed
+  request), logs one `request_abandoned` info line and counts no error.
+
 - **A note saved now shows on today's bucket.** The chart's markers and
   revenue stopped at the traffic read's `as_of`, a few minutes behind the
   clock, so a note saved at the current minute fell just after it and was

@@ -22,9 +22,33 @@ function requestIdOf(c: Context<Env>): string {
   return c.get('requestId') ?? 'req_unknown'
 }
 
+/** nginx's status for a request whose client closed the connection first. */
+const CLIENT_CLOSED_REQUEST = 499
+
+/** An `ApiError` raised because the request's own caller went away. */
+function isAbandoned(err: ApiError): boolean {
+  return err.details?.['abandoned'] === true
+}
+
 export const errorEnvelopeHandler: ErrorHandler<Env> = (err, c) => {
   const requestId = requestIdOf(c)
   const logger = c.get('logger')
+
+  if (err instanceof ApiError && isAbandoned(err)) {
+    // The caller hung up (a filter changed, a page was left) and the work it
+    // asked for was stopped on purpose. Nobody reads this answer, and it is
+    // not a server fault: 499 (nginx's "client closed request") keeps it out
+    // of `http_errors`, and one quiet line without a stack keeps it out of
+    // the warnings an operator scans.
+    logger?.info('request_abandoned', {
+      code: err.code,
+      operation: err.details?.['operation'],
+    })
+    return c.json(
+      buildErrorEnvelope({ code: err.code, message: err.message, requestId }),
+      CLIENT_CLOSED_REQUEST as 400,
+    )
+  }
 
   if (err instanceof ApiError) {
     logger?.warn('request_failed', {
