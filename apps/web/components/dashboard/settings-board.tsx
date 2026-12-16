@@ -7,6 +7,7 @@ import {
   Cancel01Icon as XIcon,
   DashboardSquare01Icon,
   Key01Icon,
+  Notification03Icon,
   PuzzleIcon,
   Settings02Icon,
   SourceCodeIcon,
@@ -15,6 +16,7 @@ import {
 } from "hugeicons-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
+import { AlertsSection } from "@/components/dashboard/alerts-section";
 import { ApiKeysSection } from "@/components/dashboard/api-keys-section";
 import {
   DangerZoneContentSkeleton,
@@ -85,6 +87,7 @@ type TabId =
   | "api"
   | "transfer"
   | "integrations"
+  | "alerts"
   | "team";
 
 const TABS: { id: TabId; label: string; icon: typeof Settings02Icon }[] = [
@@ -105,6 +108,9 @@ const TABS: { id: TabId; label: string; icon: typeof Settings02Icon }[] = [
     icon: ArrowDataTransferHorizontalIcon,
   },
   { id: "integrations", label: "Integrations", icon: PuzzleIcon },
+  // Beside Integrations: the channels alerts go to are integrations too, and
+  // the Integrations tab's Alerts row links here.
+  { id: "alerts", label: "Alerts", icon: Notification03Icon },
   { id: "team", label: "Team", icon: UserMultiple02Icon },
 ];
 
@@ -412,8 +418,12 @@ export function SettingsBoard({ slug }: { slug: string }) {
               <ImportSection site={site.data} />
             ) : null}
             {active === "integrations" ? (
-              <IntegrationsSection site={site.data} />
+              <IntegrationsSection
+                onOpenAlerts={() => setActive("alerts")}
+                site={site.data}
+              />
             ) : null}
+            {active === "alerts" ? <AlertsSection site={site.data} /> : null}
             {active === "team" ? (
               <>
                 <SectionHeading

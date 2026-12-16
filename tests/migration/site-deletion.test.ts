@@ -258,7 +258,7 @@ describeIfPostgres('site deletion', () => {
       const byStore = (store: string) => targets.filter((t) => t.store === store).length
       expect(byStore('clickhouse')).toBe(41)
       expect(byStore('redis')).toBe(5)
-      expect(byStore('postgres')).toBe(32)
+      expect(byStore('postgres')).toBe(38)
       expect(byStore('stripe')).toBe(0)
       expect(byStore('object')).toBe(1)
 

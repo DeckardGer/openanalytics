@@ -1338,6 +1338,13 @@ export const deployment = {
     }),
   clearAssistant: () =>
     send<null>("DELETE", "/v1/deployment/settings/assistant"),
+  /** The Telegram bot alerts are delivered through. Checked with Telegram
+   * before it is stored; the token is never returned. */
+  putTelegram: (body: { bot_token: string }) =>
+    send<DeploymentStoredSetting>("PUT", "/v1/deployment/settings/telegram", {
+      body,
+    }),
+  clearTelegram: () => send<null>("DELETE", "/v1/deployment/settings/telegram"),
   sendTestEmail: () =>
     send<{ delivery_id: string | null; to: string }>(
       "POST",
@@ -1347,6 +1354,109 @@ export const deployment = {
     api.get<DeploymentTestEmailStatus>(
       `/v1/deployment/settings/email/test/${encodeURIComponent(deliveryId)}`
     ),
+};
+
+export type SiteAlerts = Schemas["SiteAlerts"];
+export type AlertRule = Schemas["AlertRule"];
+export type AlertRuleKind = Schemas["AlertRuleKind"];
+export type AlertChannel = Schemas["AlertChannel"];
+export type AlertChannelKind = Schemas["AlertChannelKind"];
+export type AlertEvent = Schemas["AlertEvent"];
+export type AlertHistoryPage = Schemas["AlertHistoryPage"];
+export type AlertHistoryItem = Schemas["AlertHistoryItem"];
+export type AlertDelivery = Schemas["AlertDelivery"];
+export type AlertTelegramLink = Schemas["AlertTelegramLink"];
+export type AlertTelegramLinkStatus = Schemas["AlertTelegramLinkStatus"];
+
+/**
+ * Alerts (migration 0056): rules, channels, the Telegram connect flow, test
+ * sends and the history. Owner or admin; the revenue rule and a channel's
+ * `include_revenue` are owner-only. No read ever carries a channel's secret.
+ */
+export const alerts = {
+  get: (siteId: string, options?: RequestOptions) =>
+    api.get<SiteAlerts>(`/v1/sites/${encodeURIComponent(siteId)}/alerts`, options),
+  saveRule: (
+    siteId: string,
+    kind: AlertRuleKind,
+    body: {
+      enabled: boolean;
+      settings?: Record<string, unknown>;
+      channel_ids?: string[] | null;
+    }
+  ) =>
+    send<AlertRule>(
+      "PUT",
+      `/v1/sites/${encodeURIComponent(siteId)}/alerts/rules/${kind}`,
+      { body }
+    ),
+  createChannel: (
+    siteId: string,
+    body:
+      | { kind: "email" }
+      | {
+          kind: "webhook";
+          url: string;
+          signing_secret: string;
+          label?: string;
+          include_revenue?: boolean;
+        }
+  ) =>
+    send<AlertChannel>(
+      "POST",
+      `/v1/sites/${encodeURIComponent(siteId)}/alerts/channels`,
+      { body }
+    ),
+  updateChannel: (
+    siteId: string,
+    channelId: string,
+    body: {
+      enabled?: boolean;
+      include_revenue?: boolean;
+      label?: string;
+      url?: string;
+      signing_secret?: string;
+    }
+  ) =>
+    send<AlertChannel>(
+      "PATCH",
+      `/v1/sites/${encodeURIComponent(siteId)}/alerts/channels/${encodeURIComponent(channelId)}`,
+      { body }
+    ),
+  deleteChannel: (siteId: string, channelId: string) =>
+    send<null>(
+      "DELETE",
+      `/v1/sites/${encodeURIComponent(siteId)}/alerts/channels/${encodeURIComponent(channelId)}`
+    ),
+  testChannel: (siteId: string, channelId: string) =>
+    send<{ alert_id: string }>(
+      "POST",
+      `/v1/sites/${encodeURIComponent(siteId)}/alerts/channels/${encodeURIComponent(channelId)}/test`
+    ),
+  createTelegramLink: (siteId: string, body: { include_revenue?: boolean }) =>
+    send<AlertTelegramLink>(
+      "POST",
+      `/v1/sites/${encodeURIComponent(siteId)}/alerts/telegram/links`,
+      { body }
+    ),
+  telegramLink: (siteId: string, linkId: string) =>
+    api.get<AlertTelegramLinkStatus>(
+      `/v1/sites/${encodeURIComponent(siteId)}/alerts/telegram/links/${encodeURIComponent(linkId)}`
+    ),
+  setEmailOptIn: (siteId: string, subscribed: boolean) =>
+    send<{ subscribed: boolean }>(
+      "PUT",
+      `/v1/sites/${encodeURIComponent(siteId)}/alerts/email/me`,
+      { body: { subscribed } }
+    ),
+  history: (siteId: string, cursor?: string | null, options?: RequestOptions) => {
+    const query = new URLSearchParams({ limit: "25" });
+    if (cursor) query.set("cursor", cursor);
+    return api.get<AlertHistoryPage>(
+      `/v1/sites/${encodeURIComponent(siteId)}/alerts/history?${query}`,
+      options
+    );
+  },
 };
 
 export const publicDashboard = {
@@ -2373,6 +2483,11 @@ const PRESENTATIONS: Record<string, Omit<ErrorPresentation, "retryable">> = {
     kind: "conflict",
     title: "Meta refused that token",
     body: "It is wrong, expired, missing ads_read, or can't see that ad account. Nothing was saved. Check the System User's access to the ad account in Meta Business Settings and make a new token.",
+  },
+  ALERT_CREDENTIAL_REJECTED: {
+    kind: "conflict",
+    title: "Telegram refused that bot token",
+    body: "It is wrong or was revoked. Nothing was saved. Copy the token again from @BotFather (/mybots → your bot → API Token).",
   },
   PROVIDER_UNAVAILABLE: {
     kind: "unavailable",

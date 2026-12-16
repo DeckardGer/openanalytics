@@ -132,6 +132,10 @@ export function DeploymentSection({ state }: { state: DeploymentState }) {
               source={settings?.assistant?.source ?? "none"}
               stored={settings?.assistant?.stored ?? null}
             />
+            <TelegramPanel
+              onSaved={state.reload}
+              stored={settings?.telegram?.stored ?? null}
+            />
           </div>
         )}
       </SkeletonReveal>
@@ -519,6 +523,110 @@ function AssistantPanel({
             : source === "environment"
               ? "The assistant is using OPENAI_API_KEY from the api’s environment. A key saved here replaces it."
               : "Without a provider the assistant stays out of the way: the chat button is there but disabled."}
+        </p>
+      </div>
+    </SettingsPanel>
+  );
+}
+
+/**
+ * The Telegram bot alerts go out through (migration 0056). One per install:
+ * the operator makes it with @BotFather and pastes the token; every site then
+ * connects its own chats to it from Settings → Alerts. The token is checked
+ * with Telegram before it is stored and never shown again.
+ */
+function TelegramPanel({
+  stored,
+  onSaved,
+}: {
+  stored: Stored | null;
+  onSaved: () => void;
+}) {
+  const [token, setToken] = React.useState("");
+  const [error, setError] = React.useState<string | null>(null);
+  const save = useSaveBeat();
+  const username =
+    typeof stored?.bot_username === "string" ? stored.bot_username : null;
+
+  const submit = () => {
+    setError(null);
+    if (token.trim() === "") {
+      setError("Paste the token @BotFather gave you.");
+      return;
+    }
+    save.setState("saving");
+    deployment.putTelegram({ bot_token: token.trim() }).then(
+      () => {
+        setToken("");
+        save.beat();
+        onSaved();
+      },
+      (err: unknown) => {
+        save.setState("idle");
+        setError(messageFrom(err, "Could not save the bot."));
+      }
+    );
+  };
+
+  const remove = () => {
+    setError(null);
+    deployment.clearTelegram().then(onSaved, (err: unknown) =>
+      setError(messageFrom(err, "Could not remove the bot."))
+    );
+  };
+
+  return (
+    <SettingsPanel title="Telegram alerts">
+      <div className="flex flex-col gap-4 p-5">
+        <ol className="flex list-decimal flex-col gap-1 pl-4 text-xs leading-5 text-muted-foreground">
+          <li>
+            In Telegram, open <strong>@BotFather</strong>, send{" "}
+            <code className="font-mono">/newbot</code>, and pick a name and a
+            username ending in <code className="font-mono">bot</code>.
+          </li>
+          <li>Paste the token it answers with below.</li>
+          <li>
+            Each site then connects its own chats under Settings → Alerts. Groups
+            work too: the bot is added from the connect link.
+          </li>
+        </ol>
+        <Field
+          label="Bot token"
+          hint={
+            username
+              ? `@${username}, token ending ${stored?.secret_last4 || "—"}. Paste a new one to replace it.`
+              : "Checked with Telegram, then stored encrypted. It is never shown again."
+          }
+        >
+          <input
+            autoComplete="off"
+            className={inputClass}
+            onChange={(event) => setToken(event.target.value)}
+            placeholder={username ? "••••••••" : "123456789:AA…"}
+            spellCheck={false}
+            type="password"
+            value={token}
+          />
+        </Field>
+        <div className="flex flex-wrap items-center gap-3">
+          <SaveButton onClick={submit} size="sm" state={save.state}>
+            Save bot
+          </SaveButton>
+          {stored ? (
+            <Button onClick={remove} size="sm" variant="ghost">
+              Remove
+            </Button>
+          ) : null}
+          {error ? (
+            <span className="text-xs text-destructive-foreground">{error}</span>
+          ) : null}
+        </div>
+        <p className="text-xs leading-5 text-muted-foreground">
+          The worker connects chats by asking Telegram for the bot’s new messages
+          only while a connect link is open, so the bot must not have a webhook
+          set or be used by another program. Alert text — counts, amounts, page
+          paths, the site’s name — goes to api.telegram.org; nothing about a
+          visitor does.
         </p>
       </div>
     </SettingsPanel>

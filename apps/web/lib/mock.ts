@@ -10,6 +10,8 @@ import {
   siteInviteFixture,
 } from "@openanalytics/contracts";
 import type {
+  AlertHistoryPage,
+  SiteAlerts,
   AdCampaignRow,
   AdCampaignsResponse,
   AnalyticsCustomEventsResponse,
@@ -1665,3 +1667,129 @@ export const MOCK_CRAWLER_REFERRALS: CrawlerReferralsResponse = {
     { path: "/blog/launch", company: "perplexity", company_name: "Perplexity", company_domain: "perplexity.ai", crawler_hits: 0, referred_visitors: 48, referred_views: 51 },
   ],
 };
+
+/* ------------------------------------------------------------------ */
+/* Alerts (migration 0056)                                            */
+/* ------------------------------------------------------------------ */
+
+/** A site with a Telegram group and email set up, as the settings screen
+ * draws it in mock mode. */
+export function mockSiteAlerts(): SiteAlerts {
+  return {
+    alerts_enabled: true,
+    available: { telegram: true, email: true, webhook: true },
+    telegram_bot: { username: "openanalytics_alerts_bot" },
+    can_manage_revenue: true,
+    rules: [
+      {
+        kind: "revenue",
+        enabled: true,
+        settings: {
+          sales: true,
+          new_subscriptions: true,
+          trials: true,
+          renewals: false,
+          plan_changes: false,
+          cancellations: true,
+          min_amount_minor: 0,
+        },
+        channel_ids: null,
+        updated_at: null,
+      },
+      { kind: "tracking_stopped", enabled: true, settings: { hours: 6 }, channel_ids: null, updated_at: null },
+      {
+        kind: "traffic_anomaly",
+        enabled: true,
+        settings: { spikes: true, drops: true, sensitivity: "medium", min_visitors: 20 },
+        channel_ids: null,
+        updated_at: null,
+      },
+      {
+        kind: "goal",
+        enabled: false,
+        settings: { events: [], mode: "each", daily_threshold: 10 },
+        channel_ids: null,
+        updated_at: null,
+      },
+      {
+        kind: "summary",
+        enabled: true,
+        settings: { daily: false, weekly: true, hour: 8 },
+        channel_ids: null,
+        updated_at: null,
+      },
+    ],
+    channels: [
+      {
+        id: "00000000-0000-4000-8000-00000000a001",
+        kind: "telegram",
+        label: "Growth team",
+        enabled: true,
+        include_revenue: true,
+        detail: { chat_type: "supergroup" },
+        last_delivered_at: new Date(Date.now() - 3_600_000).toISOString(),
+        last_error: null,
+        created_at: "2026-12-01T09:00:00.000Z",
+      },
+      {
+        id: "00000000-0000-4000-8000-00000000a002",
+        kind: "email",
+        label: "Email",
+        enabled: true,
+        include_revenue: true,
+        detail: {},
+        last_delivered_at: null,
+        last_error: null,
+        created_at: "2026-12-01T09:00:00.000Z",
+      },
+    ],
+    email: { subscribed: true, recipients: 1 },
+  };
+}
+
+export function mockAlertHistory(): AlertHistoryPage {
+  const hour = 3_600_000;
+  return {
+    items: [
+      {
+        id: "00000000-0000-4000-8000-00000000b001",
+        event: "sale",
+        title: "New sale: $49.00",
+        occurred_at: new Date(Date.now() - hour).toISOString(),
+        deliveries: [
+          {
+            id: "00000000-0000-4000-8000-00000000c001",
+            channel_id: "00000000-0000-4000-8000-00000000a001",
+            channel_kind: "telegram",
+            channel_label: "Growth team",
+            status: "delivered",
+            attempts: 1,
+            error: null,
+            recipients: null,
+            delivered_at: new Date(Date.now() - hour).toISOString(),
+          },
+        ],
+      },
+      {
+        id: "00000000-0000-4000-8000-00000000b002",
+        event: "traffic_spike",
+        title: "Traffic spike: 412 visitors in an hour",
+        occurred_at: new Date(Date.now() - 26 * hour).toISOString(),
+        deliveries: [
+          {
+            id: "00000000-0000-4000-8000-00000000c002",
+            channel_id: "00000000-0000-4000-8000-00000000a002",
+            channel_kind: "email",
+            channel_label: "Email",
+            status: "delivered",
+            attempts: 1,
+            error: null,
+            recipients: 1,
+            delivered_at: new Date(Date.now() - 26 * hour).toISOString(),
+          },
+        ],
+      },
+    ],
+    next_cursor: null,
+  };
+}
