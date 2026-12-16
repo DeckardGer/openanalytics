@@ -90,23 +90,6 @@ export function revenueFilterTooWide(
 }
 
 /**
- * Whether the dashboard's filter chips are shown on a route: the overview
- * (`base`, with or without a query) and the Revenue page under it.
- *
- * The provider lives in the site layout, so a filter set on the overview is
- * still in force on every screen below it. The two screens whose reads
- * follow it are the two that show it. Before, Revenue read some of its cards
- * through the filter while showing no chip at all.
- */
-export function showsFilterTray(pathname: string, base: string): boolean {
-  return (
-    pathname === base ||
-    pathname.startsWith(`${base}?`) ||
-    pathname === `${base}/revenue`
-  );
-}
-
-/**
  * The overview Revenue card's "See all" list is not a drill-down of the card:
  * it is the realtime board's paying visitors, the whole site over the last 24
  * hours, whatever range and filters the overview is on. It says so.

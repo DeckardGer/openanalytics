@@ -537,6 +537,46 @@ http://collector:8086` on the api — redeploy from the new blueprint (and
 to do on upgrade. The proxy is opt-in per site, and a collector that receives
 no proxy headers behaves exactly as before.
 
+### Dashboard
+
+#### Added
+
+- **Funnels follow the filters.** The Funnels screen reads the same filter
+  set as the overview: the same Filter button, the same chips in the tab
+  bar's tray, the same `filters` value in the URL, which now survives moving
+  between the two screens. Opening a funnel computes it over the filtered
+  visits only, and the funnel says which filter it was read through. A
+  filtered funnel the api refuses shows the refusal with a way to clear the
+  filters, like the overview's filtered cards. Revenue, which follows the
+  filters too as of this release, is the third such screen: its chips, its
+  `filters` in the URL and Back and Forward behave as on the other two.
+- **Pinned date ranges.** The range menu's ranges can be pinned, per user
+  and per site: pinned ranges lead the menu in your own order, and "Pinned
+  only" folds the rest behind a "More". From the keyboard, the arrow keys walk
+  the menu, P pins or unpins a range and Alt+↑/↓ moves a pinned one, and a
+  screen reader hears what each did. On a touchscreen the pin buttons are
+  always shown. Pins are kept in the browser, per site rather than per
+  address, so renaming a site keeps them and a second browser starts with
+  none.
+
+#### Fixed
+
+- **Funnels use the picked date range.** A funnel was computed over the last
+  30 days whatever the range said, and its modal said "Last 30 days". The
+  Funnels screen now has the overview's range picker and timezone pill,
+  shares the picked range with the overview (moving between the two keeps
+  it), and recomputes when the range or the timezone changes. A funnel covers
+  at most 92 days, so a longer range offers the last 90 days instead of
+  sending a request the api would refuse.
+- **Back and Forward bring the filters back.** Walking the browser history
+  back to a filtered overview or funnels view now restores that view's
+  filters, instead of keeping the chips of the page you left while the
+  address said otherwise.
+- **Even cohort columns.** The month columns of the Revenue page's cohort
+  table are all the same width; the recent months, empty in most rows, no
+  longer come out narrower than the full ones. A figure too long for its
+  column is shown compact ("€1.2M"), with the exact amount on hover.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

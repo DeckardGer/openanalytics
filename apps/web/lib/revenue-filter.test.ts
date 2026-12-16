@@ -6,7 +6,6 @@ import {
   PAYING_VISITORS_SCOPE,
   revenueFilterTooWide,
   revenueLeftOutNote,
-  showsFilterTray,
 } from "./revenue-filter"
 
 const meta = (over: Partial<RevenueFilterMeta> = {}): RevenueFilterMeta => ({
@@ -101,23 +100,6 @@ describe("the range a filtered revenue card can ask for", () => {
 
   it("never limits an unfiltered card", () => {
     expect(revenueFilterTooWide(days(3000), false)).toBe(false)
-  })
-})
-
-describe("where the filter chips are shown", () => {
-  const base = "/dashboard/acme"
-
-  it("is the overview and the Revenue page, the two screens whose reads follow them", () => {
-    expect(showsFilterTray(base, base)).toBe(true)
-    expect(showsFilterTray(`${base}?filters=x`, base)).toBe(true)
-    expect(showsFilterTray(`${base}/revenue`, base)).toBe(true)
-  })
-
-  it("is not the screens that never filter", () => {
-    for (const segment of ["realtime", "funnels", "settings", "revenue/other"]) {
-      expect(showsFilterTray(`${base}/${segment}`, base)).toBe(false)
-    }
-    expect(showsFilterTray("/dashboard/acme-two", base)).toBe(false)
   })
 })
 
