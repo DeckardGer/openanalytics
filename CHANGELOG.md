@@ -1202,8 +1202,9 @@ Found in review of the release candidate, in features this release adds.
   row's bar answered two different hovers (React state and CSS `:hover`), so
   crossing the gap between rows or leaving the list showed one without the
   other, and the highlight vanished instead of fading. Both now follow one
-  state, fade together, and the hovered bar reads a step deeper rather than
-  paler on the white.
+  state and fade together, and the bar is a thin line under the row instead
+  of a fill behind it, so the white highlight is the row's only background
+  and no bar changes colour as it glides past.
 
 - **An application reads revenue only when its authorization carries
   `revenue:read`.** The Search Console landing pages on

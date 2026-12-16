@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react"
+import { act, createElement, type FC, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -16,6 +16,9 @@ import { RowBar } from "./row-bar"
  * the list unmounted the glide outright, so it blinked off instead of fading.
  */
 
+// `HoverRow` types `children` as required; createElement passes them after the props.
+const Row = HoverRow as FC<{ backdrop?: ReactNode; children?: ReactNode }>
+
 let root: Root | null = null
 let host: HTMLElement | null = null
 
@@ -31,11 +34,14 @@ function mount() {
   document.body.append(host)
   root = createRoot(host)
   const row = (label: string) =>
-    createElement(HoverRow, {
-      key: label,
-      backdrop: createElement(RowBar, { segments: [{ tone: "traffic", fraction: 0.5 }] }),
-      children: createElement("span", null, label),
-    })
+    createElement(
+      Row,
+      {
+        key: label,
+        backdrop: createElement(RowBar, { segments: [{ tone: "traffic", fraction: 0.5 }] }),
+      },
+      createElement("span", null, label)
+    )
   act(() => root!.render(createElement(HoverList, null, row("/"), row("/pricing"))))
   const [first, second] = [...host.querySelectorAll("li")]
   return { list: host.querySelector("ul")!, first: first!, second: second! }

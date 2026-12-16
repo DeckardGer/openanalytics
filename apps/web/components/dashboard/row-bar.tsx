@@ -2,22 +2,22 @@ import type { BarSegment, BarTone } from "@/lib/row-bars";
 import { cn } from "@/lib/utils";
 
 /**
- * The bar behind a breakdown row: from the row's left edge, as wide as the
- * row's share of the largest row, in a light tint of the accent; a revenue
- * segment, where the card shows revenue, in the same tint of the success
- * green. The hovered row's bar deepens a step and nothing else in the list
- * changes.
+ * The bar under a breakdown row: a thin line along the row's bottom, from the
+ * row's content edge, as long as the row's share of the largest row, in the
+ * accent; a revenue segment, where the card shows revenue, continues it in
+ * the success green. The hovered row's line deepens and nothing else changes.
  *
- * Rendered as a direct child of the row's `<li>` (through `HoverRow`'s
- * `backdrop`), so a list that rounds its rows (`[&>li>span]:rounded-…`, the
- * See all modal) clips the bar to the row's own shape: the start rounds with
- * the row, and a short bar never turns into a pill. It sits above the white hover
- * glide and below the row's text, and the text colours in `BreakdownRow` are
- * chosen to stay AA on the deeper hover tint.
+ * A line, not a fill behind the row: a fill sat under the text and over the
+ * white hover glide (`HoverList`), two backgrounds on one row, and as the
+ * glide slid between rows every translucent bar it crossed changed colour for
+ * a frame. Under the row, the line leaves the glide the row's only fill.
+ *
+ * It deepens on `data-hovered` (a `HoverList` row) or on its own `group/bar`
+ * hover, for a row outside a hover list, like the See all modal's.
  */
 const TONE: Record<BarTone, string> = {
-  traffic: "bg-primary/10 group-data-[hovered]:bg-primary/18",
-  revenue: "bg-success/10 group-data-[hovered]:bg-success/18",
+  traffic: "bg-primary/30 group-data-[hovered]:bg-primary/70 group-hover/bar:bg-primary/70",
+  revenue: "bg-success/40 group-data-[hovered]:bg-success/80 group-hover/bar:bg-success/80",
 };
 
 const percent = (fraction: number) => `${Math.round(fraction * 10_000) / 100}%`;
@@ -27,7 +27,7 @@ export function RowBar({
   className,
 }: {
   segments: readonly BarSegment[];
-  /** The row's own rounding, for a row that is not in a `HoverList`. */
+  /** Where the line starts and ends, for a row whose content is not inset by 1.25rem. */
   className?: string;
 }) {
   const total = segments.reduce((sum, segment) => sum + segment.fraction, 0);
@@ -36,7 +36,7 @@ export function RowBar({
     <span
       aria-hidden="true"
       className={cn(
-        "pointer-events-none absolute inset-x-0 inset-y-px overflow-hidden",
+        "pointer-events-none absolute right-5 bottom-[3px] left-5 h-[3px] overflow-hidden rounded-full",
         className
       )}
     >

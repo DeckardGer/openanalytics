@@ -16,7 +16,23 @@ describe("the bar behind a breakdown row", () => {
   it("is as wide as its share, in the calm accent tint", () => {
     const html = render([{ tone: "traffic", fraction: 0.5 }])
     expect(html).toContain("width:50%")
-    expect(html).toContain("bg-primary/10")
+    expect(html).toContain("bg-primary/30")
+  })
+
+  it("is a thin line under the row, not a fill behind it", () => {
+    // A fill sat under the row's text and over the white hover glide: two
+    // backgrounds on one row, and the glide sliding under every bar it
+    // crossed. A line under the row leaves the glide the row's only fill.
+    const html = render([{ tone: "traffic", fraction: 0.5 }])
+    expect(html).toContain("h-[3px]")
+    expect(html).toContain("bottom-[3px]")
+    expect(html).not.toContain("inset-y-px")
+  })
+
+  it("deepens with the row's hover, in a hover list or a See all row", () => {
+    const html = render([{ tone: "traffic", fraction: 0.5 }])
+    expect(html).toContain("group-data-[hovered]:bg-primary/70")
+    expect(html).toContain("group-hover/bar:bg-primary/70")
   })
 
   it("draws the revenue segment in the success green, in the order given", () => {
@@ -25,6 +41,6 @@ describe("the bar behind a breakdown row", () => {
       { tone: "traffic", fraction: 0.5 },
     ])
     expect(html).toContain("width:75%")
-    expect(html.indexOf("bg-success/10")).toBeLessThan(html.indexOf("bg-primary/10"))
+    expect(html.indexOf("bg-success/40")).toBeLessThan(html.indexOf("bg-primary/30"))
   })
 })
