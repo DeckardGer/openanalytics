@@ -8,6 +8,232 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+Polar payments link to the visits that produced them with little or no setup,
+a subscription's renewals stay with the source that brought the subscriber,
+and revenue follows the dashboard's filters.
+
+**Upgrade notes.**
+
+1. **Migrations.** Postgres 0056 and ClickHouse 0034 run on the upgrade.
+   - ClickHouse 0034 adds `revenue_events.checkout_reference` and
+     `revenue_attributions.subscription_id` with a skip index. No new grant,
+     so a restart is enough.
+   - Postgres 0056 adds two columns to `revenue_attribution_state` and, for a
+     Polar credential whose stored subscription orders lack a field the
+     adapter now reads, enqueues one backfill that re-lists them from Polar.
+     It does **not** move any watermark.
+2. **Attribution is recomputed in the background, in bounded steps.** The
+   linking rules changed (attribution model 2), so every site's older payments
+   are replayed under them: one chunk per attribution pass, oldest first, at
+   most 31 days and 5,000 payments each. A site with three years of history
+   takes about three dozen passes (roughly a minute apart); totals do not
+   change while it runs, only which visit a payment is credited to. The
+   ordinary attribution and the revenue rollup keep running beside it, and a
+   chunk that fails is retried without holding them back. Watch
+   `worker_revenue_attribution_replay` (labelled `outcome`): `chunk` while it
+   walks, `completed` once per site, and a steady `failed` or `rewound` is
+   worth a look (`rewound` means a worker from before this release is still
+   running).
+3. **Upgrade every worker.** A worker from before this release cannot finish
+   or advance the replay, but while one is still running it recomputes recent
+   payments under the old rules and the new workers correct them, so mixed
+   versions cost repeated work until the old one is gone. `upgrade.sh`
+   upgrades every service together.
+4. **Upgrade the query gateway before or with the api**, as always: the api
+   asks the gateway for operations and columns an older gateway does not have.
+   Upgrade the collector before or with the tracker it serves: the tracker
+   sends two reserved event names, `oa:purchase` and `oa:checkout`, which an
+   older collector refuses.
+5. **Two API behaviours change**, both below: revenue reads take `filters`
+   instead of refusing it, and `SubscriptionPurchaseKind` gains `trial`.
+6. **Nothing to do by hand.** To link Polar payments, a site owner sets a
+   success URL with `checkout_id={CHECKOUT_ID}`, or passes `oa.checkoutRef()`
+   into the checkout's metadata (see "Revenue from Polar" in SELF-HOSTING.md).
+
+### Linking Polar payments
+
+#### Added
+
+- **Polar success pages link payments with no code.** For a site with
+  Attributed revenue on, a page whose address carries Polar's `checkout_id`
+  sends one `oa:purchase` signal with that id, and the order Polar creates
+  carries the same id. The `@polar-sh/nextjs` Checkout handler adds the
+  parameter by default; on a checkout you create or a checkout link, set the
+  success URL to `…?checkout_id={CHECKOUT_ID}`.
+  - It is a **linking signal, not a conversion**. `oa:purchase` and
+    `oa:checkout` are left out of the custom-events report and of
+    events-before-purchase, so a site that also sends its own purchase event
+    sees each sale once.
+  - A site that **redacts `checkout_id`** (redacted query keys) sends no
+    `oa:purchase`, and the collector stores no id on one from an older
+    bundle. `data-auto-purchase="false"` on the script tag turns the
+    success-page link off outright.
+  - `checkout_id` is removed from every page address and referrer, in the
+    script and again in the collector, with Attributed revenue on or off.
+- **`oa.checkoutRef()`** returns a checkout reference (`oa_` and a UUIDv7, one
+  per page load: every call on a page returns the same value, so it is not a
+  one-time token) and records it against the visitor as an `oa:checkout`
+  signal. Put it in a Polar checkout's metadata as `oa_ref`, or in a checkout
+  link's `reference_id`, and the payment links even when the buyer never
+  reaches the success page. The Polar adapter reads only a value of exactly
+  that shape. Tracker bundle: 9,931 → 10,168 bytes gzipped of 10,240.
+- **Renewals keep the visitor who subscribed.** A subscription's later
+  payments (renewals, plan changes, the first paid cycle after a trial) take
+  the attribution of the payment that anchors the subscription: its earliest
+  linked payment that has a visit, and failing that its earliest linked
+  payment. Recurring revenue counts toward that payment's source, campaign
+  and entry page. The transaction's `matched_via` reads `subscription` (a new
+  value in the API's `RevenueMatchedVia`).
+- A Polar order with no checkout of its own (a renewal, the first payment
+  after a trial) carries the checkout that started its subscription, so the
+  success-page link reaches it when no earlier payment can.
+- **A trial is listed as a trial.** Polar writes a paid order of zero when a
+  trial starts and bills the first real payment as a cycle when it ends. The
+  trial's order is now purchase kind `trial` (not revenue, not a conversion)
+  and the first paid cycle after it is `new`. Before, the trial start read as
+  a new conversion worth nothing and the conversion as a renewal with no
+  order or buyer. Later cycles, and the cycles of an old subscription whose
+  first orders were never imported, stay renewals.
+
+#### Changed
+
+- **The signal that has a visit wins.** A payment can be named by more than
+  one signal (the checkout reference, the success page, an identified
+  customer). The matcher now takes the first one whose visitor has a visit at
+  or before the payment, trying the checkout reference first because it was
+  recorded on the browser that started the checkout. A success page opened on
+  another device (a confirmation link on a phone) no longer wins with an
+  empty journey that every renewal then inherited. When no signal has a visit
+  the payment is still matched to its visitor, with no touch.
+- **A checkout reference recorded days before the payment keeps linking.**
+  The matcher looked for linking signals one day before the oldest payment it
+  was reading, so a reference from a checkout started last week linked on the
+  first pass and was lost on a later one. It now looks back the whole 30-day
+  attribution window.
+- **What is kept of a client reference.** A Polar `reference_id` that is not
+  one of the script's own is your id for a person. It is stored as received
+  in the payment record in Postgres only; ClickHouse now holds a site-scoped
+  hash of it instead of the value. Rows projected before this release keep
+  the raw value until the payment is next projected. The revenue docs said it
+  is never stored raw; they now say exactly where it is.
+
+#### Fixed
+
+- **A fresh connect no longer strands its older payments.** When the first
+  attribution pass ran before the backfill had been projected, it moved the
+  watermark past the backfilled payments, and every one older than the 31-day
+  rolling window stayed unattributed for good. The watermark now stops short
+  of a payment the projection has not reached, and the replay repairs the
+  sites it already happened to.
+- **Large sites no longer fail an attribution pass on its id lists.** A pass
+  over tens of thousands of payments bound more ids than one Postgres
+  statement accepts and more than one ClickHouse request can carry, and a
+  failed pass held the revenue rollup back with it. Id lists are now sent in
+  slices.
+- **A Polar id in `order_id` is no longer partly redacted.** Polar's ids are
+  UUIDs, and about one in seven has nine digits in a row, which the
+  digit-run rule redacted, in the collector and in the script. A whole UUID
+  under `order_id` is now kept in both.
+
+### Revenue follows the filters
+
+#### Added
+
+- **Revenue under a filter.** While a filter is on, revenue is the revenue of
+  the visits it selects. The rule is one sentence and every read shares it:
+  **a payment belongs to the visit it is attributed to at last touch, and a
+  filtered revenue read counts the payments of the visits the filter
+  selects.** So a filter on Germany is the revenue of payments made from a
+  German visit, and a filter on the page `/pricing` the revenue of payments
+  whose buying visit viewed it.
+  - **The visit is found from the payment, however old it is.** A renewal is
+    credited to the visit that started its subscription, months before the
+    range, and it is filtered by that visit. A month's days add up to the
+    month.
+  - A refund or a dispute follows its charge, in its own period.
+  - A payment the filter **cannot check** is left out and **counted**, never
+    guessed in, in two kinds: with **no visit** (it matched no visitor, its
+    attribution names no visit, or its visit was retracted), and
+    **attributed but beyond the lookup reach** (a page, hostname, event or
+    channel filter is answered from the range and the 31 days before it, so
+    it cannot be checked for an older visit; a session-attribute filter has
+    no reach).
+  - **This is incomplete coverage, not a floor.** A payment left out would
+    raise the figure and a refund or dispute left out would lower it, so
+    they are counted and shown separately.
+  - Lifetime value selects **customers** by the visit of their first payment;
+    their later payments are still theirs.
+  - Rates divide like by like: visitors, where a read reports them, are the
+    visitors of the selected visits.
+- **`meta.revenue.filter`** on every revenue response: `null` when the read
+  was not filtered, otherwise `{ basis: "last_touch_visit", left_out,
+left_out_unit, adjustments_left_out, outside_reach,
+adjustments_outside_reach }`. `left_out` counts payments, or customers on the
+  lifetime-value reads. The counts are for the exact range the read used.
+- **On the overview**, the Revenue tile, its bars and sale markers on the
+  chart, the Revenue card, the revenue on Sources and Entry pages rows and
+  the most valuable traffic card all follow the chips, and print what was
+  left out ("Incomplete: 3 payments not attributed, left out · 1 refund or
+  dispute left out"). The "not filtered" badge is gone from them. Revenue per
+  visitor is back in the chart tooltip under a filter, since both halves are
+  now the same visits.
+- **The Revenue page follows the filters too, and shows the chips.** Its
+  totals, revenue by source, segments, lifetime value and transaction list
+  are the payments of the visits the chips select. Subscriptions and the
+  cohort grid cannot be filtered and wear a "whole site" badge while a filter
+  is on. The overview Revenue card's "See all" list says it is the whole
+  site's last 24 hours rather than the card's range and filters.
+- **`filters` on the MCP revenue tools**: `revenue_summary`,
+  `revenue_timeseries`, `revenue_by_source`, `events_before_purchase`,
+  `revenue_segments`, `lifetime_value`, `lifetime_value_acquisition` and
+  `lifetime_value_cohorts`.
+
+#### Changed
+
+- **Revenue reads take `filters` instead of refusing it.** `summary`,
+  `timeseries`, `transactions`, `attribution`, `events-before-purchase`,
+  `segments`, `lifetime-value`, `lifetime-value/acquisition` and
+  `lifetime-value/cohorts`, under `/v1/sites/{site_id}/revenue/` and (all but
+  `transactions`, which is not on that surface) `/v1/read/revenue/`. Until
+  now each answered `400 VALIDATION_FAILED` "Revenue does not take a filter".
+  A client that relied on that refusal now gets a filtered `200`.
+- **A filtered revenue read covers at most 92 days** of money movements, like
+  every filtered read, and a longer one is `400 RANGE_TOO_LARGE`. That is
+  shorter than the same read unfiltered (ten years for `summary`,
+  `timeseries`, `transactions` and lifetime value; 400 days for
+  `attribution`), because a filter is answered from the payments and the
+  visits rather than from the revenue rollup. Filtered lifetime-value cohorts
+  are therefore about three months. Unfiltered reads issue the statements
+  they always did, with the two exceptions under Fixed.
+- **A filtered funnel's `buyers` and `revenue_minor`** count only the
+  payments whose last-touch visit is one of the selected sessions. They used
+  to count every attributed payment of a visitor who reached the step, from
+  whichever visit.
+- **Still refused, by name.** `revenue/subscriptions/summary` and
+  `/timeseries` ("Subscriptions does not take a filter"): MRR is a running
+  total over every subscription since it began, and the visit that began most
+  of them is older than a filter can check. `revenue/transactions/{id}/journey`
+  ("A transaction's journey does not take a filter"). Ad campaigns, as before:
+  spend is the ad platform's, per campaign, and the card stays greyed.
+
+#### Fixed
+
+- **Events before purchase: the non-buyer baseline is counted, not
+  subtracted.** It was the range's visitors less its payers, and a payer need
+  not be a visitor of the range (a renewal, a purchase from a visit that
+  began the day before), so the difference came out at zero or below and
+  every `non_buyer_rate` went `null`. The gateway now counts the range's
+  visitors who are not payers.
+- **A filtered funnel with money on its steps resolves a channel filter over
+  the 31 days its payments reach**, not the funnel's own day of lookback.
+- **A renewal shows its visitor on the transactions list.** The lookup
+  assumed a payment's visit began within 31 days before the range.
+- **The most valuable traffic card uses about half the memory** on a busy
+  site: its session read streams the fact table in order instead of holding
+  five aggregate states per session. Same rows.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

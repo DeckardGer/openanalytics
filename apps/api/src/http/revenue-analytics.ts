@@ -17,7 +17,13 @@ import {
 import { Hono } from 'hono'
 import type { AnalyticsService, RevenueConnectionInput } from '../analytics/service.ts'
 import { decodeRevenueCursor, type RevenueCursor } from '../analytics/revenue-cursor.ts'
-import { parseCompare, parseRange, parseResolution, refuseFilters } from './analytics.ts'
+import {
+  parseCompare,
+  parseFilters,
+  parseRange,
+  parseResolution,
+  refuseFilters,
+} from './analytics.ts'
 import {
   requireAnalyticsAccess,
   requireCapability,
@@ -65,6 +71,15 @@ import {
  */
 
 type Env = { Variables: ApiVariables }
+
+/**
+ * The revenue reads that refuse a filter, as the refusal names them. Exported
+ * because `/v1/read/revenue` refuses the same reads with the same words.
+ */
+export const REVENUE_UNFILTERABLE = {
+  subscriptions: 'Subscriptions',
+  journey: "A transaction's journey",
+} as const
 
 const REVENUE_RESOLUTIONS: readonly Resolution[] = ['hour', 'day']
 
@@ -232,11 +247,25 @@ export function createRevenueAnalyticsRoutes(deps: {
     )
   }
 
-  // Revenue is read per charge and joined to a visitor, not to the sessions a
-  // filter selects, so no revenue read can apply one. Refused after the owner
-  // check above, so a non-owner still learns nothing but the 403.
-  app.use(`${base}/*`, async (c, next) => {
-    refuseFilters(c.req.query(), 'Revenue')
+  // Every revenue read takes the session filter but three, and those three
+  // refuse it by name rather than answer as if it had been applied. Refused
+  // after the owner check above, so a non-owner still learns nothing but the
+  // 403.
+  //
+  // - Subscriptions: MRR and the active count are running totals over every
+  //   subscription since it began, and the visit that began most of them is
+  //   far older than a filter can check, so a filtered MRR would silently be
+  //   the MRR of recent subscriptions only.
+  // - A transaction's journey names one transaction; there is nothing left
+  //   for a filter to select.
+  for (const path of ['subscriptions/summary', 'subscriptions/timeseries']) {
+    app.use(`${base}/${path}`, async (c, next) => {
+      refuseFilters(c.req.query(), REVENUE_UNFILTERABLE.subscriptions)
+      await next()
+    })
+  }
+  app.use(`${base}/transactions/:object_id/journey`, async (c, next) => {
+    refuseFilters(c.req.query(), REVENUE_UNFILTERABLE.journey)
     await next()
   })
 
@@ -250,6 +279,7 @@ export function createRevenueAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...range,
         compare: parseCompare(query),
         resolution: parseResolution(query, REVENUE_RESOLUTIONS),
@@ -267,6 +297,7 @@ export function createRevenueAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...range,
         resolution: parseResolution(query, REVENUE_RESOLUTIONS),
       }),
@@ -309,6 +340,7 @@ export function createRevenueAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...range,
         cursor: parseCursor(query),
         limit: parseLimit(query),
@@ -345,6 +377,7 @@ export function createRevenueAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         ...parseRevenueAttribution(query),
       }),
@@ -360,6 +393,7 @@ export function createRevenueAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         ...parseEventsBeforePurchase(query),
       }),
@@ -375,6 +409,7 @@ export function createRevenueAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         ...parseRevenueSegments(query),
       }),
@@ -389,6 +424,7 @@ export function createRevenueAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(c.req.query()),
         ...parseRange(c.req.query()),
       }),
     )
@@ -403,6 +439,7 @@ export function createRevenueAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         ...parseLifetimeValueAcquisition(query),
       }),
@@ -417,6 +454,7 @@ export function createRevenueAnalyticsRoutes(deps: {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(c.req.query()),
         ...parseRange(c.req.query()),
       }),
     )

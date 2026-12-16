@@ -103,7 +103,12 @@ export interface RevenueEventRow {
   readonly parent_object_id: string
   readonly order_id: string
   readonly checkout_session_id: string
+  /** A site-scoped hash of the checkout's client reference
+   * (`revenueReferenceHash`), or ''. Never the reference as the site sent
+   * it: that is the merchant's own id for a person and stays in Postgres. */
   readonly client_reference_id: string
+  /** The `oa_`-prefixed checkout reference from `oa.checkoutRef()` (0034), or ''. */
+  readonly checkout_reference: string
   readonly subscription_id: string
   readonly product_id: string
   readonly product_name: string
@@ -142,6 +147,9 @@ export interface CurrentRevenueEvent {
   readonly parentObjectId: string
   readonly orderId: string
   readonly checkoutSessionId: string
+  /** The site's checkout reference (0034); '' on a row written before it. */
+  readonly checkoutReference: string
+  readonly subscriptionId: string
   readonly customerHash: string
   readonly externalUserHash: string
 }
@@ -173,6 +181,8 @@ const CURRENT_ARGMAX_COLUMNS = `
   argMax(re.parent_object_id, re.version)                         AS parent_object_id,
   argMax(re.order_id, re.version)                                 AS order_id,
   argMax(re.checkout_session_id, re.version)                      AS checkout_session_id,
+  argMax(re.checkout_reference, re.version)                       AS checkout_reference,
+  argMax(re.subscription_id, re.version)                          AS subscription_id,
   argMax(re.customer_hash, re.version)                            AS customer_hash,
   argMax(re.external_user_hash, re.version)                       AS external_user_hash
 `
@@ -214,6 +224,19 @@ export interface RevenueEventsStore {
     toMs: number
   }): Promise<CurrentRevenueEvent[]>
   /**
+   * The oldest current CHARGES of a site in `[fromMs, toMs)`, by
+   * `(occurred_at, object_id)`, at most `limit` of them.
+   *
+   * The history replay's read: it walks old charges oldest first in slices it
+   * can hold, and a month of a large site is not such a slice.
+   */
+  readOldestCharges(input: {
+    siteId: string
+    fromMs: number
+    toMs: number
+    limit: number
+  }): Promise<CurrentRevenueEvent[]>
+  /**
    * The oldest `occurred_at` this table holds, per site.
    *
    * Read from the fact rather than from the attribution watermark on purpose:
@@ -247,6 +270,34 @@ export function revenueEventsToken(rows: readonly RevenueEventRow[]): string {
   hash.update('\n')
   hash.update(JSON.stringify(rows))
   return hash.digest('hex').slice(0, 32)
+}
+
+function toCurrentRevenueEvents(rows: readonly Record<string, string>[]): CurrentRevenueEvent[] {
+  return rows.map((row) => ({
+    objectId: row['object_id'] as string,
+    provider: row['provider'] as string,
+    objectKind: row['object_kind'] as string,
+    version: Number(row['version']),
+    occurredAtMs: Number(row['occurred_ms']),
+    status: row['status'] as string,
+    livemode: Number(row['livemode']),
+    currency: row['currency'] as string,
+    grossMinor: Number(row['gross_minor']),
+    feeMinor: Number(row['fee_minor']),
+    feeCurrency: row['fee_currency'] as string,
+    netMinor: Number(row['net_minor']),
+    reportingCurrency: row['reporting_currency'] as string,
+    reportingGrossMinor: Number(row['reporting_gross_minor']),
+    reportingNetMinor: Number(row['reporting_net_minor']),
+    conversionSource: row['conversion_source'] as string,
+    parentObjectId: row['parent_object_id'] as string,
+    orderId: row['order_id'] as string,
+    checkoutSessionId: row['checkout_session_id'] as string,
+    checkoutReference: row['checkout_reference'] as string,
+    subscriptionId: row['subscription_id'] as string,
+    customerHash: row['customer_hash'] as string,
+    externalUserHash: row['external_user_hash'] as string,
+  }))
 }
 
 export function createRevenueEventsStore(options: RevenueEventsStoreOptions): RevenueEventsStore {
@@ -310,30 +361,32 @@ export function createRevenueEventsStore(options: RevenueEventsStoreOptions): Re
         query_params: { siteId, fromMs, toMs },
         format: 'JSONEachRow',
       })
-      const rows = await resultSet.json<Record<string, string>>()
-      return rows.map((row) => ({
-        objectId: row['object_id'] as string,
-        provider: row['provider'] as string,
-        objectKind: row['object_kind'] as string,
-        version: Number(row['version']),
-        occurredAtMs: Number(row['occurred_ms']),
-        status: row['status'] as string,
-        livemode: Number(row['livemode']),
-        currency: row['currency'] as string,
-        grossMinor: Number(row['gross_minor']),
-        feeMinor: Number(row['fee_minor']),
-        feeCurrency: row['fee_currency'] as string,
-        netMinor: Number(row['net_minor']),
-        reportingCurrency: row['reporting_currency'] as string,
-        reportingGrossMinor: Number(row['reporting_gross_minor']),
-        reportingNetMinor: Number(row['reporting_net_minor']),
-        conversionSource: row['conversion_source'] as string,
-        parentObjectId: row['parent_object_id'] as string,
-        orderId: row['order_id'] as string,
-        checkoutSessionId: row['checkout_session_id'] as string,
-        customerHash: row['customer_hash'] as string,
-        externalUserHash: row['external_user_hash'] as string,
-      }))
+      return toCurrentRevenueEvents(await resultSet.json<Record<string, string>>())
+    },
+
+    async readOldestCharges({ siteId, fromMs, toMs, limit }) {
+      // Grouped first and filtered after: `object_kind` is a versioned column
+      // in the read rule's sense, even though no provider changes it.
+      const resultSet = await client.query({
+        query: `SELECT cur.*
+                FROM (
+                  SELECT
+                    re.object_id AS object_id,
+                    re.provider  AS provider,
+                    ${CURRENT_ARGMAX_COLUMNS}
+                  FROM ${table} AS re
+                  WHERE re.site_id = {siteId:String}
+                    AND re.occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64})
+                    AND re.occurred_at <  fromUnixTimestamp64Milli({toMs:Int64})
+                  GROUP BY re.site_id, re.provider, re.object_id
+                ) AS cur
+                WHERE cur.object_kind = 'charge'
+                ORDER BY cur.occurred_ms ASC, cur.object_id ASC
+                LIMIT {limit:UInt32}`,
+        query_params: { siteId, fromMs, toMs, limit },
+        format: 'JSONEachRow',
+      })
+      return toCurrentRevenueEvents(await resultSet.json<Record<string, string>>())
     },
 
     async ping() {

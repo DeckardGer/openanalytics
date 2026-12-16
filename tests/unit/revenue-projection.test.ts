@@ -5,6 +5,7 @@ import {
   planCurrencyConversion,
   resolveRevenueExternalUserId,
   revenueCustomerHash,
+  revenueReferenceHash,
   type IdentityKey,
   type RevenueNormalizedObject,
 } from '@openanalytics/domain'
@@ -351,7 +352,14 @@ describe('buildRevenueEventRow — checkout hints', () => {
     // so without the hint these stay empty forever and D6 signal 2 never fires.
     const row = build({ hint })
     expect(row.checkout_session_id).toBe('cs_1')
-    expect(row.client_reference_id).toBe('user-42')
+    // The fact never holds the reference as the site sent it: a Polar
+    // `reference_id` or a Stripe `client_reference_id` is whatever the
+    // merchant put there, often their own customer id. What is kept is a
+    // site-scoped hash, good for "the same reference" and nothing else.
+    expect(row.client_reference_id).toBe(
+      revenueReferenceHash({ siteId: SITE, reference: 'user-42', key: KEY }),
+    )
+    expect(row.client_reference_id).not.toContain('user-42')
     expect(row.external_user_hash).toBe(
       externalUserIdHash({ siteId: SITE, externalUserId: 'user-42', key: KEY }).userId,
     )
@@ -371,7 +379,9 @@ describe('buildRevenueEventRow — checkout hints', () => {
       hint,
     })
     expect(row.checkout_session_id).toBe('cs_head')
-    expect(row.client_reference_id).toBe('user-head')
+    expect(row.client_reference_id).toBe(
+      revenueReferenceHash({ siteId: SITE, reference: 'user-head', key: KEY }),
+    )
   })
 
   it('falls back to the hint customer only when the charge names none', () => {
@@ -397,6 +407,31 @@ describe('buildRevenueEventRow — checkout hints', () => {
   })
 })
 
+describe('the reference hash on the fact', () => {
+  it('is site-scoped, its own purpose, and equal for equal references', () => {
+    const here = revenueReferenceHash({ siteId: SITE, reference: 'user-42', key: KEY })
+    expect(here).toMatch(/^[0-9a-f]{64}$/)
+    expect(revenueReferenceHash({ siteId: SITE, reference: ' user-42 ', key: KEY })).toBe(here)
+    // Another site's same reference is another value: no cross-site join.
+    expect(
+      revenueReferenceHash({
+        siteId: '99999999-9999-4999-8999-999999999999',
+        reference: 'user-42',
+        key: KEY,
+      }),
+    ).not.toBe(here)
+    // And it is neither the `identify()` hash nor the customer pseudonym of
+    // the same string: three purposes, three values.
+    expect(here).not.toBe(
+      externalUserIdHash({ siteId: SITE, externalUserId: 'user-42', key: KEY }).userId,
+    )
+    expect(here).not.toBe(
+      revenueCustomerHash({ siteId: SITE, customerId: 'user-42', key: KEY }).customerHash,
+    )
+    expect(revenueReferenceHash({ siteId: SITE, reference: '', key: KEY })).toBe('')
+  })
+})
+
 describe('buildRevenueEventRow — ClickHouse shapes', () => {
   it('renders instants as DateTime64(3) literals in UTC', () => {
     const row = build()
@@ -419,5 +454,14 @@ describe('buildRevenueEventRow — ClickHouse shapes', () => {
         head: head({ firstSeenAt: firstSeen, updatedAt: new Date('2026-07-30T13:00:00.000Z') }),
       }).ingested_via,
     ).toBe('webhook')
+  })
+})
+
+describe('buildRevenueEventRow — the checkout reference (Polar linking)', () => {
+  it('projects the reference the adapter read, and the empty string without one', () => {
+    const ref = 'oa_01935a6e-1234-7567-8901-234567890123'
+    const withRef = build({ head: head({ normalized: normalized({ checkout_reference: ref }) }) })
+    expect(withRef.checkout_reference).toBe(ref)
+    expect(build().checkout_reference).toBe('')
   })
 })

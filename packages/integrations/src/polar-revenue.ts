@@ -1,5 +1,7 @@
 import {
   REVENUE_SYNC_RESOURCE_KINDS,
+  TRIAL_CONVERSION_BILLING_REASON,
+  TRIAL_START_BILLING_REASON,
   isSubscriptionInterval,
   revenueObservationHash,
   type RevenueAdapter,
@@ -301,9 +303,26 @@ function referenceId(flat: unknown, nested: unknown): string {
  *    order metadata, which is what a customer following Polar's own docs will
  *    already have set.
  *
- * Raw, never hashed and never an email: the api holds no
- * `ANONYMOUS_IDENTITY_SECRET` and the worker derives the hash at projection time
- * (D6 amendment).
+ * ## The contract of what is returned, exactly
+ *
+ * The value is the MERCHANT'S, and this function does not know what it is.
+ * `reference_id` in particular is a free-form key: a site that follows Polar's
+ * checkout-link docs may have put its own customer number, an order number or
+ * a campaign tag there, with no thought of analytics. So:
+ *
+ * - It is returned raw, and never an email (no key read here holds one by
+ *   Polar's contract, and nothing derives one). Raw because the api holds no
+ *   `ANONYMOUS_IDENTITY_SECRET` and cannot hash it (D6 amendment).
+ * - It is stored raw in exactly one place: the Postgres object head. The
+ *   worker reads it there and derives two hashes, the `identify()` join key
+ *   (`external_user_hash`) and a site-scoped equality hash
+ *   (`revenueReferenceHash`), and only those reach ClickHouse.
+ * - It matches a visitor ONLY if the site also called `oa.identify()` with
+ *   the same string. A reference that matches nothing is not an error and is
+ *   not kept anywhere beyond the head.
+ * - A value of the tracker's own shape (`oa_` + UUIDv7) is not a person and
+ *   is never returned here: see `checkoutReference`.
+ * - It is never logged, never in a metric label, never in a response.
  */
 function siteReference(object: Record<string, unknown>): string {
   const customer = asRecord(object['customer'])
@@ -319,9 +338,63 @@ function siteReference(object: Record<string, unknown>): string {
   if (!metadata) return ''
   for (const key of ['oa_external_id', 'reference_id']) {
     const value = asString(metadata[key])
-    if (value !== null && value !== '') return value
+    // A checkout reference is not a person: see `checkoutReference`.
+    if (value !== null && value !== '' && !CHECKOUT_REFERENCE.test(value)) return value
   }
   return ''
+}
+
+/**
+ * The shape of the reference `oa.checkoutRef()` mints: `oa_` and a lowercase
+ * UUIDv7. Exact, so a site's own id under the same key is never taken for one.
+ *
+ * One per PAGE LOAD, not one per checkout: the tracker mints it on the first
+ * call and returns the same value until the page is left, so two checkouts
+ * started from one page carry the same reference. That is harmless for
+ * matching (both name the same visitor) and it means the reference is not
+ * single-use, so nothing here treats it as a one-time token.
+ */
+const CHECKOUT_REFERENCE =
+  /^oa_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/** Where a reference may be: OA's own key first, then the checkout-link key. */
+const CHECKOUT_REFERENCE_KEYS = ['oa_ref', 'reference_id'] as const
+
+/**
+ * The site's checkout reference on an order, or null (Polar linking).
+ *
+ * The tracker's `oa.checkoutRef()` hands the site a reference and records it
+ * against the visitor; the site puts it in the Polar checkout's metadata, as
+ * `oa_ref` on a checkout it creates or as `reference_id` on a checkout link
+ * (the one key a link copies from its query string into the checkout's
+ * metadata, https://polar.sh/docs/features/checkout/links). Polar copies
+ * checkout metadata onto the order and the subscription it creates
+ * (https://polar.sh/docs/features/checkout/session, "Metadata").
+ *
+ * A renewal order has no checkout. It carries the subscription's metadata
+ * (source, not docs: `build_subscription_order` in polarsource/polar sets the
+ * order's `user_metadata` from the subscription), and the order payload also
+ * expands its subscription, whose metadata is read as the fallback. Renewals
+ * link through their subscription in the matcher anyway; this only lets a
+ * renewal stand on its own reference when the first order is out of reach.
+ *
+ * Only a value of exactly the tracker's shape is returned, so nothing a site
+ * stores under the same key for its own purposes — a user id, an order
+ * number — is ever kept here.
+ */
+function checkoutReference(object: Record<string, unknown>): string | null {
+  const sources = [
+    asRecord(object['metadata']),
+    asRecord(asRecord(object['subscription'])?.['metadata']),
+  ]
+  for (const metadata of sources) {
+    if (!metadata) continue
+    for (const key of CHECKOUT_REFERENCE_KEYS) {
+      const value = asString(metadata[key])
+      if (value !== null && CHECKOUT_REFERENCE.test(value)) return value
+    }
+  }
+  return null
 }
 
 /**
@@ -459,8 +532,9 @@ function normalizeOrder(
   if (objectId === null || currency === null || gross === null || created === null) return null
 
   const product = asRecord(object['product'])
+  const reference = checkoutReference(object)
 
-  return {
+  const observation: RevenueObservation = {
     objectId,
     objectKind: 'charge',
     snapshotAt: created,
@@ -474,7 +548,16 @@ function normalizeOrder(
         // Stripe PaymentIntent is — so the object's own id is the join key, and
         // it is what a refund's `order_id` points back at.
         order_id: objectId,
-        checkout_session_id: asString(object['checkout_id']) ?? '',
+        // The order's own checkout, else the one that started its
+        // subscription. A renewal or the first payment after a trial has no
+        // checkout of its own, but the order expands its subscription
+        // (`OrderSubscription.checkout_id` in the OpenAPI document), and that
+        // is the checkout whose success page the buyer came back to. The
+        // matcher prefers the subscription's earliest linked payment anyway;
+        // this lets such a payment link when there is none.
+        checkout_session_id:
+          asString(object['checkout_id']) ||
+          (asString(asRecord(object['subscription'])?.['checkout_id']) ?? ''),
         client_reference_id: siteReference(object),
         customer_id: referenceId(object['customer_id'], object['customer']),
         subscription_id: referenceId(object['subscription_id'], object['subscription']),
@@ -483,6 +566,11 @@ function normalizeOrder(
       },
     ),
   }
+  // Set only when there is one: an absent field keeps the payload hash of
+  // every order stored before the field existed (`canonicalize` skips it).
+  return reference === null
+    ? observation
+    : { ...observation, normalized: { ...observation.normalized, checkout_reference: reference } }
 }
 
 /**
@@ -507,12 +595,87 @@ function normalizeOrderHint(object: Record<string, unknown>): RevenueInvoiceHint
   return {
     invoiceId: orderId,
     subscriptionId: referenceId(object['subscription_id'], object['subscription']),
-    billingReason: asString(object['billing_reason']) ?? '',
+    billingReason: orderBillingReason(object, created),
     orderId,
     chargeId: orderId,
     customerId: referenceId(object['customer_id'], object['customer']),
     occurredAt: created,
   }
+}
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+
+/** One billing interval, at its shortest (a month is 28 days here on purpose). */
+const INTERVAL_FLOOR_MS: Readonly<Record<string, number>> = {
+  day: DAY_MS,
+  week: 7 * DAY_MS,
+  month: 28 * DAY_MS,
+  year: 365 * DAY_MS,
+}
+
+/**
+ * How long after a trial ends its first paid cycle may be created.
+ *
+ * At the trial's end in the ordinary case. A trial with no payment method
+ * waits in `trial_ended` for the customer to add one, and Polar revokes it 14
+ * days after the trial ended, so a conversion can come that late and no later.
+ */
+const TRIAL_CONVERSION_GRACE_MS = 15 * DAY_MS
+
+/**
+ * An order's billing reason, with a trial's two orders told apart.
+ *
+ * Polar's own word, except in two cases the word gets wrong for a trial (see
+ * `TRIAL_START_BILLING_REASON`). Both are decided from this one order and the
+ * subscription it expands, nothing else, so the answer cannot depend on which
+ * other orders have been imported:
+ *
+ * - **The trial start.** `subscription_create`, a net amount of zero, and a
+ *   subscription whose trial ends after the order was created. A free first
+ *   period that is not a trial (a 100% discount, a free product) has no
+ *   `trial_end` and stays `subscription_create`.
+ * - **The trial's first paid cycle.** `subscription_cycle`, an amount above
+ *   zero, and created in the window that starts when the trial ends and is
+ *   shorter than one billing interval (and than the 15 days a card-less trial
+ *   can wait). One interval is the bound that matters: the SECOND cycle is
+ *   created a whole interval after the trial ended, so it is never inside it,
+ *   and a renewal years into a subscription that once had a trial is nowhere
+ *   near. That is the protection for a history that was imported in part: an
+ *   old subscription's cycles are never promoted just because its first
+ *   orders are missing.
+ *
+ * A subscription the order does not expand, or one with no trial dates, keeps
+ * Polar's word. So does a day-interval subscription's late card-less
+ * conversion, which the one-interval bound gives up on rather than risk
+ * calling the second day's renewal a conversion.
+ */
+function orderBillingReason(object: Record<string, unknown>, created: Date): string {
+  const reason = asString(object['billing_reason']) ?? ''
+  const subscription = asRecord(object['subscription'])
+  const trialEnd = isoToDate(subscription?.['trial_end'])
+  if (subscription === null || trialEnd === null) return reason
+  const net = asInteger(object['net_amount'])
+  if (net === null) return reason
+
+  if (reason === 'subscription_create') {
+    return net === 0 && trialEnd.getTime() > created.getTime() ? TRIAL_START_BILLING_REASON : reason
+  }
+  if (reason === 'subscription_cycle' && net > 0) {
+    const interval = asString(subscription['recurring_interval']) ?? ''
+    const count = asInteger(subscription['recurring_interval_count']) ?? 1
+    const oneInterval = (INTERVAL_FLOOR_MS[interval] ?? DAY_MS) * Math.max(1, count)
+    const sinceTrialEnd = created.getTime() - trialEnd.getTime()
+    // An hour of slack before: the cycle is created by a scheduler and the
+    // two clocks are not one clock.
+    if (
+      sinceTrialEnd >= -HOUR_MS &&
+      sinceTrialEnd < Math.min(oneInterval, TRIAL_CONVERSION_GRACE_MS)
+    ) {
+      return TRIAL_CONVERSION_BILLING_REASON
+    }
+  }
+  return reason
 }
 
 // --- Subscriptions -----------------------------------------------------------

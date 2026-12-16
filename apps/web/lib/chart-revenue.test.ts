@@ -256,6 +256,29 @@ describe("who gets revenue bars", () => {
     expect(d.revenueTimeseries).toHaveBeenCalledWith("s", RANGE, expect.objectContaining({ resolution: "day" }))
   })
 
+  it("asks for the revenue of the screen's filter, when there is one", async () => {
+    // The bars follow the chips: the payments of the visits the filter
+    // selects. No filter, no parameter, and the read stays on the rollup.
+    const filtered = deps(undefined, [])
+    await loadChartRevenue(
+      { siteId: "s", role: "owner", range: RANGE, grain: "day", filters: '[{"dimension":"country"}]' },
+      filtered
+    )
+    expect(filtered.revenueTimeseries).toHaveBeenCalledWith(
+      "s",
+      RANGE,
+      expect.objectContaining({ filters: '[{"dimension":"country"}]' })
+    )
+
+    const plain = deps(undefined, [])
+    await loadChartRevenue({ siteId: "s", role: "owner", range: RANGE, grain: "day" }, plain)
+    expect(plain.revenueTimeseries).toHaveBeenCalledWith(
+      "s",
+      RANGE,
+      expect.not.objectContaining({ filters: expect.anything() })
+    )
+  })
+
   it("asks nothing at minute grain", async () => {
     const d = deps()
     expect(await loadChartRevenue({ siteId: "s", role: "owner", range: RANGE, grain: "minute" }, d)).toBeNull()
@@ -319,14 +342,22 @@ describe("the tooltip's revenue section", () => {
     })
   })
 
-  it("has no revenue per visitor under a filter, and says revenue isn't filtered", () => {
+  it("divides filtered revenue by filtered visitors, with nothing to apologise for", () => {
+    // Under a filter both halves are the selected visits', so the figure is
+    // the same statement it is without one. There is no "isn't filtered" note
+    // because there is no unfiltered number on the screen.
     const model = revenueTooltipModel(
       bucket({ netMinor: 3800, grossMinor: 5000, refundMinor: 1200, sales: 2 }),
-      100,
-      { filtered: true }
+      100
     )
-    expect(model.lines.map((line) => line.label)).toEqual(["Gross", "Refunds"])
-    expect(model.notes).toEqual(["Revenue isn't filtered."])
+    expect(model.lines.map((line) => line.label)).toEqual([
+      "Gross",
+      "Refunds",
+      "Revenue per visitor",
+    ])
+    expect(model.notes).toEqual([])
+    // The option that used to switch the figure off is gone.
+    expect(revenueTooltipModel.length).toBe(2)
   })
 
   it("has no revenue per visitor without visitors", () => {

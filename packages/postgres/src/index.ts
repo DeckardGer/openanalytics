@@ -311,6 +311,7 @@ export {
 } from './repositories/revenue-match-hints.ts'
 
 export {
+  advanceRevenueAttributionReplay,
   advanceRevenueAttributionWatermark,
   advanceRevenueRollupRecompute,
   claimRevenueAttributionSite,
@@ -319,9 +320,11 @@ export {
   listSitesForRevenueAttribution,
   markRevenueRollupRecompute,
   readOldestChangedRevenueChargeOccurrence,
+  readOldestUnprojectedRevenueChargeUpdate,
   readOldestChangedRevenueObjectOccurrence,
   readOldestRevenueAttributionWatermark,
   releaseRevenueAttributionSite,
+  requestRevenueAttributionReplay,
   type RevenueAttributionClaim,
   type RevenueAttributionStateRow,
 } from './repositories/revenue-attribution.ts'

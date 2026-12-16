@@ -7,6 +7,7 @@ import {
   planCurrencyConversion,
   resolveRevenueExternalUserId,
   revenueCustomerHash,
+  revenueReferenceHash,
   type CurrencyConversionPlan,
   type IdentityKey,
   type RateAtDate,
@@ -441,10 +442,20 @@ export function buildRevenueEventRow(input: BuildRevenueEventRowInput): RevenueE
       normalized.checkout_session_id !== ''
         ? normalized.checkout_session_id
         : (input.hint?.checkoutSessionId ?? ''),
-    client_reference_id:
-      normalized.client_reference_id !== ''
-        ? normalized.client_reference_id
-        : (input.hint?.clientReferenceId ?? ''),
+    // A site-scoped hash, never the reference as the site sent it. The value
+    // is the merchant's own id for a person (a Polar `reference_id`, a Stripe
+    // `client_reference_id`), and all the fact ever needs of it is equality.
+    // The raw value stays in the Postgres head, where the worker reads it to
+    // derive this and `external_user_hash`. See `revenueReferenceHash`.
+    client_reference_id: revenueReferenceHash({
+      siteId: head.siteId,
+      reference:
+        normalized.client_reference_id !== ''
+          ? normalized.client_reference_id
+          : (input.hint?.clientReferenceId ?? ''),
+      key: input.identityKey,
+    }),
+    checkout_reference: normalized.checkout_reference ?? '',
     subscription_id: normalized.subscription_id,
     product_id: normalized.product_id,
     product_name: normalized.product_name,

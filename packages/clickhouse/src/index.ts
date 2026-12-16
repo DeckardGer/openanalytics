@@ -171,15 +171,18 @@ export {
 
 export {
   DEFAULT_REVENUE_ATTRIBUTIONS_TIMEOUT_MS,
+  ID_LIST_REQUEST_BUDGET_BYTES,
   REVENUE_ATTRIBUTIONS_TABLE,
   createRevenueAttributionsStore,
   revenueAttributionsToken,
+  sliceByEncodedSize,
   type ConversionSignalRow,
   type RevenueAttributionRow,
   type RevenueAttributionsStore,
   type RevenueAttributionsStoreOptions,
   type SessionTouchpointRow,
   type StoredAttributionRow,
+  type SubscriptionAnchorRow,
 } from './revenue-attributions.ts'
 
 export {

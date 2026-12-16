@@ -1,5 +1,6 @@
 "use client";
 
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { scaleLinear } from "@visx/scale";
 import { motion } from "motion/react";
 import * as React from "react";
@@ -69,15 +70,24 @@ export function useOverviewRevenue(
 ): { points: RevenueTimeseriesPoint[] | null; settled: boolean } {
   const summary = useSiteSummary();
   const site = summary.site;
+  // The bars follow the screen's filter, like the line they sit behind.
+  const { filtersParam } = useAnalyticsFilters();
   const load = React.useCallback(
     async (signal: AbortSignal): Promise<RevenueTimeseriesPoint[] | null> => {
       if (!site || hold) return new Promise<RevenueTimeseriesPoint[] | null>(() => {});
       return loadChartRevenue(
-        { siteId: site.site_id, role: site.role, range, grain, signal },
+        {
+          siteId: site.site_id,
+          role: site.role,
+          range,
+          grain,
+          signal,
+          ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+        },
         LIVE_API ? LIVE_DEPS : MOCK_DEPS
       );
     },
-    [site, range, grain, hold]
+    [site, range, grain, hold, filtersParam]
   );
   const resource = useApiResource(load);
   return {

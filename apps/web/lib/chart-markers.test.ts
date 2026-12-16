@@ -104,6 +104,27 @@ describe("who gets sale markers", () => {
     expect(result.sales).toHaveLength(1)
   })
 
+  it("marks the sales of the screen's filter, when there is one", async () => {
+    const filtered = deps(ACTIVE, { transactions: [tx()] })
+    await loadChartMarkers(
+      { siteId: "s", role: "owner", range: RANGE, filters: '[{"dimension":"country"}]' },
+      filtered
+    )
+    expect(filtered.revenueTransactions).toHaveBeenCalledWith(
+      "s",
+      RANGE,
+      expect.objectContaining({ filters: '[{"dimension":"country"}]' })
+    )
+
+    const plain = deps(ACTIVE, { transactions: [tx()] })
+    await loadChartMarkers({ siteId: "s", role: "owner", range: RANGE }, plain)
+    expect(plain.revenueTransactions).toHaveBeenCalledWith(
+      "s",
+      RANGE,
+      expect.not.objectContaining({ filters: expect.anything() })
+    )
+  })
+
   it("turns a failed revenue read into no sale markers, and keeps the mentions", async () => {
     const forbidden = deps(new Error("403"), { mentions: [{ id: "m" } as Mention] })
     const a = await loadChartMarkers({ siteId: "s", role: "owner", range: RANGE }, forbidden)

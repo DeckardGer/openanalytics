@@ -242,6 +242,41 @@ describe("the card's caveat", () => {
     )
   })
 
+  it("says, under a filter, whose revenue the rows carry and what was left out", () => {
+    const text = rowRevenueCaveat({
+      entryPages: false,
+      unconverted: false,
+      leftOut: "3 payments not attributed, left out",
+    })
+    expect(text).toBe(
+      "Revenue, including renewals, is credited to the visit's last source before the purchase. Filtered like the rows: 3 payments not attributed, left out."
+    )
+    // Nothing is added when the filter left nothing out, or there is none.
+    expect(rowRevenueCaveat({ entryPages: false, unconverted: false, leftOut: null })).toBe(
+      rowRevenueCaveat({ entryPages: false, unconverted: false })
+    )
+  })
+
+  it("carries what the filtered read left out from the response to the card", () => {
+    const filtered = joinAttribution({
+      ...response("referrer_domain", [row("google.com", 4_000)]),
+      meta: {
+        revenue: {
+          filter: {
+            basis: "last_touch_visit",
+            left_out: 3,
+            left_out_unit: "payments",
+            adjustments_left_out: 0,
+            outside_reach: 0,
+            adjustments_outside_reach: 0,
+          },
+        },
+      },
+    })
+    expect(filtered.filter?.left_out).toBe(3)
+    expect(joinAttribution(response("referrer_domain", [])).filter).toBeNull()
+  })
+
   it("adds one sentence when a row leaves orders out", () => {
     const text = rowRevenueCaveat({ entryPages: false, unconverted: true })
     expect(text.startsWith("Revenue, including renewals,")).toBe(true)
@@ -295,8 +330,20 @@ describe("when the card holds its revenue read", () => {
     expect(rowRevenueHold({ ...base, rangePending: true })).toBe(true)
   })
 
-  it("is hidden under a filter, which the attribution cannot apply", () => {
-    expect(rowRevenueHold({ ...base, filtered: true })).toBe(true)
+  it("reads under a filter too, which the attribution now applies", () => {
+    expect(rowRevenueHold({ ...base, filtered: true })).toBe(false)
+  })
+
+  it("skips a filtered range over 92 days, the filtered reads' cap", () => {
+    const days = (n: number) => ({
+      from: "2025-01-01T00:00:00.000Z",
+      to: new Date(Date.parse("2025-01-01T00:00:00.000Z") + n * 86_400_000).toISOString(),
+      timezone: "UTC",
+    })
+    expect(rowRevenueHold({ ...base, filtered: true, range: days(92) })).toBe(false)
+    expect(rowRevenueHold({ ...base, filtered: true, range: days(93) })).toBe(true)
+    // Unfiltered, the same range is still served.
+    expect(rowRevenueHold({ ...base, range: days(93) })).toBe(false)
   })
 
   it("skips a range over 400 days, which the api refuses", () => {
@@ -320,6 +367,16 @@ describe("one attribution read per cut and range", () => {
     dimension,
     touch: "last" as const,
     limit: ROW_REVENUE_LIMIT,
+  })
+
+  it("keeps a filtered read apart from the unfiltered one of the same cut", async () => {
+    const read = vi.fn(async () => RESPONSE)
+    const cached = sharedAttribution(read)
+    await cached("s", RANGE, options("referrer_domain"))
+    await cached("s", RANGE, { ...options("referrer_domain"), filters: "[1]" })
+    await cached("s", RANGE, { ...options("referrer_domain"), filters: "[2]" })
+    await cached("s", RANGE, { ...options("referrer_domain"), filters: "[1]" })
+    expect(read).toHaveBeenCalledTimes(3)
   })
 
   it("answers a cut the page has read from the first read", async () => {
@@ -469,6 +526,36 @@ describe("who gets revenue on the rows", () => {
       "s",
       RANGE,
       expect.objectContaining({ limit: 500 })
+    )
+  })
+
+  it("passes the screen's filter to the attribution, and nothing without one", async () => {
+    const filtered = deps()
+    await loadRowRevenue(
+      {
+        siteId: "s",
+        role: "owner",
+        range: RANGE,
+        dimension: "referrer_domain",
+        filters: '[{"dimension":"country"}]',
+      },
+      filtered
+    )
+    expect(filtered.attribution).toHaveBeenCalledWith(
+      "s",
+      RANGE,
+      expect.objectContaining({ filters: '[{"dimension":"country"}]' })
+    )
+
+    const plain = deps()
+    await loadRowRevenue(
+      { siteId: "s", role: "owner", range: RANGE, dimension: "referrer_domain" },
+      plain
+    )
+    expect(plain.attribution).toHaveBeenCalledWith(
+      "s",
+      RANGE,
+      expect.not.objectContaining({ filters: expect.anything() })
     )
   })
 

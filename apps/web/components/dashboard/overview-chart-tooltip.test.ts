@@ -66,13 +66,13 @@ describe("the overview chart's day tooltip", () => {
     expect(out).not.toMatch(/Sales \d/)
   })
 
-  it("drops revenue per visitor under a filter and says why", () => {
+  it("never says revenue isn't filtered: under a filter it is", () => {
     const out = text(
-      render({ filtered: true, revenue: bucket({ netMinor: 3800, grossMinor: 3800, sales: 2 }) })
+      render({ revenue: bucket({ netMinor: 3800, grossMinor: 3800, sales: 2 }) })
     )
     expect(out).toContain("Revenue €38.00")
-    expect(out).not.toContain("Revenue per visitor")
-    expect(out).toContain("Revenue isn't filtered.")
+    expect(out).toContain("Revenue per visitor")
+    expect(out).not.toContain("isn't filtered")
   })
 
   it("has no revenue per visitor without visitors", () => {

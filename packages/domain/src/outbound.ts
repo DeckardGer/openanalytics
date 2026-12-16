@@ -1,5 +1,9 @@
-import { OUTBOUND_LINK_EVENT, type EventProperties } from '@openanalytics/contracts'
-import { sanitizeProperties } from './event-sanitize.ts'
+import {
+  CHECKOUT_RETURN_EVENT,
+  OUTBOUND_LINK_EVENT,
+  type EventProperties,
+} from '@openanalytics/contracts'
+import { LINKING_QUERY_KEYS, sanitizeProperties } from './event-sanitize.ts'
 import { canonicalReferrerHost, referrerPathForDisplay } from './referrer.ts'
 
 /**
@@ -80,7 +84,20 @@ export function sanitizeEventProperties(
   properties: Readonly<Record<string, unknown>>,
   options: { redactQueryKeys?: readonly string[] } = {},
 ): EventProperties {
-  return name === OUTBOUND_LINK_EVENT
-    ? normalizeOutboundProperties(properties)
-    : sanitizeProperties(properties, options).properties
+  if (name === OUTBOUND_LINK_EVENT) return normalizeOutboundProperties(properties)
+  const sanitized = sanitizeProperties(properties, options).properties
+  // The success-page link carries a query value (`checkout_id`) as its
+  // `order_id`. A site that redacts that key has said the value is not to be
+  // stored, under any name. The tracker already holds it back; this is the
+  // half that holds when the client is an older bundle or not the tracker.
+  if (
+    name === CHECKOUT_RETURN_EVENT &&
+    (options.redactQueryKeys ?? []).some((key) =>
+      LINKING_QUERY_KEYS.includes(key.trim().toLowerCase()),
+    )
+  ) {
+    const { order_id: _dropped, ...rest } = sanitized
+    return rest
+  }
+  return sanitized
 }

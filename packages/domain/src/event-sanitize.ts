@@ -188,6 +188,10 @@ export const OPAQUE_ID_PROPERTY_KEYS: readonly string[] = ['order_id']
 /** The longest value the `order_id` exemption covers. */
 export const OPAQUE_ID_MAX_LENGTH = 128
 
+/** A whole UUID, optionally with the tracker's `oa_` checkout-reference prefix. */
+const OPAQUE_UUID_PATTERN =
+  /^(?:oa_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /** Whether this property key carries an opaque provider id by convention. */
 export function isOpaqueIdPropertyKey(key: string): boolean {
   return OPAQUE_ID_PROPERTY_KEYS.includes(key.trim().toLowerCase())
@@ -214,6 +218,13 @@ export interface RedactOptions {
  */
 export function redactSensitiveText(value: string, options: RedactOptions = {}): string {
   if (options.allowOpaqueId !== true && looksLikeOpaqueToken(value)) return PII_REDACTED
+  // A whole UUID under an opaque-id key is kept as it is. Polar's order and
+  // checkout ids are UUIDs, and so is the tracker's checkout reference
+  // (`oa_` + UUIDv7): in hex a decimal digit is ten chances in sixteen, so a
+  // run of nine through the dashes is common, and the digit-run rule below cut
+  // those ids in half so they could never match. Nothing secret or personal is
+  // written in the 8-4-4-4-12 shape, so no explicit rule has anything to find.
+  if (options.allowOpaqueId === true && OPAQUE_UUID_PATTERN.test(value)) return value
 
   let out = value.replace(EMAIL_PATTERN, PII_REDACTED)
   for (const pattern of TOKEN_PATTERNS) out = out.replace(pattern, PII_REDACTED)
@@ -233,6 +244,24 @@ function isRedactedQueryKey(key: string, extra: readonly string[]): boolean {
   return /(pass(word|wd)?|secret|token|auth|session|email|phone|credential|signature)/i.test(
     normalized,
   )
+}
+
+/**
+ * Query keys whose value is a payment-linking hint, never part of a stored
+ * address: Polar's success-page `checkout_id`.
+ *
+ * The tracker sends the id on its own, as `oa:purchase`, and only for a site
+ * with attributed revenue on. Left in the address it would be stored with
+ * linking OFF too, in `page.url` and again in the next page's referrer, which
+ * is exactly what the switch says does not happen. Dropped here as well as in
+ * the tracker, because this is the half that holds for a client that is not
+ * the tracker. It is not a sensitive PROPERTY key: a site's own
+ * `{ checkout_id }` property is the site's to send.
+ */
+export const LINKING_QUERY_KEYS: readonly string[] = ['checkout_id']
+
+function isLinkingQueryKey(key: string): boolean {
+  return LINKING_QUERY_KEYS.includes(key.trim().toLowerCase())
 }
 
 export interface SanitizedUrl {
@@ -277,7 +306,7 @@ export function sanitizeUrl(
 
   const kept = new URLSearchParams()
   for (const [key, value] of [...parsed.searchParams.entries()]) {
-    if (isRedactedQueryKey(key, extra)) {
+    if (isRedactedQueryKey(key, extra) || isLinkingQueryKey(key)) {
       droppedQueryKeys.push(key)
       continue
     }

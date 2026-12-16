@@ -53,7 +53,7 @@ export type PosterSessions = {
 };
 
 export type PosterRevenue = {
-  /** Keyed without filters: the revenue tile never takes one. */
+  /** Keyed like the counts: the revenue tile follows the filter too. */
   key: PosterKey;
   /** `null` when no provider is connected or the caller may not read it. */
   netMinor: number | null;

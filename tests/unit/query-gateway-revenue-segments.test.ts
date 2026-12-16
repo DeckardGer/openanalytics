@@ -122,11 +122,27 @@ describe('the SQL', () => {
     }
   })
 
+  it("reads the visitors' sessions in table order, latest version first, retraction after", () => {
+    // The visitor side of the grid is every session of the range. Five
+    // `argMax` states per session, held for the whole query, was about twice
+    // the memory of the ordered form for the same rows (0013 names both).
+    for (const sql of both()) {
+      const select = sql.indexOf('ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC')
+      expect(select).toBeGreaterThan(-1)
+      const pick = sql.indexOf('LIMIT 1 BY sfv.site_id, sfv.session_id', select)
+      expect(pick).toBeGreaterThan(select)
+      // The retraction is tested on the version that was picked, outside it.
+      expect(sql.indexOf('WHERE s.retracted = 0', pick)).toBeGreaterThan(pick)
+      expect(sql).not.toMatch(/argMax\(sfv\.referrer_domain, sfv\.version\)/)
+      expect(sql).not.toMatch(/argMax\(sfv\.visitor_id, sfv\.version\)/)
+    }
+  })
+
   it('keys a segment on the session entry: referrer, country, device', () => {
     for (const sql of both()) {
-      expect(sql).toMatch(/argMax\(sfv\.referrer_domain, sfv\.version\)/)
-      expect(sql).toMatch(/argMax\(sfv\.country, sfv\.version\)/)
-      expect(sql).toMatch(/argMax\(sfv\.device_type, sfv\.version\)/)
+      expect(sql).toMatch(/sfv\.referrer_domain AS src/)
+      expect(sql).toMatch(/sfv\.country AS ctry|argMax\(sfv\.country, sfv\.version\)/)
+      expect(sql).toMatch(/sfv\.device_type AS dev|argMax\(sfv\.device_type, sfv\.version\)/)
       // A buyer's segment is their last touch: its referrer off the
       // attribution, its country and device off that session.
       expect(sql).toMatch(/argMax\(ra\.lt_referrer_domain, ra\.version\)/)

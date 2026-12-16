@@ -450,3 +450,15 @@ and SELECT on `crawler_hits` (SELECT because ClickHouse checks the inserting
 user's SELECT on a view's source), which takes effect on a container recreate.
 The published crawler address ranges it is verified against live in Postgres
 (`crawler_ip_ranges`, Postgres migration 0054).
+
+### 0034 — the checkout reference on the revenue fact
+
+| Version | Subject                                                                                                                                |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 0034    | `revenue_events.checkout_reference` and `revenue_attributions.subscription_id` with its skip index (`ALTER … ADD COLUMN`, `ADD INDEX`) |
+
+The `oa_`-prefixed reference `oa.checkoutRef()` hands the site, read back off
+the provider's checkout metadata, so the attribution job can join a payment to
+the `oa:checkout` conversion that recorded the same reference. Only that exact
+shape is ever stored. No new grant: the worker already inserts into
+`revenue_events`.

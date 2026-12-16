@@ -1,4 +1,4 @@
-import { ApiError, buildCursorPage } from '@openanalytics/contracts'
+import { ApiError, LINKING_EVENT_NAMES, buildCursorPage } from '@openanalytics/contracts'
 import type { components } from '@openanalytics/contracts'
 import {
   classifyChannel,
@@ -33,6 +33,7 @@ import {
   revenueSegmentsStatus,
   revenueSiteRates,
   withholdBesideLoneHidden,
+  isEventFilterDimension,
   normalizeFilters,
   type ResolvedAnalyticsFilter,
   mergeSessionLayers,
@@ -62,6 +63,7 @@ import {
 import {
   FILTERABLE_REPORT_SLUGS,
   FILTERED_MAX_SPAN_DAYS,
+  REVENUE_FILTER_REACH_DAYS,
   IMPORT_RUN_OPERATIONS,
   TIMEZONE_OPERATIONS,
   customEventPropertiesOperationFor,
@@ -309,6 +311,12 @@ export interface RevenueRequest extends CacheEpochScoped {
   /** The site's `reporting_currency`, from the row the middleware already read. */
   readonly reportingCurrency: string
   readonly connection: RevenueConnectionInput
+  /**
+   * The session filter, already parsed. With one, the read answers for the
+   * payments whose last-touch visit the filter selects (`#revenueFilter`);
+   * absent or empty is the read as it always was, on the rollups.
+   */
+  readonly filters?: readonly AnalyticsFilter[] | undefined
 }
 
 export interface RevenueSummaryRequest extends RevenueRequest {
@@ -657,6 +665,12 @@ export class AnalyticsService {
         },
       })
     }
+    this.#refuseWideFilteredRange(range)
+    return filtered
+  }
+
+  /** `RANGE_TOO_LARGE` for a filtered range past the fact path's cap (D-F5). */
+  #refuseWideFilteredRange(range: { from: string; to: string }): void {
     const spanDays = (Date.parse(range.to) - Date.parse(range.from)) / 86_400_000
     if (spanDays > FILTERED_MAX_SPAN_DAYS) {
       throw new ApiError(
@@ -671,7 +685,6 @@ export class AnalyticsService {
         },
       )
     }
-    return filtered
   }
 
   /**
@@ -711,6 +724,9 @@ export class AnalyticsService {
     filters: readonly AnalyticsFilter[],
     range: { from: string; to: string },
     cacheEpoch: number | undefined,
+    // How far before the range a selected session may have begun: a session
+    // cap for the traffic reads, the revenue reach for a payment's visit.
+    reachMs = 86_400_000,
   ): Promise<readonly ResolvedAnalyticsFilter[]> {
     if (!hasChannelFilter(filters)) return filters as readonly ResolvedAnalyticsFilter[]
     const result = await this.#gateway.query<Record<string, unknown>>(
@@ -719,7 +735,7 @@ export class AnalyticsService {
         site_id: siteId,
         // A session that began up to a session cap before the range can own
         // events inside it, and the filtered reads select it.
-        from: new Date(Date.parse(range.from) - 86_400_000).toISOString(),
+        from: new Date(Date.parse(range.from) - reachMs).toISOString(),
         to: range.to,
       },
       { cacheEpoch },
@@ -1596,7 +1612,12 @@ export class AnalyticsService {
     return {
       meta,
       items: mergeImportedRows(
-        rows.map((row) => decorateCustomEventRow(mapCustomEventRow(row), samples)),
+        rows
+          .map((row) => decorateCustomEventRow(mapCustomEventRow(row), samples))
+          // The tracker's linking events (`oa:purchase`, `oa:checkout`) are
+          // stored as conversions and are not ones the site tracked: beside
+          // the site's own purchase event they would show every sale twice.
+          .filter((row) => !LINKING_EVENT_NAMES.includes(row.event_name)),
         imported.map(mapImportedCustomEventRow),
         {
           keyOf: (row) => customEventKey(row.event_name, row.event_type),
@@ -2147,7 +2168,21 @@ export class AnalyticsService {
           window_ms: req.windowMs,
           with_revenue: req.withRevenue,
           ...(filters.length > 0
-            ? { filters: await this.#gatewayFilters(req.siteId, filters, range, req.cacheEpoch) }
+            ? {
+                filters: await this.#gatewayFilters(
+                  req.siteId,
+                  filters,
+                  range,
+                  req.cacheEpoch,
+                  // A channel clause becomes the source tuples of a window.
+                  // With money on the steps, the statement also selects
+                  // PAYMENTS by their visit, and reaches 31 days back for it
+                  // (`REVENUE_FILTER_REACH_DAYS`). Resolved over the funnel's
+                  // own day of lookback, a visit from last week had no tuple
+                  // in the list and its payment silently failed the clause.
+                  req.withRevenue ? REVENUE_FILTER_REACH_DAYS * 86_400_000 : undefined,
+                ),
+              }
             : {}),
         },
         { cacheEpoch: req.cacheEpoch },
@@ -2418,15 +2453,120 @@ export class AnalyticsService {
     })
   }
 
-  /** The connection facts the route reads from Postgres and threads in. */
-  #revenueMeta(connection: RevenueConnectionInput): Schemas['RevenueConnectionMeta'] {
+  /**
+   * The connection facts the route reads from Postgres and threads in, and —
+   * on a filtered read — what the filter left out (`#revenueLeftOut`).
+   */
+  #revenueMeta(
+    connection: RevenueConnectionInput,
+    filter: Schemas['RevenueFilterMeta'] | null = null,
+  ): Schemas['RevenueConnectionMeta'] {
     return {
       provider: connection.provider,
       connection_status: connection.connectionStatus,
       last_synced_at: connection.lastSyncedAt,
       last_webhook_at: connection.lastWebhookAt,
       rollup_through: connection.rollupThrough,
+      filter,
     }
+  }
+
+  // ---- Revenue under a filter --------------------------------------------
+  //
+  // One rule for every revenue read: a payment belongs to the visit it is
+  // attributed to at LAST touch, and a filtered read answers for the payments
+  // of the visits the filter selects. A refund or a dispute follows its
+  // charge. A payment with no visit to check is left out and counted in
+  // `meta.revenue.filter`. The statements are the gateway's
+  // `analytics.filtered_revenue_*` / `filtered_lifetime_value_*` family; the
+  // header of that block is the long form of this paragraph.
+
+  /**
+   * The filter of a revenue request as the gateway takes it for one range, or
+   * `null` for an unfiltered read — which then issues exactly the statement
+   * it always issued.
+   *
+   * Refuses a range past the fact path's cap by name, like every filtered
+   * read. Channels are resolved over the visits a payment of the range can
+   * name: the range and the revenue reach before it.
+   */
+  async #revenueFilter(
+    req: RevenueRequest,
+    range: { from: string; to: string },
+  ): Promise<readonly ResolvedAnalyticsFilter[] | null> {
+    const filters = normalizeFilters(req.filters ?? [])
+    if (!hasActiveFilters(filters)) return null
+    this.#refuseWideFilteredRange(range)
+    return await this.#gatewayFilters(
+      req.siteId,
+      filters,
+      range,
+      req.cacheEpoch,
+      REVENUE_FILTER_REACH_DAYS * 86_400_000,
+    )
+  }
+
+  /** The filtered twin of a revenue operation; every one of them has one. */
+  #filteredRevenueOperation(operation: string): string {
+    const filtered = filteredOperationFor(operation)
+    if (filtered === null) throw new Error(`no filtered twin for ${operation}`)
+    return filtered
+  }
+
+  /**
+   * How many payments of the range a filtered read could not check against a
+   * visit, and therefore left out.
+   *
+   * Independent of the filter itself — whether a payment HAS a visit is not
+   * something a clause can change — so every card of a filtered dashboard
+   * shares one cached answer per range. Never degraded to zero: a failure
+   * here fails the read, because "nothing was left out" is a claim.
+   */
+  async #revenueLeftOut(
+    req: RevenueRequest,
+    range: { from: string; to: string },
+  ): Promise<Schemas['RevenueFilterMeta']> {
+    const result = await this.#gateway.query<Record<string, unknown>>(
+      'analytics.revenue_filter_left_out',
+      // The read's own range, exactly. Widened to the quarter hours around it
+      // (what this sent before), the count took in payments the read it
+      // annotates never looked at.
+      { site_id: req.siteId, from: range.from, to: range.to },
+      { cacheEpoch: req.cacheEpoch },
+    )
+    // A visit beyond the reach is uncheckable only for a clause answered from
+    // a window: an event-scoped one (the events scanned) or a channel (the
+    // source tuples enumerated). A session-attribute filter reads the visit.
+    const reach = normalizeFilters(req.filters ?? []).some(
+      (filter) => isEventFilterDimension(filter.dimension) || filter.dimension === 'channel',
+    )
+    return {
+      basis: 'last_touch_visit',
+      left_out_unit: 'payments',
+      left_out: num(result.rows[0]?.['payments']),
+      adjustments_left_out: num(result.rows[0]?.['adjustments']),
+      outside_reach: reach ? num(result.rows[0]?.['payments_outside_reach']) : 0,
+      adjustments_outside_reach: reach ? num(result.rows[0]?.['adjustments_outside_reach']) : 0,
+    }
+  }
+
+  /**
+   * The same, for lifetime value: the customers whose FIRST payment has no
+   * visit to check. Read off the filtered summary statement, which the
+   * summary card of the same range has usually just cached.
+   */
+  async #lifetimeValueLeftOut(
+    req: RevenueRequest,
+    range: { from: string; to: string },
+    asOf: string,
+    filters: readonly ResolvedAnalyticsFilter[],
+  ): Promise<Schemas['RevenueFilterMeta']> {
+    const result = await this.#gateway.query<Record<string, unknown>>(
+      'analytics.filtered_lifetime_value_summary',
+      { site_id: req.siteId, from: range.from, to: range.to, as_of: asOf, filters },
+      { cacheEpoch: req.cacheEpoch },
+    )
+    return lifetimeValueFilterMeta(result.rows[0])
   }
 
   /**
@@ -2444,17 +2584,14 @@ export class AnalyticsService {
   async revenueSummary(req: RevenueSummaryRequest): Promise<Schemas['RevenueSummaryResponse']> {
     const resolved = resolveRevenue(req)
     if (!resolved.servable) this.#notServable(resolved.reason)
+    const range = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
+    const filter = await this.#revenueFilter(req, range)
 
-    const [primary, unconverted, freshness] = await Promise.all([
-      this.#queryRevenueTotals(resolved.summaryOperation, req, {
-        from: resolved.effectiveFrom,
-        to: resolved.effectiveTo,
-      }),
-      this.#queryRevenueUnconverted(req, {
-        from: resolved.effectiveFrom,
-        to: resolved.effectiveTo,
-      }),
+    const [primary, unconverted, freshness, leftOut] = await Promise.all([
+      this.#queryRevenueTotals(resolved.summaryOperation, req, range, filter),
+      this.#queryRevenueUnconverted(req, range, filter),
       this.#freshness(req.siteId, req.cacheEpoch, null),
+      filter === null ? null : this.#revenueLeftOut(req, range),
     ])
 
     let comparison: Schemas['RevenueSummaryResponse']['comparison'] = null
@@ -2473,7 +2610,16 @@ export class AnalyticsService {
       if (prev) {
         comparisonRange = prev
         comparison = {
-          totals: (await this.#queryRevenueTotals(resolved.summaryOperation, req, prev)).totals,
+          totals: (
+            await this.#queryRevenueTotals(
+              resolved.summaryOperation,
+              req,
+              prev,
+              // Per range: a comparison period has its own visits, and so its
+              // own channels.
+              filter === null ? null : await this.#revenueFilter(req, prev),
+            )
+          ).totals,
         }
       }
     }
@@ -2496,7 +2642,7 @@ export class AnalyticsService {
           // converted" when it means "we could not find out".
           partial: unconverted.degraded,
         }),
-        revenue: this.#revenueMeta(req.connection),
+        revenue: this.#revenueMeta(req.connection, leftOut),
       },
       totals: primary.totals,
       comparison,
@@ -2508,6 +2654,7 @@ export class AnalyticsService {
     operation: string,
     req: RevenueRequest,
     range: { from: string; to: string },
+    filter: readonly ResolvedAnalyticsFilter[] | null = null,
   ): Promise<{
     totals: Schemas['RevenueTotals']
     truncated: boolean
@@ -2516,9 +2663,16 @@ export class AnalyticsService {
     if (Date.parse(range.to) <= Date.parse(range.from)) {
       return { totals: emptyRevenueTotals(req.reportingCurrency), truncated: false, cached: false }
     }
+    // Unfiltered: the rollup, as ever. Filtered: the same measures from the
+    // facts of the selected visits, at the same grain's alignment.
     const result = await this.#gateway.query<Record<string, unknown>>(
-      operation,
-      { site_id: req.siteId, from: range.from, to: range.to },
+      filter === null ? operation : this.#filteredRevenueOperation(operation),
+      {
+        site_id: req.siteId,
+        from: range.from,
+        to: range.to,
+        ...(filter === null ? {} : { filters: filter }),
+      },
       { cacheEpoch: req.cacheEpoch },
     )
     const row = result.rows[0]
@@ -2545,12 +2699,20 @@ export class AnalyticsService {
   async #queryRevenueUnconverted(
     req: RevenueRequest,
     range: { from: string; to: string },
+    filter: readonly ResolvedAnalyticsFilter[] | null = null,
   ): Promise<{ rows: Schemas['RevenueUnconvertedCurrency'][]; degraded: boolean }> {
     if (Date.parse(range.to) <= Date.parse(range.from)) return { rows: [], degraded: false }
     try {
       const result = await this.#gateway.query<Record<string, unknown>>(
-        'analytics.revenue_unconverted',
-        { site_id: req.siteId, from: range.from, to: range.to },
+        filter === null
+          ? 'analytics.revenue_unconverted'
+          : 'analytics.filtered_revenue_unconverted',
+        {
+          site_id: req.siteId,
+          from: range.from,
+          to: range.to,
+          ...(filter === null ? {} : { filters: filter }),
+        },
         { cacheEpoch: req.cacheEpoch },
       )
       return {
@@ -2574,19 +2736,24 @@ export class AnalyticsService {
   ): Promise<Schemas['RevenueTimeseriesResponse']> {
     const resolved = resolveRevenue(req)
     if (!resolved.servable) this.#notServable(resolved.reason)
+    const range = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
+    const filter = await this.#revenueFilter(req, range)
 
-    const [primary, freshness] = await Promise.all([
+    const [primary, freshness, leftOut] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
-        resolved.timeseriesOperation,
+        filter === null
+          ? resolved.timeseriesOperation
+          : this.#filteredRevenueOperation(resolved.timeseriesOperation),
         {
           site_id: req.siteId,
-          from: resolved.effectiveFrom,
-          to: resolved.effectiveTo,
+          ...range,
           ...(resolved.withTimezone ? { timezone: req.timezone } : {}),
+          ...(filter === null ? {} : { filters: filter }),
         },
         { cacheEpoch: req.cacheEpoch },
       ),
       this.#freshness(req.siteId, req.cacheEpoch, null),
+      filter === null ? null : this.#revenueLeftOut(req, range),
     ])
 
     return {
@@ -2601,7 +2768,7 @@ export class AnalyticsService {
           truncated: primary.meta.truncated,
           cached: primary.meta.cached,
         }),
-        revenue: this.#revenueMeta(req.connection),
+        revenue: this.#revenueMeta(req.connection, leftOut),
       },
       series: primary.rows.map((row) => ({
         bucket: bucketToIso(row['bucket']),
@@ -2746,13 +2913,17 @@ export class AnalyticsService {
   async revenueTransactions(
     req: RevenueTransactionsRequest,
   ): Promise<Schemas['RevenueTransactionsResponse']> {
-    const [result, freshness] = await Promise.all([
+    const filter = await this.#revenueFilter(req, req)
+    const [result, freshness, leftOut] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
-        'analytics.revenue_transactions',
+        filter === null
+          ? 'analytics.revenue_transactions'
+          : 'analytics.filtered_revenue_transactions',
         {
           site_id: req.siteId,
           from: req.from,
           to: req.to,
+          ...(filter === null ? {} : { filters: filter }),
           // The first page starts at the range's own upper bound with an empty
           // id, so one statement serves the first page and every later one.
           cursor_occurred_at:
@@ -2763,6 +2934,7 @@ export class AnalyticsService {
         { cacheEpoch: req.cacheEpoch },
       ),
       this.#freshness(req.siteId, req.cacheEpoch, null),
+      filter === null ? null : this.#revenueLeftOut(req, req),
     ])
 
     const rows = result.rows.map((row) => mapRevenueTransaction(row))
@@ -2790,7 +2962,7 @@ export class AnalyticsService {
           truncated: result.meta.truncated,
           cached: result.meta.cached,
         }),
-        revenue: this.#revenueMeta(req.connection),
+        revenue: this.#revenueMeta(req.connection, leftOut),
       },
       items: page.items,
       next_cursor: page.next_cursor,
@@ -2935,13 +3107,17 @@ export class AnalyticsService {
     req: RevenueAttributionRequest,
   ): Promise<Schemas['RevenueAttributionResponse']> {
     const range = revenueAttributionRange(req, REVENUE_ATTRIBUTION_MAX_SPAN_DAYS)
-    const [result, freshness] = await Promise.all([
+    const filter = await this.#revenueFilter(req, range)
+    const filtered = filter === null ? '' : 'filtered_'
+    const filterParams = filter === null ? {} : { filters: filter }
+    const [result, freshness, leftOut] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
-        `analytics.revenue_attribution_${req.touch}_${req.dimension}`,
-        { site_id: req.siteId, from: range.from, to: range.to, limit: req.limit },
+        `analytics.${filtered}revenue_attribution_${req.touch}_${req.dimension}`,
+        { site_id: req.siteId, from: range.from, to: range.to, limit: req.limit, ...filterParams },
         { cacheEpoch: req.cacheEpoch },
       ),
       this.#freshness(req.siteId, req.cacheEpoch, null),
+      filter === null ? null : this.#revenueLeftOut(req, range),
     ])
 
     const rows = result.rows.map((row) => ({
@@ -2963,9 +3139,11 @@ export class AnalyticsService {
       .filter((value): value is string => value !== null && value.length <= 2048)
     if (visitorsAvailable && values.length > 0) {
       try {
+        // Filtered, the denominator is the selected visits' visitors, so a
+        // rate divides like by like.
         const visitors = await this.#gateway.query<Record<string, unknown>>(
-          `analytics.revenue_attribution_visitors_${req.dimension}`,
-          { site_id: req.siteId, from: range.from, to: range.to, values },
+          `analytics.${filtered}revenue_attribution_visitors_${req.dimension}`,
+          { site_id: req.siteId, from: range.from, to: range.to, values, ...filterParams },
           { cacheEpoch: req.cacheEpoch },
         )
         visitorsCached = visitors.meta.cached
@@ -2993,7 +3171,7 @@ export class AnalyticsService {
           cached: result.meta.cached && visitorsCached,
           partial: visitorsDegraded,
         }),
-        revenue: this.#revenueMeta(req.connection),
+        revenue: this.#revenueMeta(req.connection, leftOut),
       },
       touch: req.touch,
       dimension: req.dimension,
@@ -3087,13 +3265,18 @@ export class AnalyticsService {
    */
   async revenueSegments(req: RevenueSegmentsRequest): Promise<Schemas['RevenueSegmentsResponse']> {
     const range = revenueAttributionRange(req, REVENUE_SEGMENTS_MAX_SPAN_DAYS)
-    const [totals, freshness] = await Promise.all([
+    const filter = await this.#revenueFilter(req, range)
+    const filterParams = filter === null ? {} : { filters: filter }
+    const [totals, freshness, filterMeta] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
-        'analytics.revenue_segment_totals',
-        { site_id: req.siteId, from: range.from, to: range.to },
+        filter === null
+          ? 'analytics.revenue_segment_totals'
+          : 'analytics.filtered_revenue_segment_totals',
+        { site_id: req.siteId, from: range.from, to: range.to, ...filterParams },
         { cacheEpoch: req.cacheEpoch },
       ),
       this.#freshness(req.siteId, req.cacheEpoch, null),
+      filter === null ? null : this.#revenueLeftOut(req, range),
     ])
 
     const row = totals.rows[0] ?? {}
@@ -3123,13 +3306,14 @@ export class AnalyticsService {
     let segmentsCached = true
     if (status === 'ok') {
       const result = await this.#gateway.query<Record<string, unknown>>(
-        'analytics.revenue_segments',
+        filter === null ? 'analytics.revenue_segments' : 'analytics.filtered_revenue_segments',
         {
           site_id: req.siteId,
           from: range.from,
           to: range.to,
           prior_value_minor: rates.valuePerVisitorMinor ?? 0,
           limit: Math.min(req.limit + spare, TOP_N_MAX),
+          ...filterParams,
         },
         { cacheEpoch: req.cacheEpoch },
       )
@@ -3180,7 +3364,7 @@ export class AnalyticsService {
           truncated: status === 'ok' && shownLeft > segments.length,
           cached: totals.meta.cached && segmentsCached,
         }),
-        revenue: this.#revenueMeta(req.connection),
+        revenue: this.#revenueMeta(req.connection, filterMeta),
       },
       status,
       currency: req.reportingCurrency,
@@ -3225,10 +3409,21 @@ export class AnalyticsService {
   async lifetimeValue(req: RevenueRequest): Promise<Schemas['LifetimeValueResponse']> {
     const range = revenueAttributionRange(req, LIFETIME_VALUE_MAX_SPAN_DAYS)
     const asOf = lifetimeValueAsOf(this.#now())
+    // Filtered: the customers whose FIRST payment belongs to a selected
+    // visit. Their whole history is still theirs.
+    const filter = await this.#revenueFilter(req, range)
     const [result, freshness] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
-        'analytics.lifetime_value_summary',
-        { site_id: req.siteId, from: range.from, to: range.to, as_of: asOf },
+        filter === null
+          ? 'analytics.lifetime_value_summary'
+          : 'analytics.filtered_lifetime_value_summary',
+        {
+          site_id: req.siteId,
+          from: range.from,
+          to: range.to,
+          as_of: asOf,
+          ...(filter === null ? {} : { filters: filter }),
+        },
         { cacheEpoch: req.cacheEpoch },
       ),
       this.#freshness(req.siteId, req.cacheEpoch, null),
@@ -3237,7 +3432,10 @@ export class AnalyticsService {
     return {
       meta: {
         ...this.#lifetimeValueMeta(req, range, freshness, result.meta),
-        revenue: this.#revenueMeta(req.connection),
+        revenue: this.#revenueMeta(
+          req.connection,
+          filter === null ? null : lifetimeValueFilterMeta(row),
+        ),
       },
       currency: req.reportingCurrency,
       as_of: asOf,
@@ -3257,17 +3455,29 @@ export class AnalyticsService {
   ): Promise<Schemas['LifetimeValueAcquisitionResponse']> {
     const range = revenueAttributionRange(req, LIFETIME_VALUE_MAX_SPAN_DAYS)
     const asOf = lifetimeValueAsOf(this.#now())
-    const params = { site_id: req.siteId, from: range.from, to: range.to, as_of: asOf }
+    const filter = await this.#revenueFilter(req, range)
+    const filtered = filter === null ? '' : 'filtered_'
+    const params = {
+      site_id: req.siteId,
+      from: range.from,
+      to: range.to,
+      as_of: asOf,
+      ...(filter === null ? {} : { filters: filter }),
+    }
     const isChannel = req.dimension === 'channel'
-    const [result, freshness] = await Promise.all([
+    const [result, freshness, leftOut] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
         isChannel
-          ? 'analytics.lifetime_value_acquisition_touch_tuples'
-          : `analytics.lifetime_value_acquisition_${req.dimension}`,
-        isChannel ? params : { ...params, limit: req.limit },
+          ? `analytics.${filtered}lifetime_value_acquisition_touch_tuples`
+          : `analytics.${filtered}lifetime_value_acquisition_${req.dimension}`,
+        // The filtered touch-tuples read takes the limit its siblings take,
+        // and ignores it for the same reason: the channel fold needs every
+        // tuple.
+        isChannel && filter === null ? params : { ...params, limit: req.limit },
         { cacheEpoch: req.cacheEpoch },
       ),
       this.#freshness(req.siteId, req.cacheEpoch, null),
+      filter === null ? null : this.#lifetimeValueLeftOut(req, range, asOf, filter),
     ])
 
     let site = EMPTY_LIFETIME_VALUE_COUNTS
@@ -3302,7 +3512,7 @@ export class AnalyticsService {
           ...result.meta,
           truncated: result.meta.truncated || shown < site.customers || ranked.length > req.limit,
         }),
-        revenue: this.#revenueMeta(req.connection),
+        revenue: this.#revenueMeta(req.connection, leftOut),
       },
       currency: req.reportingCurrency,
       as_of: asOf,
@@ -3332,19 +3542,26 @@ export class AnalyticsService {
   ): Promise<Schemas['LifetimeValueCohortsResponse']> {
     const range = lifetimeValueCohortRange(req)
     const asOf = lifetimeValueAsOf(this.#now())
-    const [result, freshness] = await Promise.all([
+    // The range is whole local months, so a filtered table holds the three
+    // months or so the fact path's cap admits; a wider one is refused by name.
+    const filter = await this.#revenueFilter(req, range)
+    const [result, freshness, leftOut] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
-        'analytics.lifetime_value_cohorts',
+        filter === null
+          ? 'analytics.lifetime_value_cohorts'
+          : 'analytics.filtered_lifetime_value_cohorts',
         {
           site_id: req.siteId,
           from: range.from,
           to: range.to,
           as_of: asOf,
           timezone: req.timezone,
+          ...(filter === null ? {} : { filters: filter }),
         },
         { cacheEpoch: req.cacheEpoch },
       ),
       this.#freshness(req.siteId, req.cacheEpoch, null),
+      filter === null ? null : this.#lifetimeValueLeftOut(req, range, asOf, filter),
     ])
     const cohorts = buildLifetimeValueCohorts({
       cells: result.rows.map((row) => ({
@@ -3371,7 +3588,7 @@ export class AnalyticsService {
           truncated: result.meta.truncated,
           cached: result.meta.cached,
         }),
-        revenue: this.#revenueMeta(req.connection),
+        revenue: this.#revenueMeta(req.connection, leftOut),
       },
       currency: req.reportingCurrency,
       timezone: req.timezone,
@@ -3423,24 +3640,31 @@ export class AnalyticsService {
     req: RevenueEventsBeforePurchaseRequest,
   ): Promise<Schemas['RevenueEventsBeforePurchaseResponse']> {
     const range = revenueAttributionRange(req, MAX_FUNNEL_RANGE_MS / 86_400_000)
-    const [events, population, freshness] = await Promise.all([
+    // Filtered: the buyers are the visitors who paid from a selected visit,
+    // and the baseline is the non-buyers of the selected visits.
+    const filter = await this.#revenueFilter(req, range)
+    const filtered = filter === null ? '' : 'filtered_'
+    const filterParams = filter === null ? {} : { filters: filter }
+    const [events, population, freshness, leftOut] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
-        'analytics.revenue_events_before_purchase',
+        `analytics.${filtered}revenue_events_before_purchase`,
         {
           site_id: req.siteId,
           from: range.from,
           to: range.to,
           window_ms: req.windowMs,
           limit: req.limit,
+          ...filterParams,
         },
         { cacheEpoch: req.cacheEpoch },
       ),
       this.#gateway.query<Record<string, unknown>>(
-        'analytics.revenue_purchase_population',
-        { site_id: req.siteId, from: range.from, to: range.to },
+        `analytics.${filtered}revenue_purchase_population`,
+        { site_id: req.siteId, from: range.from, to: range.to, ...filterParams },
         { cacheEpoch: req.cacheEpoch },
       ),
       this.#freshness(req.siteId, req.cacheEpoch, null),
+      filter === null ? null : this.#revenueLeftOut(req, range),
     ])
 
     const buyersTotal = num(population.rows[0]?.['buyers_total'])
@@ -3449,10 +3673,18 @@ export class AnalyticsService {
     // part of the non-buyer baseline either.
     const payersTotal = num(population.rows[0]?.['payers_total'] ?? buyersTotal)
     const visitorsTotal = num(population.rows[0]?.['visitors_total'])
-    // `uniq` is an estimate and the two totals count different identities, so
-    // the difference can come out at or below zero on a tiny site. No baseline
-    // then, rather than a negative or infinite rate.
-    const nonBuyersTotal = visitorsTotal - payersTotal
+    // The baseline is counted, not derived: the range's visitors (the selected
+    // visits', under a filter) who are not in the payer set. `visitors -
+    // payers` is not that number. A payer need not be a visitor OF THE RANGE
+    // at all (a renewal credited to a visit from months ago, a purchase made
+    // from a visit that began the day before), so the difference subtracted
+    // people who were never in the minuend and came out at zero or below.
+    // An older gateway has no such column, and the difference is then floored.
+    const counted = population.rows[0]?.['non_buyers_total']
+    const nonBuyersTotal =
+      counted === undefined || counted === null
+        ? Math.max(0, visitorsTotal - payersTotal)
+        : num(counted)
 
     return {
       meta: {
@@ -3466,7 +3698,7 @@ export class AnalyticsService {
           truncated: events.meta.truncated,
           cached: events.meta.cached && population.meta.cached,
         }),
-        revenue: this.#revenueMeta(req.connection),
+        revenue: this.#revenueMeta(req.connection, leftOut),
       },
       window_ms: req.windowMs,
       totals: { buyers: buyersTotal, visitors: visitorsTotal },
@@ -3494,6 +3726,20 @@ export class AnalyticsService {
  */
 const REVENUE_ATTRIBUTION_MAX_SPAN_DAYS = 400
 const QUARTER_HOUR_MS = 15 * 60_000
+
+/** What a filtered lifetime-value read left out, from its summary row. */
+function lifetimeValueFilterMeta(
+  row: Record<string, unknown> | undefined,
+): Schemas['RevenueFilterMeta'] {
+  return {
+    basis: 'last_touch_visit',
+    left_out_unit: 'customers',
+    left_out: num(row?.['customers_left_out']),
+    adjustments_left_out: 0,
+    outside_reach: 0,
+    adjustments_outside_reach: 0,
+  }
+}
 
 /**
  * The range a fact-grain revenue breakdown reads: snapped outward to whole
@@ -4196,10 +4442,11 @@ function mapTouchBlock(r: Record<string, unknown>, prefix: 'ft_' | 'lt_'): Schem
  * empty string is what a `LEFT JOIN` produces for an unmatched transaction, and
  * `none` is precisely what the matcher itself would have written for one.
  */
-function matchedVia(value: string): Schemas['RevenueMatchedVia'] {
+export function matchedVia(value: string): Schemas['RevenueMatchedVia'] {
   return value === 'conversion_event' ||
     value === 'client_reference' ||
-    value === 'customer_identity'
+    value === 'customer_identity' ||
+    value === 'subscription'
     ? value
     : 'none'
 }

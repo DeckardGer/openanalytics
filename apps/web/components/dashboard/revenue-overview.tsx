@@ -1,5 +1,7 @@
 "use client";
 
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import { RevenueFilterNote } from "@/components/dashboard/revenue-filter-note";
 import * as React from "react";
 import { Area, AreaChart } from "@/components/charts/area-chart";
 import { Background } from "@/components/charts/background";
@@ -39,6 +41,9 @@ const GROSS = "#94a3b8";
 
 export function RevenueOverview({ siteId }: { siteId: string }) {
   const { range, rangePending } = useAnalyticsInterval();
+  // The dashboard's chips: this card is then the payments of the visits they
+  // select, and it says what that could not cover.
+  const { filtersParam } = useAnalyticsFilters();
   const [summary, setSummary] = React.useState<RevenueSummaryResponse | null>(
     null
   );
@@ -54,8 +59,15 @@ export function RevenueOverview({ siteId }: { siteId: string }) {
       // `compare` is what fills the delta beside the headline. The revenue
       // grain picker is hour/day only — never the traffic chart's — so the
       // resolution is left to the server rather than borrowed from it.
-      revenue.summary(siteId, range, { compare: true }),
-      revenue.timeseries(siteId, range),
+      revenue.summary(siteId, range, {
+        compare: true,
+        ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+      }),
+      revenue.timeseries(
+        siteId,
+        range,
+        filtersParam !== undefined ? { filters: filtersParam } : undefined
+      ),
     ]).then(
       ([summaryResponse, seriesResponse]) => {
         if (cancelled) return;
@@ -69,7 +81,7 @@ export function RevenueOverview({ siteId }: { siteId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [siteId, range, rangePending]);
+  }, [siteId, range, rangePending, filtersParam]);
 
   const points: Point[] = React.useMemo(
     () =>
@@ -98,6 +110,7 @@ export function RevenueOverview({ siteId }: { siteId: string }) {
           <div className="flex flex-col gap-5 px-5 py-4 sm:px-7 sm:py-5">
             <Headline previous={previous} totals={totals} />
             {totals ? <IdentityRow totals={totals} /> : null}
+            <RevenueFilterNote filter={summary?.meta.revenue?.filter} />
           </div>
 
           {points.length > 0 ? (

@@ -108,9 +108,31 @@ export function isSubscriptionInterval(value: unknown): value is SubscriptionInt
  *   (`subscription_update`). Revenue, not a new conversion.
  * - `one_off` — no subscription invoice: a one-time purchase, or a manual
  *   invoice. Counts as a conversion, never as a subscription.
+ * - `trial` — the zero-value order a provider writes when a trial STARTS
+ *   (`TRIAL_START_BILLING_REASON`). Not revenue and **not** a conversion: no
+ *   one has paid. It is still a charge of the subscription, so the visit that
+ *   started the trial is the one the subscription's payments are credited to.
  */
-export const PURCHASE_KINDS = ['new', 'renewal', 'plan_change', 'one_off'] as const
+export const PURCHASE_KINDS = ['new', 'renewal', 'plan_change', 'one_off', 'trial'] as const
 export type PurchaseKind = (typeof PURCHASE_KINDS)[number]
+
+/**
+ * Two billing reasons no provider sends, written by an adapter that can tell
+ * a trial's two orders from an ordinary first payment and an ordinary renewal.
+ *
+ * Polar bills a trial as a paid order of zero with `subscription_create` when
+ * the trial starts, and the first real payment as `subscription_cycle` when
+ * it ends (https://polar.sh/docs/features/subscriptions/trials). Read by the
+ * provider's words, the trial start is a `new` conversion worth nothing and
+ * the conversion itself is a `renewal`, so new revenue reads zero and the
+ * money shows up as recurring with no order and no buyer behind it.
+ *
+ * The adapter knows better at the moment it reads the order (it has the
+ * amount and the subscription's trial dates), so it says so here and the rest
+ * of the pipeline, which sees only the reason, needs no second source.
+ */
+export const TRIAL_START_BILLING_REASON = 'subscription_trial_start'
+export const TRIAL_CONVERSION_BILLING_REASON = 'subscription_trial_conversion'
 
 /**
  * The purchase kind for an invoice's `billing_reason`.
@@ -136,8 +158,13 @@ export function purchaseKindFor(input: {
 }): PurchaseKind {
   if (input.subscriptionId === '') return 'one_off'
   switch (input.billingReason) {
+    // The first invoice, or a trial's first paid cycle: the subscriber starts
+    // paying.
     case 'subscription_create':
+    case TRIAL_CONVERSION_BILLING_REASON:
       return 'new'
+    case TRIAL_START_BILLING_REASON:
+      return 'trial'
     case 'subscription_update':
       return 'plan_change'
     case 'subscription_cycle':

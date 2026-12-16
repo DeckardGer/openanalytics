@@ -1,16 +1,19 @@
 "use client";
 
+import { PAYING_VISITORS_SCOPE } from "@/lib/revenue-filter";
 import { CoinsDollarIcon, DollarCircleIcon } from "hugeicons-react";
 import { AnimatePresence } from "motion/react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import * as React from "react";
-import { UnfilteredBadge } from "@/components/dashboard/filter-context";
+import {
+  RevenueFilterNote,
+  RevenueReadError,
+} from "@/components/dashboard/revenue-filter-note";
 import { anonName } from "@/components/dashboard/anon-identity";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useOverviewRevenueSummary } from "@/components/dashboard/overview-revenue-summary";
 import { relativeTime } from "@/components/dashboard/data-state";
-import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import {
   SeeAllModal,
   SeeAllSkeleton,
@@ -112,10 +115,6 @@ function identityRows(totals: RevenueTotals): Array<{
   return rows;
 }
 
-/** Why revenue stays the whole site's under a filter. */
-const REVENUE_UNFILTERED =
-  "Revenue is read per charge, not per visit, so a filter cannot select it. This is the whole site's.";
-
 export function RevenueCard() {
   const params = useParams<{ site: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
@@ -209,7 +208,6 @@ export function RevenueCard() {
       title="Revenue"
       icon={<DollarCircleIcon aria-hidden="true" />}
       onSeeAll={() => setListOpen(true)}
-      titleAside={<UnfilteredBadge why={REVENUE_UNFILTERED} />}
     >
       <SkeletonReveal
         className="h-full [&>div]:h-full"
@@ -246,6 +244,12 @@ export function RevenueCard() {
  * rows that carry a revenue marker — trailing 24 hours, the same window and
  * the same read (`recent-visitors`) the realtime board runs on, so a person
  * seen here is the same row there.
+ *
+ * It is NOT a drill-down of the card above it: the card follows the
+ * overview's range and filter chips, and this list is the whole site over a
+ * fixed 24 hours. The subtitle says so in words (`PAYING_VISITORS_SCOPE`), so
+ * a filtered card never opens onto an unfiltered list that looks like its
+ * detail.
  *
  * A list and nothing else, on purpose: rows do not open the journey modal
  * or anywhere else. The one modal answers "who paid recently"; the click
@@ -295,7 +299,7 @@ function PayingVisitorsModal({
   return (
     <SeeAllModal
       onClose={onClose}
-      subtitle="Visitors whose payments landed in the last 24 hours"
+      subtitle={`Visitors whose payments landed. ${PAYING_VISITORS_SCOPE}`}
       title="Paying visitors"
     >
       {failed ? (
@@ -384,7 +388,7 @@ function RevenueBody({
 }) {
   if (resource.status === "error") {
     return (
-      <ApiErrorPanel
+      <RevenueReadError
         className="h-full gap-1 px-4 py-2 [&_p]:text-xs [&_p]:leading-5"
         error={resource.error}
         onRetry={resource.retry}
@@ -411,12 +415,19 @@ function RevenueBody({
     totals.dispute_count === 0 &&
     totals.unconverted_count === 0;
 
+  // Under a filter this is the revenue of the visits the chips select, and
+  // the payments tied to no visit are counted rather than guessed in.
+  const filter = meta.revenue?.filter ?? null;
+
   if (status === "connected" && empty) {
     return (
-      <div className="flex h-full flex-col justify-center px-4">
+      <div className="flex h-full flex-col justify-center gap-1 px-4">
         <p className="text-sm leading-6 text-muted-foreground">
-          No sales in this range. The provider is connected and answering.
+          {filter
+            ? "No sales from the visits this filter selects."
+            : "No sales in this range. The provider is connected and answering."}
         </p>
+        <RevenueFilterNote filter={filter} />
       </div>
     );
   }
@@ -491,6 +502,10 @@ function RevenueBody({
           could not convert.
         </p>
       ) : null}
+      <RevenueFilterNote
+        className={totals.unconverted_count > 0 ? undefined : "mt-auto"}
+        filter={filter}
+      />
     </div>
   );
 }

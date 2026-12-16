@@ -162,6 +162,28 @@ function buildApp(userId: string | null) {
       } else if (operation === 'analytics.revenue_purchase_kinds') {
         if (world.purchaseKindsFail) return Promise.reject(new Error('gateway said no'))
         rows = world.purchaseKindRows
+      } else if (operation === 'analytics.revenue_filter_left_out') {
+        rows = [
+          {
+            payments: '3',
+            adjustments: '1',
+            payments_outside_reach: '4',
+            adjustments_outside_reach: '2',
+          },
+        ]
+      } else if (operation === 'analytics.filtered_lifetime_value_summary') {
+        rows = [{ customers: '4', revenue_minor: '40000', customers_left_out: '2' }]
+      } else if (operation === 'analytics.filtered_revenue_summary_hour') {
+        rows = [{ ...SUMMARY_ROW, charge_gross_minor: '70000' }]
+      } else if (operation === 'analytics.filtered_revenue_attribution_last_referrer_domain') {
+        rows = [{ value: 'google.com', revenue_minor: '9000', orders: '3', buyers: '3' }]
+      } else if (operation === 'analytics.filtered_revenue_attribution_visitors_referrer_domain') {
+        rows = [{ value: 'google.com', visitors: '12' }]
+      } else if (operation === 'analytics.session_source_tuples') {
+        rows = [
+          { referrer_domain: 'google.com', utm_source: '', utm_medium: '', sessions: '9' },
+          { referrer_domain: '', utm_source: '', utm_medium: '', sessions: '4' },
+        ]
       } else {
         rows = []
       }
@@ -302,34 +324,14 @@ describe('authorization (revenue:read is owner-only)', () => {
     expect(analytics.status).toBe(200)
   })
 
-  it('refuses a session filter by name on every revenue read, never ignores it', async () => {
-    // Revenue is read per charge, not per session a filter selects. Answering
-    // as if the filter had been applied would put an unfiltered number under a
-    // filtered heading, so the read says it cannot.
+  it('checks the owner before the filter: a non-owner learns nothing but the 403', async () => {
     const filters = encodeURIComponent(JSON.stringify([{ dimension: 'country', values: ['US'] }]))
+    world.membership = { role: 'admin', isBillingOwner: false }
     for (const path of paths) {
       const response = await get(`${path}&filters=${filters}`)
-      expect(response.status, path).toBe(400)
-      const body = (await response.json()) as { error: { code: string; message: string } }
-      expect(body.error.code).toBe('VALIDATION_FAILED')
-      expect(body.error.message).toBe('Revenue does not take a filter')
+      expect(response.status, path).toBe(403)
     }
-    // Lifetime value is a revenue read like the rest: per customer and charge,
-    // never per session.
-    for (const path of [
-      `/v1/sites/${SITE}/revenue/lifetime-value?${RANGE}`,
-      `/v1/sites/${SITE}/revenue/lifetime-value/acquisition?${RANGE}`,
-      `/v1/sites/${SITE}/revenue/lifetime-value/cohorts?${RANGE}`,
-    ]) {
-      const response = await get(`${path}&filters=${filters}`)
-      expect(response.status, path).toBe(400)
-      const body = (await response.json()) as { error: { message: string } }
-      expect(body.error.message).toBe('Revenue does not take a filter')
-    }
-    // The owner check still comes first: a non-owner learns nothing but the 403.
-    world.membership = { role: 'admin', isBillingOwner: false }
-    const admin = await get(`${paths[0] as string}&filters=${filters}`)
-    expect(admin.status).toBe(403)
+    expect(gatewayCalls).toEqual([])
   })
 
   it('refuses a viewer with 403', async () => {
@@ -385,6 +387,8 @@ describe('metadata: the empty-state trichotomy (acceptance criterion 3)', () => 
       last_synced_at: null,
       last_webhook_at: null,
       rollup_through: '2026-07-20T11:50:00.000Z',
+      // An unfiltered read left nothing out, and says so with null, not zero.
+      filter: null,
     })
     // Zero, and the status says it is not a number about this site's sales.
     expect(body.totals['net_minor']).toBe(0)
@@ -1070,6 +1074,265 @@ describe('subscriptions (Perier gap 7)', () => {
     for (const item of body.items) {
       expect(item).not.toHaveProperty('user_id')
       expect(item).not.toHaveProperty('visitor_id')
+    }
+  })
+})
+
+describe('revenue under a session filter', () => {
+  const US = encodeURIComponent(
+    JSON.stringify([{ dimension: 'country', operator: 'is', values: ['US'] }]),
+  )
+  const base = `/v1/sites/${SITE}/revenue`
+
+  // Every revenue read that takes a filter, and the gateway operation that
+  // must answer it: the filtered twin, never the unfiltered statement.
+  const filterable: readonly { path: string; operation: string; never: string }[] = [
+    {
+      path: `${base}/summary?${RANGE}`,
+      operation: 'analytics.filtered_revenue_summary_hour',
+      never: 'analytics.revenue_summary_hour',
+    },
+    {
+      path: `${base}/timeseries?${RANGE}`,
+      operation: 'analytics.filtered_revenue_timeseries_hour',
+      never: 'analytics.revenue_timeseries_hour',
+    },
+    {
+      path: `${base}/transactions?${RANGE}`,
+      operation: 'analytics.filtered_revenue_transactions',
+      never: 'analytics.revenue_transactions',
+    },
+    {
+      path: `${base}/attribution?${RANGE}&touch=last&dimension=utm_source`,
+      operation: 'analytics.filtered_revenue_attribution_last_utm_source',
+      never: 'analytics.revenue_attribution_last_utm_source',
+    },
+    {
+      path: `${base}/events-before-purchase?${RANGE}`,
+      operation: 'analytics.filtered_revenue_events_before_purchase',
+      never: 'analytics.revenue_events_before_purchase',
+    },
+    {
+      path: `${base}/segments?${RANGE}`,
+      operation: 'analytics.filtered_revenue_segment_totals',
+      never: 'analytics.revenue_segment_totals',
+    },
+  ]
+
+  it('answers every filterable read from its filtered twin and says what was left out', async () => {
+    for (const read of filterable) {
+      const response = await get(`${read.path}&filters=${US}`)
+      expect(response.status, read.path).toBe(200)
+      expect(gatewayCalls, read.path).toContain(read.operation)
+      expect(gatewayCalls, read.path).not.toContain(read.never)
+      // The clause reaches the gateway as the normalized set, not as text.
+      expect(gatewayParams[read.operation]?.['filters'], read.path).toEqual([
+        { dimension: 'country', operator: 'is', values: ['US'] },
+      ])
+      const body = (await response.json()) as { meta: { revenue: { filter: unknown } } }
+      // A session-attribute filter reads the visit itself, however old: it
+      // has no reach, so nothing is "outside" it.
+      expect(body.meta.revenue.filter, read.path).toEqual({
+        basis: 'last_touch_visit',
+        left_out: 3,
+        left_out_unit: 'payments',
+        adjustments_left_out: 1,
+        outside_reach: 0,
+        adjustments_outside_reach: 0,
+      })
+    }
+  })
+
+  it('reports the payments beyond the lookup reach, apart, for a filter answered from a window', async () => {
+    // A page, a hostname, an event and a channel are answered from the events
+    // (or the source tuples) of the range and the 31 days before it.
+    for (const [dimension, value] of [
+      ['page', '/pricing'],
+      ['event', 'signup'],
+      ['channel', 'organic_search'],
+    ]) {
+      const clause = JSON.stringify([{ dimension, operator: 'is', values: [value] }])
+      const response = await get(`${base}/summary?${RANGE}&filters=${encodeURIComponent(clause)}`)
+      expect(response.status, `${clause} ${await response.clone().text()}`).toBe(200)
+      const body = (await response.json()) as { meta: { revenue: { filter: unknown } } }
+      expect(body.meta.revenue.filter, clause).toEqual({
+        basis: 'last_touch_visit',
+        left_out: 3,
+        left_out_unit: 'payments',
+        adjustments_left_out: 1,
+        outside_reach: 4,
+        adjustments_outside_reach: 2,
+      })
+    }
+  })
+
+  it('asks what was left out for the exact range of the read, not the quarter hours around it', async () => {
+    // The transactions list takes an unaligned range. Widened to quarter
+    // hours, the count took in payments the list never showed.
+    const from = '2026-07-20T10:07:00.000Z'
+    const to = '2026-07-20T18:22:00.000Z'
+    const response = await get(
+      `${base}/transactions?from=${from}&to=${to}&timezone=UTC&filters=${US}`,
+    )
+    expect(response.status, await response.clone().text()).toBe(200)
+    expect(gatewayParams['analytics.revenue_filter_left_out']).toEqual({
+      site_id: SITE,
+      from,
+      to,
+    })
+  })
+
+  it('leaves an unfiltered read on the statement it always issued', async () => {
+    for (const read of filterable) {
+      const response = await get(read.path)
+      expect(response.status, read.path).toBe(200)
+      expect(gatewayCalls, read.path).toContain(read.never)
+      expect(
+        gatewayCalls.filter((operation) => operation.includes('filter')),
+        read.path,
+      ).toEqual([])
+      const body = (await response.json()) as { meta: { revenue: { filter: unknown } } }
+      expect(body.meta.revenue.filter, read.path).toBeNull()
+    }
+  })
+
+  it('serves the filtered totals, the filtered remainder and a filtered comparison', async () => {
+    const response = await get(`${base}/summary?${RANGE}&compare=true&filters=${US}`)
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      totals: { charge_gross_minor: number }
+      comparison: { totals: { charge_gross_minor: number } } | null
+    }
+    expect(body.totals.charge_gross_minor).toBe(70_000)
+    expect(body.comparison?.totals.charge_gross_minor).toBe(70_000)
+    expect(
+      gatewayCalls.filter((operation) => operation === 'analytics.filtered_revenue_summary_hour'),
+    ).toHaveLength(2)
+    expect(gatewayCalls).toContain('analytics.filtered_revenue_unconverted')
+    expect(gatewayCalls).not.toContain('analytics.revenue_unconverted')
+  })
+
+  it('filters the visitors a rate divides by as well as the buyers', async () => {
+    const response = await get(
+      `${base}/attribution?${RANGE}&touch=last&dimension=referrer_domain&filters=${US}`,
+    )
+    expect(response.status).toBe(200)
+    // Buyers of the selected visits over visitors of the selected visits: the
+    // denominator comes from the filtered sessions, for the values returned.
+    expect(
+      gatewayParams['analytics.filtered_revenue_attribution_visitors_referrer_domain'],
+    ).toEqual({
+      site_id: SITE,
+      from: '2026-07-20T00:00:00.000Z',
+      to: '2026-07-21T00:00:00.000Z',
+      values: ['google.com'],
+      filters: [{ dimension: 'country', operator: 'is', values: ['US'] }],
+    })
+    expect(gatewayCalls).not.toContain('analytics.revenue_attribution_visitors_referrer_domain')
+    const body = (await response.json()) as {
+      rows: { value: string | null; visitors: number | null; conversion_rate: number | null }[]
+    }
+    expect(body.rows).toMatchObject([{ value: 'google.com', visitors: 12, conversion_rate: 0.25 }])
+  })
+
+  it('selects lifetime-value customers and counts the ones it could not check', async () => {
+    for (const path of [
+      `${base}/lifetime-value?${RANGE}`,
+      `${base}/lifetime-value/acquisition?${RANGE}&dimension=country`,
+      `${base}/lifetime-value/cohorts?from=2026-07-01T00:00:00.000Z&to=2026-08-01T00:00:00.000Z&timezone=UTC`,
+    ]) {
+      const response = await get(`${path}&filters=${US}`)
+      expect(response.status, path).toBe(200)
+      expect(
+        gatewayCalls.some((operation) =>
+          operation.startsWith('analytics.filtered_lifetime_value_'),
+        ),
+        path,
+      ).toBe(true)
+      expect(
+        gatewayCalls.filter((operation) => operation.startsWith('analytics.lifetime_value_')),
+        path,
+      ).toEqual([])
+      const body = (await response.json()) as { meta: { revenue: { filter: unknown } } }
+      expect(body.meta.revenue.filter, path).toEqual({
+        basis: 'last_touch_visit',
+        left_out: 2,
+        left_out_unit: 'customers',
+        adjustments_left_out: 0,
+        outside_reach: 0,
+        adjustments_outside_reach: 0,
+      })
+    }
+  })
+
+  it('resolves a channel over the visits a payment of the range can name', async () => {
+    const channel = encodeURIComponent(
+      JSON.stringify([{ dimension: 'channel', operator: 'is', values: ['organic_search'] }]),
+    )
+    const response = await get(`${base}/summary?${RANGE}&filters=${channel}`)
+    expect(response.status).toBe(200)
+    // 31 days before the range: the attribution window and a day of slack.
+    expect(gatewayParams['analytics.session_source_tuples']).toMatchObject({
+      from: '2026-06-19T00:00:00.000Z',
+      to: '2026-07-21T00:00:00.000Z',
+    })
+    expect(gatewayParams['analytics.filtered_revenue_summary_hour']?.['filters']).toEqual([
+      { dimension: 'source_tuple', operator: 'is', values: ['google.com\u001f\u001f'] },
+    ])
+  })
+
+  it('refuses a filtered range past 92 days by name, and serves it unfiltered', async () => {
+    const wide = 'from=2026-01-01T00:00:00.000Z&to=2026-07-01T00:00:00.000Z&timezone=UTC'
+    for (const report of [
+      'summary',
+      'timeseries',
+      'transactions',
+      'attribution',
+      'lifetime-value',
+    ]) {
+      const refused = await get(`${base}/${report}?${wide}&filters=${US}`)
+      expect(refused.status, report).toBe(400)
+      const body = (await refused.json()) as {
+        error: { code: string; details: { max_span_days: number } }
+      }
+      expect(body.error.code, report).toBe('RANGE_TOO_LARGE')
+      expect(body.error.details.max_span_days, report).toBe(92)
+      // Refused before a statement is issued, never as a timeout.
+      expect(gatewayCalls.filter((operation) => operation !== 'analytics.freshness')).toEqual([])
+
+      const served = await get(`${base}/${report}?${wide}`)
+      expect(served.status, report).toBe(200)
+    }
+  })
+
+  it('refuses a malformed filter by name rather than answering unfiltered', async () => {
+    const bad = encodeURIComponent(JSON.stringify([{ dimension: 'plan', values: ['pro'] }]))
+    const response = await get(`${base}/summary?${RANGE}&filters=${bad}`)
+    expect(response.status).toBe(400)
+    const body = (await response.json()) as {
+      error: { code: string; details: { dimension: string } }
+    }
+    expect(body.error.code).toBe('VALIDATION_FAILED')
+    expect(body.error.details.dimension).toBe('plan')
+    expect(gatewayCalls).toEqual([])
+  })
+
+  it('still refuses a filter on the reads that have no filtered meaning, each by name', async () => {
+    const refusals: readonly [string, string][] = [
+      [`${base}/subscriptions/summary?${RANGE}`, 'Subscriptions does not take a filter'],
+      [`${base}/subscriptions/timeseries?${RANGE}`, 'Subscriptions does not take a filter'],
+      [
+        `${base}/transactions/ch_1/journey?${RANGE}`,
+        "A transaction's journey does not take a filter",
+      ],
+    ]
+    for (const [path, message] of refusals) {
+      const response = await get(`${path}&filters=${US}`)
+      expect(response.status, path).toBe(400)
+      const body = (await response.json()) as { error: { code: string; message: string } }
+      expect(body.error.code, path).toBe('VALIDATION_FAILED')
+      expect(body.error.message, path).toBe(message)
+      expect(gatewayCalls, path).toEqual([])
     }
   })
 })

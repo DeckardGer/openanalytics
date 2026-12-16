@@ -107,6 +107,7 @@ export function optionsFromScript(
   | 'visitorConsent'
   | 'outboundLinks'
   | 'scrollDepth'
+  | 'autoPurchase'
 > & {
   privacyPolicy: Partial<PrivacyPolicy>
 } {
@@ -133,6 +134,7 @@ export function optionsFromScript(
     storage: attribute('storage') === 'none' ? ('none' as const) : undefined,
     outboundLinks: flag('outbound-links'),
     scrollDepth: flag('scroll-depth'),
+    autoPurchase: flag('auto-purchase'),
     privacyPolicy,
   }
 }

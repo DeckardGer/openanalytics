@@ -153,7 +153,7 @@ describe('the metadata contract', () => {
     const block = schemaBlock(text, 'RevenueConnectionMeta')
     expect(block).toContain('rollup_through:')
     expect(block.replace(/\s+/gu, ' ')).toContain(
-      '[provider, connection_status, last_synced_at, last_webhook_at, rollup_through]',
+      '[provider, connection_status, last_synced_at, last_webhook_at, rollup_through, filter]',
     )
   })
 })
@@ -324,7 +324,7 @@ describe('subscription lifecycle (Perier gap 7)', () => {
   it('makes purchase_kind on a transaction nullable and closes its vocabulary', async () => {
     const text = await spec()
     const kind = schemaBlock(text, 'SubscriptionPurchaseKind')
-    expect(kind).toContain('enum: [new, renewal, plan_change, one_off]')
+    expect(kind).toContain('enum: [new, renewal, plan_change, one_off, trial]')
     const tx = schemaBlock(text, 'RevenueTransaction')
     const field = tx.slice(tx.indexOf('        purchase_kind:'))
     expect(field).toContain("$ref: '#/components/schemas/SubscriptionPurchaseKind'")

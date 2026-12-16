@@ -24,6 +24,7 @@ import {
 } from "@/components/dashboard/chart-marker-kinds";
 import { MentionAvatar } from "@/components/dashboard/mention-avatar";
 import { UserAvatar } from "@/components/ui/user-avatar";
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { useSiteSummary } from "@/components/dashboard/site-summary-context";
 import { useApiResource } from "@/hooks/use-api-resource";
 import {
@@ -255,15 +256,24 @@ export function useOverviewMarkers(range: AnalyticsRange, hold: boolean): Overvi
   const summary = useSiteSummary();
   const site = summary.site;
 
+  // The sale markers follow the screen's filter: the sales of the visits it
+  // selects, like the revenue bars beside them.
+  const { filtersParam } = useAnalyticsFilters();
   const load = React.useCallback(
     async (signal: AbortSignal): Promise<ChartMarkerData> => {
       if (!site || hold) return new Promise<ChartMarkerData>(() => {});
       return loadChartMarkers(
-        { siteId: site.site_id, role: site.role, range, signal },
+        {
+          siteId: site.site_id,
+          role: site.role,
+          range,
+          signal,
+          ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+        },
         LIVE_API ? LIVE_DEPS : MOCK_DEPS
       );
     },
-    [site, range, hold]
+    [site, range, hold, filtersParam]
   );
   const resource = useApiResource(load);
   const data = resource.status === "ready" ? resource.data : NONE;
@@ -500,6 +510,7 @@ const PREVIEW = 3;
 const PURCHASE_LABEL: Partial<Record<NonNullable<RevenueTransaction["purchase_kind"]>, string>> = {
   renewal: "Renewal",
   plan_change: "Plan change",
+  trial: "Trial started",
 };
 
 function BucketPopover({

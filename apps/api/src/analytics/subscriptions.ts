@@ -92,6 +92,7 @@ const PURCHASE_KINDS: readonly Schemas['SubscriptionPurchaseKind'][] = [
   'renewal',
   'plan_change',
   'one_off',
+  'trial',
 ]
 
 /** A stored purchase kind, or null for '' (a refund or dispute) and anything unknown. */

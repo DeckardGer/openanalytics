@@ -350,6 +350,7 @@ export {
   externalUserIdHash,
   normalizeUserAgentClass,
   revenueCustomerHash,
+  revenueReferenceHash,
   userAgentClassKey,
   utcDatesInAcceptanceWindow,
   type AnonymousIdentity,
@@ -731,6 +732,8 @@ export {
 
 export {
   PURCHASE_KINDS,
+  TRIAL_CONVERSION_BILLING_REASON,
+  TRIAL_START_BILLING_REASON,
   REVENUE_LIFECYCLE_SYNC_RESOURCES,
   SUBSCRIPTION_CHANGE_KINDS,
   SUBSCRIPTION_INTERVALS,
@@ -792,6 +795,7 @@ export {
 
 export {
   REVENUE_ATTRIBUTION_MODEL_VERSION,
+  REVENUE_ATTRIBUTION_REPLAY_GENERATION,
   REVENUE_ATTRIBUTION_WINDOW_DAYS,
   REVENUE_JOURNEY_MAX_TOUCHPOINTS,
   fingerprintsEqual as revenueAttributionFingerprintsEqual,
@@ -808,6 +812,7 @@ export {
   type RevenueMatchedVia,
   type SessionTouchpoint,
   type StoredRevenueAttribution,
+  type SubscriptionAnchor,
 } from './revenue-attribution.ts'
 
 export {

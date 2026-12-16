@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  UnfilteredBadge,
+  useAnalyticsFilters,
+} from "@/components/dashboard/filter-context";
+import { RevenueFilterNote } from "@/components/dashboard/revenue-filter-note";
 import { ArrowDown01Icon } from "hugeicons-react";
 import * as React from "react";
 import { AnalyticsCardBody } from "@/components/dashboard/analytics-card";
@@ -60,12 +65,16 @@ const COHORT_INFO =
 
 export function LifetimeValue({ siteId }: { siteId: string }) {
   const { range, rangePending } = useAnalyticsInterval();
+  const { filtersParam } = useAnalyticsFilters();
   const load = React.useCallback(
     (signal: AbortSignal): Promise<LifetimeValueResponse> =>
       rangePending
         ? new Promise<LifetimeValueResponse>(() => {})
-        : revenue.lifetimeValue(siteId, range, { signal }),
-    [siteId, range, rangePending]
+        : revenue.lifetimeValue(siteId, range, {
+            signal,
+            ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+          }),
+    [siteId, range, rangePending, filtersParam]
   );
   const summary = useApiResource(load);
 
@@ -89,6 +98,7 @@ export function LifetimeValue({ siteId }: { siteId: string }) {
           {(data) => (
             <div className="flex flex-col gap-5 py-1">
               <Headline data={data} />
+              <RevenueFilterNote filter={data.meta.revenue?.filter} />
               <ByAcquisition siteId={siteId} />
             </div>
           )}
@@ -130,6 +140,7 @@ function Headline({ data }: { data: LifetimeValueResponse }) {
 
 function ByAcquisition({ siteId }: { siteId: string }) {
   const { range, rangePending } = useAnalyticsInterval();
+  const { filtersParam } = useAnalyticsFilters();
   const [dimension, setDimension] =
     React.useState<LifetimeValueAcquisitionDimension>("channel");
   const load = React.useCallback(
@@ -139,8 +150,9 @@ function ByAcquisition({ siteId }: { siteId: string }) {
         : revenue.lifetimeValueAcquisition(siteId, range, {
             dimension,
             signal,
+            ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
           }),
-    [siteId, range, rangePending, dimension]
+    [siteId, range, rangePending, dimension, filtersParam]
   );
   const resource = useApiResource(load);
   const current =
@@ -325,6 +337,8 @@ function Cohorts({ siteId }: { siteId: string }) {
         ? new Promise<LifetimeValueCohortsResponse>(() => {})
         : revenue.lifetimeValueCohorts(
             siteId,
+            // Never filtered: the grid is two years of first-purchase months,
+            // and a filtered read serves 92 days. It wears the badge below.
             cohortWindow(new Date(), timezone),
             { signal }
           ),
@@ -338,6 +352,10 @@ function Cohorts({ siteId }: { siteId: string }) {
         <p className="text-sm font-medium text-foreground/80">
           Revenue per customer by first-purchase month
         </p>
+        <UnfilteredBadge
+          label="whole site"
+          why="The cohort grid is not filtered. It covers two years of first-purchase months, and a filtered revenue read covers at most 92 days, so this grid shows every customer while the figures above show the visits the filters select."
+        />
         <InfoTip text={COHORT_INFO} width="w-72" />
         <span className="text-xs text-muted-foreground">Last 12 months</span>
       </div>

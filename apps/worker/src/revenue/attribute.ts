@@ -5,6 +5,8 @@ import type {
   RevenueRollupsStore,
 } from '@openanalytics/clickhouse'
 import {
+  REVENUE_ATTRIBUTION_MODEL_VERSION,
+  REVENUE_ATTRIBUTION_REPLAY_GENERATION,
   REVENUE_ATTRIBUTION_WINDOW_DAYS,
   externalUserIdHash,
   planRevenueAttributions,
@@ -14,10 +16,12 @@ import {
   type IdentityKey,
   type RevenueMatchedVia,
   type SessionTouchpoint,
+  type RevenueAttributionPlan,
   type StoredRevenueAttribution,
 } from '@openanalytics/domain'
 import type { Logger, Metrics } from '@openanalytics/observability'
 import {
+  advanceRevenueAttributionReplay,
   advanceRevenueAttributionWatermark,
   advanceRevenueRollupRecompute,
   claimRevenueAttributionSite,
@@ -27,10 +31,13 @@ import {
   readOldestChangedRevenueChargeOccurrence,
   readOldestChangedRevenueObjectOccurrence,
   readOldestRevenueAttributionWatermark,
+  readOldestUnprojectedRevenueChargeUpdate,
   readRevenueMatchHintsByOrder,
   readSiteIngestSettings,
   releaseRevenueAttributionSite,
+  requestRevenueAttributionReplay,
   type Database,
+  type RevenueAttributionClaim,
   type RevenueMatchHintRow,
 } from '@openanalytics/postgres'
 import { WORKER_METRICS } from '../ingest/metrics.ts'
@@ -85,7 +92,9 @@ import { revenueRecomputeChunk, revenueRollupRange, rollUpRevenueSite } from './
  *      AFTER the watermark has already moved — connect, one attribution pass,
  *      then the backfill completes. Without this term every charge older than
  *      the rolling window would sit unattributed forever, because nothing would
- *      ever pull the horizon back to it.
+ *      ever pull the horizon back to it. It is read inline only when it lies
+ *      within one replay chunk of the rolling floor; a deeper one is handed to
+ *      the history replay (below), which walks from it in bounded chunks.
  *
  * Advancing to `now` (rather than to `now - lateness`) is deliberate and is safe
  * precisely because the horizon is rolling: the watermark is not a completeness
@@ -108,6 +117,45 @@ import { revenueRecomputeChunk, revenueRollupRange, rollUpRevenueSite } from './
  * overdue — which the finalizer's bound makes impossible. Accepted, and the
  * alternative (never letting the floor advance) would mean re-reading a site's
  * entire revenue history 96 times a day forever.
+ *
+ * ============================================================================
+ * THE HISTORY REPLAY — a model change reaches old charges in bounded steps
+ * ============================================================================
+ *
+ * The horizon above re-reads a month. When the MODEL changes (`REVENUE_
+ * ATTRIBUTION_MODEL_VERSION`), every older charge holds an answer computed
+ * under the previous rules, and nothing in the horizon rule would ever read it
+ * again. Moving `computed_through` back to the epoch would: it would also put
+ * a site's entire history through one pass, fail the pass (and the rollup with
+ * it) on a site large enough, and let a worker that does not know the new
+ * model consume the reset. So the replay is separate state (Postgres 0056):
+ *
+ *   * `replay_generation` is the model generation the site's history is known
+ *     to have been replayed under, and `replay_cursor` is how far a walk in
+ *     progress has got. A site is due while its generation is below this
+ *     build's.
+ *   * Each pass replays ONE chunk, oldest first: at most `REPLAY_CHUNK_MS` of
+ *     time and `REPLAY_MAX_CHARGES` charges, from the cursor up to the floor
+ *     of this pass's own horizon. Oldest first is what makes inheritance come
+ *     out right: a renewal's anchor has always been replayed before it.
+ *   * The chunk runs BEFORE the ordinary pass and inside its own try/catch. A
+ *     chunk that throws is counted, logged and retried from the same cursor
+ *     next pass, and the ordinary attribution, the rollup and the watermark
+ *     carry on as if there were no replay.
+ *   * Cursor moves and the completion are fenced on the CLAIM (the holder's
+ *     name and the claim's generation number), so a run that lost its lease
+ *     cannot move them. A worker from before 0056 has no statement that
+ *     writes either column, so it cannot finish a replay at all.
+ *   * Such a worker CAN still rewrite an old charge under the old rules while
+ *     both versions run (a changed head pulls its horizon back). So before a
+ *     site is declared done, one read asks for the oldest charge below the
+ *     horizon whose current row is from an older model, and the walk goes back
+ *     to it instead of completing.
+ *
+ * A site created by this build's own claim starts at the current generation:
+ * its first pass reads from the epoch under the current model, so there is
+ * nothing to replay. A site with attribution off completes at once — nothing
+ * is linked for it, and its stored rows are left alone as they always are.
  *
  * ============================================================================
  * THE SITE'S OWN SWITCH — attribution is opt-in, the money is not
@@ -169,6 +217,16 @@ const DEFAULT_INTERVAL_MS = 60_000
 /** The lease has to outlive one site's reads comfortably; the finalizer's shape. */
 const DEFAULT_LEASE_TTL_MS = 5 * 60_000
 
+/** One replay chunk covers at most this much time: the ordinary horizon's size. */
+export const REPLAY_CHUNK_MS = 31 * MS_PER_DAY
+
+/**
+ * ...and at most this many charges. A month of a large site is more than one
+ * pass should hold beside the ordinary horizon, and every id list the chunk
+ * binds is proportional to it.
+ */
+export const REPLAY_MAX_CHARGES = 5_000
+
 export interface RevenueAttributionDeps {
   readonly db: Database
   readonly logger: Logger
@@ -212,6 +270,8 @@ export interface RevenueAttributionDeps {
   readonly refreshIntervalMs?: number
   readonly leaseTtlMs?: number
   readonly intervalMs?: number
+  /** Charges per history-replay chunk. Overridable so a test can cut a chunk. */
+  readonly replayMaxCharges?: number
   /** Cooperative cancellation, checked between sites. */
   readonly stopped?: () => boolean
   readonly now?: () => Date
@@ -238,6 +298,7 @@ export async function attributeRevenueOnce(
   const discovered = await listSitesForRevenueAttribution(deps.db, {
     staleBefore: new Date(nowMs - refreshIntervalMs),
     limit: siteLimit,
+    replayGeneration: REVENUE_ATTRIBUTION_REPLAY_GENERATION,
   })
   await publishLag(deps, nowMs)
 
@@ -245,6 +306,7 @@ export async function attributeRevenueOnce(
     conversion_event: 0,
     client_reference: 0,
     customer_identity: 0,
+    subscription: 0,
     none: 0,
   }
   if (discovered.length === 0) {
@@ -288,6 +350,7 @@ const NO_MATCHES: Readonly<Record<RevenueMatchedVia, number>> = {
   conversion_event: 0,
   client_reference: 0,
   customer_identity: 0,
+  subscription: 0,
   none: 0,
 }
 
@@ -306,16 +369,19 @@ export async function attributeSite(
   const { siteId, nowMs } = input
   const leaseTtlMs = deps.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS
 
-  const claim = await claimRevenueAttributionSite(deps.db, {
+  const claimed = await claimRevenueAttributionSite(deps.db, {
     siteId,
     claimedBy: deps.claimedBy,
     leaseTtlMs,
     now: new Date(nowMs),
+    replayGeneration: REVENUE_ATTRIBUTION_REPLAY_GENERATION,
   })
-  if (!claim) {
+  if (!claimed) {
     deps.metrics.increment(WORKER_METRICS.revenueAttributionSkipped, { reason: 'leased' })
     return { status: 'skipped', rows: 0, matchedVia: NO_MATCHES }
   }
+  // Rebound below when a deep change is handed to the replay.
+  let claim: RevenueAttributionClaim = claimed
 
   // The inner half of the lifecycle fence (ADR-0030, decision 7). The driver
   // already filtered discovery, but this run may have been queued before the
@@ -338,7 +404,26 @@ export async function attributeSite(
       nowMs,
       windowDays,
       computedThrough: claim.computedThrough,
+      canDefer: claim.replayGeneration !== undefined,
     })
+
+    // --- A change too deep to read inline goes to the replay ---------------
+    //
+    // Durable BEFORE anything else: the watermark this pass advances would
+    // otherwise move past heads nothing has recomputed. A run that no longer
+    // holds its claim cannot record it, and must not carry on as if it had.
+    if (horizon.deferredFromMs !== null) {
+      const requested = await requestRevenueAttributionReplay(deps.db, {
+        siteId,
+        claimedBy: deps.claimedBy,
+        claimGeneration: claim.rollupGenerationSeq,
+        from: new Date(horizon.deferredFromMs),
+        requiredGeneration: REVENUE_ATTRIBUTION_REPLAY_GENERATION,
+        now: new Date(nowMs),
+      })
+      if (requested === null) throw new Error('attribution claim lost before a replay request')
+      claim = { ...claim, ...requested }
+    }
 
     // --- Is the projection quiet? Asked BEFORE anything is read -----------
     //
@@ -352,6 +437,35 @@ export async function attributeSite(
     // advanced, and the cursor has moved on. Migration 0037 argues this at
     // length.
     const projectedBeforeRead = await isSiteFullyProjected(deps.db, siteId)
+
+    // --- One chunk of the history replay, on its own failure domain --------
+    //
+    // Before the ordinary pass, so the pass that follows the LAST chunk reads
+    // its anchors from a history that is already entirely under this model.
+    // Never throws: see the module header.
+    await replayHistoryChunk(deps, {
+      siteId,
+      nowMs,
+      windowDays,
+      claim,
+      floorMs: horizon.fromMs,
+    })
+
+    // --- How far the watermark may move -----------------------------------
+    //
+    // To `now`, unless a charge head is still waiting for the projection. Its
+    // fact is not in the read below, so this pass cannot attribute it, and a
+    // watermark past its `updated_at` would hide it from the changed-head
+    // escape hatch for good: on a fresh connect that is every backfilled charge
+    // older than the rolling window. Stopping one millisecond short of it keeps
+    // the head "changed since the watermark", so the pass after the projection
+    // lands reads back to it. Asked only when the projection is behind, which
+    // on the ordinary tick it is not.
+    const unprojectedSince = projectedBeforeRead
+      ? null
+      : await readOldestUnprojectedRevenueChargeUpdate(deps.db, siteId)
+    const advanceToMs =
+      unprojectedSince === null ? nowMs : Math.min(nowMs, unprojectedSince.getTime() - 1)
 
     // --- The rollup range, and the escape hatch the horizon cannot provide --
     //
@@ -493,7 +607,11 @@ export async function attributeSite(
       // out of the horizon would be rediscovered by the staleness clause on
       // every single tick forever.
       await runRollup()
-      await advance(deps, siteId, nowMs)
+      await advance(deps, siteId, {
+        computedThroughMs: advanceToMs,
+        nowMs,
+        claimGeneration: claim.rollupGenerationSeq,
+      })
       // Counted as a run, like every other path that reaches a decided state.
       // `revenueAttributionRuns` means "a site was processed and its watermark
       // advanced", so an empty horizon is a run — otherwise the counter would
@@ -542,178 +660,24 @@ export async function attributeSite(
         charges: chargeFacts.length,
       })
       await runRollup()
-      await advance(deps, siteId, nowMs)
+      await advance(deps, siteId, {
+        computedThroughMs: advanceToMs,
+        nowMs,
+        claimGeneration: claim.rollupGenerationSeq,
+      })
       deps.metrics.increment(WORKER_METRICS.revenueAttributionRuns)
       return { status: 'ok', rows: 0, matchedVia: NO_MATCHES }
     }
 
-    // --- The checkout hints ----------------------------------------------
-    //
-    // Read from Postgres rather than taken from the fact, because a hint can
-    // land AFTER the head was projected: `checkout.session.completed` is a
-    // separate delivery and it does not bump the object head's version (that is
-    // the whole reason the hints table exists). So the fact may carry no
-    // checkout session at all while the hint does, and reading the hint here is
-    // what makes such a charge matchable before the head next moves.
-    //
-    // Looked up PER PROVIDER, for the reason the projection loop gives:
-    // `revenue_match_hints` is keyed by it, and two providers could in principle
-    // mint the same PaymentIntent-shaped id, so a cross-provider join would
-    // attribute one provider's checkout to another's charge. In practice a site
-    // has one connected credential and this loop runs once.
-    const hintsByProvider = new Map<string, Map<string, RevenueMatchHintRow>>()
-    for (const provider of new Set(chargeFacts.map((fact) => fact.provider))) {
-      hintsByProvider.set(
-        provider,
-        await readRevenueMatchHintsByOrder(deps.db, {
-          siteId,
-          provider,
-          orderIds: chargeFacts
-            .filter((fact) => fact.provider === provider)
-            .map((fact) => fact.orderId),
-        }),
-      )
-    }
-
-    const charges = chargeFacts.map((fact) =>
-      toAttributableCharge({
-        fact,
-        hint: hintsByProvider.get(fact.provider)?.get(fact.orderId) ?? null,
-        siteId,
-        identityKey: deps.identityKey,
-      }),
-    )
-
-    // --- The stored answers ----------------------------------------------
-    const stored = await deps.store.readStoredAttributions({
+    // --- Hints, signals, touchpoints, anchors, the planner, the write -----
+    const plan = await attributeCharges(deps, {
       siteId,
+      nowMs,
+      windowDays,
       fromMs: horizon.fromMs,
       toMs: horizon.toMs,
+      chargeFacts,
     })
-
-    // --- Signal 1: conversion events -------------------------------------
-    //
-    // Bounded by the order-id set: without it this is "every conversion event
-    // this site fired in a month", which on a site that fires conversions for
-    // newsletter signups is a great many rows that can match nothing.
-    //
-    // The lower bound reaches one lateness allowance below the charge horizon,
-    // because a conversion event can be accepted up to that late and a charge
-    // sitting exactly on the horizon's floor may have fired its conversion just
-    // before it.
-    const orderIds = charges.flatMap((charge) => [
-      charge.orderId,
-      charge.checkoutSessionId,
-      charge.objectId,
-    ])
-    const conversions = await deps.store.readConversionSignals({
-      siteId,
-      fromMs: Math.max(0, horizon.fromMs - deps.latenessMs),
-      toMs: horizon.toMs,
-      orderIds,
-    })
-
-    // --- The touchpoints --------------------------------------------------
-    //
-    // Read only for the visitor keys the signals produced, and only over the
-    // span **those charges** can reach back into. Both bounds are inclusive in
-    // the store, matching the closed window D2a defines.
-    //
-    // The span is computed over MATCHABLE charges only, and that is a real cost
-    // difference rather than tidiness. Anchoring it on every charge in the
-    // horizon would make the floor `oldest horizon charge - 30 d`, i.e. up to 61
-    // days of one site's sessions (120 on a first pass from the epoch) grouped
-    // and scanned on every refresh — 96 times a day, forever, for a site whose
-    // only matchable charge is from this morning. It cannot change a result: a
-    // charge with no visitor key is `none` whatever the session read returned,
-    // and a charge WITH one has its own window fully covered here.
-    const signalledOrderIds = new Set(conversions.map((signal) => signal.orderId))
-    const userIds: string[] = []
-    const anonymousIds: string[] = []
-    for (const signal of conversions) {
-      if (signal.userId !== '') userIds.push(signal.userId)
-      if (signal.anonymousId !== '') anonymousIds.push(signal.anonymousId)
-    }
-
-    let oldestMatchableMs = Number.POSITIVE_INFINITY
-    let newestMatchableMs = 0
-    for (const charge of charges) {
-      if (charge.clientReferenceUserHash !== '') userIds.push(charge.clientReferenceUserHash)
-      if (charge.customerIdentityUserHash !== '') userIds.push(charge.customerIdentityUserHash)
-
-      const matchable =
-        charge.clientReferenceUserHash !== '' ||
-        charge.customerIdentityUserHash !== '' ||
-        signalledOrderIds.has(charge.orderId) ||
-        signalledOrderIds.has(charge.checkoutSessionId) ||
-        signalledOrderIds.has(charge.objectId)
-      if (!matchable) continue
-
-      if (charge.occurredAtMs < oldestMatchableMs) oldestMatchableMs = charge.occurredAtMs
-      if (charge.occurredAtMs > newestMatchableMs) newestMatchableMs = charge.occurredAtMs
-    }
-
-    // `oldestMatchableMs` finite is implied by a non-empty key set (a key comes
-    // either from a charge's own hash or from a conversion event whose order id
-    // was one of the charges'), but it is checked rather than assumed: an
-    // infinite floor would send `fromMs > toMs` to ClickHouse, which returns
-    // nothing and looks exactly like "this visitor has no sessions".
-    const sessions =
-      (userIds.length === 0 && anonymousIds.length === 0) || !Number.isFinite(oldestMatchableMs)
-        ? []
-        : await deps.store.readSessionTouchpoints({
-            siteId,
-            fromMs: Math.max(0, oldestMatchableMs - windowDays * MS_PER_DAY),
-            toMs: newestMatchableMs,
-            userIds,
-            anonymousIds,
-          })
-
-    // --- The pure planner -------------------------------------------------
-    const plan = planRevenueAttributions({
-      charges,
-      conversions: conversions.map((signal): ConversionSignal => ({
-        orderId: signal.orderId,
-        eventId: signal.eventId,
-        occurredAtMs: signal.occurredAtMs,
-        userId: signal.userId,
-        anonymousId: signal.anonymousId,
-      })),
-      sessions: sessions.map((session): SessionTouchpoint => ({
-        sessionId: session.sessionId,
-        sessionStartMs: session.sessionStartMs,
-        userId: session.userId,
-        anonymousId: session.anonymousId,
-        referrerDomain: session.referrerDomain,
-        utmSource: session.utmSource,
-        utmMedium: session.utmMedium,
-        utmCampaign: session.utmCampaign,
-        utmContent: session.utmContent,
-        utmTerm: session.utmTerm,
-        entryPagePath: session.entryPagePath,
-      })),
-      stored: stored.map(toStoredAttribution),
-      windowDays,
-    })
-
-    // --- Write, then advance ---------------------------------------------
-    if (plan.attributions.length > 0) {
-      const rows = plan.attributions.map((attribution) =>
-        toAttributionRow({ siteId, attribution, computedAtMs: nowMs }),
-      )
-      await deps.store.insertRows(rows)
-      deps.metrics.increment(WORKER_METRICS.revenueAttributionRows, {}, rows.length)
-    }
-
-    for (const [via, count] of Object.entries(plan.matchedVia)) {
-      if (count > 0) {
-        deps.metrics.increment(
-          WORKER_METRICS.revenueAttributionMatched,
-          { matched_via: via },
-          count,
-        )
-      }
-    }
 
     // --- Then the buckets, then the watermark -----------------------------
     //
@@ -723,13 +687,17 @@ export async function attributeSite(
     // recomputes the same horizon and finds nothing left to do.
     await runRollup()
 
-    await advance(deps, siteId, nowMs)
+    await advance(deps, siteId, {
+      computedThroughMs: advanceToMs,
+      nowMs,
+      claimGeneration: claim.rollupGenerationSeq,
+    })
     deps.metrics.increment(WORKER_METRICS.revenueAttributionRuns)
 
     if (plan.changed > 0) {
       deps.logger.info('revenue_attributed', {
         site_id: siteId,
-        charges: charges.length,
+        charges: chargeFacts.length,
         changed: plan.changed,
         version: plan.version,
         matched_via: plan.matchedVia,
@@ -757,17 +725,409 @@ export async function attributeSite(
   }
 }
 
+// --- One range of charges: read the inputs, plan, write ----------------------
+
+type ChargeFact = Parameters<typeof toAttributableCharge>[0]['fact']
+
+/**
+ * Attribute the charges of one `[fromMs, toMs)` range and make the answer
+ * durable. Shared by the ordinary pass and the history replay, so a replayed
+ * charge is computed by exactly the code a fresh one is.
+ *
+ * Every id list this binds is cut to size by the store it goes to
+ * (`readRevenueMatchHintsByOrder` binds one array per statement, the
+ * ClickHouse reads slice by encoded size), so the number of charges in the
+ * range bounds the work and never the validity of a request.
+ */
+async function attributeCharges(
+  deps: RevenueAttributionDeps,
+  input: {
+    readonly siteId: string
+    readonly nowMs: number
+    readonly windowDays: number
+    readonly fromMs: number
+    readonly toMs: number
+    readonly chargeFacts: readonly ChargeFact[]
+  },
+): Promise<RevenueAttributionPlan> {
+  const { siteId, nowMs, windowDays, chargeFacts } = input
+
+  // --- The checkout hints ------------------------------------------------
+  //
+  // Read from Postgres rather than taken from the fact, because a hint can
+  // land AFTER the head was projected: `checkout.session.completed` is a
+  // separate delivery and it does not bump the object head's version (that is
+  // the whole reason the hints table exists). So the fact may carry no
+  // checkout session at all while the hint does, and reading the hint here is
+  // what makes such a charge matchable before the head next moves.
+  //
+  // Looked up PER PROVIDER, for the reason the projection loop gives:
+  // `revenue_match_hints` is keyed by it, and two providers could in principle
+  // mint the same PaymentIntent-shaped id, so a cross-provider join would
+  // attribute one provider's checkout to another's charge. In practice a site
+  // has one connected credential and this loop runs once.
+  const hintsByProvider = new Map<string, Map<string, RevenueMatchHintRow>>()
+  for (const provider of new Set(chargeFacts.map((fact) => fact.provider))) {
+    hintsByProvider.set(
+      provider,
+      await readRevenueMatchHintsByOrder(deps.db, {
+        siteId,
+        provider,
+        orderIds: chargeFacts
+          .filter((fact) => fact.provider === provider)
+          .map((fact) => fact.orderId),
+      }),
+    )
+  }
+
+  const charges = chargeFacts.map((fact) =>
+    toAttributableCharge({
+      fact,
+      hint: hintsByProvider.get(fact.provider)?.get(fact.orderId) ?? null,
+      siteId,
+      identityKey: deps.identityKey,
+    }),
+  )
+
+  // --- The stored answers ------------------------------------------------
+  const stored = await deps.store.readStoredAttributions({
+    siteId,
+    fromMs: input.fromMs,
+    toMs: input.toMs,
+  })
+
+  // --- Signal 1: conversion events ---------------------------------------
+  //
+  // Bounded by the order-id set: without it this is "every conversion event
+  // this site fired in a month", which on a site that fires conversions for
+  // newsletter signups is a great many rows that can match nothing.
+  //
+  // The lower bound reaches the whole attribution window, plus one lateness
+  // allowance, below the oldest charge. A checkout reference is recorded when
+  // the visitor STARTS a checkout (`oa.checkoutRef()`), and the payment can
+  // follow days later: a trial that converts, an invoice paid from an email, a
+  // bank transfer that settles. With the bound one lateness allowance back
+  // (what it was), such a reference linked the payment on the pass that saw
+  // both and then vanished from the read on a later recompute, which flipped
+  // the charge back to unmatched. The upper bound is not the charge either: a
+  // success-page event is, by construction, after the payment.
+  const orderIds = charges.flatMap((charge) => [
+    charge.orderId,
+    charge.checkoutSessionId,
+    charge.objectId,
+    charge.checkoutReference ?? '',
+  ])
+  const conversions = await deps.store.readConversionSignals({
+    siteId,
+    fromMs: Math.max(0, input.fromMs - windowDays * MS_PER_DAY - deps.latenessMs),
+    toMs: nowMs + 1,
+    orderIds,
+  })
+
+  // --- The touchpoints ----------------------------------------------------
+  //
+  // Read only for the visitor keys the signals produced, and only over the
+  // span **those charges** can reach back into. Both bounds are inclusive in
+  // the store, matching the closed window D2a defines.
+  //
+  // The span is computed over MATCHABLE charges only, and that is a real cost
+  // difference rather than tidiness. Anchoring it on every charge in the
+  // horizon would make the floor `oldest horizon charge - 30 d`, i.e. up to 61
+  // days of one site's sessions (120 on a first pass from the epoch) grouped
+  // and scanned on every refresh — 96 times a day, forever, for a site whose
+  // only matchable charge is from this morning. It cannot change a result: a
+  // charge with no visitor key is `none` whatever the session read returned,
+  // and a charge WITH one has its own window fully covered here.
+  const signalledOrderIds = new Set(conversions.map((signal) => signal.orderId))
+  const userIds: string[] = []
+  const anonymousIds: string[] = []
+  for (const signal of conversions) {
+    if (signal.userId !== '') userIds.push(signal.userId)
+    if (signal.anonymousId !== '') anonymousIds.push(signal.anonymousId)
+  }
+
+  let oldestMatchableMs = Number.POSITIVE_INFINITY
+  let newestMatchableMs = 0
+  for (const charge of charges) {
+    if (charge.clientReferenceUserHash !== '') userIds.push(charge.clientReferenceUserHash)
+    if (charge.customerIdentityUserHash !== '') userIds.push(charge.customerIdentityUserHash)
+
+    const matchable =
+      charge.clientReferenceUserHash !== '' ||
+      charge.customerIdentityUserHash !== '' ||
+      signalledOrderIds.has(charge.orderId) ||
+      signalledOrderIds.has(charge.checkoutSessionId) ||
+      signalledOrderIds.has(charge.objectId) ||
+      signalledOrderIds.has(charge.checkoutReference ?? '')
+    if (!matchable) continue
+
+    if (charge.occurredAtMs < oldestMatchableMs) oldestMatchableMs = charge.occurredAtMs
+    if (charge.occurredAtMs > newestMatchableMs) newestMatchableMs = charge.occurredAtMs
+  }
+
+  // `oldestMatchableMs` finite is implied by a non-empty key set (a key comes
+  // either from a charge's own hash or from a conversion event whose order id
+  // was one of the charges'), but it is checked rather than assumed: an
+  // infinite floor would send `fromMs > toMs` to ClickHouse, which returns
+  // nothing and looks exactly like "this visitor has no sessions".
+  const sessions =
+    (userIds.length === 0 && anonymousIds.length === 0) || !Number.isFinite(oldestMatchableMs)
+      ? []
+      : await deps.store.readSessionTouchpoints({
+          siteId,
+          fromMs: Math.max(0, oldestMatchableMs - windowDays * MS_PER_DAY),
+          toMs: newestMatchableMs,
+          userIds,
+          anonymousIds,
+        })
+
+  // --- The subscription anchors -------------------------------------------
+  //
+  // A renewal inherits the attribution of its subscription's anchor
+  // (`inheritFromSubscription` in the planner). A payment inside this range
+  // competes in-plan; this read supplies the best one that occurred before
+  // it, which for a monthly subscription is every renewal after the first
+  // month. One row per subscription, bounded by the subscriptions in the
+  // range, and found by `subscription_id` on the attribution rows themselves.
+  const subscriptionIds = [
+    ...new Set(charges.map((charge) => charge.subscriptionId ?? '').filter((id) => id !== '')),
+  ]
+  const anchorRows =
+    subscriptionIds.length === 0
+      ? []
+      : await deps.store.readSubscriptionAnchors({
+          siteId,
+          beforeMs: input.fromMs,
+          subscriptionIds,
+        })
+
+  // --- The pure planner ---------------------------------------------------
+  const plan = planRevenueAttributions({
+    charges,
+    conversions: conversions.map((signal): ConversionSignal => ({
+      orderId: signal.orderId,
+      eventId: signal.eventId,
+      occurredAtMs: signal.occurredAtMs,
+      userId: signal.userId,
+      anonymousId: signal.anonymousId,
+    })),
+    sessions: sessions.map((session): SessionTouchpoint => ({
+      sessionId: session.sessionId,
+      sessionStartMs: session.sessionStartMs,
+      userId: session.userId,
+      anonymousId: session.anonymousId,
+      referrerDomain: session.referrerDomain,
+      utmSource: session.utmSource,
+      utmMedium: session.utmMedium,
+      utmCampaign: session.utmCampaign,
+      utmContent: session.utmContent,
+      utmTerm: session.utmTerm,
+      entryPagePath: session.entryPagePath,
+    })),
+    stored: stored.map(toStoredAttribution),
+    subscriptionAnchors: anchorRows.map(toStoredAttribution),
+    windowDays,
+  })
+
+  // --- Write ---------------------------------------------------------------
+  if (plan.attributions.length > 0) {
+    const rows = plan.attributions.map((attribution) =>
+      toAttributionRow({ siteId, attribution, computedAtMs: nowMs }),
+    )
+    await deps.store.insertRows(rows)
+    deps.metrics.increment(WORKER_METRICS.revenueAttributionRows, {}, rows.length)
+  }
+
+  for (const [via, count] of Object.entries(plan.matchedVia)) {
+    if (count > 0) {
+      deps.metrics.increment(WORKER_METRICS.revenueAttributionMatched, { matched_via: via }, count)
+    }
+  }
+
+  return plan
+}
+
+// --- The history replay ------------------------------------------------------
+
+/**
+ * One bounded chunk of the history replay, or its completion. Never throws.
+ *
+ * See the module header for the design. `floorMs` is the floor of this pass's
+ * ordinary horizon: the replay owns everything below it and nothing at or
+ * above it.
+ */
+async function replayHistoryChunk(
+  deps: RevenueAttributionDeps,
+  input: {
+    readonly siteId: string
+    readonly nowMs: number
+    readonly windowDays: number
+    readonly claim: RevenueAttributionClaim
+    readonly floorMs: number
+  },
+): Promise<void> {
+  const { siteId, claim, floorMs } = input
+  // `undefined` is a claim from a caller that does not carry replay state at
+  // all; there is nothing to walk and nothing to record.
+  if (claim.replayGeneration === undefined) return
+  if (claim.replayGeneration >= REVENUE_ATTRIBUTION_REPLAY_GENERATION) return
+
+  const move = async (cursorMs: number | null, complete: boolean): Promise<boolean> => {
+    const moved = await advanceRevenueAttributionReplay(deps.db, {
+      siteId,
+      claimedBy: deps.claimedBy,
+      claimGeneration: claim.rollupGenerationSeq,
+      cursor: cursorMs === null ? null : new Date(cursorMs),
+      completeGeneration: complete ? REVENUE_ATTRIBUTION_REPLAY_GENERATION : null,
+      now: new Date(input.nowMs),
+    })
+    if (!moved) {
+      deps.metrics.increment(WORKER_METRICS.revenueAttributionReplay, { outcome: 'fenced' })
+    }
+    return moved
+  }
+
+  try {
+    // Nothing is linked for a site with the switch off, and its stored rows
+    // are never rewritten on a settings change (ADR-0063 (f)).
+    const settings = await readSiteIngestSettings(deps.db, siteId)
+    if (settings?.settings.attributedRevenue !== true) {
+      if (await move(null, true)) {
+        deps.metrics.increment(WORKER_METRICS.revenueAttributionReplay, { outcome: 'completed' })
+      }
+      return
+    }
+
+    // Where the walk is. With no cursor it starts at the site's oldest charge
+    // rather than at the epoch, so no pass is spent on decades with nothing
+    // in them.
+    let cursorMs = claim.replayCursor?.getTime() ?? null
+    if (cursorMs === null) {
+      const oldest = await readOldestChangedRevenueChargeOccurrence(deps.db, {
+        siteId,
+        changedAfter: new Date(0),
+      })
+      cursorMs = oldest === null ? floorMs : oldest.getTime()
+    }
+
+    if (cursorMs >= floorMs) {
+      // The walk has reached the ordinary horizon. Done, unless a worker from
+      // before the model change rewrote something behind it.
+      const stale = await deps.store.readOldestStaleModelOccurrence({
+        siteId,
+        beforeMs: floorMs,
+        modelVersion: REVENUE_ATTRIBUTION_MODEL_VERSION,
+      })
+      if (stale !== null && stale < floorMs) {
+        if (await move(stale, false)) {
+          deps.metrics.increment(WORKER_METRICS.revenueAttributionReplay, { outcome: 'rewound' })
+          deps.logger.warn('revenue_attribution_replay_rewound', { site_id: siteId })
+        }
+        return
+      }
+      if (await move(null, true)) {
+        deps.metrics.increment(WORKER_METRICS.revenueAttributionReplay, { outcome: 'completed' })
+        deps.logger.info('revenue_attribution_replay_completed', {
+          site_id: siteId,
+          generation: REVENUE_ATTRIBUTION_REPLAY_GENERATION,
+        })
+      }
+      return
+    }
+
+    // --- The chunk: bounded in time AND in charges -------------------------
+    const limit = deps.replayMaxCharges ?? REPLAY_MAX_CHARGES
+    const chunkToMs = Math.min(cursorMs + REPLAY_CHUNK_MS, floorMs)
+    let charges = await deps.facts.readOldestCharges({
+      siteId,
+      fromMs: cursorMs,
+      toMs: chunkToMs,
+      limit: limit + 1,
+    })
+    let nextCursorMs = chunkToMs
+    if (charges.length > limit) {
+      // More than one chunk's worth: stop at the instant of the first charge
+      // that did not fit, so the next chunk starts exactly there and no
+      // charge is split from another that occurred in the same millisecond.
+      const cutMs = (charges[limit] as { occurredAtMs: number }).occurredAtMs
+      const before = charges.filter((charge) => charge.occurredAtMs < cutMs)
+      if (before.length > 0) {
+        charges = before
+        nextCursorMs = cutMs
+      } else {
+        // Every charge that fit shares one millisecond with the one that did
+        // not (a bulk import stamped with one instant). That instant is taken
+        // whole, however many charges it holds: a cursor is a time, and a
+        // time cannot be half done.
+        charges = (
+          await deps.facts.readCurrentRows({ siteId, fromMs: cutMs, toMs: cutMs + 1 })
+        ).filter((fact) => fact.objectKind === 'charge')
+        nextCursorMs = cutMs + 1
+      }
+    }
+
+    let changed = 0
+    if (charges.length > 0) {
+      changed = (
+        await attributeCharges(deps, {
+          siteId,
+          nowMs: input.nowMs,
+          windowDays: input.windowDays,
+          fromMs: cursorMs,
+          toMs: nextCursorMs,
+          chargeFacts: charges,
+        })
+      ).changed
+    }
+
+    if (await move(nextCursorMs, false)) {
+      deps.metrics.increment(WORKER_METRICS.revenueAttributionReplay, { outcome: 'chunk' })
+      deps.logger.info('revenue_attribution_replay_chunk', {
+        site_id: siteId,
+        charges: charges.length,
+        changed,
+        from_ms: cursorMs,
+        to_ms: nextCursorMs,
+      })
+    }
+  } catch (err) {
+    // The cursor has not moved, so the next pass retries this chunk. The
+    // ordinary pass below is untouched by any of it.
+    deps.metrics.increment(WORKER_METRICS.revenueAttributionReplay, { outcome: 'failed' })
+    deps.logger.error('revenue_attribution_replay_failed', {
+      err: safeError(err),
+      site_id: siteId,
+      retryable: true,
+    })
+  }
+}
+
 // --- The horizon -------------------------------------------------------------
 
 interface Horizon {
   readonly fromMs: number
   readonly toMs: number
+  /**
+   * The occurrence of the oldest changed charge head when it lies more than
+   * one replay chunk below the rolling floor, else null. Such a change is not
+   * read by this pass: it is handed to the history replay, which walks it in
+   * bounded chunks. Reading it inline (what term 3 always did) made one pass
+   * cover everything between a year-old refund and today.
+   */
+  readonly deferredFromMs: number | null
 }
 
 /** The three-term rule from the module header, in one place. */
 async function resolveHorizon(
   deps: RevenueAttributionDeps,
-  input: { siteId: string; nowMs: number; windowDays: number; computedThrough: Date },
+  input: {
+    siteId: string
+    nowMs: number
+    windowDays: number
+    computedThrough: Date
+    /** Whether the claim carries replay state to defer a deep change to. */
+    canDefer: boolean
+  },
 ): Promise<Horizon> {
   const rollingFloorMs = input.nowMs - (input.windowDays * MS_PER_DAY + deps.latenessMs)
   const computedThroughMs = input.computedThrough.getTime()
@@ -780,16 +1140,19 @@ async function resolveHorizon(
     changedAfter: input.computedThrough,
   })
 
+  const changedMs = oldestChanged === null ? Number.POSITIVE_INFINITY : oldestChanged.getTime()
+  // Term 3, bounded. A changed head within one replay chunk of the rolling
+  // floor is read inline, as it always was. A deeper one is the replay's: see
+  // `Horizon.deferredFromMs`. A site that has never run (`computed_through` at
+  // the epoch) reads from the start either way, which is term 2.
+  const deferred =
+    input.canDefer && computedThroughMs > 0 && changedMs < rollingFloorMs - REPLAY_CHUNK_MS
   const fromMs = Math.max(
     0,
-    Math.min(
-      rollingFloorMs,
-      computedThroughMs,
-      oldestChanged === null ? Number.POSITIVE_INFINITY : oldestChanged.getTime(),
-    ),
+    Math.min(rollingFloorMs, computedThroughMs, deferred ? Number.POSITIVE_INFINITY : changedMs),
   )
   // Half-open upper bound, so a charge stamped exactly `now` is inside it.
-  return { fromMs, toMs: input.nowMs + 1 }
+  return { fromMs, toMs: input.nowMs + 1, deferredFromMs: deferred ? Math.max(0, changedMs) : null }
 }
 
 // --- Mapping -----------------------------------------------------------------
@@ -829,6 +1192,8 @@ function toAttributableCharge(input: {
     status: string
     orderId: string
     checkoutSessionId: string
+    checkoutReference: string
+    subscriptionId: string
     externalUserHash: string
   }
   hint: RevenueMatchHintRow | null
@@ -858,6 +1223,8 @@ function toAttributableCharge(input: {
       fact.checkoutSessionId !== '' ? fact.checkoutSessionId : (hint?.checkoutSessionId ?? ''),
     clientReferenceUserHash,
     customerIdentityUserHash: '',
+    subscriptionId: fact.subscriptionId,
+    checkoutReference: fact.checkoutReference,
   }
 }
 
@@ -873,6 +1240,7 @@ function toStoredAttribution(row: {
   identityScope: string
   visitorId: string
   userId: string
+  subscriptionId?: string
   ftSessionId: string
   ftSessionStartMs: number
   ftReferrerDomain: string
@@ -907,6 +1275,7 @@ function toStoredAttribution(row: {
     identityScope: row.identityScope as StoredRevenueAttribution['identityScope'],
     visitorId: row.visitorId,
     userId: row.userId,
+    subscriptionId: row.subscriptionId ?? '',
     firstTouch: {
       sessionId: row.ftSessionId,
       sessionStartMs: row.ftSessionStartMs,
@@ -959,6 +1328,7 @@ export function toAttributionRow(input: {
     identity_scope: a.identityScope,
     visitor_id: a.visitorId,
     user_id: a.userId,
+    subscription_id: a.subscriptionId,
     ft_session_id: a.firstTouch.sessionId,
     ft_session_start: chInstant(a.firstTouch.sessionStartMs),
     ft_referrer_domain: a.firstTouch.referrerDomain,
@@ -989,13 +1359,18 @@ export function toAttributionRow(input: {
 async function advance(
   deps: RevenueAttributionDeps,
   siteId: string,
-  computedThroughMs: number,
+  to: {
+    readonly computedThroughMs: number
+    readonly nowMs: number
+    readonly claimGeneration: number
+  },
 ): Promise<void> {
   await advanceRevenueAttributionWatermark(deps.db, {
     siteId,
     claimedBy: deps.claimedBy,
-    computedThrough: new Date(computedThroughMs),
-    now: new Date(computedThroughMs),
+    computedThrough: new Date(to.computedThroughMs),
+    now: new Date(to.nowMs),
+    claimGeneration: to.claimGeneration,
   })
 }
 

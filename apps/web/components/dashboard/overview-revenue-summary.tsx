@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import * as React from "react";
 import { useSiteAnalytics } from "@/components/dashboard/analytics-card";
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useOverviewView } from "@/components/dashboard/overview-view";
 import type { ApiResource } from "@/hooks/use-api-resource";
@@ -41,9 +42,13 @@ const OverviewRevenueSummaryContext =
 const summaryCompared = (
   siteId: string,
   range: AnalyticsRange,
-  options?: { signal?: AbortSignal }
+  options?: { signal?: AbortSignal; filters?: string }
 ): Promise<RevenueSummaryResponse> =>
-  revenue.summary(siteId, range, { signal: options?.signal, compare: true });
+  revenue.summary(siteId, range, {
+    signal: options?.signal,
+    compare: true,
+    ...(options?.filters !== undefined ? { filters: options.filters } : {}),
+  });
 
 export function OverviewRevenueSummaryProvider({
   children,
@@ -54,15 +59,19 @@ export function OverviewRevenueSummaryProvider({
   const slug = params.site ? decodeURIComponent(params.site) : "";
   const { range } = useAnalyticsInterval();
   const { compare } = useOverviewView();
+  // Revenue follows the screen's filter: the payments of the visits the
+  // chips select, like every traffic figure beside it.
+  const { filtersParam } = useAnalyticsFilters();
   const summary = useSiteAnalytics(
     compare ? summaryCompared : revenue.summary,
-    MOCK_REVENUE_SUMMARY
+    MOCK_REVENUE_SUMMARY,
+    { filters: filtersParam }
   );
   // The figures are the same with or without the comparison: only the
-  // site and the range change them.
+  // site, the range and the filter change them.
   const { resource, refreshing } = useRetainedResource(
     summary,
-    `${slug}|${range.from}|${range.to}|${range.timezone}`
+    `${slug}|${range.from}|${range.to}|${range.timezone}|${filtersParam ?? ""}`
   );
   const value = React.useMemo(
     () => ({ resource, refreshing }),

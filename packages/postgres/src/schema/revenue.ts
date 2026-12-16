@@ -272,7 +272,9 @@ export const revenueObjects = pgTable(
  * changes which journey a charge is attributed to. It cannot change what the
  * charge was worth.
  *
- * `client_reference_id` is stored raw — it is the site's own opaque user id, and
+ * `client_reference_id` is stored raw HERE and in the object head, and nowhere
+ * else (the ClickHouse fact holds a site-scoped hash of it, see
+ * `revenueReferenceHash`) — it is the site's own opaque user id, and
  * `revenue_objects.normalized` has held it raw since CP2. Its HMAC is computed
  * in the **worker** at projection time (the api holds no identity secret and
  * must keep holding none). An email is never stored here in any form.
@@ -432,6 +434,18 @@ export const revenueAttributionState = pgTable(
      * newer run the higher number by construction.
      */
     rollupGenerationSeq: bigint('rollup_generation_seq', { mode: 'number' }).notNull().default(0),
+    /**
+     * The attribution model generation this site's history has been replayed
+     * under (migration 0056). Written only by a worker that knows that
+     * generation, in a statement fenced on the claim it holds.
+     */
+    replayGeneration: integer('replay_generation').notNull().default(0),
+    /**
+     * Where the history replay has reached (migration 0056): charges that
+     * occurred before it are done. Null before the first chunk and after the
+     * last.
+     */
+    replayCursor: instant('replay_cursor'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -442,6 +456,7 @@ export const revenueAttributionState = pgTable(
     ),
     check('revenue_attribution_state_run_seq_check', sql`${t.runSeq} >= 0`),
     check('revenue_attribution_state_rollup_generation_check', sql`${t.rollupGenerationSeq} >= 0`),
+    check('revenue_attribution_state_replay_generation_check', sql`${t.replayGeneration} >= 0`),
     index('revenue_attribution_state_lease_idx').on(t.leaseExpiresAt),
     index('revenue_attribution_state_computed_idx').on(t.computedThrough),
   ],

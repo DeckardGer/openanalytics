@@ -22,6 +22,7 @@ import { createRules, type NoCodeRule } from './rules.ts'
 import {
   isValidEventName,
   sanitizeProperties,
+  CHECKOUT_KEY,
   sanitizeReferrer,
   sanitizeUrl,
   truncate,
@@ -177,6 +178,12 @@ export interface TrackerOptions {
   readonly outboundLinks?: boolean | undefined
   /** Opts into the `oa:scroll_*` depth milestones (`data-scroll-depth`). */
   readonly scrollDepth?: boolean | undefined
+  /**
+   * `false` turns off the success-page link (`data-auto-purchase="false"`):
+   * no `oa:purchase` is sent for a `checkout_id` in the address. For a site
+   * that links its payments another way and wants no second signal.
+   */
+  readonly autoPurchase?: boolean | undefined
 }
 
 export interface Tracker {
@@ -198,6 +205,15 @@ export interface Tracker {
    * site turned attributed revenue on (ADR-0064 D4a).
    */
   conversion(name: string, properties?: Record<string, unknown>): void
+  /**
+   * `oa.checkoutRef()` — a reference for a payment provider's checkout
+   * metadata (`oa_` + UUIDv7, one per page load: every call on a page returns
+   * the same value, so it is not single-use), recorded against this visitor as
+   * an `oa:checkout` conversion so the payment links even if the buyer never
+   * reaches the success page. Recorded only for a site with attributed revenue
+   * on, once its configuration says so; the reference is returned either way.
+   */
+  checkoutRef(): string
   /** Manual pageview, for frameworks that route in ways history patching misses. */
   pageview(): void
   consent(state: 'granted' | 'denied' | 'unknown'): void
@@ -320,10 +336,41 @@ export function createTracker(options: TrackerOptions): Tracker {
     transport.enqueue(event, options_)
   }
 
+  // Checkout linking: conversions whose `order_id` ties this visitor to a
+  // payment. They wait for a configuration with attributed revenue on (the
+  // hint would be stripped before it), then go once per id.
+  // id → the event name while it waits, '' once sent.
+  const links: Record<string, string> = {}
+  const sendLinks = (): void => {
+    if (config.attributedRevenue)
+      for (const id in links) {
+        const name = links[id]
+        links[id] = ''
+        // The success-page id is a query value. A site that redacts
+        // `checkout_id` has said it must not leave the page, and the
+        // configuration that says so is the same one this waited for.
+        if (name && (name !== 'oa:purchase' || !config.redactQueryKeys.includes(CHECKOUT_KEY)))
+          emit('conversion', { name, properties: { order_id: id } })
+      }
+  }
+  const link = (name: string, id: string): void => {
+    if (links[id] === undefined) {
+      links[id] = name
+      sendLinks()
+    }
+  }
+  let ref = ''
+
   const emitPageview = (referrer: string): void => {
     const page = currentPage()
     if (!page) return
     lastPage = page
+    // Polar's success page: `checkout_id={CHECKOUT_ID}` on the URL.
+    // A UUID's length and alphabet; the matcher compares the whole id anyway.
+    const checkout =
+      options.autoPurchase !== false &&
+      /[?&]checkout_id=([\da-f-]{36})(&|$)/.exec(win.location?.search ?? '')
+    if (checkout) link('oa:purchase', checkout[1] as string)
 
     emit(
       'page_view',
@@ -574,6 +621,12 @@ export function createTracker(options: TrackerOptions): Tracker {
       emit('conversion', { name, properties: sanitized })
     },
 
+    checkoutRef() {
+      ref ||= 'oa_' + uuidV7()
+      link('oa:checkout', ref)
+      return ref
+    },
+
     pageview: onRouteChange,
 
     consent(state) {
@@ -595,6 +648,7 @@ export function createTracker(options: TrackerOptions): Tracker {
       else if (config.heartbeatIntervalSeconds !== previousInterval) heartbeat.restart()
       else heartbeat.start()
       resume()
+      sendLinks()
     },
 
     flush: () => transport.flush(),

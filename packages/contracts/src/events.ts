@@ -117,7 +117,8 @@ export const trackingKeySchema = z.string().min(8).max(EVENT_LIMITS.trackingKeyM
 
 /**
  * The event names the tracker emits by itself, all under the reserved `oa:`
- * prefix: an outbound-link click and the opt-in scroll-depth milestones.
+ * prefix: an outbound-link click, the opt-in scroll-depth milestones and the
+ * two checkout-linking conversions.
  *
  * The namespace exists so that no site's own event can be counted as one of
  * these, or one of these as the site's. The tracker refuses an `oa:` name from
@@ -129,9 +130,33 @@ export const trackingKeySchema = z.string().min(8).max(EVENT_LIMITS.trackingKeyM
  */
 export const OUTBOUND_LINK_EVENT = 'oa:outbound_link'
 export const SCROLL_DEPTH_MILESTONES = [25, 50, 75, 100] as const
+/**
+ * The two linking conversions (Polar linking). `oa:purchase` is sent on a
+ * success page whose URL carries Polar's `checkout_id`; `oa:checkout` records
+ * the reference `oa.checkoutRef()` handed the site. Both carry the id as
+ * `order_id`, so they are sent only for a site with attributed revenue on.
+ */
+export const CHECKOUT_RETURN_EVENT = 'oa:purchase'
+export const CHECKOUT_REFERENCE_EVENT = 'oa:checkout'
+/**
+ * The two names above, as the set every count of "conversions" leaves out.
+ *
+ * They are stored as `conversion` events because that is the event the
+ * attribution job reads an `order_id` from, and they are **not** conversions
+ * the site tracked: `oa:purchase` fires beside whatever the site's own success
+ * page already sends, so counting it shows every purchase twice. They are a
+ * linking signal. The custom-events report, the events-before-purchase report
+ * and anything else that counts or lists conversions excludes them by name.
+ */
+export const LINKING_EVENT_NAMES: readonly string[] = [
+  CHECKOUT_RETURN_EVENT,
+  CHECKOUT_REFERENCE_EVENT,
+]
 export const TRACKER_EVENT_NAMES: readonly string[] = [
   OUTBOUND_LINK_EVENT,
   ...SCROLL_DEPTH_MILESTONES.map((percent) => `oa:scroll_${percent}`),
+  CHECKOUT_RETURN_EVENT,
+  CHECKOUT_REFERENCE_EVENT,
 ]
 
 /** Whether `name` is in the tracker's reserved `oa:` namespace (any case). */
