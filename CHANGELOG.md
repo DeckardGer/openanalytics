@@ -8,39 +8,60 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.12.0] - 2026-12-16
 
-Polar payments link to the visits that produced them with little or no setup,
-and revenue follows the dashboard's filters. Alerts reach Telegram, email and
-webhooks. The overview splits new and returning visitors, and `visitor_type`
-filters every report, revenue included. A Visitors tab finds a visitor and
-opens their profile. A site can serve the tracker through its own domain. And
-funnels follow the range and the filters.
+The first release of `DeckardGer/openanalytics` on its own line: upstream
+v0.8.0, the perierhq fork's v0.9.0–v0.11.1 (the entries below), and this
+release's own work — Polar subscriptions and customer lifetime value, Google
+Search Console, server-side events and AI crawler tracking, filters on every
+dimension, cookie mode, outbound links and scroll goals. Images publish to
+`ghcr.io/deckardger/openanalytics`.
+
+It also links Polar payments to the visits that produced them with little or
+no setup, and revenue follows the dashboard's filters. Alerts reach Telegram,
+email and webhooks. The overview splits new and returning visitors, and
+`visitor_type` filters every report, revenue included. A Visitors tab finds a
+visitor and opens their profile. A site can serve the tracker through its own
+domain. And funnels follow the range and the filters.
 
 A minor release: it adds migrations and settings. The sections below carry
 each feature's own upgrade notes; this list is all of them, in the order to
 take them.
 
-**Upgrading to this release.**
+**Upgrading to this release — the whole list. Each section below repeats its
+own in detail.**
 
 1. **Back up first** (`upgrade.sh` does), as for every migration.
-2. **Migrations run on the upgrade**, all additive:
+2. **Migrations run on the upgrade**, all additive: Postgres 0047–0057 and
+   ClickHouse 0030–0035.
+   - Postgres **0047–0055**: perierhq's, then this release's 0053 Search
+     Console, 0054 server ingest and crawler ranges, 0055 visitor identity.
    - Postgres **0056** (attribution history replay state, and a Polar
      re-list backfill where stored orders need it) and **0057** (alerts:
      seven `alert_*` tables and two indexes on `revenue_objects` and
      `revenue_subscriptions`, built in the migration and blocking writes to
      those tables while they build: seconds on most installs, a quiet hour on
      one with millions of charges).
+   - ClickHouse **0030–0033**: perierhq's, then 0032 Search Console and 0033
+     crawler hits.
    - ClickHouse **0034** (`revenue_events.checkout_reference`,
      `revenue_attributions.subscription_id` and its skip index) and **0035**
-     (`visitor_first_seen` and its materialized view). No new grant: the
-     ClickHouse container does not need recreating.
-3. **Upgrade every service together**, as `upgrade.sh` does. If you roll by
+     (`visitor_first_seen` and its materialized view). These two need no new
+     grant of their own; the recreate in step 3 is for 0030–0033's.
+   <!-- r2-fixes-a notes: migration lines from the round-2 fixes (e.g. a Postgres 0058) go here. -->
+3. **Recreate ClickHouse, do not restart it**, when upgrading from 0.11.1 or
+   earlier, so its entrypoint renders the new grants (subscription lifecycle,
+   `search_console_rows`, `crawler_hits`). `upgrade.sh` and a platform
+   redeploy both recreate it.
+4. **Upgrade every service together**, as `upgrade.sh` does. If you roll by
    hand: the query gateway before or with the api, the collector before or
-   with the api and the tracker, and every worker. A worker from before this
-   release cannot advance the attribution replay or keep first-seen exact,
-   and costs repeated work while it runs.
-4. **Settings.** New compose files and blueprints carry all of these; an
+   with the api and the tracker, the collector with the worker, and every
+   worker. A worker from before this release cannot advance the attribution
+   replay or keep first-seen exact, and costs repeated work while it runs.
+5. **The registry moved.** `upgrade.sh`, `generate-secrets.sh` and every
+   blueprint default to `ghcr.io/deckardger/openanalytics`; an install that
+   pinned `OA_IMAGE_REPO` elsewhere keeps pulling from there until changed.
+6. **Settings.** New compose files and blueprints carry all of these; an
    existing hand-written env needs them added.
    - `APP_BASE_URL` on the **worker** (the api's value), so alerts link to
      the dashboard.
@@ -53,18 +74,43 @@ take them.
      `ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS` (api and worker);
      `QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY` (gateway, default `2`);
      `IDENTIFY_LOOKUP_PORT`, `IDENTIFY_LOOKUP_HOSTNAME`,
-     `IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL`.
-5. **Backfills run themselves.** The `migrate` container fills
+     `IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL`. Each service's example env and the
+     Coolify and Dokploy blueprints list the ones that service reads.
+   - **`BOT_RULESET_VERSION`**, if you set it yourself: set it to `2` or
+     remove it.
+   - **Mentions off:** set `MENTIONS_ENABLED=false` on the api as well as the
+     worker (the Coolify blueprint does both).
+7. **Polar:** give the access token `subscriptions:read`, subscribe the
+   webhook to `subscription.created` and `subscription.updated` at least, and
+   reconnect Polar to backfill history.
+8. **Optional features, off until configured:** Google Search Console (Google
+   OAuth client on the api and worker), cookie mode (per site, with a consent
+   setup), server-side events and AI crawler tracking (a server ingest key per
+   site; the worker then fetches vendors' published crawler IP ranges daily —
+   `CRAWLER_RANGE_REFRESH_ENABLED=false` stops it). Email alerts need a mail
+   transport (a relay stored in Account → Deployment, or `RESEND_API_KEY` /
+   `SMTP_HOST` on the worker); without one, Telegram and webhook alerts still
+   work and email alerts are recorded as not delivered.
+9. **Backfills run themselves.** The `migrate` container fills
    `visitor_first_seen` from session history (`backfill-first-seen
 --if-needed`, once, recorded in `backfill_ledger`); if you run migrations
    yourself, run it once after ClickHouse 0035. Every site's revenue
    attribution is replayed in the background in bounded chunks (watch
    `worker_revenue_attribution_replay`), and Postgres 0056 enqueues the Polar
    re-list it needs.
-6. **API changes to read**: revenue reads take `filters` (including
-   `visitor_type`) instead of refusing it; `SubscriptionPurchaseKind` gains
-   `trial`; the MCP `visitor` tool returns a profile; `READ_MAX_RANGE_DAYS`
-   now holds the visitor reads on `/v1/read`.
+10. **API changes to read:** event names starting with `oa:` are refused
+    except the tracker's own; a read that cannot apply a filter now answers
+    `400 VALIDATION_FAILED` instead of ignoring it; ingest settings and
+    tracker config carry `visitor_identity`. Revenue reads take `filters`
+    (including `visitor_type`) instead of refusing it;
+    `SubscriptionPurchaseKind` gains `trial`; the MCP `visitor` tool returns
+    a profile; `READ_MAX_RANGE_DAYS` now holds the visitor reads on
+    `/v1/read`.
+11. **Old ClickHouse system logs** an existing install already wrote stay on
+    disk; `infra/selfhost/clickhouse/config.d/small-host.xml` lists the
+    `DROP` statements that free them.
+
+<!-- r2-fixes-a notes: operator steps from the round-2 fixes, if any, go here as further numbered items. -->
 
 ### Polar linking and revenue under a filter
 
@@ -635,48 +681,6 @@ no proxy headers behaves exactly as before.
   longer come out narrower than the full ones. A figure too long for its
   column is shown compact ("€1.2M"), with the exact amount on hover.
 
-## [0.12.0] - 2026-12-15
-
-The first release of `DeckardGer/openanalytics` on its own line: upstream
-v0.8.0, the perierhq fork's v0.9.0–v0.11.1 (the entries below), and this
-release's own work — Polar subscriptions and customer lifetime value, Google
-Search Console, server-side events and AI crawler tracking, filters on every
-dimension, cookie mode, outbound links and scroll goals. Images publish to
-`ghcr.io/deckardger/openanalytics`.
-
-**Upgrade notes — the whole list. Each section below repeats its own in detail.**
-
-1. **Migrations.** Postgres 0047–0055 and ClickHouse 0030–0033 run on the
-   upgrade (perierhq's, then this release's 0053 Search Console, 0054 server
-   ingest and crawler ranges, 0055 visitor identity; ClickHouse 0032 Search
-   Console, 0033 crawler hits). All are additive.
-2. **Recreate ClickHouse, do not restart it**, so its entrypoint renders the
-   new grants (subscription lifecycle, `search_console_rows`,
-   `crawler_hits`). `upgrade.sh` and a platform redeploy both recreate it.
-3. **Upgrade every service together**, the query gateway before or with the
-   api, the collector with the worker. `upgrade.sh` does.
-4. **The registry moved.** `upgrade.sh`, `generate-secrets.sh` and every
-   blueprint default to `ghcr.io/deckardger/openanalytics`; an install that
-   pinned `OA_IMAGE_REPO` elsewhere keeps pulling from there until changed.
-5. **`BOT_RULESET_VERSION`**, if you set it yourself: set it to `2` or remove it.
-6. **Mentions off:** set `MENTIONS_ENABLED=false` on the api as well as the
-   worker (the Coolify blueprint does both).
-7. **Polar:** give the access token `subscriptions:read`, subscribe the
-   webhook to `subscription.created` and `subscription.updated` at least, and
-   reconnect Polar to backfill history.
-8. **Optional features, off until configured:** Google Search Console (Google
-   OAuth client on the api and worker), cookie mode (per site, with a consent
-   setup), server-side events and AI crawler tracking (a server ingest key per
-   site; the worker then fetches vendors' published crawler IP ranges daily —
-   `CRAWLER_RANGE_REFRESH_ENABLED=false` stops it).
-9. **API behaviour changes:** event names starting with `oa:` are refused
-   except the tracker's own; a read that cannot apply a filter now answers
-   `400 VALIDATION_FAILED` instead of ignoring it; ingest settings and tracker
-   config carry `visitor_identity`.
-10. **Old ClickHouse system logs** an existing install already wrote stay on
-    disk; `infra/selfhost/clickhouse/config.d/small-host.xml` lists the
-    `DROP` statements that free them.
-
 ### Images, ClickHouse and mentions
 
 #### Added
@@ -1084,6 +1088,39 @@ invalid name. Rename the event if you use one.
   tracker's own events, `oa:outbound_link` (with a property such as
   `host = github.com`) or `oa:scroll_50`, and its chip reads in words
   ("Scrolled 50%"), as the Custom events row it came from does.
+
+### Fixes before release
+
+Found in review of the release candidate, in features this release adds.
+
+#### Changed
+
+- **Person-level revenue reads are never cached.** The revenue transaction
+  list and a transaction's journey answer `Cache-Control: private, no-store`,
+  as the visitor reads already did, and the MCP endpoint keeps that policy on
+  the envelope it wraps a visitor read in.
+
+<!-- r2-fixes-a notes: Changed lines from the round-2 fixes go here. -->
+
+#### Fixed
+
+- **A trial's start is not a payment in lifetime value.** The zero-value
+  order Polar writes when a trial starts was read as the customer's first
+  payment: a trial started in March and converted in April made a March
+  customer with two orders and no April acquisition. It is now no first
+  payment, order, paying month or guest payment.
+- **A visitor profile names a trial's start order a trial**, not a one-off
+  sale, and the MCP subscriptions tool lists `trial` among its purchase
+  kinds.
+- **Alert email is never reported sent when it was not.** With no mail
+  transport configured, an alert email is not handed to the log transport
+  and recorded as delivered: it ends **failed** with `email_not_configured`,
+  in the history and on the channel, and the Email row under Settings →
+  Alerts says email is not set up on this install. Alert email still queued
+  when `ALERTS_ENABLED=false` is set is not sent; it ends **not sent** with
+  `alerts_disabled`.
+
+<!-- r2-fixes-a notes: Fixed lines from the round-2 fixes go here. -->
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 
