@@ -2,6 +2,7 @@ import {
   DELETION_CLICKHOUSE_TARGETS,
   DELETION_REDIS_TARGETS,
   SITE_DELETION_PHASES,
+  SITE_DELETION_VOCABULARY,
   isSiteDeletionPhase,
   type SiteDeletionPhase,
 } from '@openanalytics/domain'
@@ -16,6 +17,7 @@ import {
   markSiteDeletionFailed,
   purgeSitePostgres,
   readSiteDeletionContext,
+  reconcileSiteDeletionTargets,
   updateDeletionTarget,
   type DeletionTargetRow,
   type PurgeSitePostgresResult,
@@ -151,9 +153,36 @@ const executeSiteDeletion: JobExecutor = async (context) => {
 
   // Resume at the recorded phase; an absent or unrecognised value starts at the
   // beginning, which is safe because every phase is idempotent.
-  const startIndex = isSiteDeletionPhase(context.job.phase)
+  let startIndex = isSiteDeletionPhase(context.job.phase)
     ? SITE_DELETION_PHASES.indexOf(context.job.phase)
     : 0
+
+  // Before any phase reads the snapshot: it may have been written by an API,
+  // or partly worked by a worker, from another release. Targets this build
+  // names and the snapshot lacks are added, and completions this build cannot
+  // attribute to a purge that knew the target are reopened
+  // (`SITE_DELETION_VOCABULARY`). On every claim, because a worker of the
+  // older release may have held the job between two of ours; it is one read
+  // when there is nothing to do.
+  const reconciled = await reconcileSiteDeletionTargets(context.db, {
+    deletionRequestId,
+    siteId: state.siteId,
+  })
+  const reopened = [...reconciled.added, ...reconciled.reset]
+  if (reopened.length > 0) {
+    // Back to the earliest phase that owns one of them -- never forward, and
+    // never past the fences a job that has not drained yet still has to pass.
+    const resumeAt = SITE_DELETION_PHASES.indexOf(earliestPurgePhase(reopened))
+    startIndex = Math.min(startIndex, resumeAt)
+    context.logger.warn('site_deletion_snapshot_reconciled', {
+      job_id: context.job.id,
+      site_id: state.siteId,
+      vocabulary: SITE_DELETION_VOCABULARY,
+      added: reconciled.added.map((target) => `${target.store}:${target.target}`),
+      reset: reconciled.reset.map((target) => `${target.store}:${target.target}`),
+      resume_phase: SITE_DELETION_PHASES[startIndex],
+    })
+  }
 
   for (let index = startIndex; index < SITE_DELETION_PHASES.length; index += 1) {
     const phase = SITE_DELETION_PHASES[index] as SiteDeletionPhase
@@ -358,7 +387,16 @@ async function completeTarget(
     targetId: target.id,
     phase: 'completed',
     verified: true,
-    verification,
+    verification: {
+      ...verification,
+      // Which vocabulary the build that did this knew. A later build accepts
+      // the completion on the strength of it (`reconcileSiteDeletionTargets`).
+      vocabulary: SITE_DELETION_VOCABULARY,
+      // What another build recorded before this target was reopened.
+      ...(target.verification?.['superseded'] === undefined
+        ? {}
+        : { superseded: target.verification['superseded'] }),
+    },
     lastError: null,
     countAttempt: true,
   })
@@ -419,9 +457,8 @@ async function redisPurge(context: PhaseContext): Promise<PhaseOutcome> {
 
   for (const name of DELETION_REDIS_TARGETS) {
     const target = byName.get(name)
-    // A snapshot that predates a new target name simply has no row for it. That
-    // is the snapshot doing its job (the deletion purges what it promised), and
-    // it is not an error.
+    // No row for a name this build knows cannot happen after the reconcile at
+    // the top of the claim, which adds it; the guard is for the type.
     if (!target || target.phase === 'completed') continue
 
     await updateDeletionTarget(context.job.db, { targetId: target.id, phase: 'running' })
@@ -895,7 +932,7 @@ async function postgresPurge(context: PhaseContext): Promise<PhaseOutcome> {
   try {
     result = await purgeSitePostgres(context.job.db, { siteId: context.siteId })
   } catch (err) {
-    // One transaction over twelve tables, so one failure belongs to all of the
+    // One transaction over every table, so one failure belongs to all of the
     // targets it would have completed — recorded on each, metered once.
     const message = errorMessage(err)
     for (const target of outstanding) {
@@ -994,7 +1031,7 @@ function phaseForStore(store: string): SiteDeletionPhase {
 
 /** The earliest phase in `SITE_DELETION_PHASES` order that owns an outstanding
  * target — where a rewind has to land for every one of them to be re-attempted. */
-function earliestPurgePhase(unfinished: readonly DeletionTargetRow[]): SiteDeletionPhase {
+function earliestPurgePhase(unfinished: readonly { readonly store: string }[]): SiteDeletionPhase {
   let earliest = SITE_DELETION_PHASES.length - 1
   for (const target of unfinished) {
     const index = SITE_DELETION_PHASES.indexOf(phaseForStore(target.store))

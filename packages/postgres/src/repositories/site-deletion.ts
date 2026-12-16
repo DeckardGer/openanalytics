@@ -2,8 +2,11 @@ import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import {
   REALTIME_ACCESS_REVOKED_TOPIC,
   REALTIME_SITE_SUBJECT,
+  DELETION_CLICKHOUSE_TARGETS,
   SITE_DELETION_TARGETS,
+  SITE_DELETION_VOCABULARY,
   type DeletionStore,
+  type DeletionTargetName,
   type RegisteredDeletionStore,
   type RealtimeAccessRevokedPayload,
   type SiteDeletionPhase,
@@ -15,9 +18,10 @@ import { listSiteExportObjectKeys } from './export-runs.ts'
 import { listSiteImportObjectKeys } from './import-runs.ts'
 import { SITE_DELETION_JOB_TYPE, enqueueJob } from './jobs.ts'
 import { enqueueOutbox } from './outbox.ts'
+import { outbox } from '../schema/outbox.ts'
 import { eraseSiteMetaAdsConnection } from './meta-ads.ts'
 import { eraseSiteSearchConsoleConnection } from './search-console.ts'
-import { eraseSiteAlertChannels } from './alerts.ts'
+import { ALERT_EMAIL_OUTBOX_TOPIC, eraseSiteAlertChannels } from './alerts.ts'
 import { eraseSiteRevenueCredentials } from './revenue-credentials.ts'
 import { apiKeys } from '../schema/api-keys.ts'
 import { funnels } from '../schema/funnels.ts'
@@ -646,6 +650,126 @@ export async function updateDeletionTarget(
     .where(eq(deletionTargets.id, input.targetId))
 }
 
+export interface ReconcileSiteDeletionTargetsResult {
+  /** Targets this build's vocabulary names that the snapshot lacked. */
+  readonly added: readonly DeletionTargetName[]
+  /** Targets recorded as completed that this build does not accept as done. */
+  readonly reset: readonly DeletionTargetName[]
+}
+
+/**
+ * Bring a snapshot another build wrote or worked up to this build's
+ * vocabulary (`SITE_DELETION_VOCABULARY`), before any phase trusts it.
+ *
+ * The snapshot is the contract for a deletion *this* build started and
+ * worked. It is not one when the API that wrote it or a worker that worked it
+ * is from another release, which a rolling upgrade makes ordinary:
+ *
+ * - **Missing targets are added**, pending. An older API's snapshot lacks
+ *   whatever targets were added since, while the rows they name exist the
+ *   moment the migrations ran. A missing object target gets the key list
+ *   enumerated now, which is the best that is still knowable.
+ * - **A Postgres completion without this build's stamp is reopened.** The
+ *   Postgres phase completes every outstanding target after one purge, with
+ *   whatever count the purge returned -- for a table an older purge has never
+ *   heard of, a recorded zero that verifies. The stamp says which vocabulary
+ *   the purge knew. Redoing the purge over tables that are already empty is
+ *   one cheap transaction.
+ * - **A ClickHouse target settled as retired is reopened if this vocabulary
+ *   names it.** "Retired" is what a worker writes for a target outside its
+ *   own vocabulary: correct for a table a migration dropped, and wrong for
+ *   one a later migration created.
+ *
+ * What the other build recorded is kept under `superseded` on the reopened
+ * target: it is evidence of what happened, and for Postgres it holds the row
+ * counts of the purge that did run.
+ *
+ * Idempotent, and a no-op on a request that is already completed. The request
+ * row is locked, so this cannot interleave with the tombstone.
+ */
+export async function reconcileSiteDeletionTargets(
+  db: Database,
+  input: { readonly deletionRequestId: string; readonly siteId: string },
+): Promise<ReconcileSiteDeletionTargetsResult> {
+  return await db.transaction(async (tx) => {
+    const locked = await tx.execute(sql`
+      SELECT status FROM ${deletionRequests}
+       WHERE id = ${input.deletionRequestId}::uuid AND subject_type = 'site'
+         FOR UPDATE
+    `)
+    const request = (locked as unknown as { rows: { status: DeletionStatus }[] }).rows[0]
+    if (!request || request.status === 'completed') return { added: [], reset: [] }
+
+    const existing = await tx
+      .select({ store: deletionTargets.store, target: deletionTargets.target })
+      .from(deletionTargets)
+      .where(eq(deletionTargets.deletionRequestId, input.deletionRequestId))
+    const known = new Set(existing.map((row) => `${row.store}\u0000${row.target}`))
+    const missing = SITE_DELETION_TARGETS.filter(
+      (target) => !known.has(`${target.store}\u0000${target.target}`),
+    )
+
+    const added: DeletionTargetName[] = []
+    if (missing.length > 0) {
+      const objectKeys = missing.some((target) => target.store === 'object')
+        ? [
+            ...(await listSiteImportObjectKeys(tx, input.siteId)),
+            ...(await listSiteExportObjectKeys(tx, input.siteId)),
+          ]
+        : []
+      const inserted = await tx
+        .insert(deletionTargets)
+        .values(
+          missing.map((target) => ({
+            id: newId(),
+            deletionRequestId: input.deletionRequestId,
+            store: target.store,
+            target: target.target,
+            phase: 'pending' as const,
+            ...(target.store === 'object' ? { verification: { keys: objectKeys } } : {}),
+          })),
+        )
+        .onConflictDoNothing()
+        .returning({ store: deletionTargets.store, target: deletionTargets.target })
+      added.push(
+        ...inserted.map((row) => ({ store: row.store as DeletionStore, target: row.target })),
+      )
+    }
+
+    const reopened = await tx.execute(sql`
+      UPDATE ${deletionTargets}
+         SET phase = 'pending',
+             verified = false,
+             mutation_id = NULL,
+             last_error = NULL,
+             verification = jsonb_build_object('superseded', verification),
+             updated_at = now()
+       WHERE deletion_request_id = ${input.deletionRequestId}::uuid
+         AND phase = 'completed'
+         AND (
+           (store = 'postgres'
+            AND COALESCE(
+                  CASE WHEN verification ->> 'vocabulary' ~ '^[0-9]{1,9}$'
+                       THEN (verification ->> 'vocabulary')::integer END,
+                  0) < ${SITE_DELETION_VOCABULARY})
+           OR
+           (store = 'clickhouse'
+            AND jsonb_exists(COALESCE(verification, '{}'::jsonb), 'retired')
+            AND target IN (${sql.join(
+              DELETION_CLICKHOUSE_TARGETS.map((target) => sql`${target}`),
+              sql`, `,
+            )}))
+         )
+      RETURNING store, target
+    `)
+    const reset = (reopened as unknown as { rows: { store: string; target: string }[] }).rows.map(
+      (row) => ({ store: row.store as DeletionStore, target: row.target }),
+    )
+
+    return { added, reset }
+  })
+}
+
 export interface PurgeSitePostgresResult {
   /** Rows removed per target table, in the target vocabulary's names. */
   readonly deleted: Record<string, number>
@@ -653,7 +777,7 @@ export interface PurgeSitePostgresResult {
 
 /**
  * The `postgres_purge` phase (ADR-0030, D4; extended by ADR-0032 D9 and
- * ADR-0033 D8 and ADR-0045 D8): delete the twenty-two site-scoped tables in one
+ * ADR-0033 D8 and ADR-0045 D8): delete every site-scoped Postgres target in one
  * transaction.
  *
  * One transaction because the ownership triggers are `DEFERRABLE INITIALLY
@@ -917,6 +1041,31 @@ export async function purgeSitePostgres(
     // `import_uploads` reason: deliveries reference the alert and the channel,
     // a link references its channel. The channels normally went when the
     // deletion started; named so one that outlived the start is still counted.
+    //
+    // The outbox first. An email delivery leaves one rendered message per
+    // recipient in the shared outbox -- the site's name and its numbers, as
+    // HTML and text -- and the outbox has no site column, so no cascade and no
+    // other target reaches it. Matched on what `enqueueAlertEmail` writes: the
+    // mail topic, the alert kind and this site's id in the payload's
+    // reference. Every status, delivered included: a sent row keeps its
+    // payload. A row the mail drain holds at this moment is locked by it and
+    // this delete waits; the drain's settle then finds no row, which it
+    // already treats as nothing to do.
+    //
+    // Nothing can add one behind this: `enqueueAlertEmail` takes the site row
+    // lock `startSiteDeletion` took and refuses a site that is `deleting`.
+    await removeFrom('alert_email_outbox', () =>
+      tx
+        .delete(outbox)
+        .where(
+          and(
+            eq(outbox.topic, ALERT_EMAIL_OUTBOX_TOPIC),
+            sql`${outbox.payload} ->> 'kind' = 'alert'`,
+            sql`${outbox.payload} -> 'alert' ->> 'site_id' = ${input.siteId}`,
+          ),
+        )
+        .returning({ id: outbox.id }),
+    )
     await removeFrom('alert_deliveries', () =>
       tx
         .delete(alertDeliveries)
@@ -1126,6 +1275,17 @@ export async function finalizeSiteDeletion(
   const now = input.now ?? new Date()
 
   await db.transaction(async (tx) => {
+    // Declared before anything is written, and for this transaction only
+    // (`is_local`). The database refuses to complete a site's request for a
+    // transaction that has not said which deletion vocabulary its build knows
+    // (migration 0060, OA003): a worker from before a target was added would
+    // otherwise write this tombstone over data it never purged. The number is
+    // this build's, so calling this function IS the declaration -- which is
+    // why nothing else may write `completed` on a site request.
+    await tx.execute(
+      sql`SELECT set_config('openanalytics.site_deletion_vocabulary', ${String(SITE_DELETION_VOCABULARY)}, true)`,
+    )
+
     // Defensive, and deliberately not a no-op: `claimFinalizerSite` is an UPSERT,
     // so any path that claims the lease after `postgres_purge` verified the row
     // gone resurrects it — a row for a site whose events no longer exist, with a

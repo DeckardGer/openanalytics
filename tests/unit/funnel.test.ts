@@ -168,6 +168,29 @@ describe('funnel step kinds', () => {
       false,
     )
     expect(parseFunnelStep('{not json').ok).toBe(false)
+  })
+
+  it('refuses a step condition on a linking hint, by key or by value', () => {
+    // The filter grammar's rule, for the same reason: a funnel step that may
+    // compare against an order number answers, by its count, whether the
+    // visitors a filter selected include the one who placed that order.
+    const byKey = parseFunnelStep('{"event":"purchase","where":{"order_id":"ord_10042"}}')
+    expect(byKey).toMatchObject({ ok: false })
+    expect(byKey.ok ? '' : byKey.reason).toMatch(/linking hint/)
+    expect(byKey.ok ? '' : byKey.reason).not.toContain('ord_10042')
+    expect(parseFunnelStep('{"event":"purchase","where":{"checkoutSessionId":"cs_1"}}').ok).toBe(
+      false,
+    )
+    expect(
+      parseFunnelStep(
+        '{"event":"purchase","where":{"plan":"oa_3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77"}}',
+      ).ok,
+    ).toBe(false)
+    expect(
+      funnelStepsSchema.safeParse(['/pricing', '{"event":"purchase","where":{"order_id":"1"}}'])
+        .success,
+    ).toBe(false)
+    expect(parseFunnelStep('{"event":"purchase","where":{"plan":"yearly"}}').ok).toBe(true)
     expect(funnelStepsSchema.safeParse(['/a', '{"page":"/b"}']).success).toBe(true)
     expect(funnelStepsSchema.safeParse(['/a', '{"page":1}']).success).toBe(false)
   })

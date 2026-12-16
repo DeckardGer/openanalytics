@@ -31,13 +31,11 @@
 --     failed chunk is retried from the same cursor without holding back the
 --     ordinary pass or the rollup.
 --
--- Rollout note: two columns with defaults (no rewrite of a large table:
--- `revenue_attribution_state` holds one row per site) and, below, one backfill
--- job per affected Polar credential. Safe ahead of the new worker: an old
--- worker ignores the columns and the replay simply has not started, and a
--- re-list an old worker runs reads with the old adapter and changes nothing
--- (the new worker's reconcile sweep re-reads its trailing window anyway).
--- Nothing to do by hand.
+-- Rollout note: two columns with defaults on `revenue_attribution_state` (no
+-- rewrite of a large table: it holds one row per site) and, below, one on
+-- `revenue_credentials`. No job is enqueued and no row is rewritten. Safe
+-- ahead of the new worker: an old worker ignores all three columns, so the
+-- replay and the re-list simply have not started. Nothing to do by hand.
 
 ALTER TABLE revenue_attribution_state
   ADD COLUMN replay_generation integer NOT NULL DEFAULT 0,
@@ -55,54 +53,38 @@ ALTER TABLE revenue_attribution_state
 -- trial's two orders are told apart from an ordinary first payment and an
 -- ordinary renewal (the label rides on the order's invoice hint). Neither can
 -- be derived from what is stored, because the provider's payload is not kept.
+-- So the orders have to be listed from Polar again, by the new adapter.
 --
--- So the orders are re-listed from Polar, through the backfill job that
--- already exists, for a credential whose site holds at least one order that
--- could be affected: a Polar subscription order with no checkout id, or one
--- of zero (a trial start is a paid order of zero). A site with only one-time
--- purchases is not touched. The job is told the oldest such order
--- (`renormalize_from`), so the walk reaches it even past the connect-time
--- window. An order the re-list reads back unchanged hashes the same and is
--- skipped without a write. One that changes gets a new head version, is
--- projected again, and reaches attribution through the replay above.
+-- The first draft of this migration enqueued that re-list itself, as an
+-- ordinary `revenue_backfill` job. The same mistake as the watermark above: a
+-- worker from before the release can claim the job, walk its own ninety days
+-- with the adapter it has, and complete it. The job is then spent, the
+-- history was "re-read" by code that reads nothing new, and the reconcile
+-- sweep's 48 hours cannot reach a trial that started months ago.
 --
--- The generation bump and the job are what `requestRevenueBackfill` does.
--- A credential with a live backfill is left alone: that walk already reads
--- with the new adapter. A disabled credential has no key to list with.
+-- So the re-list is its own durable state too, and the migration only adds
+-- it:
+--
+--   * `renormalized_generation` is the adapter generation this credential's
+--     stored objects have been re-read under
+--     (`REVENUE_RENORMALIZE_GENERATIONS`). 0 on every existing row. Only a
+--     worker that knows a generation writes it, and only when a walk IT
+--     finished started at or before the oldest order that could be affected.
+--     A worker from before this migration never reads or writes it, so a job
+--     it completes leaves the credential due.
+--   * The worker's renormalize sweep (`renormalizeRevenueOnce`) finds what is
+--     due -- an active credential below its provider's generation with no
+--     live backfill -- and either marks it done at once (no stored order
+--     could be affected: a site with only one-time purchases is not
+--     re-listed) or requests a backfill told the oldest such order
+--     (`renormalize_from`), so the walk reaches it even past the connect-time
+--     window. If an old worker takes that job, the next sweep asks again.
+--
+-- An order the re-list reads back unchanged hashes the same and is skipped
+-- without a write. One that changes gets a new head version, is projected
+-- again, and reaches attribution through the replay above.
 
-WITH needy AS (
-  SELECT o.site_id,
-         min((o.normalized ->> 'occurred_at')::timestamptz) AS oldest
-    FROM revenue_objects o
-   WHERE o.provider = 'polar'
-     AND o.object_kind = 'charge'
-     AND o.normalized ->> 'subscription_id' <> ''
-     AND (o.normalized ->> 'checkout_session_id' = ''
-          OR o.normalized ->> 'gross_minor' = '0')
-   GROUP BY o.site_id
-), bumped AS (
-  UPDATE revenue_credentials c
-     SET backfill_generation = c.backfill_generation + 1
-    FROM needy n
-   WHERE c.site_id = n.site_id
-     AND c.provider = 'polar'
-     AND c.status <> 'disabled'
-     AND NOT EXISTS (
-           SELECT 1 FROM jobs j
-            WHERE j.type = 'revenue_backfill'
-              AND j.subject_id = c.id
-              AND j.status IN ('queued', 'running', 'failed_retryable'))
-  RETURNING c.id, c.site_id, c.backfill_generation, n.oldest
-)
-INSERT INTO jobs (id, type, subject_id, payload, idempotency_key)
-SELECT gen_random_uuid(),
-       'revenue_backfill',
-       b.id,
-       jsonb_build_object(
-         'site_id', b.site_id,
-         'provider', 'polar',
-         'generation', b.backfill_generation,
-         'renormalize_from', to_char(b.oldest AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')),
-       'revenue_backfill:' || b.id || ':' || b.backfill_generation
-  FROM bumped b
-ON CONFLICT DO NOTHING;
+ALTER TABLE revenue_credentials
+  ADD COLUMN renormalized_generation integer NOT NULL DEFAULT 0,
+  ADD CONSTRAINT revenue_credentials_renormalized_generation_check
+    CHECK (renormalized_generation >= 0);

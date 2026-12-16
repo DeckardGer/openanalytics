@@ -1,5 +1,6 @@
 import { propertyKeySchema } from '@openanalytics/contracts'
 import { z } from 'zod'
+import { linkingHintPredicateRefusal } from './property-output.ts'
 
 /**
  * The canonical funnel definition and its pure reference matcher (docs snapshot
@@ -165,6 +166,16 @@ const funnelStepObjectSchema = z.union([
       .record(propertyKeySchema, z.string().max(256))
       .refine((value) => Object.keys(value).length <= MAX_FUNNEL_STEP_CONDITIONS, {
         message: `at most ${MAX_FUNNEL_STEP_CONDITIONS} property conditions per step`,
+      })
+      // Selection is output (`property-output.ts`): a step may not compare
+      // against a property no read returns. A funnel is counts, but a count
+      // of one under a filter is a membership answer about the visitor who
+      // placed a known order.
+      .superRefine((value, ctx) => {
+        for (const [key, compared] of Object.entries(value)) {
+          const refusal = linkingHintPredicateRefusal(key, compared)
+          if (refusal !== null) ctx.addIssue({ code: 'custom', message: refusal })
+        }
       })
       .optional(),
   }),

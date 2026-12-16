@@ -442,6 +442,13 @@ export const DELETION_POSTGRES_TARGETS = [
   'alert_telegram_links',
   'alert_events',
   'alert_deliveries',
+  // The alert emails still in the outbox (migration 0057's email channel).
+  // Not a table: the rows of the shared `outbox` whose payload is an alert of
+  // this site -- the rendered message, with the site's name and numbers in
+  // it. The outbox has no site column and belongs to no site, so nothing else
+  // here reaches it, and a name with a purge statement behind it is the only
+  // thing that does.
+  'alert_email_outbox',
 ] as const
 export type DeletionPostgresTarget = (typeof DELETION_POSTGRES_TARGETS)[number]
 
@@ -469,9 +476,11 @@ export interface DeletionTargetName {
 }
 
 /**
- * The full snapshot a site deletion writes: 42 ClickHouse + 5 Redis + 38
- * Postgres + 1 object target, in that order. **86**, and the number changes on
+ * The full snapshot a site deletion writes: 42 ClickHouse + 5 Redis + 39
+ * Postgres + 1 object target, in that order. **87**, and the number changes on
  * purpose as stores are added — the assertions that name it are the contract.
+ * A change to it is a change to `SITE_DELETION_VOCABULARY` below, and to the
+ * database's copy of that number.
  *
  * How it got here, kept because each step is a decision somebody can check:
  *
@@ -597,7 +606,10 @@ export interface DeletionTargetName {
  * - new and returning visitors added `visitor_first_seen` (ClickHouse
  *   migration 0035), so ClickHouse 41 became **42** and the site total 85
  *   became **86** (86 became **87** on hosted). Nothing in Postgres holds a
- *   first seen, so Postgres did not move.
+ *   first seen, so Postgres did not move;
+ * - the alert emails queued in the outbox added `alert_email_outbox` (no
+ *   migration: the rows are the shared `outbox`'s), so Postgres 38 became
+ *   **39** and the site total 86 became **87** (87 became **88** on hosted).
  *
  * `currency_rates` (migration 0034) is deliberately **not** here and never will
  * be. It is global reference data — one row per `(rate_date, currency)`, with no
@@ -634,6 +646,47 @@ const siteDeletionTargets: DeletionTargetName[] = [
 ]
 
 export const SITE_DELETION_TARGETS: readonly DeletionTargetName[] = siteDeletionTargets
+
+/**
+ * Which edition of the site target vocabulary this build knows.
+ *
+ * The snapshot is written by whichever API started the deletion and worked by
+ * whichever worker claims the job, and during a rolling upgrade those are not
+ * the same build. Both directions lose data without a fence:
+ *
+ * - an older API writes a snapshot that lacks the targets a release added, so
+ *   a deletion can finish with nothing ever having been asked to purge them;
+ * - an older worker handed a newer snapshot settles a ClickHouse target it
+ *   has never heard of as retired, completes a Postgres one after a purge
+ *   that does not know the table, and writes the tombstone.
+ *
+ * Three things, keyed on this number, close both:
+ *
+ * 1. **Only a build that declares it may complete a site deletion.** The
+ *    database refuses the tombstone (`OA003`, Postgres migration 0060) unless
+ *    the transaction declares a vocabulary at least the one the database
+ *    requires -- `finalizeSiteDeletion` declares this constant. An older
+ *    worker declares nothing, so its final transaction fails and rolls back
+ *    whole; the job retries until a worker of this release claims it.
+ * 2. **This build completes the snapshot before working it.**
+ *    `reconcileSiteDeletionTargets` adds every target of
+ *    `SITE_DELETION_TARGETS` the snapshot lacks.
+ * 3. **This build does not trust a completion it cannot attribute.** Every
+ *    target this build completes is stamped with this number. Reconcile
+ *    reopens a Postgres target completed without a stamp at least this one,
+ *    and a ClickHouse target settled as retired that this vocabulary still
+ *    names.
+ *
+ * **Adding a target to any store means bumping this number, in the same
+ * commit as a Postgres migration that raises `site_deletion_vocabulary()` to
+ * match.** The migration is what fences the workers of the release before;
+ * the bump is what makes the next release distrust their completions. The
+ * registry test pins the target count beside this number, and a migration
+ * test compares it with the database's.
+ *
+ * 1 is every release up to v0.11.1, which declared nothing. 2 is v0.12.0.
+ */
+export const SITE_DELETION_VOCABULARY = 2
 
 /**
  * The deletion job's phases, in the order they must run (ADR-0030, decision 4).

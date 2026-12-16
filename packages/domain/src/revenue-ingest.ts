@@ -513,3 +513,33 @@ export function revenueBackfillEventId(input: {
 }): string {
   return `backfill:${input.resource}:${input.objectId}`
 }
+
+/**
+ * The adapter generation a provider's stored objects must have been re-read
+ * under (Postgres 0056, `revenue_credentials.renormalized_generation`).
+ *
+ * A stored head keeps the snapshot the adapter made when it last observed the
+ * object, and the provider's payload is not kept. So when an adapter starts
+ * reading something off an object it did not read before, the objects an
+ * install already holds have to be listed again, by that adapter. Bumping a
+ * provider's number here is how a release says so: the worker's renormalize
+ * sweep re-lists every credential of that provider that is below it, and
+ * marks it only when a walk this build finished reached the oldest object
+ * that could be affected. A worker from before the bump never writes the
+ * marker, so a re-list it consumed is simply asked for again.
+ *
+ * Polar 1 (v0.12.0): a subscription order with no checkout of its own takes
+ * its subscription's, and a trial's two orders are labelled.
+ *
+ * A bump needs the provider's "could be affected" predicate to say which
+ * stored objects the new adapter reads differently
+ * (`readOldestRevenueRenormalizeCandidate`).
+ */
+export const REVENUE_RENORMALIZE_GENERATIONS: Readonly<Record<string, number>> = { polar: 1 }
+
+/** The generation a provider's credentials must reach; 0 asks for nothing. */
+export function revenueRenormalizeGeneration(provider: string): number {
+  return Object.hasOwn(REVENUE_RENORMALIZE_GENERATIONS, provider)
+    ? (REVENUE_RENORMALIZE_GENERATIONS[provider] ?? 0)
+    : 0
+}

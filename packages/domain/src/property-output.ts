@@ -33,6 +33,18 @@ import { OPAQUE_ID_PROPERTY_KEYS } from './event-sanitize.ts'
  *    shows; the hint rule still applies to a key it declares.
  * 4. **Only scalars.** Strings, finite numbers and booleans, as the contract
  *    types the bag. `null`, objects and arrays are not returned.
+ *
+ * **Selection is output.** A read that may *compare against* a property
+ * returns it by membership: filter the visitor list on `order_id = 10042` and
+ * the one visitor left is the one who placed that order, which is exactly the
+ * link rules 1 and 2 withhold. So the same two rules decide what a predicate
+ * may name (`linkingHintPredicateRefusal`): the filter grammar's `where` and
+ * a funnel step's conditions both refuse a linking-hint key and a
+ * checkout-reference value, on every read, and the query gateway repeats the
+ * refusal before it binds. Refused rather than made to match nothing: the
+ * rule is a fixed one about the key's name and the value's shape, so the
+ * refusal says nothing about the data, and a filter that silently selected
+ * nothing would put an empty answer under a heading that claims otherwise.
  */
 
 /** Key endings that name a provider-side record, after normalization. */
@@ -83,6 +95,28 @@ export function isLinkingHintPropertyKey(key: string): boolean {
 const CHECKOUT_REFERENCE_VALUE =
   /^oa_[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i
 
+/** Whether a property value is a linking hint whatever its key is called. */
+export function isLinkingHintPropertyValue(value: string): boolean {
+  return CHECKOUT_REFERENCE_VALUE.test(value.trim())
+}
+
+/**
+ * Why a predicate may not compare this property with this value, or null
+ * when it may.
+ *
+ * The reason names the key and never the value: the value is the reference
+ * itself, and a refusal reaches a response body and a log line.
+ */
+export function linkingHintPredicateRefusal(key: string, value: string): string | null {
+  if (isLinkingHintPropertyKey(key)) {
+    return `property ${key} is a linking hint: it is stored for attribution and cannot be filtered on`
+  }
+  if (isLinkingHintPropertyValue(value)) {
+    return `the value compared with property ${key} is a checkout reference, a linking hint: it is stored for attribution and cannot be filtered on`
+  }
+  return null
+}
+
 /** Keys that would write to an object's prototype rather than to the object. */
 const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -117,7 +151,7 @@ export function propertiesForOutput(
     if (allowed !== null && !allowed.has(key)) continue
     if (isLinkingHintPropertyKey(key)) continue
     if (typeof value === 'string') {
-      if (CHECKOUT_REFERENCE_VALUE.test(value.trim())) continue
+      if (isLinkingHintPropertyValue(value)) continue
       out[key] = value
     } else if (typeof value === 'boolean') {
       out[key] = value
@@ -142,5 +176,5 @@ export function propertyEntryForOutput(
     if (!options.allowedKeys.includes(key)) return false
   }
   if (isLinkingHintPropertyKey(key)) return false
-  return !CHECKOUT_REFERENCE_VALUE.test(value.trim())
+  return !isLinkingHintPropertyValue(value)
 }

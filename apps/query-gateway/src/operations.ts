@@ -37,6 +37,7 @@ import {
   REFERRER_PATHS_MAX_PER_HOST,
   funnelPagePatternToLike,
   funnelStepsSchema,
+  linkingHintPredicateRefusal,
   parseFunnelStep,
   REVENUE_SEGMENT_MIN_VISITORS,
   REVENUE_SEGMENT_PRIOR_K,
@@ -6844,6 +6845,15 @@ const filtersParamSchema = z
       if (event) eventClauses += 1
       if (filter.where !== undefined && filter.dimension !== 'event') {
         ctx.addIssue({ code: 'custom', path: [index, 'where'], message: 'only event takes where' })
+      }
+      // Selection is output: a clause may not compare against a property no
+      // read returns (`linkingHintPredicateRefusal`). The api refuses these by
+      // name; repeated here because this is where the clause meets the rows.
+      if (filter.where !== undefined) {
+        const refusal = linkingHintPredicateRefusal(filter.where.key, filter.where.value)
+        if (refusal !== null) {
+          ctx.addIssue({ code: 'custom', path: [index, 'where'], message: refusal })
+        }
       }
       if (filter.dimension === SOURCE_TUPLE_DIMENSION) {
         // The one clause that may be empty: a channel no session of the range

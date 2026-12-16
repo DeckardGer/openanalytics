@@ -1,11 +1,13 @@
 import {
   loadServiceEnv,
   DELETION_POSTGRES_TARGETS,
+  SITE_DELETION_VOCABULARY,
   SITE_DELETION_TARGETS,
 } from '@openanalytics/domain'
 import { widgetFixture } from '@openanalytics/contracts'
+import { EMAIL_OUTBOX_TOPIC } from '@openanalytics/integrations'
 import type { Auth } from '@openanalytics/auth'
-import type { Database, WidgetRecord } from '@openanalytics/postgres'
+import { ALERT_EMAIL_OUTBOX_TOPIC, type Database, type WidgetRecord } from '@openanalytics/postgres'
 import type * as PostgresModule from '@openanalytics/postgres'
 import { createServiceMetadata } from '@openanalytics/observability'
 import { createCapturedLogger, testEnv } from '@openanalytics/testkit'
@@ -579,7 +581,7 @@ describe('the published fixture is what the route actually returns', () => {
   })
 })
 
-describe('the deletion registry, at 86 after ClickHouse 0030/0031/0032/0033/0035 and Postgres 0047/0048/0049/0050/0052/0053/0057', () => {
+describe('the deletion registry, at 87 after ClickHouse 0030/0031/0032/0033/0035 and Postgres 0047/0048/0049/0050/0052/0053/0057', () => {
   /**
    * Pinned here as well as in the migration suite because that suite needs a
    * database and therefore only runs in CI: a widget table that is not a
@@ -588,7 +590,7 @@ describe('the deletion registry, at 86 after ClickHouse 0030/0031/0032/0033/0035
    */
   it('names the widget table as a Postgres target', () => {
     expect(DELETION_POSTGRES_TARGETS).toContain('widgets')
-    // 86, not 87: `billing_transfer_offers` is registered by the hosted surface
+    // 87, not 88: `billing_transfer_offers` is registered by the hosted surface
     // (`CLOUD_DELETION_EXTENSION`), so what this pins is the set a build with no
     // such surface erases. 62 became 72 when ADR-0079 booked the ten `*_15m`
     // rollups (ClickHouse migrations 0025/0026), 72 became 62 again when
@@ -603,10 +605,11 @@ describe('the deletion registry, at 86 after ClickHouse 0030/0031/0032/0033/0035
     // Search Console added its connection (Postgres 0053) and its rows
     // (ClickHouse 0032), and 77 became 79 when AI crawler tracking added its
     // two ClickHouse tables (0033), 79 became 85 when alerts added six
-    // Postgres tables (0057), and 85 became 86 when new and returning visitors
-    // added the per-visitor first-seen table (ClickHouse 0035).
-    expect(SITE_DELETION_TARGETS).toHaveLength(86)
-    expect(SITE_DELETION_TARGETS.filter((t) => t.store === 'postgres')).toHaveLength(38)
+    // Postgres tables (0057), 85 became 86 when new and returning visitors
+    // added the per-visitor first-seen table (ClickHouse 0035), and 86 became
+    // 87 when the alert emails queued in the outbox became a target.
+    expect(SITE_DELETION_TARGETS).toHaveLength(87)
+    expect(SITE_DELETION_TARGETS.filter((t) => t.store === 'postgres')).toHaveLength(39)
     expect(SITE_DELETION_TARGETS).toContainEqual({ store: 'postgres', target: 'widgets' })
     expect(SITE_DELETION_TARGETS).toContainEqual({
       store: 'postgres',
@@ -623,8 +626,33 @@ describe('the deletion registry, at 86 after ClickHouse 0030/0031/0032/0033/0035
       'alert_telegram_links',
       'alert_events',
       'alert_deliveries',
+      'alert_email_outbox',
     ]) {
       expect(SITE_DELETION_TARGETS).toContainEqual({ store: 'postgres', target })
     }
+  })
+
+  /**
+   * The count and the vocabulary number move together. A worker of the
+   * release before a target was added does not know it, and what stops that
+   * worker completing a deletion is the number: Postgres refuses the tombstone
+   * to a build that declares less than `site_deletion_vocabulary()`.
+   *
+   * If the count above changed, bump `SITE_DELETION_VOCABULARY` here and in
+   * `deletion.ts`, and ship a Postgres migration that raises
+   * `site_deletion_vocabulary()` to it (0060 is the first). The migration
+   * suite compares the two numbers.
+   */
+  it('is vocabulary 2 at 87 targets', () => {
+    expect({ targets: SITE_DELETION_TARGETS.length, vocabulary: SITE_DELETION_VOCABULARY }).toEqual(
+      {
+        targets: 87,
+        vocabulary: 2,
+      },
+    )
+  })
+
+  it('purges alert emails from the topic the mail drain reads', () => {
+    expect(ALERT_EMAIL_OUTBOX_TOPIC).toBe(EMAIL_OUTBOX_TOPIC)
   })
 })

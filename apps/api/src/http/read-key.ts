@@ -6,6 +6,7 @@ import {
   apiKeyCredentialRef,
   checkDeclaredRange,
   costRetryAfterSeconds,
+  funnelStepsSchema,
   hasReadScope,
   oauthGrantCredentialRef,
   readScopesFromGrant,
@@ -1234,7 +1235,27 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
       const id = canonicalSiteId(funnelId)
       const stored = id === null ? null : await getFunnel(db, { id, siteId })
       if (!stored) throw new ApiError('NOT_FOUND', 'No funnel with this id on this site')
-      funnel = { steps: stored.steps, scope: stored.scope, windowMs: stored.windowMs }
+      // Read through the schema rather than trusted as stored. A funnel saved
+      // by an earlier release may hold a step no read accepts any more — one
+      // that compares against a linking hint — and the answer to running it is
+      // the same named refusal the ad-hoc route gives, not whatever the
+      // gateway makes of it.
+      const storedSteps = funnelStepsSchema.safeParse(stored.steps)
+      if (!storedSteps.success) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          'This stored funnel has a step that cannot be run; edit the funnel',
+          {
+            details: {
+              issues: storedSteps.error.issues.map((issue) => ({
+                path: `steps.${issue.path.join('.')}`,
+                message: issue.message,
+              })),
+            },
+          },
+        )
+      }
+      funnel = { steps: storedSteps.data, scope: stored.scope, windowMs: stored.windowMs }
     } else {
       funnel = parseFunnel(steps, query)
     }

@@ -60,6 +60,12 @@ const state = {
   finalizerClaimable: true,
   targets: [] as TargetRow[],
   members: ['aaaaaaaa-0000-4000-8000-000000000001'],
+  /** What reconciling the snapshot against this build's vocabulary changes.
+   * Nothing, unless a test stands in for a snapshot another release touched. */
+  reconcile: (): {
+    added: { store: string; target: string }[]
+    reset: { store: string; target: string }[]
+  } => ({ added: [], reset: [] }),
 }
 
 const calls = {
@@ -136,6 +142,11 @@ const markSiteDeletionFailed = vi.fn(
   },
 )
 
+const reconcileSiteDeletionTargets = vi.fn(
+  async (_db: unknown, _input: { deletionRequestId: string; siteId: string }) =>
+    await Promise.resolve(state.reconcile()),
+)
+
 vi.mock('@openanalytics/postgres', async (importOriginal) => {
   const actual = await importOriginal<typeof PostgresModule>()
   return {
@@ -150,6 +161,8 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     listSiteMemberUserIds: (db: unknown, id: never) => listSiteMemberUserIds(db, id),
     finalizeSiteDeletion: (db: unknown, input: never) => finalizeSiteDeletion(db, input),
     markSiteDeletionFailed: (db: unknown, input: never) => markSiteDeletionFailed(db, input),
+    reconcileSiteDeletionTargets: (db: unknown, input: never) =>
+      reconcileSiteDeletionTargets(db, input),
   }
 })
 
@@ -316,6 +329,7 @@ beforeEach(() => {
   state.finalizerClaimable = true
   state.targets = freshTargets()
   state.members = ['aaaaaaaa-0000-4000-8000-000000000001']
+  state.reconcile = () => ({ added: [], reset: [] })
   calls.markRunning = []
   calls.finalizerClaims = []
   calls.purgedPostgres = []
@@ -966,5 +980,85 @@ describe('site_deletion executor — lease loss', () => {
     expect(h.phases).toEqual([])
     expect(countInFlightWriters).not.toHaveBeenCalled()
     expect(h.find('site_deletion_lease_lost')).toHaveLength(1)
+  })
+})
+
+describe('site_deletion executor — a snapshot another release wrote or worked', () => {
+  it('stamps every completion with the vocabulary this build knows', async () => {
+    const h = harness({ resources: READY_RESOURCES() })
+    expect(await executeSiteDeletion(h.context)).toBe('succeeded')
+    expect(state.targets.every((target) => target.verification?.['vocabulary'] === 2)).toBe(true)
+  })
+
+  it('reconciles before any phase, on every claim', async () => {
+    const h = harness({ phase: 'verify_finalize', resources: READY_RESOURCES() })
+    state.targets = freshTargets().map((target) => ({
+      ...target,
+      phase: 'completed' as const,
+      verified: true,
+    }))
+    expect(await executeSiteDeletion(h.context)).toBe('succeeded')
+    expect(reconcileSiteDeletionTargets).toHaveBeenCalledTimes(1)
+    expect(reconcileSiteDeletionTargets.mock.calls[0]?.[1]).toEqual({
+      deletionRequestId: REQUEST,
+      siteId: SITE,
+    })
+    // Nothing changed, so the job resumed where it was.
+    expect(h.phases).toEqual(['verify_finalize'])
+  })
+
+  it('goes back to the phase that owns a target reconcile reopened, and redoes only that', async () => {
+    const clickhouse = fakeClickhouse()
+    const h = harness({
+      phase: 'verify_finalize',
+      resources: { ...READY_RESOURCES(), clickhouse },
+    })
+    // Everything settled by an older worker; reconcile reopens the one
+    // ClickHouse target it had written off as retired.
+    state.targets = freshTargets().map((target) => ({
+      ...target,
+      phase: 'completed' as const,
+      verified: true,
+    }))
+    state.reconcile = () => {
+      const row = state.targets.find((target) => target.target === 'visitor_first_seen')
+      if (row === undefined || row.phase !== 'completed') return { added: [], reset: [] }
+      row.phase = 'pending'
+      row.verified = false
+      row.mutationId = null
+      row.verification = { superseded: { count: 0, retired: 'older worker' } }
+      return { added: [], reset: [{ store: 'clickhouse', target: 'visitor_first_seen' }] }
+    }
+
+    expect(await executeSiteDeletion(h.context)).toBe('succeeded')
+
+    expect(h.phases).toEqual(['clickhouse_purge', 'postgres_purge', 'verify_finalize'])
+    expect(clickhouse.submitted).toEqual(['visitor_first_seen'])
+    expect(calls.purgedPostgres).toEqual([])
+    expect(calls.finalized).toHaveLength(1)
+    const redone = state.targets.find((target) => target.target === 'visitor_first_seen')
+    // What the older worker recorded is kept beside what this one observed.
+    expect(redone?.verification).toMatchObject({
+      count: 0,
+      mutation_id: 'mut-visitor_first_seen',
+      vocabulary: 2,
+      superseded: { count: 0, retired: 'older worker' },
+    })
+    expect(h.find('site_deletion_snapshot_reconciled')[0]).toMatchObject({
+      reset: ['clickhouse:visitor_first_seen'],
+      resume_phase: 'clickhouse_purge',
+    })
+  })
+
+  it('does not skip the drain for a job that had not passed it', async () => {
+    const h = harness({ phase: 'fence_drain', resources: READY_RESOURCES() })
+    state.inFlight = 1
+    state.reconcile = () => ({
+      added: [{ store: 'postgres', target: 'alert_email_outbox' }],
+      reset: [],
+    })
+    const outcome = await executeSiteDeletion(h.context)
+    expect(outcome).toEqual({ retry: { delayMs: 5_000 } })
+    expect(h.phases).toEqual(['fence_drain'])
   })
 })

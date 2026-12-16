@@ -2,23 +2,28 @@
 -- are delivered to (Telegram, email, a signed webhook), and the history of
 -- what was sent.
 --
--- Rollout note: additive, forward-only -- seven new tables, two indexes on the
--- revenue tables the revenue rule scans, and one widened CHECK on
--- `deployment_settings` so the operator can store a Telegram bot token there.
--- It applies to a live database with no backfill. Nothing is sent until
--- somebody adds a channel to a site: the worker evaluates only sites with at
--- least one enabled channel, and the rule rows are written with the site's
--- first channel. The two revenue indexes are built in the migration's
--- transaction, which blocks writes to those tables for the length of the
--- build; on an install with millions of charges, run the upgrade in a quiet
--- hour.
+-- Rollout note: additive, forward-only -- seven new tables and one widened
+-- CHECK on `deployment_settings` so the operator can store a Telegram bot
+-- token there. It applies to a live database with no backfill. Nothing is sent
+-- until somebody adds a channel to a site: the worker evaluates only sites
+-- with at least one enabled channel, and the rule rows are written with the
+-- site's first channel.
+--
+-- What it blocks, and for how long. The foreign keys below take a SHARE ROW
+-- EXCLUSIVE lock on `sites` and `site_members`, and the CHECK swap an ACCESS
+-- EXCLUSIVE lock on `deployment_settings`; all three are held until this
+-- migration commits. Everything in here is DDL over tables that are empty or
+-- a handful of rows, so that is milliseconds -- which is why nothing slow may
+-- be added to this file. The two indexes the revenue rule scans are slow on a
+-- large install, and they are migrations 0058 and 0059 for exactly that
+-- reason: built here, they would hold site and membership writes for the
+-- whole build.
 -- Migrations 0001-0055 are never edited (D-214).
 --
 -- Rollback (manual, only if the feature is abandoned -- there is no down
 -- runner):
 --   DROP TABLE alert_deliveries, alert_events, alert_telegram_links,
 --     alert_email_recipients, alert_channels, alert_rules, alert_telegram_bots;
---   DROP INDEX revenue_objects_alert_scan_idx, revenue_subscriptions_alert_scan_idx;
 --   ALTER TABLE deployment_settings DROP CONSTRAINT deployment_settings_scope_check;
 --   ALTER TABLE deployment_settings ADD CONSTRAINT deployment_settings_scope_check
 --     CHECK (scope IN ('email', 'assistant'));
@@ -265,16 +270,6 @@ CREATE TABLE alert_telegram_bots (
   CONSTRAINT alert_telegram_bots_lease_check
     CHECK ((poller_id IS NULL) = (poller_lease_expires_at IS NULL))
 );
-
--- The revenue rule reads charges and subscription heads forward from a durable
--- keyset cursor, `(first_seen_at, provider, object_id)` and `(updated_at,
--- provider, subscription_id)`. These are those scans: without them each tick
--- would sort every charge a site ever had.
-CREATE INDEX revenue_objects_alert_scan_idx
-  ON revenue_objects (site_id, first_seen_at, provider, object_id)
-  WHERE object_kind = 'charge';
-CREATE INDEX revenue_subscriptions_alert_scan_idx
-  ON revenue_subscriptions (site_id, updated_at, provider, subscription_id);
 
 -- The Telegram bot is the deployment's, configured by the operator from
 -- Account -> Deployment like the mail relay: the token through the vault, the

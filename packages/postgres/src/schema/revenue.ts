@@ -85,6 +85,16 @@ export const revenueCredentials = pgTable(
      * walks.
      */
     backfillGeneration: integer('backfill_generation').notNull().default(0),
+    /**
+     * The adapter generation this credential's stored objects have been
+     * re-read under (migration 0056, `REVENUE_RENORMALIZE_GENERATIONS`).
+     *
+     * Written only by a worker that knows the generation, when a walk it
+     * finished reached the oldest object that could be affected. An older
+     * worker never touches it, which is the point: a re-list it consumed
+     * leaves the credential due.
+     */
+    renormalizedGeneration: integer('renormalized_generation').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -100,6 +110,10 @@ export const revenueCredentials = pgTable(
     index('revenue_credentials_key_version_idx')
       .on(t.keyVersion)
       .where(sql`encrypted_api_key IS NOT NULL`),
+    check(
+      'revenue_credentials_renormalized_generation_check',
+      sql`${t.renormalizedGeneration} >= 0`,
+    ),
     check(
       'revenue_credentials_status_check',
       sql`${t.status} IN ('active', 'degraded', 'disabled')`,

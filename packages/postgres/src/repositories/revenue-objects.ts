@@ -1,5 +1,6 @@
 import {
   decideRevenueObject,
+  revenueRenormalizeGeneration,
   type RevenueLifecycleSyncResource,
   type RevenueIngestSource,
   type RevenueLedgerStatus,
@@ -128,6 +129,9 @@ export async function enqueueRevenueBackfill(
     readonly siteId: string
     readonly provider: string
     readonly generation: number
+    /** Start the walk no later than this: a re-read of objects already held
+     * (`revenueBackfillWindowStart`). */
+    readonly renormalizeFrom?: Date
   },
 ): Promise<{ readonly enqueued: boolean; readonly id: string | null }> {
   return await enqueueJob(db, {
@@ -137,6 +141,9 @@ export async function enqueueRevenueBackfill(
       site_id: input.siteId,
       provider: input.provider,
       generation: input.generation,
+      ...(input.renormalizeFrom === undefined
+        ? {}
+        : { renormalize_from: input.renormalizeFrom.toISOString() }),
     },
     idempotencyKey: `${REVENUE_BACKFILL_JOB_TYPE}:${input.credentialId}:${String(input.generation)}`,
   })
@@ -167,7 +174,11 @@ export interface RequestRevenueBackfillResult {
  */
 export async function requestRevenueBackfill(
   db: Database,
-  input: { readonly credentialId: string; readonly siteId: string },
+  input: {
+    readonly credentialId: string
+    readonly siteId: string
+    readonly renormalizeFrom?: Date
+  },
 ): Promise<RequestRevenueBackfillResult> {
   return await db.transaction(async (tx) => {
     const [bumped] = await tx
@@ -196,9 +207,137 @@ export async function requestRevenueBackfill(
       siteId: input.siteId,
       provider: bumped.provider,
       generation: bumped.generation,
+      ...(input.renormalizeFrom === undefined ? {} : { renormalizeFrom: input.renormalizeFrom }),
     })
     return { enqueued: enqueued.enqueued, jobId: enqueued.id, generation: bumped.generation }
   })
+}
+
+// --- The re-read of objects already held (migration 0056) --------------------
+
+/**
+ * The oldest stored object the provider's current adapter could read
+ * differently, or null when there is none.
+ *
+ * "Could", not "does": the payload is not kept, so what is stored cannot say
+ * whether the adapter would now read more off it. The predicate is the set of
+ * objects worth listing again, and it stays true of some of them afterwards
+ * (a subscription whose checkout Polar never had). That is why completion is
+ * a marker on the credential and not this read coming back empty.
+ *
+ * Polar, generation 1: a subscription order with no checkout id, or one of
+ * zero (a trial start is a paid order of zero).
+ */
+export async function readOldestRevenueRenormalizeCandidate(
+  db: Executor,
+  input: { readonly siteId: string; readonly provider: string },
+): Promise<Date | null> {
+  if (input.provider !== 'polar') return null
+  const result = await db.execute(sql`
+    SELECT min((o.normalized ->> 'occurred_at')::timestamptz) AS oldest
+      FROM ${revenueObjects} o
+     WHERE o.site_id = ${input.siteId}::uuid
+       AND o.provider = 'polar'
+       AND o.object_kind = 'charge'
+       AND o.normalized ->> 'subscription_id' <> ''
+       AND (o.normalized ->> 'checkout_session_id' = ''
+            OR o.normalized ->> 'gross_minor' = '0')
+  `)
+  const oldest = (result as unknown as { rows: { oldest: Date | string | null }[] }).rows[0]?.oldest
+  return oldest === null || oldest === undefined ? null : new Date(oldest)
+}
+
+export interface RevenueRenormalizeDue {
+  readonly credentialId: string
+  readonly siteId: string
+  readonly provider: string
+}
+
+/**
+ * The credentials whose stored objects have not been re-read under their
+ * provider's current generation, and that nothing is walking.
+ *
+ * `active` only. A disabled credential has no key to list with, and a
+ * degraded one is waiting on a rotation or on the reconcile sweep; either
+ * comes back into this read when it is active again, which a job enqueued
+ * once by a migration could not offer. A credential with a live backfill is
+ * left to it: if this build finishes that walk it settles the marker itself,
+ * and if an older one does, the credential is still here next time.
+ */
+export async function listRevenueRenormalizeDue(
+  db: Executor,
+  input: { readonly provider: string; readonly generation: number; readonly limit: number },
+): Promise<RevenueRenormalizeDue[]> {
+  return await db
+    .select({
+      credentialId: revenueCredentials.id,
+      siteId: revenueCredentials.siteId,
+      provider: revenueCredentials.provider,
+    })
+    .from(revenueCredentials)
+    .where(
+      and(
+        eq(revenueCredentials.provider, input.provider),
+        eq(revenueCredentials.status, 'active'),
+        lt(revenueCredentials.renormalizedGeneration, input.generation),
+        notExists(
+          db
+            .select({ id: jobs.id })
+            .from(jobs)
+            .where(
+              and(
+                eq(jobs.type, REVENUE_BACKFILL_JOB_TYPE),
+                eq(jobs.subjectId, revenueCredentials.id),
+                inArray(jobs.status, ['queued', 'running', 'failed_retryable']),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(asc(revenueCredentials.id))
+    .limit(input.limit)
+}
+
+/**
+ * Record that this build re-read a credential's stored objects, if it did.
+ *
+ * Called by the code that knows the provider's generation, after a walk it
+ * finished or when it found nothing to walk. `walkedFrom` is where that walk
+ * started (omitted when there was none): the marker moves only if no object
+ * that could be affected is older, so an ordinary ninety-day backfill does
+ * not complete a re-read that has to reach a trial from last year. Returns
+ * whether the credential is now at its provider's generation.
+ */
+export async function settleRevenueRenormalization(
+  db: Executor,
+  input: {
+    readonly credentialId: string
+    readonly siteId: string
+    readonly provider: string
+    readonly walkedFrom?: Date
+  },
+): Promise<boolean> {
+  const generation = revenueRenormalizeGeneration(input.provider)
+  if (generation === 0) return true
+  const oldest = await readOldestRevenueRenormalizeCandidate(db, input)
+  if (
+    oldest !== null &&
+    (input.walkedFrom === undefined || oldest.getTime() < input.walkedFrom.getTime())
+  ) {
+    return false
+  }
+  await db
+    .update(revenueCredentials)
+    .set({
+      renormalizedGeneration: sql`GREATEST(${revenueCredentials.renormalizedGeneration}, ${generation})`,
+    })
+    .where(
+      and(
+        eq(revenueCredentials.id, input.credentialId),
+        eq(revenueCredentials.siteId, input.siteId),
+      ),
+    )
+  return true
 }
 
 // --- The delivery ledger -----------------------------------------------------

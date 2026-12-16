@@ -13,11 +13,14 @@ import {
   migratePostgres,
   newId,
   readRevenueMatchHintsByOrder,
+  settleRevenueRenormalization,
   type Database,
 } from '@openanalytics/postgres'
+import { revenueRenormalizeGeneration } from '@openanalytics/domain'
 import { createCapturedLogger } from '@openanalytics/testkit'
 import { Client, type Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { renormalizeRevenueOnce } from '../../apps/worker/src/revenue/renormalize.ts'
 import { PRODUCT_MIGRATIONS_DIR } from '../support/postgres-streams.ts'
 
 /**
@@ -217,29 +220,58 @@ describeIfPostgres('migration 0056: the attribution history replay', () => {
   })
 
   describe('the targeted Polar re-list', () => {
+    // The first draft enqueued the re-list from the migration, as an ordinary
+    // backfill job. A worker from before the release could claim it, walk the
+    // ordinary window with the adapter it had and complete it, and the
+    // history was then "re-read" by code that reads nothing new. So the
+    // migration only adds the marker, and the worker that knows the
+    // generation owns the rest.
+    const GENERATION = revenueRenormalizeGeneration('polar')
     const jobsFor = async (credentialId: string) =>
       (
         await pool.query<{
+          id: string
           status: string
           payload: Record<string, unknown>
           idempotency_key: string
         }>(
-          `SELECT status, payload, idempotency_key FROM jobs
-            WHERE type = 'revenue_backfill' AND subject_id = $1 ORDER BY created_at`,
+          `SELECT id, status, payload, idempotency_key FROM jobs
+            WHERE type = 'revenue_backfill' AND subject_id = $1 ORDER BY created_at, id`,
           [credentialId],
         )
       ).rows
-    const generationOf = async (credentialId: string) =>
+    const stateOf = async (credentialId: string) =>
       (
-        await pool.query<{ backfill_generation: number }>(
-          `SELECT backfill_generation FROM revenue_credentials WHERE id = $1`,
+        await pool.query<{ backfill_generation: number; renormalized_generation: number }>(
+          `SELECT backfill_generation, renormalized_generation
+             FROM revenue_credentials WHERE id = $1`,
           [credentialId],
         )
-      ).rows[0]!.backfill_generation
+      ).rows[0]!
+    const sweep = () => renormalizeRevenueOnce({ db, logger: createCapturedLogger().logger })
 
-    it('enqueues one backfill, at a new generation, reaching back to the oldest affected order', async () => {
-      expect(await generationOf(polar.needy.credential)).toBe(4)
-      expect(await jobsFor(polar.needy.credential)).toEqual([
+    it('names a generation for Polar and none for a provider with nothing to re-read', () => {
+      expect(GENERATION).toBe(1)
+      expect(revenueRenormalizeGeneration('stripe')).toBe(0)
+    })
+
+    it('the migration enqueues nothing and marks nothing done', async () => {
+      for (const entry of [polar.needy, polar.complete, polar.disabled]) {
+        expect(await stateOf(entry.credential)).toEqual({
+          backfill_generation: 3,
+          renormalized_generation: 0,
+        })
+        expect(await jobsFor(entry.credential)).toEqual([])
+      }
+    })
+
+    it('the sweep enqueues one backfill reaching back to the oldest affected order', async () => {
+      await sweep()
+      expect(await stateOf(polar.needy.credential)).toEqual({
+        backfill_generation: 4,
+        renormalized_generation: 0,
+      })
+      expect((await jobsFor(polar.needy.credential)).map(({ id: _id, ...job }) => job)).toEqual([
         {
           status: 'queued',
           idempotency_key: `revenue_backfill:${polar.needy.credential}:4`,
@@ -247,24 +279,92 @@ describeIfPostgres('migration 0056: the attribution history replay', () => {
             site_id: polar.needy.site,
             provider: 'polar',
             generation: 4,
-            renormalize_from: '2025-11-03T08:30:00Z',
+            renormalize_from: '2025-11-03T08:30:00.000Z',
           },
         },
       ])
     })
 
-    it('leaves alone a site whose orders lack nothing', async () => {
-      expect(await generationOf(polar.complete.credential)).toBe(3)
+    it('a second sweep leaves the live job alone', async () => {
+      await sweep()
+      expect((await stateOf(polar.needy.credential)).backfill_generation).toBe(4)
+      expect(await jobsFor(polar.needy.credential)).toHaveLength(1)
+    })
+
+    it('marks a site whose orders lack nothing as done, without a job', async () => {
+      expect(await stateOf(polar.complete.credential)).toEqual({
+        backfill_generation: 3,
+        renormalized_generation: GENERATION,
+      })
       expect(await jobsFor(polar.complete.credential)).toEqual([])
     })
 
-    it('leaves alone a disabled credential and one whose backfill is already running', async () => {
-      expect(await generationOf(polar.disabled.credential)).toBe(3)
+    it('leaves alone a disabled credential, and waits out a backfill that is already running', async () => {
+      expect(await stateOf(polar.disabled.credential)).toEqual({
+        backfill_generation: 3,
+        renormalized_generation: 0,
+      })
       expect(await jobsFor(polar.disabled.credential)).toEqual([])
-      expect(await generationOf(polar.walking.credential)).toBe(3)
+      expect(await stateOf(polar.walking.credential)).toEqual({
+        backfill_generation: 3,
+        renormalized_generation: 0,
+      })
       expect((await jobsFor(polar.walking.credential)).map((job) => job.status)).toEqual([
         'running',
       ])
+    })
+
+    it('a job an older worker completed leaves the credential due, and the next sweep asks again', async () => {
+      // What a worker from before the release does with the job: walks its
+      // own window with its own adapter and succeeds. It has never heard of
+      // the marker, so it does not write it.
+      const [job] = await jobsFor(polar.needy.credential)
+      await pool.query(`UPDATE jobs SET status = 'succeeded', finished_at = now() WHERE id = $1`, [
+        job!.id,
+      ])
+      expect((await stateOf(polar.needy.credential)).renormalized_generation).toBe(0)
+
+      await sweep()
+      expect((await stateOf(polar.needy.credential)).backfill_generation).toBe(5)
+      const jobs = await jobsFor(polar.needy.credential)
+      expect(jobs.map((entry) => entry.status).sort()).toEqual(['queued', 'succeeded'])
+      expect(jobs.find((entry) => entry.status === 'queued')?.payload['renormalize_from']).toBe(
+        '2025-11-03T08:30:00.000Z',
+      )
+    })
+
+    it('a walk that did not reach the oldest affected order does not complete it', async () => {
+      const settled = await settleRevenueRenormalization(db, {
+        credentialId: polar.needy.credential,
+        siteId: polar.needy.site,
+        provider: 'polar',
+        walkedFrom: new Date('2026-01-01T00:00:00Z'),
+      })
+      expect(settled).toBe(false)
+      expect((await stateOf(polar.needy.credential)).renormalized_generation).toBe(0)
+    })
+
+    it('a walk this build finished from the oldest affected order completes it, once', async () => {
+      const settled = await settleRevenueRenormalization(db, {
+        credentialId: polar.needy.credential,
+        siteId: polar.needy.site,
+        provider: 'polar',
+        walkedFrom: new Date('2025-11-03T00:00:00Z'),
+      })
+      expect(settled).toBe(true)
+      expect((await stateOf(polar.needy.credential)).renormalized_generation).toBe(GENERATION)
+
+      const [queued] = (await jobsFor(polar.needy.credential)).filter(
+        (entry) => entry.status === 'queued',
+      )
+      await pool.query(`UPDATE jobs SET status = 'succeeded', finished_at = now() WHERE id = $1`, [
+        queued!.id,
+      ])
+      await sweep()
+      expect((await stateOf(polar.needy.credential)).backfill_generation).toBe(5)
+      expect(
+        (await jobsFor(polar.needy.credential)).filter((entry) => entry.status === 'queued'),
+      ).toEqual([])
     })
   })
 

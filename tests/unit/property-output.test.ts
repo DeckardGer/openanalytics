@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   isLinkingHintPropertyKey,
+  linkingHintPredicateRefusal,
   OPAQUE_ID_PROPERTY_KEYS,
   propertiesForOutput,
 } from '@openanalytics/domain'
@@ -89,5 +90,33 @@ describe('propertiesForOutput', () => {
     const out = propertiesForOutput(bag)
     expect(Object.keys(out)).toEqual(['plan'])
     expect(Object.getPrototypeOf(out)).toBe(null)
+  })
+})
+
+describe('linkingHintPredicateRefusal', () => {
+  it('refuses the keys and values output drops, and nothing else', () => {
+    expect(linkingHintPredicateRefusal('order_id', 'ord_1')).toMatch(/linking hint/)
+    expect(linkingHintPredicateRefusal('plan', 'oa_3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77')).toMatch(
+      /linking hint/,
+    )
+    expect(linkingHintPredicateRefusal('plan', 'pro')).toBeNull()
+  })
+
+  it('agrees with the output policy on every key and value', () => {
+    // Selection and output are one rule: what a read would drop, a predicate
+    // may not name.
+    const keys = ['order_id', 'orderRef', 'plan', 'product_id', 'oa_ref', 'paymentIntentId', 'x']
+    const values = [
+      'pro',
+      'oa_3f2a1c6491a14e2f9c1e2a0f1d3b5c77',
+      'OA_3F2A1C64-9A1A-4E2F-9C1E-2A0F1D3B5C77',
+      '',
+    ]
+    for (const key of keys) {
+      for (const value of values) {
+        const returned = Object.keys(propertiesForOutput({ [key]: value })).length === 1
+        expect(linkingHintPredicateRefusal(key, value) === null, `${key}=${value}`).toBe(returned)
+      }
+    }
   })
 })

@@ -12,6 +12,8 @@ export {
 
 export {
   isLinkingHintPropertyKey,
+  isLinkingHintPropertyValue,
+  linkingHintPredicateRefusal,
   propertiesForOutput,
   propertyEntryForOutput,
   type OutputPropertyValue,
@@ -529,6 +531,7 @@ export {
   registerDeletionExtension,
   SITE_DELETION_PHASES,
   SITE_DELETION_TARGETS,
+  SITE_DELETION_VOCABULARY,
   isAccountDeletionPhase,
   isSiteDeletionPhase,
   type AccountDeletionPhase,
@@ -729,6 +732,7 @@ export {
   REVENUE_INGEST_SOURCES,
   REVENUE_LEDGER_STATUSES,
   REVENUE_OBJECT_KINDS,
+  REVENUE_RENORMALIZE_GENERATIONS,
   REVENUE_SYNC_RESOURCES,
   REVENUE_SYNC_RESOURCE_KINDS,
   decideRevenueObject,
@@ -737,6 +741,7 @@ export {
   resolveRevenueExternalUserId,
   revenueBackfillEventId,
   revenueObservationHash,
+  revenueRenormalizeGeneration,
   type RevenueIngestSource,
   type RevenueLedgerStatus,
   type RevenueMatchHint,

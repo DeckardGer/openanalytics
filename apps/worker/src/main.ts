@@ -47,6 +47,7 @@ import { startRevenueAttribution } from './revenue/attribute.ts'
 import { startRevenueProjection } from './revenue/project.ts'
 import { startLifecycleProjection } from './revenue/project-lifecycle.ts'
 import { startRevenueReconcile } from './revenue/reconcile.ts'
+import { startRevenueRenormalize } from './revenue/renormalize.ts'
 import { consumerNameFor, startIngest } from './ingest/index.ts'
 import { startMentionsPoller } from './mentions/poll.ts'
 import { startMetaAdsSync } from './ads/meta-sync.ts'
@@ -417,6 +418,10 @@ if (env.DATABASE_URL) {
         batchSize: env.REVENUE_RECONCILE_BATCH,
       })
     : undefined
+  // The re-read of stored objects an adapter now reads more off (Postgres
+  // 0056). With the keyring for the reconcile sweep's reason: the walks it
+  // requests decrypt a provider key.
+  const revenueRenormalize = revenueResources ? startRevenueRenormalize({ db, logger }) : undefined
   const currencyRates = revenueResources
     ? startCurrencyRates({
         db,
@@ -839,6 +844,7 @@ if (env.DATABASE_URL) {
     // producer of revenue writes, and stopping it first means the runner drains
     // a set of jobs nothing is still adding provider traffic beside.
     await revenueReconcile?.stop()
+    await revenueRenormalize?.stop()
     await currencyRates?.stop()
     await crawlerRanges?.stop()
     // After the sweep, for the sweep's own reason one level down: the sweep is

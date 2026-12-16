@@ -17,6 +17,7 @@ import {
 import { users } from '../schema/auth.ts'
 import { siteMembers, sites, type SiteRole, type SiteStatus } from '../schema/sites.ts'
 import { writeAudit } from './audit.ts'
+import { enqueueOutbox } from './outbox.ts'
 
 /**
  * Alerts (migration 0057): rules, channels, the email opt-in, pending Telegram
@@ -2008,6 +2009,57 @@ export async function siteHasRevenueConnection(db: Executor, siteId: string): Pr
     `),
   )
   return rows.length > 0
+}
+
+/**
+ * The outbox topic every email shares. The integrations package owns the
+ * name (`EMAIL_OUTBOX_TOPIC`) and this package may not import it; a unit test
+ * holds the two equal.
+ */
+export const ALERT_EMAIL_OUTBOX_TOPIC = 'email.send'
+
+export interface EnqueueAlertEmailInput {
+  readonly siteId: string
+  /** The message as the mail drain reads it: `kind: 'alert'` and the
+   * reference naming this site (`alertEmailRefJson`). */
+  readonly payload: Record<string, unknown>
+  readonly idempotencyKey: string
+}
+
+/**
+ * Queue one rendered alert email, unless the site is being deleted.
+ *
+ * The message carries the site's name and numbers and sits in an outbox that
+ * belongs to no site, so a deletion has to be able to say that it removed
+ * every one (`alert_email_outbox`) and that no more can arrive. This is the
+ * second half. The site row is read `FOR SHARE` in the insert's own
+ * transaction, which conflicts with the `FOR UPDATE` `startSiteDeletion`
+ * holds while it flips the site: either this commits first, and the row is
+ * there for the purge to remove, or it waits, sees `deleting`, and queues
+ * nothing. A delivery claimed a moment before the deletion started is the
+ * case that needs it; the claim cannot fence it, because the send that
+ * follows is outside the claim's transaction.
+ *
+ * False when nothing was queued because the site is not live. A repeated key
+ * is the same message again and answers true.
+ */
+export async function enqueueAlertEmail(
+  db: Database,
+  input: EnqueueAlertEmailInput,
+): Promise<boolean> {
+  return await db.transaction(async (tx) => {
+    const locked = await tx.execute(sql`
+      SELECT status FROM ${sites} WHERE id = ${input.siteId}::uuid FOR SHARE
+    `)
+    const site = (locked as unknown as { rows: { status: SiteStatus }[] }).rows[0]
+    if (!site || site.status === 'deleting' || site.status === 'deleted') return false
+    await enqueueOutbox(tx, {
+      topic: ALERT_EMAIL_OUTBOX_TOPIC,
+      payload: input.payload,
+      idempotencyKey: input.idempotencyKey,
+    })
+    return true
+  })
 }
 
 /** Drops a deleting site's channels and pending links, ciphertext and all

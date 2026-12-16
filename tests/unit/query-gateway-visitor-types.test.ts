@@ -212,3 +212,55 @@ describe('admission', () => {
     }
   })
 })
+
+describe('a property condition on a linking hint', () => {
+  // The api refuses these by name before it asks. The gateway is the last
+  // place a clause is looked at before it is bound, and repeats the rule for
+  // the reason it repeats the caps.
+  const params = (where: { key: string; value: string }) => ({
+    ...RANGE,
+    limit: 50,
+    filters: [{ dimension: 'event', operator: 'is', values: ['purchase'], where }],
+  })
+
+  const issuesOf = (run: () => unknown): unknown => {
+    try {
+      run()
+    } catch (err) {
+      return (err as { details?: { issues?: unknown } }).details?.issues
+    }
+    return 'bound'
+  }
+
+  it('is refused by every filtered read, and an ordinary one is not', () => {
+    const filtered = [...QUERY_OPERATIONS.values()].filter((operation) =>
+      operation.id.startsWith('analytics.filtered_'),
+    )
+    expect(filtered.length).toBeGreaterThan(10)
+    let checked = 0
+    for (const operation of filtered) {
+      let ordinary = true
+      try {
+        operation.bindParams(params({ key: 'plan', value: 'pro' }))
+      } catch {
+        // Needs parameters this probe does not supply; the two below are
+        // compared only where the ordinary condition binds.
+        ordinary = false
+      }
+      if (!ordinary) continue
+      checked += 1
+      for (const where of [
+        { key: 'order_id', value: 'ord_10042' },
+        { key: 'plan', value: 'oa_3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77' },
+      ]) {
+        const refusal = issuesOf(() => operation.bindParams(params(where)))
+        expect(refusal, operation.id).toEqual([
+          { path: 'filters.0.where', message: expect.stringMatching(/linking hint/) },
+        ])
+        // Named by key; the reference itself is never repeated.
+        expect(JSON.stringify(refusal)).not.toContain(where.value)
+      }
+    }
+    expect(checked).toBeGreaterThan(5)
+  })
+})
