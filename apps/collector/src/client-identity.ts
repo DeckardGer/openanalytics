@@ -23,6 +23,12 @@ import type { Context } from 'hono'
  * so a future move back behind Vercel/Fly/Cloudflare is an env change, not a
  * code change; it is safe only while the fronting proxy removes what it does
  * not itself set.
+ *
+ * One more source outranks all of them: an address a site's first-party proxy
+ * forwarded in `X-OA-Client-IP`, and only once `proxy.ts` has resolved the
+ * proxy's key to the request's own site (`trustForwardedAddress`). The header
+ * by itself is never read here — a client that sends it reaches the code below
+ * exactly as one that does not.
  */
 
 /**
@@ -39,6 +45,26 @@ const PLATFORM_IP_HEADERS = [
 
 const PLATFORM_COUNTRY_HEADERS = ['x-vercel-ip-country', 'fly-client-country', 'cf-ipcountry']
 const PLATFORM_CITY_HEADERS = ['x-vercel-ip-city', 'cf-ipcity']
+
+/**
+ * Addresses a site's first-party proxy vouched for, by request (`proxy.ts`).
+ *
+ * Keyed by the request object itself, so an entry lives exactly as long as the
+ * request it describes and no code path can reach another request's address.
+ * Set only by `trustForwardedAddress`, after the proxy's key was resolved to
+ * the very site the request is for; nothing a client sends can put an entry
+ * here on its own.
+ */
+const vouched = new WeakMap<Request, string>()
+
+/**
+ * Record that this request's visitor address is the one a verified proxy
+ * forwarded. Every read below then returns it instead of the connecting
+ * address, which is the proxy's.
+ */
+export function trustForwardedAddress(c: Context, address: string): void {
+  vouched.set(c.req.raw, address)
+}
 
 function forwardedForAddress(header: string | undefined): string | null {
   if (!header) return null
@@ -106,26 +132,24 @@ export function readClientIdentity(
   options: ClientIdentityOptions,
   geo?: (address: string) => { country: string | null; city: string | null } | null,
 ): ClientIdentity {
-  let address: string | null = null
-  for (const header of PLATFORM_IP_HEADERS) {
-    const value = c.req.header(header)?.trim()
-    if (value) {
-      address = value
-      break
-    }
-  }
-  address ??= forwardedForAddress(c.req.header('x-forwarded-for'))
+  const address = readRawClientAddress(c)
 
-  let country =
-    PLATFORM_COUNTRY_HEADERS.map((header) => normalizeCountry(c.req.header(header))).find(
-      (value) => value !== null,
-    ) ?? null
+  // Behind a first-party proxy the platform's geo headers describe the hop from
+  // the proxy to us — a Cloudflare Worker's `CF-IPCountry` is where the worker
+  // ran — so they are not read at all, and the forwarded address alone decides.
+  const platform = !vouched.has(c.req.raw)
+  let country = platform
+    ? (PLATFORM_COUNTRY_HEADERS.map((header) => normalizeCountry(c.req.header(header))).find(
+        (value) => value !== null,
+      ) ?? null)
+    : null
   let countrySource: ClientIdentity['countrySource'] = country === null ? null : 'platform'
 
-  let city =
-    PLATFORM_CITY_HEADERS.map((header) => c.req.header(header)?.trim())
-      .find((value) => value !== undefined && value !== '')
-      ?.slice(0, 64) ?? null
+  let city = platform
+    ? (PLATFORM_CITY_HEADERS.map((header) => c.req.header(header)?.trim())
+        .find((value) => value !== undefined && value !== '')
+        ?.slice(0, 64) ?? null)
+    : null
 
   // Platform headers win when a platform provides them; the local database
   // fills what is left (ADR-0015: on our own host nobody injects geo, so this
@@ -180,6 +204,8 @@ export function hashAddress(address: string, options: ClientIdentityOptions): st
  * address is greppable, and named so that a reviewer sees what it is.
  */
 export function readRawClientAddress(c: Context): string | null {
+  const proxied = vouched.get(c.req.raw)
+  if (proxied !== undefined) return proxied
   for (const header of PLATFORM_IP_HEADERS) {
     const value = c.req.header(header)?.trim()
     if (value) return value

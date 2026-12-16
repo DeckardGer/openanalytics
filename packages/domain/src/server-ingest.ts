@@ -23,6 +23,15 @@
  * it lets the caller say who the visitor was — so the caller has to be
  * somebody the site trusts.
  *
+ * **The same key vouches for a first-party proxy.** A site that serves the
+ * tracker through its own origin forwards each visitor's address to the
+ * browser routes in `X-OA-Client-IP`, and the collector believes it only with
+ * one of the site's `server_ingest` keys in `X-OA-Proxy-Key`
+ * (`apps/collector/src/proxy.ts`). That is no new grant: it is this key's one
+ * power — stating a visitor's address for this site — used on the request the
+ * proxy relays. The key never stands in for the tracking key there; the body's
+ * tracking key still decides the site, and the proxy key must match it.
+ *
  * The scope is stored on the row so the row states its own grant, the same
  * reason migration 0034 backfilled `site:read`. There is one ingest scope:
  * splitting events from crawler hits would be two credentials to install in

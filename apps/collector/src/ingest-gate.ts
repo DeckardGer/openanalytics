@@ -16,6 +16,7 @@ import type { CollectorDeps } from './deps.ts'
 import { COLLECTOR_METRICS } from './metrics.ts'
 import type { CloudIngestFacts } from './cloud-extension.ts'
 import { countExclusions, noteGeoResolved, originHostname } from './exclusions.ts'
+import { vouchForwardedAddress } from './proxy.ts'
 
 /**
  * The checks every ingest request passes before anything is written, in the
@@ -32,6 +33,8 @@ import { countExclusions, noteGeoResolved, originHostname } from './exclusions.t
  * - Admission next (D-012/D-013/D-210), so a blocked or deleting site is refused
  *   before its counters are touched.
  * - Then the origin allowlist, which is cheap and site-scoped.
+ * - Then a first-party proxy's forwarded address, believed only under a key of
+ *   this site (`proxy.ts`), so everything after it reads one address.
  * - Then the rate limits — charged for *all* traffic including bots, because an
  *   abuse ceiling that exempted anything claiming to be a crawler would be an
  *   abuse ceiling anyone could opt out of by editing a header.
@@ -209,6 +212,16 @@ export async function passIngestGate(
       details: { reason: 'origin_not_allowed' },
     })
   }
+
+  // A first-party proxy's forwarded address, if a key of *this* site vouches
+  // for it (`proxy.ts`). Decided here — after the site is known, before the
+  // address is first read — so the limiter, geo, the identity and the
+  // exclusions below all see the same answer.
+  await vouchForwardedAddress(c, deps, {
+    siteId: config.siteId,
+    endpoint: input.endpoint,
+    now: acceptedAt,
+  })
 
   const utcDate = utcCalendarDate(acceptedAt)
   const identityOptions = {
