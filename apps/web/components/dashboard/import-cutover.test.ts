@@ -13,7 +13,7 @@ import type { ImportRun } from "@/lib/api"
  * one on offer.
  */
 
-const publish = vi.fn(async (..._args: unknown[]) => run())
+const publish = vi.fn<(...args: unknown[]) => Promise<ImportRun>>(async () => run())
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   imports: { publish: (...args: unknown[]) => publish(...args), discard: vi.fn() },

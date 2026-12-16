@@ -77,6 +77,8 @@ export function NoteForm({
   // value it held ("2026-07-11T12:00"), read on the chart's zone as before.
   const [day, setDay] = React.useState(() => initialWhen.slice(0, 10));
   const [time, setTime] = React.useState(() => initialWhen.slice(11));
+  // The calendar marks today on the chart's clock, read once as the form opens.
+  const [today] = React.useState(() => todayIn(Date.now(), timeZone));
   const typedTime = parseTime(time);
   const when = typedTime === null ? "" : `${day}T${typedTime}`;
   const [text, setText] = React.useState(initialText);
@@ -137,7 +139,7 @@ export function NoteForm({
             label="Date"
             onChange={setDay}
             size="sm"
-            today={todayIn(Date.now(), timeZone)}
+            today={today}
             value={day}
           />
           <TimeField label="Time" onChange={setTime} size="sm" value={time} />
