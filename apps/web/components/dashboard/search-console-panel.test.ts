@@ -42,6 +42,7 @@ vi.mock("@/lib/api", async () => {
     searchConsole: {
       state: async () => ({
         status: "needs_property",
+        authorized_by_you: true,
         property: null,
         permission_level: null,
         connected_at: "2026-12-01T10:00:00.000Z",
