@@ -1529,6 +1529,19 @@ delivery is claimed immediately before its own send and settled by the worker
 that holds the claim. One worker at a time, by a lease in Postgres, polls
 Telegram.
 
+**How soon an alert goes out.** Rules are looked at once a minute. An alert
+the worker records is sent at once. Anything it was not told about waits for
+the delivery loop's next turn, which is 5 seconds while it is busy and up to
+30 seconds once it has been idle: a **Send test** queued by the api, an alert
+another worker recorded, a retry coming due. A delivery whose worker died
+mid-send is picked up between one and two minutes later. Connecting a
+Telegram chat starts within 15 seconds of the code being created, and a bot
+token stored a moment ago is noticed within 30. A site with **no payment
+provider** has its revenue rule ask once every five minutes whether it has one
+now, so the first sale alert after connecting a provider can be that late;
+nothing from in between is skipped. The idle worker asks Postgres far less
+often for it: see the 0.12.0 changelog for the numbers.
+
 What to watch (worker metrics): `worker_alert_evaluation_lag_seconds` — how
 far behind the oldest due rule is; under two minutes on a healthy install —
 and `worker_alert_delivery_oldest_pending_seconds`, which grows only when a
