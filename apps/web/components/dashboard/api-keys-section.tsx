@@ -37,7 +37,8 @@ import { cn } from "@/lib/utils";
  * `tracking_write` key is public and keeps showing its `public_token`; a
  * `private_read` key only ever shows its `key_prefix` afterwards, and so does
  * a `server_ingest` key: the secret a site's own backend sends events and AI
- * crawler hits with, accepted on the collector's `/v1/server/*` and nowhere
+ * crawler hits with, accepted on the collector's `/v1/server/*`, and the proof
+ * a first-party proxy sends with the visitor addresses it forwards — nowhere
  * else.
  */
 
@@ -77,7 +78,7 @@ const TYPE_DETAIL: Record<ApiKeyType, string> = {
   private_read:
     "A secret bearer key for reading the API from your own code: site metadata, and (with the analytics scope) the historical numbers. Realtime and revenue never open to keys. Shown in full exactly once, at creation.",
   server_ingest:
-    "A secret bearer key for sending from your own server: events from a backend or a webhook, and the AI crawler requests your middleware or edge worker sees. It can forward a visitor's address and user agent, so it must never reach a browser. It reads nothing. Shown in full exactly once, at creation.",
+    "A secret bearer key for sending from your own server: events from a backend or a webhook, the AI crawler requests your middleware or edge worker sees, and the visitor addresses a first-party proxy forwards (Installation tab). It can state a visitor's address and user agent, so it must never reach a browser. It reads nothing. Shown in full exactly once, at creation.",
 };
 
 /** The card's glyph: tracking writes a pulse in, a read key is eyes only. */

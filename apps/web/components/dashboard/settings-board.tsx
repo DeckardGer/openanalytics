@@ -16,6 +16,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
 import { ApiKeysSection } from "@/components/dashboard/api-keys-section";
+import { FirstPartyProxyPanel } from "@/components/dashboard/first-party-proxy-panel";
 import {
   DangerZoneContentSkeleton,
   DeleteSiteSection,
@@ -1297,6 +1298,18 @@ function Installation({ site }: { site: SiteSummary }) {
           )}
         </SkeletonReveal>
       </SettingsPanel>
+
+      {/* After the key it builds on, before the per-framework copies of the
+          ordinary tag: the proxy replaces that tag rather than adding to it. */}
+      {ready && siteKey ? (
+        <FirstPartyProxyPanel
+          domainLabel={domainLabel}
+          keys={keyList.data ?? []}
+          onKeysChanged={keyList.reload}
+          siteId={site.site_id}
+          siteKey={siteKey}
+        />
+      ) : null}
 
       <SettingsPanel
         action={

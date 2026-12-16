@@ -107,6 +107,16 @@ export default function InstallOverviewPage() {
         </DocNote>
       </DocSection>
 
+      <DocSection title="Through your own domain">
+        <p>
+          Content blockers stop requests to analytics hosts and to paths
+          that look like tracking. To keep those visits, serve the script and
+          its requests from a path on your own site through a small proxy:{" "}
+          <DocLink slug="proxy">Serve OpenAnalytics through your own domain</DocLink>{" "}
+          has the code for Next.js, Cloudflare Workers, nginx and Caddy.
+        </p>
+      </DocSection>
+
       <DocSection title="Updates">
         <p>
           The script URL never changes and the file is cached for one hour.

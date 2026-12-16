@@ -898,6 +898,41 @@ docker compose up -d --build --force-recreate tracker-build   # built here
 Both `oa.js` and `oa.js.gz` are written together — a stale `.gz` beside a fresh
 `.js` is what almost everyone would be served.
 
+#### Serving the tracker through a site's own domain
+
+Content blockers stop analytics by the host a request goes to and by generic
+patterns on hosts, paths and file names. A site can step around both by
+serving the script and its requests from a path on its own origin
+(`/_o/s.js`, `/_o/v1/events`, …) through a small proxy it runs. The
+dashboard's docs page _Serve OpenAnalytics through your own domain_ and
+Settings › Installation print that proxy for Next.js, a Cloudflare Worker,
+nginx and Caddy. Nothing changes on your side of it — the proxy calls your
+collector host like any browser — except one rule an operator should know:
+
+**The forwarded address is believed only under a key of the same site.** The
+proxy sends the visitor's address in `X-OA-Client-IP` and one of the site's
+`server_ingest` keys in `X-OA-Proxy-Key`. The collector uses the forwarded
+address for geo, the rate limits, the cookieless visitor hash and the IP
+exclusions only when that key is live, unexpired and belongs to the site the
+tracking key resolved to, and the address parses as one IP. Otherwise it uses
+the connecting address as always — which, for a proxy, is the proxy's, so a
+proxy without its key is held to one visitor's rate limit rather than let
+through. The site-wide and daily ceilings apply either way. Neither header is
+logged, and `client_identity_hygiene` needs no change: a client that sends
+`X-OA-Client-IP` without the key is treated exactly as one that does not.
+
+`collector_proxy_forwarded{site_id,endpoint,outcome}` counts proxied requests by
+outcome: `trusted`, `rejected` (no key, a wrong or revoked one, or another
+site's), `invalid_address`, and `unverifiable` (this collector has no database
+to resolve keys against). A site whose rate is all `rejected` has a proxy
+without its key.
+
+Every URL the tracker requests is checked against EasyList, EasyPrivacy,
+uBlock Origin's filters and privacy list, and AdGuard Tracking Protection on
+every CI run (`node scripts/blocklist-check.mjs`), as a third party, on a
+same-site subdomain, at a site's root and behind the proxy. A path or file name
+of ours that a generic rule matches fails the build.
+
 #### Visitor identity
 
 New and upgraded sites use **Cookieless**. The collector derives a site-scoped
@@ -1325,7 +1360,8 @@ events, AI crawlers), and the drop-in senders are in
 **The key.** Both routes take a `server_ingest` key (`oa_ik_…`) in
 `Authorization: Bearer`. An owner mints one under Settings → API keys. It is a
 third key type beside the tracking key and the read key: stored hashed, shown
-once, accepted on these two routes and nowhere else. The public tracking key
+once, accepted on these two routes and, in `X-OA-Proxy-Key`, as the proof a
+first-party proxy sends (below) — nowhere else. The public tracking key
 is not accepted here, because these routes let the caller forward a visitor's
 address and user agent.
 

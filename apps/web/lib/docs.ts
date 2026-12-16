@@ -55,6 +55,13 @@ export const DOC_SECTIONS: DocSection[] = [
         summary:
           "The snippet, the CLI installer, where the tag goes, and how to confirm it works.",
       },
+      {
+        slug: "proxy",
+        title: "Serve OpenAnalytics through your own domain",
+        nav: "Your own domain",
+        summary:
+          "Serve the script and its requests from a path on your own site, so content blockers that match analytics hosts and names do not stop them.",
+      },
       ...DOC_FRAMEWORKS.map((framework) => ({
         slug: `install/${framework.slug}`,
         title: `Install on ${framework.name}`,
