@@ -1137,6 +1137,27 @@ Found in review of the release candidate, in features this release adds.
   runs the words together (`orderid`, `checkoutsessionid`) is dropped like
   `order_id`, and a value is dropped when a checkout reference appears
   anywhere in it (a note, a thank-you URL), not only as the whole value.
+- **A rate limit during the first Polar sync no longer leaves MRR short for
+  good.** A subscription read that failed transiently let the backfill finish,
+  and the reconcile sweep never reads subscriptions older than its window; the
+  backfill now retries (honouring `Retry-After`) until the subscriptions are
+  read, and the sweep backs off without marking the connection synced.
+- **The revenue cards never show a previous range's figures as the current
+  one's.** A failed read for a new range or filter shows an error instead of
+  the old totals, MRR or chart; a slow transaction list for an old filter no
+  longer replaces or extends the new one; Most valuable traffic on the Revenue
+  page follows the filter chips; and a pending Visitors "Load more" no longer
+  holds or overwrites another selection's list.
+- **The subscriptions card says when MRR leaves subscriptions out** because
+  their currency had no usable rate.
+- **The Search Console property picker asks Google once.** A failed property
+  read was re-sent on every render; it now shows the error with Try again (or,
+  for a `403`, why not), and a failed or empty list offers Reconnect and
+  Disconnect.
+- **Hostname exclusions apply to crawler hits from the recommended helper.**
+  `docs/crawlers/openanalytics-crawlers.ts` sent only the path; it now sends
+  the URL without its query string. A sender that posts a bare `path` gets no
+  hostname exclusion.
 
 - **Deleting a site removes its alert emails** from the shared outbox,
   queued and sent, and an alert in flight when the deletion starts queues
