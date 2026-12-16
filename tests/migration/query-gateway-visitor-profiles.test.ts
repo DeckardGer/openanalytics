@@ -793,4 +793,183 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
       [],
     )
   })
+
+  /**
+   * `analytics.visitor_identity` read `events_raw` five times and now reads it
+   * once. The statement it replaced is kept here, verbatim, as the definition
+   * of "the same answer": every id of a site with shared devices, rotated ids,
+   * re-identifications and ids that never signed in, with and without every
+   * identity context, has to come back row for row and in the same order.
+   */
+  describe('the identity set in one pass', () => {
+    const OWN = [
+      'SELECT own.user_id FROM events_raw AS own',
+      'WHERE own.site_id = {site_id:UUID}',
+      "  AND own.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+      "  AND own.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+      "  AND own.type = 'identify'",
+      '  AND own.anonymous_id = {visitor:String}',
+      "  AND own.user_id != ''",
+      "  AND ({context:String} = ''",
+      "    OR lower(hex(SHA256(concat('oa-identity-context:', own.user_id)))) = {context:String})",
+    ].join('\n')
+    const FIVE_PASS = [
+      'SELECT l.visitor AS visitor, l.user_id AS user_id,',
+      '  l.last_identified AS last_identified, h.user_hashes AS user_hashes',
+      'FROM (',
+      '  SELECT ix.anonymous_id AS visitor, ix.user_id AS user_id,',
+      '    max(ix.occurred_at) AS last_identified',
+      '  FROM events_raw AS ix',
+      '  WHERE ix.site_id = {site_id:UUID}',
+      "    AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+      "    AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+      "    AND ix.type = 'identify'",
+      "    AND ix.user_id != ''",
+      "    AND ix.anonymous_id != ''",
+      `    AND ix.user_id IN (${OWN})`,
+      '  GROUP BY visitor, user_id',
+      ') AS l',
+      'INNER JOIN (',
+      '  SELECT hx.anonymous_id AS anonymous_id, uniqExact(hx.user_id) AS user_hashes',
+      '  FROM events_raw AS hx',
+      '  WHERE hx.site_id = {site_id:UUID}',
+      "    AND hx.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+      "    AND hx.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+      "    AND hx.type = 'identify'",
+      "    AND hx.user_id != ''",
+      '    AND hx.anonymous_id IN (',
+      '      SELECT lx.anonymous_id FROM events_raw AS lx',
+      '      WHERE lx.site_id = {site_id:UUID}',
+      "        AND lx.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+      "        AND lx.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+      "        AND lx.type = 'identify'",
+      `        AND lx.user_id IN (${OWN})`,
+      '    )',
+      '  GROUP BY anonymous_id',
+      ') AS h ON h.anonymous_id = l.visitor',
+      'ORDER BY (visitor = {visitor:String}) DESC, last_identified DESC, visitor ASC, user_id ASC',
+      'LIMIT 101',
+    ].join('\n')
+
+    const crowd = randomUUID()
+    const ids = Array.from({ length: 66 }, (_, index) => `c-id-${String(index).padStart(2, '0')}`)
+    const users = Array.from({ length: 12 }, (_, index) => `c-user-${index}`)
+
+    beforeAll(async () => {
+      // A deterministic crowd: ids that sign in as several users (shared
+      // devices), users on several ids, the same pairing repeated at other
+      // instants, rows outside the range, rows with no id, and ids that only
+      // ever viewed a page. Distinct instants, so the order is total.
+      let state = 20260708
+      const next = (): number => {
+        state = (state * 1103515245 + 12345) % 2147483648
+        // The high bits: the low ones of this generator barely move.
+        return Math.floor(state / 65536)
+      }
+      const rows: Record<string, unknown>[] = []
+      for (let index = 0; index < 520; index += 1) {
+        const id = ids[next() % 60]!
+        const user = users[next() % users.length]!
+        const minute = String(index % 60).padStart(2, '0')
+        const day = String(1 + (next() % 7)).padStart(2, '0')
+        const hour = String(Math.floor(index / 60) + 8).padStart(2, '0')
+        rows.push(
+          raw({
+            site_id: crowd,
+            type: 'identify',
+            anonymous_id: id,
+            user_id: user,
+            occurred_at: `2026-07-${day}T${hour}:${minute}:${String(index % 50).padStart(2, '0')}.${String(index).padStart(3, '0')}Z`,
+          }),
+        )
+      }
+      rows.push(
+        // Outside the range: must change nothing.
+        raw({
+          site_id: crowd,
+          type: 'identify',
+          anonymous_id: ids[0],
+          user_id: 'c-user-late',
+          occurred_at: '2026-07-09T00:00:00.000Z',
+        }),
+        // An identify with no id on it.
+        raw({
+          site_id: crowd,
+          type: 'identify',
+          anonymous_id: '',
+          user_id: users[0],
+          occurred_at: '2026-07-03T00:00:00.500Z',
+        }),
+        // Ids that never signed in.
+        ...ids.slice(60).map((id, index) =>
+          raw({
+            site_id: crowd,
+            anonymous_id: id,
+            occurred_at: `2026-07-02T03:00:0${index}.000Z`,
+          }),
+        ),
+      )
+      await insert('events_raw', rows)
+    }, 60_000)
+
+    const fivePass = async (input: Record<string, unknown>) => {
+      const parameters = findOperation('analytics.visitor_identity')!.bindParams(input) as Record<
+        string,
+        QueryParameterValue
+      >
+      const result = await reader.query({
+        sql: FIVE_PASS,
+        parameters,
+        signal: new AbortController().signal,
+        queryId: randomUUID(),
+        settings: { max_execution_time: 20 },
+      })
+      return [...result.rows]
+    }
+
+    it('reads events_raw once', () => {
+      const sql = findOperation('analytics.visitor_identity')!.sql
+      expect(sql.match(/\bevents_raw\b/g)).toHaveLength(1)
+    })
+
+    it('answers every id, with and without every identity context, as the five-pass statement did', async () => {
+      const cases: Record<string, unknown>[] = []
+      for (const [siteId, visitors, hashes] of [
+        [crowd, ids, users],
+        [shared, ['v_shared', 'v_dee', 'v_nobody'], ['uh-dee', 'uh-eve']],
+        [site, ['d3-ana', 'd1-ana', 'v_bo'], ['uh-ana']],
+        [other, ['d3-ana', 'd1-ana'], ['uh-ana']],
+      ] as const) {
+        for (const visitor of visitors) {
+          cases.push({ site_id: siteId, from: FROM, to: TO, visitor })
+          for (const hash of hashes) {
+            cases.push({ site_id: siteId, from: FROM, to: TO, visitor, context: contextOf(hash) })
+          }
+        }
+      }
+      let answered = 0
+      for (const input of cases) {
+        const want = await fivePass(input)
+        expect(await run('analytics.visitor_identity', input), JSON.stringify(input)).toEqual(want)
+        if (want.length > 0) answered += 1
+      }
+      // The comparison is not two empty answers agreeing with each other.
+      expect(answered).toBeGreaterThan(60)
+    }, 120_000)
+
+    it('keeps the asked-for id inside the cap of a set larger than it', async () => {
+      let capped = 0
+      for (const visitor of ids) {
+        const input = { site_id: crowd, from: FROM, to: TO, visitor }
+        const want = await fivePass(input)
+        if (want.length <= 100) continue
+        capped += 1
+        const rows = await run('analytics.visitor_identity', input)
+        expect(rows, visitor).toEqual(want)
+        expect(rows).toHaveLength(101)
+        expect(rows[0]!['visitor']).toBe(visitor)
+      }
+      expect(capped).toBeGreaterThan(0)
+    }, 60_000)
+  })
 })

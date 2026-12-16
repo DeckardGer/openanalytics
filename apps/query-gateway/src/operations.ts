@@ -2839,22 +2839,6 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
 export const IDENTITY_CONTEXT_PREFIX = 'oa-identity-context:'
 
 /**
- * The identify() hashes the asked-for id signed in as in the range, optionally
- * only the one an identity context names. Used twice below.
- */
-const OWN_IDENTIFY_HASHES = [
-  'SELECT own.user_id FROM events_raw AS own',
-  'WHERE own.site_id = {site_id:UUID}',
-  "  AND own.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-  "  AND own.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-  "  AND own.type = 'identify'",
-  '  AND own.anonymous_id = {visitor:String}',
-  "  AND own.user_id != ''",
-  "  AND ({context:String} = ''",
-  `    OR lower(hex(SHA256(concat('${IDENTITY_CONTEXT_PREFIX}', own.user_id)))) = {context:String})`,
-].join('\n')
-
-/**
  * The profile's identity set: the anonymous ids paired, in the range, with an
  * identify() hash the asked-for id was paired with. One row per (id, hash);
  * an id that never identified returns nothing and the profile is that id alone.
@@ -2882,49 +2866,50 @@ const visitorIdentityOperation = defineOperation({
       context: z.union([z.literal(''), z.string().regex(/^[0-9a-f]{64}$/)]).default(''),
     })
     .superRefine(profileSpan),
+  // One pass over the range's identify rows, where this used to be five (two
+  // copies of "the hashes this id signed in as", the ids of those hashes
+  // twice, and the hashes of those ids). The pairs are grouped once; the two
+  // questions that used to be subqueries are asked of the grouped rows:
+  //
+  //   user_hashes  how many pairs the id has, which is its distinct hashes
+  //   own          whether the pair's hash is one the asked-for id signed in
+  //                as (and the one the identity context names, when given)
+  //
+  // What it holds instead of re-reading: one row per (id, hash) pair of the
+  // range, for the whole site, until the outer filter keeps the few that are
+  // this visitor's. Measured on 200k events: 968k rows read before, 200k now.
   sql: [
     'SELECT',
-    '  l.visitor AS visitor,',
-    '  l.user_id AS user_id,',
-    '  l.last_identified AS last_identified,',
-    '  h.user_hashes AS user_hashes',
+    '  p.visitor AS visitor,',
+    '  p.user_id AS user_id,',
+    '  p.last_identified AS last_identified,',
+    '  p.user_hashes AS user_hashes',
     'FROM (',
     '  SELECT',
-    '    ix.anonymous_id AS visitor,',
-    '    ix.user_id AS user_id,',
-    '    max(ix.occurred_at) AS last_identified',
-    '  FROM events_raw AS ix',
-    '  WHERE ix.site_id = {site_id:UUID}',
-    "    AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "    AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "    AND ix.type = 'identify'",
-    "    AND ix.user_id != ''",
-    "    AND ix.anonymous_id != ''",
-    '    AND ix.user_id IN (',
-    indentSql(OWN_IDENTIFY_HASHES, '      '),
-    '    )',
-    '  GROUP BY visitor, user_id',
-    ') AS l',
-    'INNER JOIN (',
-    '  SELECT hx.anonymous_id AS anonymous_id, uniqExact(hx.user_id) AS user_hashes',
-    '  FROM events_raw AS hx',
-    '  WHERE hx.site_id = {site_id:UUID}',
-    "    AND hx.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "    AND hx.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "    AND hx.type = 'identify'",
-    "    AND hx.user_id != ''",
-    '    AND hx.anonymous_id IN (',
-    '      SELECT lx.anonymous_id FROM events_raw AS lx',
-    '      WHERE lx.site_id = {site_id:UUID}',
-    "        AND lx.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "        AND lx.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "        AND lx.type = 'identify'",
-    '        AND lx.user_id IN (',
-    indentSql(OWN_IDENTIFY_HASHES, '          '),
-    '        )',
-    '    )',
-    '  GROUP BY anonymous_id',
-    ') AS h ON h.anonymous_id = l.visitor',
+    '    g.visitor AS visitor,',
+    '    g.user_id AS user_id,',
+    '    g.last_identified AS last_identified,',
+    '    count() OVER (PARTITION BY g.visitor) AS user_hashes,',
+    '    max(g.own) OVER (PARTITION BY g.user_id) AS own',
+    '  FROM (',
+    '    SELECT',
+    '      ix.anonymous_id AS visitor,',
+    '      ix.user_id AS user_id,',
+    '      max(ix.occurred_at) AS last_identified,',
+    '      toUInt8(ix.anonymous_id = {visitor:String}',
+    "        AND ({context:String} = ''",
+    `          OR lower(hex(SHA256(concat('${IDENTITY_CONTEXT_PREFIX}', ix.user_id)))) = {context:String})) AS own`,
+    '    FROM events_raw AS ix',
+    '    WHERE ix.site_id = {site_id:UUID}',
+    "      AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "      AND ix.type = 'identify'",
+    "      AND ix.user_id != ''",
+    "      AND ix.anonymous_id != ''",
+    '    GROUP BY ix.anonymous_id, ix.user_id',
+    '  ) AS g',
+    ') AS p',
+    'WHERE p.own = 1',
     // The asked-for id first, so the cap can never drop it; then the newest links.
     'ORDER BY (visitor = {visitor:String}) DESC, last_identified DESC, visitor ASC, user_id ASC',
     // One past the cap, so the gateway can say the set was cut.
