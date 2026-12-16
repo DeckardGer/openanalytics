@@ -1961,6 +1961,13 @@ export function createMcpRoutes(deps: McpRoutesDeps): Hono<Env> {
 
         deps.logger?.info('mcp_tool_called', { tool: tool.name, status: response.status })
 
+        // A person-level route marks its answer unstorable (`personLevelResponse`).
+        // The envelope carries that answer, so it carries the policy too.
+        const cacheControl = response.headers.get('cache-control')
+        if (cacheControl !== null && /\bno-store\b/iu.test(cacheControl)) {
+          c.header('Cache-Control', cacheControl)
+        }
+
         // A refusal comes back as tool content with `isError`, not as a
         // JSON-RPC error: the model has to *read* it — "you are not an owner of
         // this site", "narrow the range" — and a transport-level error would be

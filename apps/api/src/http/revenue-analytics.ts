@@ -22,6 +22,7 @@ import {
   parseFilters,
   parseRange,
   parseResolution,
+  personLevelResponse,
   refuseFilters,
 } from './analytics.ts'
 import {
@@ -334,6 +335,8 @@ export function createRevenueAnalyticsRoutes(deps: {
     const { siteId } = c.get('membership')
     const query = c.req.query()
     const range = parseRange(query)
+    // One row per customer's payment: person-level, never stored by a cache.
+    personLevelResponse(c)
     return c.json(
       await service.revenueTransactions({
         siteId,
@@ -356,6 +359,8 @@ export function createRevenueAnalyticsRoutes(deps: {
     if (objectId.length === 0 || objectId.length > 255) {
       throw new ApiError('NOT_FOUND', 'No such revenue transaction on this site')
     }
+    // One buyer's visits before they paid.
+    personLevelResponse(c)
     return c.json(
       await service.revenueTransactionJourney({
         siteId,

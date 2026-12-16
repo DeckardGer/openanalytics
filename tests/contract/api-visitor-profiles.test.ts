@@ -1236,4 +1236,37 @@ describe('search parsing and response hygiene', () => {
       expect(res.headers.get('cache-control')).toBe('private, no-store')
     }
   })
+
+  it('keeps the policy when the visitor reads travel through MCP', async () => {
+    const { app } = buildApp()
+    const call = (name: string, args: Record<string, unknown>) =>
+      app.fetch(
+        new Request('http://api.test/mcp', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${OAUTH_TOKEN}` },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: { site_id: SITE, ...args } },
+          }),
+        }),
+      )
+    for (const res of [
+      await call('visitor', { hash: 'v_cookie123' }),
+      await call('visitor_search', { body: {} }),
+    ]) {
+      expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('private, no-store')
+    }
+    // An aggregate read keeps no such header: the policy is the route's, not MCP's.
+    const listing = await app.fetch(
+      new Request('http://api.test/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${OAUTH_TOKEN}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+      }),
+    )
+    expect(listing.headers.get('cache-control')).toBeNull()
+  })
 })
