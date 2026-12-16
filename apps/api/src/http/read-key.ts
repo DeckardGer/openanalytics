@@ -65,6 +65,7 @@ import {
   parseRevenueAttribution,
   parseRevenueSegments,
   readConnection,
+  REVENUE_UNFILTERABLE,
 } from './revenue-analytics.ts'
 import type { RateLimiter } from './rate-limit.ts'
 import {
@@ -1334,8 +1335,6 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
       if (principal.kind === 'api_key' || !roleHasCapability(principal.role, 'revenue:read')) {
         throw new ApiError('FORBIDDEN', 'Revenue is available to a site owner only')
       }
-      // No revenue read can apply a session filter, and none ignores one.
-      refuseFilters(c.req.query(), 'Revenue')
       await next()
     },
   )
@@ -1349,6 +1348,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         compare: parseCompare(query),
         resolution: parseResolution(query, REVENUE_RESOLUTIONS),
@@ -1365,6 +1365,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         resolution: parseResolution(query, REVENUE_RESOLUTIONS),
       }),
@@ -1383,6 +1384,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         ...parseRevenueAttribution(query),
       }),
@@ -1400,6 +1402,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         ...parseRevenueSegments(query),
       }),
@@ -1416,6 +1419,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(c.req.query()),
         ...parseRange(c.req.query()),
       }),
     )
@@ -1430,6 +1434,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         ...parseLifetimeValueAcquisition(query),
       }),
@@ -1444,6 +1449,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(c.req.query()),
         ...parseRange(c.req.query()),
       }),
     )
@@ -1458,6 +1464,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
         cacheEpoch: c.get('siteCacheEpoch'),
         reportingCurrency: c.get('siteReportingCurrency'),
         connection: await readConnection(db, siteId),
+        filters: parseFilters(query),
         ...parseRange(query),
         ...parseEventsBeforePurchase(query),
       }),
@@ -1466,6 +1473,13 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
 
   // Perier gap 7: subscription MRR and churn. Aggregates only, so they travel
   // with summary and timeseries; no subscription or customer id is returned.
+  // Subscriptions refuse a filter, for the reason the session routes give:
+  // MRR is a running total over subscriptions older than a filter can check.
+  revenue.use('/subscriptions/*', async (c, next) => {
+    refuseFilters(c.req.query(), REVENUE_UNFILTERABLE.subscriptions)
+    await next()
+  })
+
   revenue.get('/subscriptions/summary', async (c) => {
     const { siteId } = c.get('readPrincipal')
     return c.json(

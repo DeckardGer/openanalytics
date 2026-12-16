@@ -153,7 +153,7 @@ describe('the metadata contract', () => {
     const block = schemaBlock(text, 'RevenueConnectionMeta')
     expect(block).toContain('rollup_through:')
     expect(block.replace(/\s+/gu, ' ')).toContain(
-      '[provider, connection_status, last_synced_at, last_webhook_at, rollup_through]',
+      '[provider, connection_status, last_synced_at, last_webhook_at, rollup_through, filter]',
     )
   })
 })

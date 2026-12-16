@@ -627,6 +627,16 @@ describe('every read surface can ask the same question', () => {
     '/read/analytics/custom-events',
     '/read/analytics/custom-events/properties',
     '/read/analytics/funnel',
+    // Revenue follows the filter too: the payments of the selected visits.
+    // The subscription tools are absent on purpose, and refuse one.
+    '/read/revenue/summary',
+    '/read/revenue/timeseries',
+    '/read/revenue/attribution',
+    '/read/revenue/events-before-purchase',
+    '/read/revenue/segments',
+    '/read/revenue/lifetime-value',
+    '/read/revenue/lifetime-value/acquisition',
+    '/read/revenue/lifetime-value/cohorts',
   ]
 
   it('offers `filters` on every filterable MCP tool, and on no other', () => {

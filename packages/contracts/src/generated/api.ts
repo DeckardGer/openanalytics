@@ -852,6 +852,72 @@ export interface paths {
                  *     and the timezone. `meta.resolution` always reports what was served.
                  */
                 resolution?: components["parameters"]["RevenueResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -928,6 +994,72 @@ export interface paths {
                  *     and the timezone. `meta.resolution` always reports what was served.
                  */
                 resolution?: components["parameters"]["RevenueResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -1128,6 +1260,72 @@ export interface paths {
                 dimension?: components["parameters"]["RevenueAttributionDimension"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -1194,6 +1392,72 @@ export interface paths {
                 window_ms?: components["parameters"]["EventsBeforePurchaseWindow"];
                 /** @description Maximum event rows, 1–200. Defaults to 50. */
                 limit?: components["parameters"]["EventsBeforePurchaseLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -1255,6 +1519,72 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -1314,6 +1644,72 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -1376,6 +1772,72 @@ export interface paths {
                 dimension?: components["parameters"]["LifetimeValueDimension"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -1432,6 +1894,72 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -1811,8 +2339,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -2023,8 +2553,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -2233,8 +2765,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -2609,8 +3143,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -2817,8 +3353,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -3010,8 +3548,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -3203,8 +3743,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -3389,8 +3931,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -3582,8 +4126,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -3781,8 +4327,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -3995,8 +4543,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -4264,8 +4814,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -4319,6 +4871,9 @@ export interface paths {
          *     **owner** (ADR-0036 CP7) whose credential also carries `revenue:read`,
          *     as the visitor reads' `revenue` marker is; for anyone else they are
          *     absent, never zero.
+         *
+         *     With `filters`, they count only the payments whose last-touch visit is
+         *     one of the selected sessions (the rule of `RevenueFilters`).
          *
          *     Requires the `analytics:read` scope.
          */
@@ -5108,8 +5663,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -5291,8 +5848,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -5482,8 +6041,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -5773,8 +6334,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -5953,8 +6516,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -6126,8 +6691,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -6290,8 +6857,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -6450,8 +7019,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -6618,8 +7189,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -6799,8 +7372,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -7008,8 +7583,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -7197,8 +7774,10 @@ export interface paths {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -7229,6 +7808,11 @@ export interface paths {
          *     For a caller holding `revenue:read` (owner-only) each step also carries
          *     `buyers` and `revenue_minor`, and the response its `currency`; for anyone
          *     else those fields are absent, never zero.
+         *
+         *     With `filters`, a step's `buyers` and `revenue_minor` count only the
+         *     payments whose last-touch visit is one of the selected sessions — the
+         *     rule of `RevenueFilters`. A visitor's payments from visits the filter
+         *     left out are not this funnel's money.
          */
         get: operations["getAnalyticsFunnel"];
         put?: never;
@@ -9543,6 +10127,72 @@ export interface paths {
                  *     and the timezone. `meta.resolution` always reports what was served.
                  */
                 resolution?: components["parameters"]["RevenueResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -9606,6 +10256,72 @@ export interface paths {
                  *     and the timezone. `meta.resolution` always reports what was served.
                  */
                 resolution?: components["parameters"]["RevenueResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -9745,6 +10461,72 @@ export interface paths {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Page size, 1–200. Defaults to 50. */
                 limit?: components["parameters"]["PageLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -9864,6 +10646,72 @@ export interface paths {
                 dimension?: components["parameters"]["RevenueAttributionDimension"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -9933,6 +10781,72 @@ export interface paths {
                 window_ms?: components["parameters"]["EventsBeforePurchaseWindow"];
                 /** @description Maximum event rows, 1–200. Defaults to 50. */
                 limit?: components["parameters"]["EventsBeforePurchaseLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -9986,6 +10900,72 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -10069,6 +11049,72 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -10139,6 +11185,72 @@ export interface paths {
                 dimension?: components["parameters"]["LifetimeValueDimension"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -10195,6 +11307,72 @@ export interface paths {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -14159,6 +15337,49 @@ export interface components {
             webhook_secret?: string;
         };
         /**
+         * @description What a **filtered** revenue read answered for, and what it had to leave
+         *     out. Present (non-null) on `meta.revenue.filter` only when the request
+         *     carried `filters`.
+         *
+         *     A payment can be checked against a filter only through a visit. One
+         *     that has none — it matched no visitor, its attribution has no last
+         *     touch, its visit was later retracted, or its visit began more than 31
+         *     days before the range — is in **neither** side of the filter. It is
+         *     left out of every figure of the response and counted here, so a
+         *     filtered total is a floor whenever `left_out` is above zero.
+         *
+         *     The count does not depend on the filter: it is a property of the
+         *     range's payments, the same for every filter set.
+         */
+        RevenueFilterMeta: {
+            /**
+             * @description Which visit a payment is filtered by. Always the **last touch**:
+             *     the last visit at or before the payment, the one the transactions
+             *     list draws its visitor from. Lifetime value applies it to each
+             *     customer's **first** payment.
+             * @enum {string}
+             */
+            basis: "last_touch_visit";
+            /**
+             * @description How many had no visit to check and were left out, in
+             *     `left_out_unit`.
+             */
+            left_out: number;
+            /**
+             * @description `payments` — the range's charges that moved money. `customers` — on
+             *     the lifetime-value reads, customers whose first payment is in the
+             *     range and has no visit to check.
+             * @enum {string}
+             */
+            left_out_unit: "payments" | "customers";
+            /**
+             * @description Refunds and disputes of the range left out because the charge they
+             *     reverse has no visit to check. Always `0` on the lifetime-value
+             *     reads, where they travel with their customer.
+             */
+            adjustments_left_out: number;
+        };
+        /**
          * @description The revenue connection, as every revenue read reports it (ADR-0033, D7).
          *     Derived from the credential row, never guessed from a total.
          */
@@ -14201,6 +15422,11 @@ export interface components {
              *     rather than `ok`.
              */
             rollup_through: components["schemas"]["UtcInstant"] | null;
+            /**
+             * @description `null` on an unfiltered read. On a read that carried `filters`, the
+             *     rule it was filtered by and how much had no visit to check.
+             */
+            filter: components["schemas"]["RevenueFilterMeta"] | null;
         };
         /**
          * @description Additive money totals in the site's `reporting_currency`, as integer
@@ -17051,13 +18277,81 @@ export interface components {
          *
          *     A filter is never ignored. The reads that cannot apply one refuse it
          *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-         *     every revenue read, the recent-visitor feed and a visitor trail. The
-         *     realtime stream takes no parameters at all and is always unfiltered.
+         *     the subscription reads and a transaction's journey (see
+         *     `RevenueFilters` for what the other revenue reads do with one), ad
+         *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+         *     stream takes no parameters at all and is always unfiltered.
          *     Under a filter the custom-events report's `last_*` sample fields are
          *     `null`.
          * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
          */
         AnalyticsFilters: string;
+        /**
+         * @description The session filter of `AnalyticsFilters` — same grammar, same
+         *     dimensions, same operators, same limits — applied to money.
+         *
+         *     ## The rule
+         *
+         *     **A payment belongs to the visit it is attributed to at last touch, and
+         *     a filtered revenue read answers for the payments of the visits the
+         *     filter selects.**
+         *
+         *     The last touch is the last visit at or before the payment — the visit
+         *     that bought, and the one `GET /revenue/transactions` draws its
+         *     `visitor` from. It is the same visit whichever `touch` a breakdown
+         *     groups by: `touch=first` under a filter is "where did the buyers of the
+         *     selected visits first come from", not a different selection.
+         *
+         *     So `country is US` is the revenue of payments made from a US visit,
+         *     `page is /pricing` is the revenue of payments whose buying visit viewed
+         *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+         *     those whose buying visit never did.
+         *
+         *     ## What follows from it
+         *
+         *     - **A refund or a dispute follows its charge**, in its own period: a
+         *       filtered net is the selected visits' charges, less what was later
+         *       taken back from those same charges.
+         *     - **A payment with no visit to check is left out and counted.** It
+         *       matched no visitor, its attribution has no last touch, its visit was
+         *       retracted, or — only possible for a refund or dispute of an older
+         *       charge — its visit began more than **31 days** before the range.
+         *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+         *       floor whenever it is above zero. The `value: null` row of a
+         *       breakdown is absent under a filter for the same reason.
+         *     - **Lifetime value** selects **customers** by the visit of their
+         *       **first** payment. Their later payments, refunds and subscriptions
+         *       are still theirs; `left_out` then counts customers.
+         *     - **Rates divide like by like.** Visitors, where a read reports them
+         *       (`attribution`, `segments`, `events-before-purchase`), are the
+         *       visitors of the selected visits.
+         *     - **Events before purchase**: a buyer is a visitor who paid from a
+         *       selected visit, and the non-buyer baseline is the non-buyers of the
+         *       selected visits.
+         *
+         *     ## What it costs and cannot do
+         *
+         *     A filtered revenue read is answered from the money, attribution and
+         *     session facts rather than from the revenue rollups, so it is capped at
+         *     **92 days** like every filtered read — a longer range is
+         *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+         *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+         *     (ten years), `attribution` (400 days) and the lifetime-value reads
+         *     (ten years; filtered cohorts are therefore about three months).
+         *
+         *     A `page`, `hostname` or `event` clause is matched against the events
+         *     of the range and the 31 days before it.
+         *
+         *     The **subscription** reads and a **transaction's journey** refuse a
+         *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+         *     totals over every subscription since it began, and the visit that
+         *     began most of them is far older than a filter can check; a journey
+         *     names one transaction and leaves nothing to select. Ad campaigns
+         *     refuse one too: spend is the ad platform's, per campaign, not per
+         *     visit.
+         * @example [{"dimension":"country","operator":"is","values":["US"]}]
+         */
+        RevenueFilters: string;
         /**
          * @description The session filter of `AnalyticsFilters` — same grammar, same
          *     semantics, same limits — on a public share, where it is narrower in one
@@ -18253,6 +19547,72 @@ export interface operations {
                  *     and the timezone. `meta.resolution` always reports what was served.
                  */
                 resolution?: components["parameters"]["RevenueResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -18321,6 +19681,72 @@ export interface operations {
                  *     and the timezone. `meta.resolution` always reports what was served.
                  */
                 resolution?: components["parameters"]["RevenueResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -18523,6 +19949,72 @@ export interface operations {
                 dimension?: components["parameters"]["RevenueAttributionDimension"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -18590,6 +20082,72 @@ export interface operations {
                 window_ms?: components["parameters"]["EventsBeforePurchaseWindow"];
                 /** @description Maximum event rows, 1–200. Defaults to 50. */
                 limit?: components["parameters"]["EventsBeforePurchaseLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -18652,6 +20210,72 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -18712,6 +20336,72 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -18776,6 +20466,72 @@ export interface operations {
                 dimension?: components["parameters"]["LifetimeValueDimension"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -18836,6 +20592,72 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: {
                 /**
@@ -19228,8 +21050,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -19440,8 +21264,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -19650,8 +21476,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -20050,8 +21878,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -20264,8 +22094,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -20458,8 +22290,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -20652,8 +22486,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -20844,8 +22680,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -21038,8 +22876,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -21234,8 +23074,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -21433,8 +23275,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -21703,8 +23547,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -22748,8 +24594,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -22934,8 +24782,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -23118,8 +24968,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -23414,8 +25266,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -23602,8 +25456,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -23770,8 +25626,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -23938,8 +25796,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -24106,8 +25966,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -24276,8 +26138,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -24449,8 +26313,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -24651,8 +26517,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -24833,8 +26701,10 @@ export interface operations {
                  *
                  *     A filter is never ignored. The reads that cannot apply one refuse it
                  *     with `VALIDATION_FAILED`: web vitals (a sample belongs to no session),
-                 *     every revenue read, the recent-visitor feed and a visitor trail. The
-                 *     realtime stream takes no parameters at all and is always unfiltered.
+                 *     the subscription reads and a transaction's journey (see
+                 *     `RevenueFilters` for what the other revenue reads do with one), ad
+                 *     campaigns, the recent-visitor feed and a visitor trail. The realtime
+                 *     stream takes no parameters at all and is always unfiltered.
                  *     Under a filter the custom-events report's `last_*` sample fields are
                  *     `null`.
                  * @example [{"dimension":"country","operator":"is","values":["US","CA"]},{"dimension":"page","operator":"is_not","values":["/pricing"]}]
@@ -27688,6 +29558,72 @@ export interface operations {
                  *     and the timezone. `meta.resolution` always reports what was served.
                  */
                 resolution?: components["parameters"]["RevenueResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -27730,6 +29666,72 @@ export interface operations {
                  *     and the timezone. `meta.resolution` always reports what was served.
                  */
                 resolution?: components["parameters"]["RevenueResolution"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -27840,6 +29842,72 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Page size, 1–200. Defaults to 50. */
                 limit?: components["parameters"]["PageLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -27927,6 +29995,72 @@ export interface operations {
                 dimension?: components["parameters"]["RevenueAttributionDimension"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -27968,6 +30102,72 @@ export interface operations {
                 window_ms?: components["parameters"]["EventsBeforePurchaseWindow"];
                 /** @description Maximum event rows, 1–200. Defaults to 50. */
                 limit?: components["parameters"]["EventsBeforePurchaseLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -28004,6 +30204,72 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -28039,6 +30305,72 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -28078,6 +30410,72 @@ export interface operations {
                 dimension?: components["parameters"]["LifetimeValueDimension"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {
@@ -28113,6 +30511,72 @@ export interface operations {
                 to: components["parameters"]["RangeTo"];
                 /** @description IANA timezone the calendar boundaries are expressed in. */
                 timezone: components["parameters"]["QueryTimezone"];
+                /**
+                 * @description The session filter of `AnalyticsFilters` — same grammar, same
+                 *     dimensions, same operators, same limits — applied to money.
+                 *
+                 *     ## The rule
+                 *
+                 *     **A payment belongs to the visit it is attributed to at last touch, and
+                 *     a filtered revenue read answers for the payments of the visits the
+                 *     filter selects.**
+                 *
+                 *     The last touch is the last visit at or before the payment — the visit
+                 *     that bought, and the one `GET /revenue/transactions` draws its
+                 *     `visitor` from. It is the same visit whichever `touch` a breakdown
+                 *     groups by: `touch=first` under a filter is "where did the buyers of the
+                 *     selected visits first come from", not a different selection.
+                 *
+                 *     So `country is US` is the revenue of payments made from a US visit,
+                 *     `page is /pricing` is the revenue of payments whose buying visit viewed
+                 *     `/pricing` at least once, and `page is_not /pricing` the revenue of
+                 *     those whose buying visit never did.
+                 *
+                 *     ## What follows from it
+                 *
+                 *     - **A refund or a dispute follows its charge**, in its own period: a
+                 *       filtered net is the selected visits' charges, less what was later
+                 *       taken back from those same charges.
+                 *     - **A payment with no visit to check is left out and counted.** It
+                 *       matched no visitor, its attribution has no last touch, its visit was
+                 *       retracted, or — only possible for a refund or dispute of an older
+                 *       charge — its visit began more than **31 days** before the range.
+                 *       `meta.revenue.filter.left_out` is how many, and a filtered total is a
+                 *       floor whenever it is above zero. The `value: null` row of a
+                 *       breakdown is absent under a filter for the same reason.
+                 *     - **Lifetime value** selects **customers** by the visit of their
+                 *       **first** payment. Their later payments, refunds and subscriptions
+                 *       are still theirs; `left_out` then counts customers.
+                 *     - **Rates divide like by like.** Visitors, where a read reports them
+                 *       (`attribution`, `segments`, `events-before-purchase`), are the
+                 *       visitors of the selected visits.
+                 *     - **Events before purchase**: a buyer is a visitor who paid from a
+                 *       selected visit, and the non-buyer baseline is the non-buyers of the
+                 *       selected visits.
+                 *
+                 *     ## What it costs and cannot do
+                 *
+                 *     A filtered revenue read is answered from the money, attribution and
+                 *     session facts rather than from the revenue rollups, so it is capped at
+                 *     **92 days** like every filtered read — a longer range is
+                 *     `RANGE_TOO_LARGE`, named and immediate. That includes the reads whose
+                 *     unfiltered range is longer: `summary`, `timeseries` and `transactions`
+                 *     (ten years), `attribution` (400 days) and the lifetime-value reads
+                 *     (ten years; filtered cohorts are therefore about three months).
+                 *
+                 *     A `page`, `hostname` or `event` clause is matched against the events
+                 *     of the range and the 31 days before it.
+                 *
+                 *     The **subscription** reads and a **transaction's journey** refuse a
+                 *     filter with `VALIDATION_FAILED`. MRR and the active count are running
+                 *     totals over every subscription since it began, and the visit that
+                 *     began most of them is far older than a filter can check; a journey
+                 *     names one transaction and leaves nothing to select. Ad campaigns
+                 *     refuse one too: spend is the ad platform's, per campaign, not per
+                 *     visit.
+                 * @example [{"dimension":"country","operator":"is","values":["US"]}]
+                 */
+                filters?: components["parameters"]["RevenueFilters"];
             };
             header?: never;
             path: {

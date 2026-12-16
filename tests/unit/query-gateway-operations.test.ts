@@ -97,6 +97,20 @@ describe('operation registry', () => {
       'analytics.filtered_funnel_visitor',
       'analytics.filtered_geography_day',
       'analytics.filtered_geography_hour',
+      // Revenue under a filter: the payments (for lifetime value, the customers
+      // by their first payment) of the visits a filter selects, by last touch.
+      // Additional operations again: an unfiltered revenue read stays on the
+      // statement it always issued.
+      'analytics.filtered_lifetime_value_acquisition_country',
+      'analytics.filtered_lifetime_value_acquisition_device',
+      'analytics.filtered_lifetime_value_acquisition_entry_page',
+      'analytics.filtered_lifetime_value_acquisition_referrer_domain',
+      'analytics.filtered_lifetime_value_acquisition_touch_tuples',
+      'analytics.filtered_lifetime_value_acquisition_utm_campaign',
+      'analytics.filtered_lifetime_value_acquisition_utm_medium',
+      'analytics.filtered_lifetime_value_acquisition_utm_source',
+      'analytics.filtered_lifetime_value_cohorts',
+      'analytics.filtered_lifetime_value_summary',
       // Outbound-link destinations: the property rollup unfiltered, the raw
       // events behind a filter, as every other filtered card reads them.
       'analytics.filtered_outbound_links',
@@ -110,6 +124,32 @@ describe('operation registry', () => {
       // list and a per-host row cap. The filtered twin keeps a filtered card's
       // paths on the card's own sessions.
       'analytics.filtered_referrer_paths',
+      'analytics.filtered_revenue_attribution_first_entry_page',
+      'analytics.filtered_revenue_attribution_first_referrer_domain',
+      'analytics.filtered_revenue_attribution_first_utm_campaign',
+      'analytics.filtered_revenue_attribution_first_utm_medium',
+      'analytics.filtered_revenue_attribution_first_utm_source',
+      'analytics.filtered_revenue_attribution_last_entry_page',
+      'analytics.filtered_revenue_attribution_last_referrer_domain',
+      'analytics.filtered_revenue_attribution_last_utm_campaign',
+      'analytics.filtered_revenue_attribution_last_utm_medium',
+      'analytics.filtered_revenue_attribution_last_utm_source',
+      'analytics.filtered_revenue_attribution_visitors_entry_page',
+      'analytics.filtered_revenue_attribution_visitors_referrer_domain',
+      'analytics.filtered_revenue_attribution_visitors_utm_campaign',
+      'analytics.filtered_revenue_attribution_visitors_utm_medium',
+      'analytics.filtered_revenue_attribution_visitors_utm_source',
+      'analytics.filtered_revenue_events_before_purchase',
+      'analytics.filtered_revenue_purchase_population',
+      'analytics.filtered_revenue_segment_totals',
+      'analytics.filtered_revenue_segments',
+      'analytics.filtered_revenue_summary_day',
+      'analytics.filtered_revenue_summary_hour',
+      'analytics.filtered_revenue_timeseries_day',
+      'analytics.filtered_revenue_timeseries_day_local',
+      'analytics.filtered_revenue_timeseries_hour',
+      'analytics.filtered_revenue_transactions',
+      'analytics.filtered_revenue_unconverted',
       'analytics.filtered_sessions_day',
       'analytics.filtered_sessions_day_local',
       'analytics.filtered_sessions_hour',
@@ -188,6 +228,7 @@ describe('operation registry', () => {
       'analytics.revenue_attribution_visitors_utm_medium',
       'analytics.revenue_attribution_visitors_utm_source',
       'analytics.revenue_events_before_purchase',
+      'analytics.revenue_filter_left_out',
       'analytics.revenue_order_objects',
       'analytics.revenue_purchase_kinds',
       'analytics.revenue_purchase_population',
@@ -311,6 +352,47 @@ describe('operation registry', () => {
       // A filter selects sessions, and only the raw events carry one; the
       // unfiltered outbound read stays on the property rollup.
       'analytics.filtered_outbound_links',
+      // Revenue under a filter. The money is read from the revenue facts and
+      // the visits from the session facts by id; the raw table is opened only
+      // to match an event-scoped clause, behind the `{ev_on}` gate, and by the
+      // two events-before-purchase reads that always read it. Each is capped
+      // at the filtered family's 92 days.
+      'analytics.filtered_lifetime_value_acquisition_country',
+      'analytics.filtered_lifetime_value_acquisition_device',
+      'analytics.filtered_lifetime_value_acquisition_entry_page',
+      'analytics.filtered_lifetime_value_acquisition_referrer_domain',
+      'analytics.filtered_lifetime_value_acquisition_touch_tuples',
+      'analytics.filtered_lifetime_value_acquisition_utm_campaign',
+      'analytics.filtered_lifetime_value_acquisition_utm_medium',
+      'analytics.filtered_lifetime_value_acquisition_utm_source',
+      'analytics.filtered_lifetime_value_cohorts',
+      'analytics.filtered_lifetime_value_summary',
+      'analytics.filtered_revenue_attribution_first_entry_page',
+      'analytics.filtered_revenue_attribution_first_referrer_domain',
+      'analytics.filtered_revenue_attribution_first_utm_campaign',
+      'analytics.filtered_revenue_attribution_first_utm_medium',
+      'analytics.filtered_revenue_attribution_first_utm_source',
+      'analytics.filtered_revenue_attribution_last_entry_page',
+      'analytics.filtered_revenue_attribution_last_referrer_domain',
+      'analytics.filtered_revenue_attribution_last_utm_campaign',
+      'analytics.filtered_revenue_attribution_last_utm_medium',
+      'analytics.filtered_revenue_attribution_last_utm_source',
+      'analytics.filtered_revenue_attribution_visitors_entry_page',
+      'analytics.filtered_revenue_attribution_visitors_referrer_domain',
+      'analytics.filtered_revenue_attribution_visitors_utm_campaign',
+      'analytics.filtered_revenue_attribution_visitors_utm_medium',
+      'analytics.filtered_revenue_attribution_visitors_utm_source',
+      'analytics.filtered_revenue_events_before_purchase',
+      'analytics.filtered_revenue_purchase_population',
+      'analytics.filtered_revenue_segment_totals',
+      'analytics.filtered_revenue_segments',
+      'analytics.filtered_revenue_summary_day',
+      'analytics.filtered_revenue_summary_hour',
+      'analytics.filtered_revenue_timeseries_day',
+      'analytics.filtered_revenue_timeseries_day_local',
+      'analytics.filtered_revenue_timeseries_hour',
+      'analytics.filtered_revenue_transactions',
+      'analytics.filtered_revenue_unconverted',
     ])
     for (const operation of QUERY_OPERATIONS.values()) {
       if (rawReaders.has(operation.id)) {
@@ -1415,6 +1497,11 @@ describe('timezone binding', () => {
       // filtered breakdowns and totals have no bucket to label and no cutover to
       // render, so a zone bound to one of them is a "bound unused parameter"
       // rejection — the same rule this list already encodes for `performance`.
+      // Filtered revenue buckets and lifetime-value cohort months are cut in
+      // local time, as their unfiltered twins are.
+      'analytics.filtered_lifetime_value_cohorts',
+      'analytics.filtered_revenue_timeseries_day_local',
+      'analytics.filtered_revenue_timeseries_hour',
       'analytics.filtered_sessions_day_local',
       'analytics.filtered_sessions_hour',
       'analytics.filtered_timeseries_day',
