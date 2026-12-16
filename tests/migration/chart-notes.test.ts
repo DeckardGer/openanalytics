@@ -58,6 +58,21 @@ describeIfPostgres('chart notes (migration 0050)', () => {
     return siteId
   }
 
+  /**
+   * How far Postgres's clock is ahead of this process's, in ms, and the
+   * measurement's own uncertainty. `created_at` and `updated_at` default to
+   * Postgres's `now()`, while an update stamps `updated_at` with the api's
+   * clock (`new Date()` in the repository); a runner whose clock trails the
+   * database's (a Docker VM on a laptop) would otherwise see an update stamped
+   * before the note was created. The reference is Postgres's own clock.
+   */
+  const dbClockOffset = async (): Promise<{ offsetMs: number; errorMs: number }> => {
+    const before = Date.now()
+    const db = (await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now')).rows[0]!.now
+    const after = Date.now()
+    return { offsetMs: db.getTime() - (before + after) / 2, errorMs: (after - before) / 2 + 1 }
+  }
+
   const countIn = async (table: string, siteId: string): Promise<number> => {
     const r = await pool.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM ${table} WHERE site_id = $1`,
@@ -125,7 +140,11 @@ describeIfPostgres('chart notes (migration 0050)', () => {
       actorUserId: ownerId,
     })
     expect(renamed).toMatchObject({ at: day(11), text: 'Launched v2.0' })
-    expect(renamed?.updatedAt.getTime()).toBeGreaterThanOrEqual(created.updatedAt.getTime())
+    // On Postgres's clock: the update's stamp is the runner's.
+    const clock = await dbClockOffset()
+    expect(renamed!.updatedAt.getTime() + clock.offsetMs + clock.errorMs).toBeGreaterThanOrEqual(
+      created.updatedAt.getTime(),
+    )
 
     // Another site's id reads as absent, for an update and a delete alike.
     const sibling = await makeSite()
