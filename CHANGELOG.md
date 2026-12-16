@@ -1206,6 +1206,11 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **A revenue alert is dated by the payment.** A sale, renewal or new
+  subscription alert, a trial and a cancellation carried the time the worker
+  evaluated it — minutes after the payment, while it waited for the invoice
+  and source — in the alert feed and the webhook's `occurred_at`. They now
+  carry the payment's, the trial's or the cancellation's own time.
 - **Crawler hits are verified from the first minutes of a fresh install.**
   The worker fetched the vendors' address ranges up to an hour after the
   first server ingest key was created, and the collector reloaded them up to

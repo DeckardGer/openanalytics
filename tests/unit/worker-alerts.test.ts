@@ -344,6 +344,57 @@ describe('alerts evaluator — revenue', () => {
     expect(w.recorded[0]?.title).toBe('New sale: $49.00')
   })
 
+  it('dates a sale, a trial and a cancellation by when they happened, not when they were read', async () => {
+    const paidAt = at(-20 * MINUTE)
+    const sub = (normalized: Record<string, unknown>): AlertSubscriptionFact => ({
+      provider: 'stripe',
+      subscriptionId: `sub_${String(normalized['status'])}`,
+      normalized,
+      firstSeenAt: at(-30 * MINUTE),
+      updatedAt: at(-10 * MINUTE),
+      productName: 'Pro',
+      cursor: {
+        at: at(-10 * MINUTE).toISOString(),
+        provider: 'stripe',
+        id: `sub_${String(normalized['status'])}`,
+      },
+    })
+    const w = world({
+      rules: [
+        rule('revenue', {
+          settings: { ...alertRuleDefaults('revenue').settings, trials: true, cancellations: true },
+        }),
+      ],
+      charges: [charge({ occurredAt: paidAt })],
+      subscriptions: [
+        sub({
+          status: 'trialing',
+          currency: 'eur',
+          items: [],
+          created_at: at(-25 * MINUTE).toISOString(),
+          trial_end: '2027-01-01T00:00:00Z',
+        }),
+        sub({
+          status: 'canceled',
+          currency: 'eur',
+          items: [],
+          created_at: '2026-10-01T00:00:00Z',
+          canceled_at: at(-40 * MINUTE).toISOString(),
+          ended_at: at(-40 * MINUTE).toISOString(),
+        }),
+      ],
+    })
+    await evaluate(w.store, undefined)
+    const occurred = Object.fromEntries(
+      w.recorded.map((alert) => [alert.event, alert.occurredAt?.toISOString()]),
+    )
+    expect(occurred).toEqual({
+      sale: paidAt.toISOString(),
+      trial_started: at(-25 * MINUTE).toISOString(),
+      subscription_canceled: at(-40 * MINUTE).toISOString(),
+    })
+  })
+
   it('holds a sale for its source, sends the moment one exists, and at the deadline without', async () => {
     // First seen 70 seconds ago: past the settle edge, inside the three-minute
     // enrichment window. Attribution has not reached it.

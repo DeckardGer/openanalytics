@@ -628,6 +628,10 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
     candidates.push({
       event,
       dedupeKey: `charge:${charge.provider}:${charge.objectId}`,
+      // The alert is dated by the payment, not by this evaluation: a sale is
+      // read minutes after it happened (the settle window, the hold for its
+      // invoice and source), and the feed and a webhook say when it happened.
+      occurredAt: charge.occurredAt,
       payload: {
         amount_minor: charge.grossMinor,
         currency: charge.currency,
@@ -679,6 +683,7 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
         candidates.push({
           event: 'trial_started',
           dedupeKey: `trial:${sub.provider}:${sub.subscriptionId}`,
+          occurredAt: new Date(createdAt),
           payload: {
             product,
             trial_end: str(n['trial_end']),
@@ -697,6 +702,7 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
         candidates.push({
           event: 'subscription_canceled',
           dedupeKey: `cancel:${sub.provider}:${sub.subscriptionId}:${canceledAt}`,
+          occurredAt: new Date(canceledAt),
           payload: {
             product,
             mrr_minor: subscriptionMrrMinor(items),
