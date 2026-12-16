@@ -71,6 +71,34 @@ const serviceSchemas = {
       .enum(['true', 'false'])
       .default('true')
       .transform((value) => value === 'true'),
+    /**
+     * Alerts (migration 0057), the api's half of the operator switch: it only
+     * reports it, so the dashboard hides the Alerts screens on an install whose
+     * worker does not evaluate them. Set it on both services together.
+     */
+    ALERTS_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+    /**
+     * Whether an alert webhook may point at a private, loopback or link-local
+     * address, and use plain `http`. The api validates a URL with it when it is
+     * saved and the worker checks every resolved address with it before each
+     * send. Off by default: the worker sits inside the private network beside
+     * the stores, and a site admin types the URL. Set it on both services.
+     */
+    ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
+    /**
+     * The alerts Telegram bot's token, for an install that does not store one
+     * in Account → Deployment (`DEPLOYMENT_SETTINGS=disabled`, or simply none
+     * stored). A stored token wins. The api holds it only to call `getMe` and
+     * learn the bot's username for the connect links; the worker sends with
+     * it. Set it on both services, to the same value.
+     */
+    ALERTS_TELEGRAM_BOT_TOKEN: secret.optional(),
     AUTH_SECRET: secret.optional(),
     /**
      * The source fingerprint for G-010's credential events (ADR-0051, D4).
@@ -546,6 +574,33 @@ const serviceSchemas = {
       .enum(['true', 'false'])
       .default('true')
       .transform((value) => value === 'true'),
+
+    /**
+     * Alerts (migration 0057): the operator's kill switch for the evaluator,
+     * the delivery drain and the Telegram connect poller. Sites still choose
+     * their own channels and rules; `false` stops every alert on this install.
+     * The two-literal enum for the reason SMTP_SECURE gives.
+     */
+    ALERTS_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+    /** See the api's copy: the worker enforces it on every resolved address. */
+    ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
+    /**
+     * See the api's copy. The worker checks it with `getMe` before using it,
+     * and never uses it in place of a stored token it cannot decrypt.
+     */
+    ALERTS_TELEGRAM_BOT_TOKEN: secret.optional(),
+    /**
+     * The dashboard's public origin, the api's `APP_BASE_URL`: alerts link to
+     * the site's dashboard with it. Unset, alerts carry no link. A public URL,
+     * not a credential — nothing for FORBIDDEN_KEYS.
+     */
+    APP_BASE_URL: url.optional(),
   }),
 
   'query-gateway': baseSchema.extend({

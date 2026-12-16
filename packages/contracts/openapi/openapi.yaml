@@ -93,6 +93,16 @@ tags:
       mounted only where the credential keyring is configured, and it stays
       reachable while a site is `suspended` — a blocked site must still be
       able to disconnect.
+  - name: alerts
+    description: |
+      Per-site alerts — a sale, a cancellation, tracking that stopped, a
+      traffic spike or drop, a goal reached, a daily or weekly summary —
+      delivered to the channels an owner or admin chose: a Telegram chat, the
+      email of each owner or admin who opted in, or a signed webhook. Rules
+      are evaluated by the worker; nothing is evaluated for a site with no
+      channel. No alert carries anything about a visitor. Channel secrets
+      (a chat id, a webhook URL and signing secret) are stored encrypted and
+      never returned.
   - name: marketing
     description: |
       Ad spend from the site owner's own Meta ad account, beside the revenue
@@ -525,6 +535,85 @@ paths:
       responses:
         '204':
           description: No stored model provider remains.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          description: The surface is closed (`FORBIDDEN`, with `details.reason`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /v1/deployment/settings/telegram:
+    put:
+      operationId: setDeploymentTelegramSettings
+      tags: [system]
+      summary: Store the Telegram bot that delivers alerts.
+      description: |
+        The bot an operator created with @BotFather. The token is **checked with
+        Telegram's `getMe` before anything is stored**, which also reads the
+        bot's username for the `t.me` links sites connect chats with. It is
+        stored encrypted with `OA_CREDENTIAL_KEYRING` and never returned; the
+        response carries `bot_username` and `secret_last4`.
+
+        One bot serves every site on the deployment. Sites connect their own
+        chats to it from Settings → Alerts. The worker reads the stored token
+        on every delivery, so a replaced token is used at once, with no
+        restart.
+
+        A stored token takes precedence over `ALERTS_TELEGRAM_BOT_TOKEN` in the
+        environment, which exists for installs that do not use this screen.
+        `GET /v1/deployment/settings` says which one is in use.
+
+        - `422 ALERT_CREDENTIAL_REJECTED`: Telegram refused the token.
+        - `503 PROVIDER_UNAVAILABLE`: Telegram did not answer; nothing stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeploymentTelegramSettingsRequest'
+      responses:
+        '200':
+          description: The stored settings, without the token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentStoredSetting'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          description: The surface is closed (`FORBIDDEN`, with `details.reason`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Telegram refused the token (`ALERT_CREDENTIAL_REJECTED`). Nothing was stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Telegram did not answer (`PROVIDER_UNAVAILABLE`). Nothing was stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    delete:
+      operationId: clearDeploymentTelegramSettings
+      tags: [system]
+      summary: Remove the stored Telegram bot.
+      description: |
+        Telegram alerts stop being delivered (their deliveries wait and then
+        fail) and no chat can be connected until a bot is stored again. The
+        chats already connected stay, and work again with a new token for the
+        same bot.
+      responses:
+        '204':
+          description: No stored bot remains.
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -6996,6 +7085,430 @@ paths:
         '404':
           $ref: '#/components/responses/SiteNotFound'
 
+  /v1/sites/{site_id}/alerts:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    get:
+      operationId: getSiteAlerts
+      tags: [alerts]
+      summary: The site's alert rules, channels and what the deployment offers. Owner or admin.
+      description: |
+        Everything Settings → Alerts draws, in one read.
+
+        - `available` says which channel kinds this deployment can deliver:
+          Telegram needs a bot stored by the operator and a credential keyring,
+          a webhook needs the keyring. Email is always offered; it is delivered
+          by the deployment's mail transport.
+        - `rules` has one entry per kind, with the defaults filled in for a
+          kind nobody changed. `channel_ids: null` means "every enabled channel".
+        - A channel never carries its secret: no chat id, no webhook URL, no
+          signing secret. `label` names it (a chat's title, a webhook's host).
+        - `email.subscribed` is the caller's own opt-in.
+
+        `alerts_enabled: false` means the operator turned alerts off
+        (`ALERTS_ENABLED=false`); the screen says so instead of offering
+        controls that would do nothing.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The site's alert settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteAlerts'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/alerts/rules/{kind}:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - name: kind
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/AlertRuleKind'
+    put:
+      operationId: saveSiteAlertRule
+      tags: [alerts]
+      summary: Turn one alert kind on or off, and set its options. Owner or admin; `revenue` owner-only.
+      description: |
+        A whole-rule replace: `settings` is validated against the kind (unknown
+        keys are refused, missing ones take their defaults). Switching a rule on
+        re-arms it, so nothing that happened while it was off is announced.
+
+        The `revenue` kind is owner-only (`revenue:read`), because what it sends
+        is a statement about money. `goal` cannot be switched on with no events.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveAlertRuleRequest'
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The stored rule.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertRule'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/alerts/channels:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    post:
+      operationId: createSiteAlertChannel
+      tags: [alerts]
+      summary: Add an email or webhook channel. Owner or admin.
+      description: |
+        Telegram chats are added through the connect flow
+        (`POST /v1/sites/{site_id}/alerts/telegram/links`), not here.
+
+        - `email`: one per site. Creating it opts the caller in; every other
+          owner or admin opts in for themselves (`PUT .../alerts/email/me`).
+        - `webhook`: an `https` URL and a signing secret **you** choose (at
+          least 24 characters). Neither is ever returned. Each delivery is a
+          JSON `POST` signed with `X-OpenAnalytics-Signature: t=<unix>,v1=<hex
+          HMAC-SHA256 of "<t>.<body>">`. A URL whose host resolves to a private,
+          loopback or link-local address is refused unless the operator set
+          `ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`.
+
+        `include_revenue` is honoured for owners only; a channel an admin adds
+        receives no revenue until an owner allows it.
+
+        - `409 IDEMPOTENCY_CONFLICT`: the site already has an email channel.
+        - `404 NOT_FOUND`: a webhook needs the credential keyring and this
+          deployment has none.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAlertChannelRequest'
+      security:
+        - sessionCookie: []
+      responses:
+        '201':
+          description: The channel, without its secret.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannel'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '409':
+          description: The site already has an email channel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /v1/sites/{site_id}/alerts/channels/{channel_id}:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/AlertChannelIdPath'
+    patch:
+      operationId: updateSiteAlertChannel
+      tags: [alerts]
+      summary: Pause, rename or reconfigure a channel. Owner or admin.
+      description: |
+        Every field is optional. A webhook's `url` and `signing_secret` may be
+        replaced (each on its own, the other half is kept); they are never
+        returned.
+
+        Two changes are an **owner's** only, and answer `403 FORBIDDEN` to an
+        admin:
+
+        - `include_revenue` itself;
+        - `url` or `signing_secret` **on a channel whose `include_revenue` is
+          true**. An owner allowed revenue on one destination, and whoever can
+          change the destination can send that revenue anywhere. The check is
+          made against the stored row at the moment of the write, so it cannot
+          be raced. An admin who needs to move such a webhook removes it and
+          adds a new one, which receives no revenue until an owner allows it.
+
+        Pausing, renaming and removing stay available to an admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAlertChannelRequest'
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The channel, without its secret.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannel'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+    delete:
+      operationId: deleteSiteAlertChannel
+      tags: [alerts]
+      summary: Remove a channel. Owner or admin.
+      description: |
+        Its secret goes with it. Past deliveries stay in the history under the
+        channel's name; pending ones are marked failed.
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/alerts/channels/{channel_id}/test:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/AlertChannelIdPath'
+    post:
+      operationId: testSiteAlertChannel
+      tags: [alerts]
+      summary: Send a test alert to one channel. Owner or admin.
+      description: |
+        Queued, not sent from this request: the worker delivers it like any
+        other alert, so what it proves is the path a real alert takes. It
+        appears in the history; poll `GET .../alerts/history` for its delivery
+        status. Five a minute per caller.
+      security:
+        - sessionCookie: []
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [alert_id]
+                properties:
+                  alert_id:
+                    type: string
+                    format: uuid
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/sites/{site_id}/alerts/telegram/links:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    post:
+      operationId: createSiteAlertTelegramLink
+      tags: [alerts]
+      summary: Start connecting a Telegram chat. Owner or admin.
+      description: |
+        Mints a one-time code (valid fifteen minutes) and returns the deep
+        links that carry it: `url` opens a private chat with the deployment's
+        bot, `group_url` asks which group to add the bot to. Pressing Start
+        sends the bot `/start <code>`; the worker sees it, attaches the chat to
+        this site, and answers in the chat. Poll
+        `GET .../alerts/telegram/links/{link_id}` for the outcome.
+
+        Only the code's hash is stored. `include_revenue` is honoured for
+        owners only.
+
+        `404 NOT_FOUND` when the deployment has no Telegram bot or no
+        credential keyring.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                include_revenue:
+                  type: boolean
+      security:
+        - sessionCookie: []
+      responses:
+        '201':
+          description: The links to open.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertTelegramLink'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/sites/{site_id}/alerts/telegram/links/{link_id}:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - name: link_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getSiteAlertTelegramLink
+      tags: [alerts]
+      summary: Whether a Telegram connect code has been used. Owner or admin.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The link's state, and the channel once connected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertTelegramLinkStatus'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/alerts/email/me:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    put:
+      operationId: setSiteAlertEmailOptIn
+      tags: [alerts]
+      summary: Opt the caller in to, or out of, email alerts for this site. Owner or admin.
+      description: |
+        Email alerts go to the site's owners and admins who opted in, at their
+        account address. Each person decides for themselves; nobody can opt
+        anybody else in. Opting in creates the site's email channel when it has
+        none. Revenue alerts and the revenue lines of a summary go to owners
+        only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subscribed]
+              properties:
+                subscribed:
+                  type: boolean
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The caller's opt-in.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subscribed]
+                properties:
+                  subscribed:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
+  /v1/sites/{site_id}/alerts/history:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      - name: cursor
+        in: query
+        required: false
+        description: The `next_cursor` of the previous page.
+        schema:
+          type: string
+    get:
+      operationId: listSiteAlertHistory
+      tags: [alerts]
+      summary: Alerts sent for this site, newest first, with each channel's delivery status. Owner or admin.
+      description: |
+        Kept for 90 days. Revenue alerts are listed to owners only. A delivery's
+        `error` is a category (`rate_limited`, `chat_unavailable`,
+        `blocked_address`, `webhook_500`, …), never a provider's message.
+
+        An email delivery is `queued` once its messages are in the outbox and
+        `delivered` only when the mail transport has dealt with every one:
+        `recipients` is how many opted-in people it was queued for and
+        `recipients_delivered` how many it was sent to. The two differ when a
+        recipient was removed, demoted or opted out before the mail went — each
+        queued message is authorized again, and its address read, immediately
+        before it is sent.
+
+        Readable with an OAuth grant carrying `analytics:read` (the
+        `alert_history` MCP tool); the rest of the alerts surface is
+        session-only. To a grant, revenue alerts are listed only when the
+        grant's user is an owner **and** the grant carries `revenue:read`;
+        otherwise they are left out of the list rather than refused.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: One page of history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertHistoryPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+
   /v1/sites/{site_id}/marketing/campaigns:
     parameters:
       - $ref: '#/components/parameters/SiteIdPath'
@@ -8447,6 +8960,7 @@ components:
         - REVENUE_CREDENTIAL_REJECTED
         - ADS_CREDENTIAL_REJECTED
         - SEARCH_CONSOLE_RECONNECT_REQUIRED
+        - ALERT_CREDENTIAL_REJECTED
         - RATE_LIMITED
         - RANGE_TOO_LARGE
         - RESOLUTION_NOT_AVAILABLE
@@ -9994,6 +10508,9 @@ components:
         base_url:
           type: string
           description: Assistant scope only.
+        bot_username:
+          type: string
+          description: Telegram scope only. The bot's username, read from Telegram when the token was stored.
         secret_set:
           type: boolean
         secret_last4:
@@ -10027,6 +10544,50 @@ components:
             stored:
               oneOf:
                 - $ref: '#/components/schemas/DeploymentStoredSetting'
+                - type: 'null'
+        telegram:
+          type: object
+          additionalProperties: false
+          required: [stored, environment, source, status, active_bot_username]
+          description: |
+            The bot that delivers alerts to Telegram chats, and where its token
+            comes from: the one stored here, else `ALERTS_TELEGRAM_BOT_TOKEN` in
+            the environment. The stored one wins. Never the token itself.
+          properties:
+            stored:
+              description: Null means no token is stored.
+              oneOf:
+                - $ref: '#/components/schemas/DeploymentStoredSetting'
+                - type: 'null'
+            environment:
+              type: object
+              additionalProperties: false
+              required: [configured]
+              properties:
+                configured:
+                  type: boolean
+                  description: Whether `ALERTS_TELEGRAM_BOT_TOKEN` is set on the api.
+            source:
+              description: Which token the alerts are using now; null when neither is usable.
+              oneOf:
+                - type: string
+                  enum: [stored, environment]
+                - type: 'null'
+            status:
+              type: string
+              enum: [ready, not_configured, stored_unreadable, environment_rejected]
+              description: |
+                `stored_unreadable`: a token is stored and this build cannot
+                decrypt it. The environment's token is deliberately **not** used
+                in its place (it is a different bot, and the chats were
+                connected to the stored one), so no Telegram alert is sent until
+                the token is stored again or the stored one is removed.
+                `environment_rejected`: Telegram's `getMe` refused the
+                environment's token, or did not answer.
+            active_bot_username:
+              description: The username of the bot in use, without the `@`.
+              oneOf:
+                - type: string
                 - type: 'null'
         assistant:
           type: object
@@ -10099,6 +10660,389 @@ components:
         base_url:
           type: [string, 'null']
           description: An http or https URL.
+
+    DeploymentTelegramSettingsRequest:
+      type: object
+      additionalProperties: false
+      required: [bot_token]
+      properties:
+        bot_token:
+          type: string
+          description: |
+            The token @BotFather gave you, `<digits>:<35 characters>`. Checked
+            with Telegram before it is stored; never returned.
+
+    AlertRuleKind:
+      type: string
+      enum: [revenue, tracking_stopped, traffic_anomaly, goal, summary]
+      description: |
+        - `revenue`: a new sale, a new subscription, a trial, a cancellation
+          (and renewals and plan changes, off by default). Owner-only.
+        - `tracking_stopped`: no events for `hours` on a site that normally has
+          them, and a message when they resume.
+        - `traffic_anomaly`: an hour's visitors against the median of the same
+          local hour in the previous four weeks.
+        - `goal`: chosen custom events, conversions or `oa:` events, as they
+          happen or once a daily count is reached.
+        - `summary`: a daily and/or weekly digest in the site's reporting
+          timezone.
+
+    AlertChannelKind:
+      type: string
+      enum: [telegram, email, webhook]
+
+    AlertEvent:
+      type: string
+      enum:
+        - sale
+        - subscription_new
+        - trial_started
+        - renewal
+        - plan_change
+        - subscription_canceled
+        - tracking_stopped
+        - tracking_resumed
+        - traffic_spike
+        - traffic_drop
+        - goal_hit
+        - summary_daily
+        - summary_weekly
+        - test
+
+    AlertRuleSettings:
+      type: object
+      description: |
+        The kind's options. Keys by kind (defaults in brackets):
+
+        - `revenue`: `sales` [true], `new_subscriptions` [true], `trials`
+          [true], `renewals` [false], `plan_changes` [false], `cancellations`
+          [true], `min_amount_minor` [0].
+        - `tracking_stopped`: `hours` [6], 1–168.
+        - `traffic_anomaly`: `spikes` [true], `drops` [true], `sensitivity`
+          [`medium`; `low`/`high`], `min_visitors` [20].
+        - `goal`: `events` [[]] (up to 20 names), `mode` [`each`;
+          `daily_count`], `daily_threshold` [10].
+        - `summary`: `daily` [false], `weekly` [true], `hour` [8], the local
+          hour in the site's reporting timezone.
+      additionalProperties: true
+
+    AlertRule:
+      type: object
+      additionalProperties: false
+      required: [kind, enabled, settings, channel_ids, updated_at]
+      properties:
+        kind:
+          $ref: '#/components/schemas/AlertRuleKind'
+        enabled:
+          type: boolean
+        settings:
+          $ref: '#/components/schemas/AlertRuleSettings'
+        channel_ids:
+          description: The channels it goes to; null for every enabled channel.
+          oneOf:
+            - type: array
+              items:
+                type: string
+                format: uuid
+            - type: 'null'
+        updated_at:
+          description: Null for a kind nobody has changed or evaluated yet.
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+
+    SaveAlertRuleRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+        settings:
+          $ref: '#/components/schemas/AlertRuleSettings'
+        channel_ids:
+          oneOf:
+            - type: array
+              maxItems: 50
+              items:
+                type: string
+                format: uuid
+            - type: 'null'
+
+    AlertChannel:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          kind,
+          label,
+          enabled,
+          include_revenue,
+          detail,
+          last_delivered_at,
+          last_error,
+          created_at,
+        ]
+      description: |
+        A channel, without its secret. `detail` holds what can be shown:
+        a Telegram chat's `chat_type` (`private`, `group`, `supergroup`), a
+        webhook's `host`.
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/AlertChannelKind'
+        label:
+          type: string
+        enabled:
+          type: boolean
+        include_revenue:
+          type: boolean
+        detail:
+          type: object
+          additionalProperties: false
+          properties:
+            chat_type:
+              type: string
+            host:
+              type: string
+        last_delivered_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        last_error:
+          description: The category of the most recent failed delivery, cleared by a success.
+          oneOf:
+            - type: string
+            - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+
+    CreateAlertChannelRequest:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [email, webhook]
+        url:
+          type: string
+          description: Webhook only. `https`, no credentials in the URL.
+        signing_secret:
+          type: string
+          minLength: 24
+          maxLength: 256
+          description: Webhook only. Never returned; keep your own copy.
+        label:
+          type: string
+          maxLength: 128
+        include_revenue:
+          type: boolean
+
+    UpdateAlertChannelRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        include_revenue:
+          type: boolean
+        label:
+          type: string
+          minLength: 1
+          maxLength: 128
+        url:
+          type: string
+        signing_secret:
+          type: string
+          minLength: 24
+          maxLength: 256
+
+    SiteAlerts:
+      type: object
+      additionalProperties: false
+      required:
+        [alerts_enabled, available, telegram_bot, rules, channels, email, can_manage_revenue]
+      properties:
+        alerts_enabled:
+          type: boolean
+        available:
+          type: object
+          additionalProperties: false
+          required: [telegram, email, webhook]
+          properties:
+            telegram:
+              type: boolean
+            email:
+              type: boolean
+            webhook:
+              type: boolean
+        telegram_bot:
+          description: The deployment's bot, when one is stored.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [username]
+              properties:
+                username:
+                  type: string
+            - type: 'null'
+        can_manage_revenue:
+          type: boolean
+          description: Whether the caller may change the revenue rule and `include_revenue` (owners).
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertRule'
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertChannel'
+        email:
+          type: object
+          additionalProperties: false
+          required: [subscribed, recipients]
+          properties:
+            subscribed:
+              type: boolean
+              description: The caller's own opt-in.
+            recipients:
+              type: integer
+              description: How many owners and admins have opted in.
+
+    AlertTelegramLink:
+      type: object
+      additionalProperties: false
+      required: [id, url, group_url, bot_username, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          description: '`https://t.me/<bot>?start=<code>`: a private chat with the bot.'
+        group_url:
+          type: string
+          description: '`https://t.me/<bot>?startgroup=<code>`: pick a group to add the bot to.'
+        bot_username:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    AlertTelegramLinkStatus:
+      type: object
+      additionalProperties: false
+      required: [status, channel]
+      properties:
+        status:
+          type: string
+          enum: [pending, connected, expired]
+        channel:
+          oneOf:
+            - $ref: '#/components/schemas/AlertChannel'
+            - type: 'null'
+
+    AlertDelivery:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          channel_id,
+          channel_kind,
+          channel_label,
+          status,
+          attempts,
+          error,
+          recipients,
+          recipients_delivered,
+          delivered_at,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        channel_id:
+          description: Null once the channel was removed.
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+        channel_kind:
+          $ref: '#/components/schemas/AlertChannelKind'
+        channel_label:
+          type: string
+        status:
+          type: string
+          enum: [pending, sending, queued, delivered, failed, suppressed]
+          description: |
+            `queued`: email only — handed to the mail outbox and not yet sent to
+            every recipient. `suppressed`: deliberately not sent — the channel's
+            hourly ceiling, a paused channel, no opted-in recipient (or none
+            still allowed when the mail was sent), or revenue the channel may
+            not receive.
+        attempts:
+          type: integer
+        error:
+          oneOf:
+            - type: string
+            - type: 'null'
+        recipients:
+          description: Email only. How many opted-in people it was queued for.
+          oneOf:
+            - type: integer
+            - type: 'null'
+        recipients_delivered:
+          description: Email only. How many of them the mail transport has sent it to.
+          oneOf:
+            - type: integer
+            - type: 'null'
+        delivered_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+
+    AlertHistoryItem:
+      type: object
+      additionalProperties: false
+      required: [id, event, title, occurred_at, deliveries]
+      properties:
+        id:
+          type: string
+          format: uuid
+        event:
+          $ref: '#/components/schemas/AlertEvent'
+        title:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        deliveries:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertDelivery'
+
+    AlertHistoryPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertHistoryItem'
+        next_cursor:
+          oneOf:
+            - type: string
+            - type: 'null'
 
     DeploymentTestEmailStatus:
       type: object
@@ -17992,6 +18936,13 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/SiteId'
+    AlertChannelIdPath:
+      name: channel_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     ImportRunIdPath:
       name: run_id
       in: path

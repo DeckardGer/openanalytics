@@ -27,10 +27,56 @@ export interface EmailOutboxPayload {
      * only kind nobody asked to receive — which is why its recipient is always
      * the address of the account that pressed the button, never a field. */
     | 'deployment_test'
+    /** An alert a site member opted in to by email (migration 0057). Its
+     * recipient is a member's own account address, read at send time; nothing
+     * submitted to the site reaches it. */
+    | 'alert'
   readonly to: string
   readonly subject: string
   readonly html: string
   readonly text?: string
+  /**
+   * Present on, and only on, `kind: 'alert'`: which delivery this message
+   * belongs to and which member it is for. An alert's `to` is empty in the
+   * queue — the address is read when the message is sent, together with
+   * whether that member may still receive it.
+   */
+  readonly alert?: AlertEmailRef
+}
+
+/** One queued alert email: the delivery it reports to, and the member it is for. */
+export interface AlertEmailRef {
+  readonly deliveryId: string
+  readonly siteId: string
+  readonly memberId: string
+  /** The message carries revenue (a revenue alert, or a summary rendered with
+   * its revenue lines), so only an owner may receive it. */
+  readonly revenue: boolean
+}
+
+/** The stored (snake_case) form of an `AlertEmailRef`. */
+export function alertEmailRefJson(ref: AlertEmailRef): Record<string, unknown> {
+  return {
+    delivery_id: ref.deliveryId,
+    site_id: ref.siteId,
+    member_id: ref.memberId,
+    revenue: ref.revenue,
+  }
+}
+
+function parseAlertEmailRef(value: unknown): AlertEmailRef | null {
+  if (typeof value !== 'object' || value === null) return null
+  const record = value as Record<string, unknown>
+  const { delivery_id: deliveryId, site_id: siteId, member_id: memberId, revenue } = record
+  if (
+    typeof deliveryId !== 'string' ||
+    typeof siteId !== 'string' ||
+    typeof memberId !== 'string' ||
+    typeof revenue !== 'boolean'
+  ) {
+    return null
+  }
+  return { deliveryId, siteId, memberId, revenue }
 }
 
 export function toEmailMessage(payload: EmailOutboxPayload): EmailMessage {
@@ -62,14 +108,26 @@ export function parseEmailOutboxPayload(value: unknown): EmailOutboxPayload {
     kind !== 'billing_transfer_offer' &&
     kind !== 'rapid_burn' &&
     kind !== 'form_notification' &&
-    kind !== 'deployment_test'
+    kind !== 'deployment_test' &&
+    kind !== 'alert'
   ) {
     throw new Error('email outbox payload has an unknown kind')
   }
   if (typeof to !== 'string' || typeof subject !== 'string' || typeof html !== 'string') {
     throw new Error('email outbox payload is missing a required string field')
   }
-  return { kind, to, subject, html, ...(typeof text === 'string' ? { text } : {}) }
+  const base: EmailOutboxPayload = {
+    kind,
+    to,
+    subject,
+    html,
+    ...(typeof text === 'string' ? { text } : {}),
+  }
+  if (kind !== 'alert') return base
+  // An alert with no reference cannot be reauthorized, so it is not sendable.
+  const alert = parseAlertEmailRef(record['alert'])
+  if (alert === null) throw new Error('alert email payload names no delivery')
+  return { ...base, alert }
 }
 
 function escapeHtml(value: string): string {
@@ -336,7 +394,27 @@ export interface EmailOutboxStore {
    * rather than in the store because only this file knows what the three
    * transport reasons mean: see the call sites below.
    */
-  markFailed(id: string, reason: string, options?: { readonly terminal?: boolean }): Promise<void>
+  markFailed(
+    id: string,
+    reason: string,
+    options?: { readonly terminal?: boolean },
+  ): Promise<{ readonly final: boolean } | void>
+}
+
+/**
+ * The alerts side of the email drain (Postgres migration 0057), injected so
+ * this package needs no database.
+ */
+export interface AlertEmailHooks {
+  /**
+   * The member's address if they may still receive this message, else null.
+   * Asked immediately before the send: the delivery drain picked the
+   * recipients when it queued the mail, and a member can be removed, demoted
+   * or opt out before a slow relay takes it.
+   */
+  authorize(ref: AlertEmailRef): Promise<string | null>
+  /** What became of the message, so the delivery can leave `queued`. */
+  settled(ref: AlertEmailRef, outcome: 'delivered' | 'dropped' | 'failed'): Promise<void>
 }
 
 export interface ProcessEmailOutboxDeps {
@@ -344,6 +422,8 @@ export interface ProcessEmailOutboxDeps {
   readonly transport: EmailTransport
   readonly limit?: number
   readonly log?: EmailLogFn
+  /** Absent, every alert email is dropped: reauthorization fails closed. */
+  readonly alerts?: AlertEmailHooks
 }
 
 export interface ProcessEmailOutboxResult {
@@ -366,8 +446,11 @@ export async function processEmailOutbox(
 
   for (const row of due) {
     let message: EmailMessage
+    let alert: AlertEmailRef | undefined
     try {
-      message = toEmailMessage(parseEmailOutboxPayload(row.payload))
+      const payload = parseEmailOutboxPayload(row.payload)
+      message = toEmailMessage(payload)
+      alert = payload.alert
     } catch {
       // Terminal: a payload that does not parse today parses no better in a
       // minute. Four more attempts would change nothing except when the row
@@ -377,6 +460,24 @@ export async function processEmailOutbox(
       continue
     }
 
+    if (alert !== undefined) {
+      // Authorized again, now. Terminal when refused: the member's standing
+      // may change back, but this message was for the moment it was queued in.
+      const address = deps.alerts === undefined ? null : await deps.alerts.authorize(alert)
+      if (address === null) {
+        deps.log?.('alert_email_dropped', {
+          delivery_id: alert.deliveryId,
+          outboxId: row.id,
+          terminal: true,
+        })
+        await deps.store.markFailed(row.id, 'recipient_not_authorized', { terminal: true })
+        await deps.alerts?.settled(alert, 'dropped')
+        failed += 1
+        continue
+      }
+      message = { ...message, to: address }
+    }
+
     // The row id as the provider's idempotency key. It is the only value in
     // scope that is unique per queued message AND survives a reclaim unchanged
     // — which is exactly the pair of properties deduplication needs, since the
@@ -384,6 +485,10 @@ export async function processEmailOutbox(
     // twice after a worker died mid-send.
     const outcome = await deps.transport.send(message, { idempotencyKey: row.id })
     if (outcome.ok) {
+      // The delivery hears first. If the process dies between the two writes
+      // the row is handed out again, the provider's idempotency key absorbs
+      // the resend, and `settled` is keyed by member, so it counts once.
+      if (alert !== undefined) await deps.alerts?.settled(alert, 'delivered')
       await deps.store.markDelivered(row.id, outcome.id)
       delivered += 1
     } else {
@@ -400,7 +505,11 @@ export async function processEmailOutbox(
       // over a typo in a public form.
       const terminal = outcome.reason === 'invalid'
       deps.log?.('email_delivery_failed', { reason: outcome.reason, outboxId: row.id, terminal })
-      await deps.store.markFailed(row.id, outcome.reason, { terminal })
+      const marked = await deps.store.markFailed(row.id, outcome.reason, { terminal })
+      // Only a failure with no later attempt is the delivery's business.
+      if (alert !== undefined && (terminal || marked?.final === true)) {
+        await deps.alerts?.settled(alert, 'failed')
+      }
       failed += 1
     }
   }

@@ -484,6 +484,8 @@ services:
       CLICKHOUSE_INGEST_PASSWORD: ${CLICKHOUSE_INGEST_PASSWORD}
       CLICKHOUSE_MAINTENANCE_USER: oa_maintenance
       CLICKHOUSE_MAINTENANCE_PASSWORD: ${CLICKHOUSE_MAINTENANCE_PASSWORD}
+      # Alerts link to the dashboard with it (the api's APP_BASE_URL).
+      APP_BASE_URL: https://${APP_DOMAIN}
       ANONYMOUS_IDENTITY_SECRET: ${ANONYMOUS_IDENTITY_SECRET}
       ANONYMOUS_IDENTITY_KEY_VERSION: 1
       # A path rather than the value: `keygen` writes it; see the note there.

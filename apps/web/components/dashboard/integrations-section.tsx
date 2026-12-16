@@ -98,7 +98,7 @@ const inputClass =
   "h-9 w-full rounded-xl border border-input bg-white px-3 text-sm outline-none transition-[box-shadow,border-color] focus-visible:border-ring focus-visible:[outline:2px_solid_var(--ring)] focus-visible:[outline-offset:-2px]";
 
 /* ------------------------------------------------------------------ */
-/* Alerts — still genuinely nothing                                    */
+/* Alerts — the channels live in Settings → Alerts                     */
 /* ------------------------------------------------------------------ */
 
 const ALERT_APPS = [
@@ -106,7 +106,8 @@ const ALERT_APPS = [
     id: "telegram",
     name: "Telegram",
     logo: "/images/telegram.avif",
-    gains: "Alerts land in the chat you pick.",
+    gains: "Alerts land in the chat or group you connect.",
+    available: true,
   },
   {
     id: "slack",
@@ -114,6 +115,7 @@ const ALERT_APPS = [
     logo: "/images/slack.avif",
     inset: true,
     gains: "Alerts post to the channel you pick.",
+    available: false,
   },
 ];
 
@@ -123,7 +125,14 @@ const ALERT_APPS = [
  * read stands in as a skeleton and comes into focus. Alerts waits on
  * nothing, so it is simply there, like the API panel's create form.
  */
-export function IntegrationsSection({ site }: { site: SiteSummary }) {
+export function IntegrationsSection({
+  site,
+  onOpenAlerts,
+}: {
+  site: SiteSummary;
+  /** Switches the board to Settings → Alerts, where channels are set up. */
+  onOpenAlerts?: () => void;
+}) {
   const canManage = site.role === "owner" || site.role === "admin";
 
   const loadCatalog = React.useCallback(async (): Promise<RevenueProvider[]> => {
@@ -238,7 +247,7 @@ export function IntegrationsSection({ site }: { site: SiteSummary }) {
       <MetaAdsPanel site={site} />
       <SearchConsolePanel site={site} />
       <MentionsPanel site={site} />
-      <AlertsPanel revealed={revealed} />
+      <AlertsPanel onOpenAlerts={onOpenAlerts} revealed={revealed} />
     </>
   );
 }
@@ -351,7 +360,13 @@ function RevenueModePanel({
  * finished card beside a pulsing one, which is the thing a skeleton exists
  * to prevent.
  */
-function AlertsPanel({ revealed }: { revealed: boolean }) {
+function AlertsPanel({
+  revealed,
+  onOpenAlerts,
+}: {
+  revealed: boolean;
+  onOpenAlerts?: () => void;
+}) {
   return (
     <SettingsPanel title="Alerts">
       <SkeletonReveal
@@ -376,11 +391,21 @@ function AlertsPanel({ revealed }: { revealed: boolean }) {
                     {app.gains}
                   </span>
                 </span>
-                <Badge icon={<CircleDashedIcon />} size="sm" variant="secondary">
-                  Coming soon
-                </Badge>
+                {app.available ? (
+                  <Button onClick={onOpenAlerts} size="sm" variant="secondary">
+                    Set up alerts
+                  </Button>
+                ) : (
+                  <Badge icon={<CircleDashedIcon />} size="sm" variant="secondary">
+                    Coming soon
+                  </Badge>
+                )}
               </li>
             ))}
+            <li className="px-5 py-3 text-xs text-muted-foreground">
+              Email and signed webhooks are set up in the same place, with the
+              alerts themselves.
+            </li>
           </ul>
         )}
       </SkeletonReveal>

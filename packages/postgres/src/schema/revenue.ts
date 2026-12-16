@@ -229,6 +229,10 @@ export const revenueObjects = pgTable(
   (t) => [
     unique('revenue_objects_site_object_key').on(t.siteId, t.provider, t.objectId),
     index('revenue_objects_site_updated_idx').on(t.siteId, t.updatedAt.desc()),
+    // The alerts evaluator's keyset scan (migration 0057).
+    index('revenue_objects_alert_scan_idx')
+      .on(t.siteId, t.firstSeenAt, t.provider, t.objectId)
+      .where(sql`object_kind = 'charge'`),
     index('revenue_objects_parent_idx')
       .on(t.siteId, t.provider, sql`(normalized ->> 'parent_object_id')`)
       .where(sql`object_kind <> 'charge'`),
@@ -492,6 +496,13 @@ export const revenueSubscriptions = pgTable(
     index('revenue_subscriptions_unprojected_idx')
       .on(t.siteId, t.updatedAt)
       .where(sql`projected_version < version`),
+    // The alerts evaluator's keyset scan (migration 0057).
+    index('revenue_subscriptions_alert_scan_idx').on(
+      t.siteId,
+      t.updatedAt,
+      t.provider,
+      t.subscriptionId,
+    ),
     check('revenue_subscriptions_version_check', sql`${t.version} >= 1`),
     check(
       'revenue_subscriptions_projected_version_check',

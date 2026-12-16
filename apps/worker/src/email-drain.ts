@@ -6,6 +6,7 @@ import {
   processEmailOutbox,
   resolveStoredSmtpBlock,
   selectEmailTransport,
+  type AlertEmailHooks,
   type CredentialVault,
   type EmailOutboxStore,
   type EmailTransport,
@@ -13,10 +14,12 @@ import {
 } from '@openanalytics/integrations'
 import type { Logger } from '@openanalytics/observability'
 import {
+  authorizeAlertEmail,
   claimDueOutbox,
   markOutboxDelivered,
   markOutboxFailed,
   readDeploymentSetting,
+  settleAlertEmailRecipient,
   type Database,
 } from '@openanalytics/postgres'
 
@@ -52,6 +55,29 @@ export function createEmailOutboxStore(db: Database): EmailOutboxStore {
   }
 }
 
+/**
+ * The alerts side of the drain (Postgres migration 0057): an alert email is
+ * authorized again, and its address read, the moment before it is sent, and
+ * the delivery it belongs to is told what became of it.
+ */
+export function createAlertEmailHooks(db: Database): AlertEmailHooks {
+  return {
+    authorize: (ref) =>
+      authorizeAlertEmail(db, {
+        siteId: ref.siteId,
+        memberId: ref.memberId,
+        revenue: ref.revenue,
+      }),
+    settled: (ref, outcome) =>
+      settleAlertEmailRecipient(db, {
+        deliveryId: ref.deliveryId,
+        memberId: ref.memberId,
+        outcome,
+        now: new Date(),
+      }),
+  }
+}
+
 export interface EmailDrainDeps {
   readonly db: Database
   readonly env: ServiceEnv<'worker'>
@@ -83,6 +109,7 @@ function fingerprint(block: SmtpEnvBlock | undefined, source: string): string {
 
 export function startEmailDrain(deps: EmailDrainDeps): EmailDrain {
   const store = createEmailOutboxStore(deps.db)
+  const alerts = createAlertEmailHooks(deps.db)
   // One sink, two levels, chosen by the one field that changes what an operator
   // should do. A retryable failure is traffic — the next tick handles it — and
   // belongs at `info`. A terminal one is a message that will never be sent, and
@@ -205,7 +232,7 @@ export function startEmailDrain(deps: EmailDrainDeps): EmailDrain {
     running = true
     try {
       const selected = await resolveTransport()
-      const result = await processEmailOutbox({ store, transport: selected, log })
+      const result = await processEmailOutbox({ store, transport: selected, log, alerts })
       if (result.claimed > 0) {
         deps.logger.info('email_outbox_drained', { ...result, transport: selected.id })
       }

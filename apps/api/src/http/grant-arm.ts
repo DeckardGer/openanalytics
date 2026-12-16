@@ -85,6 +85,18 @@ const allowlist: GrantAllowRow[] = [
   { method: 'PATCH', path: '/v1/sites/:site/funnels/:funnel', scope: 'funnels:write' },
   { method: 'DELETE', path: '/v1/sites/:site/funnels/:funnel', scope: 'funnels:write' },
 
+  // Alerts — the history only (the `alert_history` tool). The rules,
+  // channels and the Telegram connect flow have no row: where this install
+  // posts a site's numbers is not something a grant may read or change. The
+  // route's own `site:settings` check keeps it to owners and admins.
+  //
+  // `analytics:read` opens the route, and no more than that: the handler lists
+  // revenue alerts (a sale, its amount, its product) only to an owner whose
+  // grant ALSO carries `revenue:read`. One row rather than two because the
+  // history is one list; the scope that reads money is checked where the
+  // money is filtered.
+  { method: 'GET', path: '/v1/sites/:site/alerts/history', scope: 'analytics:read' },
+
   // Mentions — the list only (the `list_mentions` tool). The settings routes
   // have no row: what this install sends to a third-party search service is
   // not something a grant may change.

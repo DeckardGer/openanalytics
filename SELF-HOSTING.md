@@ -659,6 +659,7 @@ feature it has not enabled.
 | `OBJECT_STORAGE_*`                                                       | Data import and export are not mounted.                                                                                                                                                                                                                                                    |
 | `REALTIME_CACHE_REDIS_URL` on the gateway                                | Replay defence becomes per-process — correct only with a single gateway instance. It warns.                                                                                                                                                                                                |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_NOTIFY_CHAT_ID`                         | Notifications use the log transport.                                                                                                                                                                                                                                                       |
+| `ALERTS_ENABLED=false`, or no `CLICKHOUSE_MAINTENANCE_*` on the worker   | No alerts at all, or only the revenue alerts (tracking, traffic, goals and summaries read ClickHouse). Telegram also needs a bot (stored in Account → Deployment, or `ALERTS_TELEGRAM_BOT_TOKEN`); webhooks and Telegram need `OA_CREDENTIAL_KEYRING`.                                     |
 | `METRICS_REMOTE_WRITE_*`                                                 | No metrics pipeline; the structured-log metrics floor remains.                                                                                                                                                                                                                             |
 | `GOOGLE_SEARCH_CONSOLE_CLIENT_ID` / `_SECRET` (api and worker)           | Google Search Console is not offered: its routes answer 404, the dashboard draws nothing for it, and the worker does not sync. It also needs `OA_CREDENTIAL_KEYRING`.                                                                                                                      |
 
@@ -990,6 +991,7 @@ they do in the dashboard. The read tools:
 | `subscription_summary`, `subscription_timeseries`                                                  | `revenue:read`   | MRR, churn, trials and new vs renewal charges. Owners only                                                                    |
 | `ads_campaigns`                                                                                    | `revenue:read`   | Meta ad spend, revenue and ROAS per campaign. Owners only                                                                     |
 | `search_console`, `search_console_landing_pages`                                                   | `analytics:read` | Google Search Console queries, pages, countries, devices; landing pages beside visitors and revenue (revenue for owners only) |
+| `alert_history`                                                                                    | `analytics:read` | Alerts the site sent and each channel's delivery status. Owners and admins; revenue alerts to owners only                     |
 | `team_members`                                                                                     | `team:read`      | A site's members, with email addresses                                                                                        |
 
 The write tools need the matching write scope (`sites:write`, `funnels:write`,
@@ -1364,6 +1366,231 @@ ClickHouse container starts, so it takes a container **recreate**
 Until then every sync logs `search_console_sync_store_failed` and counts
 `store_failed`, and nothing is lost: the stored range does not move. Check
 with `SHOW GRANTS FOR oa_ingest`.
+
+### Alerts
+
+Each site's owners and admins choose, under Settings → Alerts, which alerts
+the site sends and where. Nothing is sent, and nothing is evaluated, for a site
+with no channel. On by default; `ALERTS_ENABLED=false` on the worker (and the
+api, which only reports it) turns every alert off.
+
+| Alert                   | Default | What it says                                                                                                                                                                 |
+| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sales and subscriptions | on      | A new sale, a new subscription, a new trial, a cancellation (renewals and plan changes off by default): amount, plan, and the source when attribution knows it. Owners only. |
+| Tracking stopped        | on      | No events for 6 hours (1–168) on a site that normally has some in that stretch of the week; a second message when events come back.                                          |
+| Traffic spikes / drops  | on      | An hour's visitors against the median of the same local hour over the previous four weeks; sensitivity and a minimum volume; the top referrer of a spike.                    |
+| Goals                   | off     | Custom events, conversions or `oa:` events you name — as they happen (batched each minute) or once a day's count reaches a number.                                           |
+| Summaries               | weekly  | Monday 08:00 in the site's reporting timezone (daily optional): visitors and the change, top sources and pages, revenue, new and churned MRR.                                |
+
+How it behaves:
+
+- **One incident, one alert.** Every alert carries a key that names the
+  incident (the charge, the hour of a spike, the start of a silence, the week
+  of a summary), and the history refuses a second alert with the same key. A
+  spike that lasts three hours is one alert; tracking that stays stopped is
+  one alert, and its recovery another.
+- **Nothing from before a rule was on.** A rule is _armed_ when it is switched
+  on, and again when a site that had no enabled channel gets one; arming also
+  clears what the rule remembered (an open incident, how far it had read).
+  From then on it announces only what happened at or after the arming:
+  - a charge, trial or cancellation that **occurred** after it (and within the
+    last 48 hours), so a payment provider's backfill of a year of charges
+    announces nothing, however late a charge is imported;
+  - goal events received after it; a daily count starts at the later of local
+    midnight and the arming;
+  - a silence is timed from the later of the last event and the arming, so an
+    outage already running when the rule is switched on is announced after the
+    threshold has passed _under the rule_, not the minute it is switched on;
+  - a summary whose send time had already passed is **not sent late**: switch
+    the weekly summary on at 10:00 on a Monday (send time 08:00) and the first
+    one arrives the next Monday; switch it on at 07:00 and it arrives at 08:00.
+- **A sale waits up to three minutes for its source.** Attribution runs a
+  little behind the payment; the alert goes the moment a source is known, and
+  at three minutes without one. A subscription's first charge also waits (up
+  to ten minutes) for the invoice that says whether it is new or a renewal.
+- **Tracking stopped compares like with like.** What a silence "should" have
+  held is read from the same weekday and hours of the previous four weeks —
+  weeks that ended before the silence began. A site that is always quiet at
+  night or over the weekend is not reported for being quiet then, and a long
+  threshold (up to 168 hours) can fire, because the silent week is never its
+  own baseline.
+- **Traffic is judged per completed hour**, five minutes after it ends, against
+  the same local hour of the four weeks before. On the two days a year the
+  clock changes, the hour judged is the real last hour, and a week whose local
+  hour was skipped is left out of the baseline.
+- **Goal alerts tolerate late writes for thirty minutes.** Events are counted
+  by when the collector received them, in windows that end two minutes behind
+  the clock. An event that reaches ClickHouse after its window was counted (a
+  queue backlog) is announced when it shows up, within thirty minutes; later
+  than that it is in the dashboard and the daily count, not in an alert.
+- **Per channel, at most 30 alerts an hour**; the rest are recorded as
+  suppressed. The limit is reserved when a delivery is claimed, so several
+  workers cannot overshoot it between them. Failed deliveries are retried 30 s,
+  2 min, 10 min, 30 min and 2 h after the attempt that failed, then marked
+  failed. A Telegram chat is sent at most one message a second (a group, one
+  every three seconds: Telegram allows a bot twenty a minute there), and
+  Telegram's own flood-control wait is applied to the whole chat.
+- **History** (every alert and each channel's delivery status) is in Settings
+  → Alerts for 90 days, and readable over MCP as `alert_history`. Email shows
+  **queued** until the mail transport has actually sent it, and then how many
+  of the people it was queued for it reached.
+- **Revenue is owner-only.** Revenue alerts go to a Telegram chat or webhook
+  only once an owner turns that channel's Revenue switch on, and by email only
+  to owners. Admins see neither in the history, and an MCP client sees them
+  only as an owner whose authorization includes `revenue:read`. **Where a
+  revenue-enabled webhook sends is an owner's to change**: an admin cannot
+  replace its URL or signing secret (they can pause, rename or remove it, and
+  a webhook they add gets no revenue until an owner allows it).
+- **No visitor data, ever**: counts, amounts, page paths, referrer hosts,
+  product names and the site's name. Never a visitor id, customer id, email,
+  IP or city.
+
+What the evaluator reads: Postgres for revenue, and ClickHouse for the rest,
+on the existing **`CLICKHOUSE_MAINTENANCE_*`** credential (it already holds
+`SELECT ON analytics.*`; no new grant). Without that credential only the
+revenue alerts run, and the worker logs `alerts_clickhouse_rules_not_started`.
+Alerts link to the site's dashboard when the worker has **`APP_BASE_URL`**
+(the same value as the api's).
+
+**Running more than one worker** is safe. Each rule is claimed for a minute by
+one worker at a time, and what an evaluation finds — the alerts and how far it
+read — is committed in one transaction, for the claim that is still current,
+so a crash or two workers overlapping cannot announce the same thing twice. A
+delivery is claimed immediately before its own send and settled by the worker
+that holds the claim. One worker at a time, by a lease in Postgres, polls
+Telegram.
+
+What to watch (worker metrics): `worker_alert_evaluation_lag_seconds` — how
+far behind the oldest due rule is; under two minutes on a healthy install —
+and `worker_alert_delivery_oldest_pending_seconds`, which grows only when a
+provider is down or the drain is not running. Beside them:
+`worker_alert_rules_due`, `worker_alert_deliveries_pending`, `_retrying`,
+`_sending`, `_queued`, and the counters `worker_alert_recorded`,
+`worker_alert_delivery_attempts` (by `outcome`),
+`worker_alert_delivery_claim_lost` and `worker_alert_evaluation_failed`. A log
+line about a failed alert carries an error category and a code
+(`error_category: database`, `error_code: 57014`), never the statement, an
+address or an alert's contents.
+
+#### Telegram
+
+One bot serves the whole install; each site connects its own chats to it.
+
+1. In Telegram, open **@BotFather**, send `/newbot`, choose a name and a
+   username ending in `bot`. Copy the token it answers with.
+2. Sign in as the operator (the account that claimed the install) and paste
+   it under **Account → Deployment → Telegram alerts**. The api checks it with
+   Telegram's `getMe` before storing it, encrypted with
+   `OA_CREDENTIAL_KEYRING`; it is never shown again. Needs the keyring on the
+   api and the worker, and `DEPLOYMENT_SETTINGS=enabled` (the default).
+
+   **Or set `ALERTS_TELEGRAM_BOT_TOKEN`** on the api **and** the worker — for an
+   install with `DEPLOYMENT_SETTINGS=disabled`, or one that keeps its secrets
+   in the environment. It is checked with `getMe` before it is used. A token
+   stored in Account → Deployment **wins** over it, and that screen says which
+   of the two is in use. One case is deliberately not a fallback: if a token is
+   stored and the install can no longer decrypt it (a keyring that lost its
+   key), the environment's token is **not** used in its place — it is a
+   different bot, and your chats were connected to the stored one. No Telegram
+   alert is sent, the worker logs `alerts_telegram_bot_unavailable` with
+   `reason: stored_unreadable`, and the fix is to store the token again or
+   remove the stored one. `OA_CREDENTIAL_KEYRING` is needed either way: it is
+   what encrypts each connected chat's id.
+
+3. On a site, Settings → Alerts → Telegram → **Connect** gives two links:
+   `https://t.me/<bot>?start=<code>` for a private chat and
+   `?startgroup=<code>` to add the bot to a group. Pressing Start sends the bot
+   `/start <code>`; the worker attaches that chat to the site and answers in
+   it. A code works once and for 15 minutes; only its hash is stored. The chat
+   id is stored encrypted and never returned by the API.
+
+The worker reads the bot's messages with long polling (`getUpdates`), and
+**only while a connect link is open** — an install that is not connecting a
+chat holds no connection to Telegram. That is why no public webhook endpoint
+is needed, and also why the bot **must not have a webhook set** or be polled
+by another program: Telegram then answers `409` and the worker logs
+`alert_telegram_poll_conflict`. With several workers, one of them polls (a
+lease per bot in Postgres); a message is acknowledged to Telegram only after
+it has been handled, so a worker that dies mid-connect loses nothing — the
+next poll receives the same `/start` and completes it. The poll position is
+kept per bot, so replacing the bot starts clean. A group that becomes a
+supergroup is followed automatically. The worker needs outbound HTTPS to
+`api.telegram.org`, and the api does when a token is saved or first read from
+the environment.
+
+#### Email
+
+Email alerts go through the same transport as every other mail (the stored
+relay in Account → Deployment, or `RESEND_API_KEY`, or `SMTP_*` on the worker,
+with `EMAIL_FROM`). Each owner or admin opts in for themselves with **Email
+me**, and receives alerts at their account address; nobody can opt anyone
+else in. A member who leaves the site, or becomes a viewer, stops receiving —
+**including mail already queued**: each message is authorized again, and its
+address read, the moment before it is sent, so a relay that was down for an
+hour does not deliver a revenue alert to somebody who stopped being an owner
+in the meantime. The queue holds no address at all. Without a transport the
+worker's log transport swallows them, as it does every other mail.
+
+#### Webhooks
+
+A webhook is an `https` URL and a signing secret the site chooses (the screen
+generates one; it is never shown again). Each alert is a `POST` with a JSON
+body:
+
+```json
+{
+  "id": "6f1c…",
+  "delivery_id": "0b7e…",
+  "type": "traffic_spike",
+  "occurred_at": "2026-12-16T12:00:04.000Z",
+  "site": { "id": "3f2a…", "name": "Shop" },
+  "title": "Traffic spike: 412 visitors in an hour",
+  "text": "Shop · Traffic spike: 412 visitors in an hour\nUsually about 40 at this hour (+930%)\n…",
+  "url": "https://app.example.com/dashboard/shop",
+  "data": { "visitors": 412, "baseline": 40, "top_referrer": "news.ycombinator.com", "…": "…" }
+}
+```
+
+and the headers `X-OpenAnalytics-Event` (the `type`), `X-OpenAnalytics-Delivery`
+and `X-OpenAnalytics-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is
+HMAC-SHA256 over `"<t>.<raw body>"` with the secret.
+
+**Deduplicate on the body's `delivery_id`, after verifying the signature.** A
+delivery is retried when your endpoint was slow or answered 5xx, so the same
+alert can arrive more than once; `delivery_id` is the same on every attempt
+and, being in the body, is covered by the signature. The
+`X-OpenAnalytics-Delivery` header carries the same value for convenience and
+is **not** signed: a replayed request could change it, so do not key on it.
+(`id` is the alert's, shared by every channel it went to.) To verify:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
+function verify(rawBody, header, secret, toleranceSeconds = 300) {
+  const parts = Object.fromEntries(header.split(',').map((p) => p.split('=')))
+  const t = Number(parts.t)
+  if (!Number.isFinite(t) || Math.abs(Date.now() / 1000 - t) > toleranceSeconds) return false
+  const expected = createHmac('sha256', secret).update(`${parts.t}.${rawBody}`).digest('hex')
+  const given = Buffer.from(parts.v1 ?? '', 'hex')
+  return given.length === 32 && timingSafeEqual(given, Buffer.from(expected, 'hex'))
+}
+```
+
+Any 2xx is success; 408, 429 and 5xx are retried; any other answer, and a
+redirect (which is not followed), fails the delivery. A delivery has **ten
+seconds end to end** — DNS, connect, request and your status line together —
+so answer first and do the work afterwards. **The worker runs inside your
+private network**, so a webhook's host must resolve only to ordinary public
+addresses: loopback, private, link-local, CGNAT, multicast, the documentation
+and benchmarking ranges and every other special-purpose block are refused
+(IPv4-mapped and NAT64 addresses are judged by the IPv4 address inside them),
+when the URL is saved and again before every send, and the connection is made
+to the address that was checked. If your receivers live on your own LAN (n8n,
+Home Assistant), set `ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true` on the api
+and the worker; that also allows plain `http`.
+
+Slack is not a channel yet; a Slack incoming webhook can sit behind a small
+bridge that reposts the `text` field.
 
 ### Server-side events and AI crawlers
 

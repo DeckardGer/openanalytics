@@ -1109,6 +1109,31 @@ const mcpTools: McpToolDefinition[] = [
     needsSite: true,
     scope: 'analytics:read',
   },
+  // Alerts (migration 0057): what was sent and whether it arrived. Read only;
+  // the rules and channels have no grant row, because where this install
+  // posts a site's numbers is not something a grant may read or change.
+  {
+    name: 'alert_history',
+    title: 'Alert History',
+    description:
+      'Alerts this site sent, newest first: a sale, a cancellation, tracking that stopped or resumed, a traffic spike or drop, a goal reached, a daily or weekly summary, or a test. Each item has `event`, a short `title` and `deliveries` — one per channel (`channel_kind` telegram, email or webhook, and the channel’s name) with `status` delivered, queued, pending, sending, failed or suppressed (deliberately not sent: the channel’s hourly ceiling, a paused channel, nobody opted in) and `error`, a category such as rate_limited or chat_unavailable. Email shows `queued` until the mail transport has sent it, with `recipients` (queued for) and `recipients_delivered`. Kept 90 days. Revenue alerts (sales, subscriptions, trials, cancellations) are listed only to an owner whose authorization includes revenue:read; without it they are left out, not refused. Page with `next_cursor`. Owners and admins only: a viewer is refused with FORBIDDEN.',
+    path: '/sites/{site_id}/alerts/history',
+    params: [
+      {
+        name: 'limit',
+        description: 'How many alerts to return, 1 to 100. Defaults to 25.',
+        required: false,
+      },
+      {
+        name: 'cursor',
+        description: 'The `next_cursor` from a previous page. Omit for the first page.',
+        required: false,
+      },
+    ],
+    needsSite: false,
+    scope: 'analytics:read',
+    annotations: READ_ONLY,
+  },
 
   // --- Writes (ADR-0048 D3): narrow, and none deletes collected data. All are
   // additive or reversible except `delete_note`, which removes a chart note

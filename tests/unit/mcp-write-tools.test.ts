@@ -170,6 +170,7 @@ const EXPECTED_READ_TOOLS = [
   'ads_campaigns',
   'search_console',
   'search_console_landing_pages',
+  'alert_history',
 ] as const
 
 const EXPECTED_WRITE_TOOLS = [
@@ -218,9 +219,10 @@ describe('the tool roster is pinned by name, not derived', () => {
     // `lifetime_value_cohorts`) and Google Search Console (`search_console`,
     // `search_console_landing_pages`) 51, the three AI crawler reads
     // (`ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`) 54, and
-    // the outbound-link destinations (`outbound_links`) 55.
-    expect(MCP_TOOLS).toHaveLength(55)
-    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(55)
+    // the outbound-link destinations (`outbound_links`) 55, and the alert
+    // history (`alert_history`) 56.
+    expect(MCP_TOOLS).toHaveLength(56)
+    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(56)
     // The five that were missing until the roster was pinned. Named
     // individually so a regression says which one went.
     for (const name of [

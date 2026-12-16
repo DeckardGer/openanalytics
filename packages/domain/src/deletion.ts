@@ -415,6 +415,18 @@ export const DELETION_POSTGRES_TARGETS = [
   // token is already gone, dropped when the deletion started. References only
   // `sites`; named for the same standing rule.
   'search_console_connections',
+  // Alerts (migration 0057): rules, channels (their chat ids, webhook URLs and
+  // secrets already gone, dropped when the deletion started), the per-member
+  // email opt-ins, pending Telegram connect codes, the history and its
+  // deliveries. All site-scoped; the purge removes the opt-ins before
+  // `site_members` (they cascade from it) and the deliveries before the alerts
+  // and channels they reference. Named for the same standing rule.
+  'alert_rules',
+  'alert_channels',
+  'alert_email_recipients',
+  'alert_telegram_links',
+  'alert_events',
+  'alert_deliveries',
 ] as const
 export type DeletionPostgresTarget = (typeof DELETION_POSTGRES_TARGETS)[number]
 
@@ -442,8 +454,8 @@ export interface DeletionTargetName {
 }
 
 /**
- * The full snapshot a site deletion writes: 41 ClickHouse + 5 Redis + 32
- * Postgres + 1 object target, in that order. **79**, and the number changes on
+ * The full snapshot a site deletion writes: 41 ClickHouse + 5 Redis + 38
+ * Postgres + 1 object target, in that order. **85**, and the number changes on
  * purpose as stores are added — the assertions that name it are the contract.
  *
  * How it got here, kept because each step is a decision somebody can check:
@@ -560,7 +572,13 @@ export interface DeletionTargetName {
  *   total 77 became **79** (78 became **80** on hosted). Postgres did not
  *   move: `crawler_ip_ranges` (migration 0054) is global reference data with
  *   no `site_id`, on the argument given for `currency_rates` below, and a
- *   `server_ingest` key is an `api_keys` row, already a target.
+ *   `server_ingest` key is an `api_keys` row, already a target;
+ * - alerts added `alert_rules`, `alert_channels`, `alert_email_recipients`,
+ *   `alert_telegram_links`, `alert_events` and `alert_deliveries` (Postgres
+ *   migration 0057), so Postgres 32 became **38** and the site total 79
+ *   became **85** (80 became **86** on hosted). The opt-ins reference a
+ *   membership, not a user, and memberships are already an account target,
+ *   so account deletion did not move.
  *
  * `currency_rates` (migration 0034) is deliberately **not** here and never will
  * be. It is global reference data — one row per `(rate_date, currency)`, with no

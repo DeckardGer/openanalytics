@@ -26,6 +26,7 @@ import {
 import {
   EMAIL_OUTBOX_TOPIC,
   buildInviteEmailPayload,
+  createTelegramBotResolution,
   type CredentialVault,
   type ObjectStorage,
   createGoogleSearchConsoleClient,
@@ -68,6 +69,7 @@ import {
   type PublicSurfaceFlags,
   type SiteInviteSummary,
   type SiteForUser,
+  readDeploymentSetting,
 } from '@openanalytics/postgres'
 import { REALTIME_SITE_EPOCH_SUBJECT, type RealtimeCache } from '@openanalytics/redis'
 import type { Logger } from '@openanalytics/observability'
@@ -79,6 +81,7 @@ import { createFunnelRoutes } from './funnels.ts'
 import { createMentionRoutes } from './mentions.ts'
 import { createNoteRoutes } from './notes.ts'
 import { createAdsRoutes } from './ads.ts'
+import { createAlertRoutes } from './alerts.ts'
 import {
   SEARCH_CONSOLE_CALLBACK_PATH,
   createSearchConsoleCallbackRoutes,
@@ -621,6 +624,20 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
   // subject addressed by the same session, and nothing else.
   authed.route('/', createMeDeletionRoutes({ db, env }))
 
+  // The alerts Telegram bot (migration 0057), resolved once for the two
+  // surfaces that ask: the site's Alerts screen (is there a bot, and what is
+  // its username) and the operator's Deployment screen (where its token comes
+  // from). The stored token wins over ALERTS_TELEGRAM_BOT_TOKEN; with
+  // DEPLOYMENT_SETTINGS=disabled the table is never read. The api never sends
+  // with the token: from the environment it is used for one `getMe`.
+  const telegramBot = createTelegramBotResolution({
+    ...(env.DEPLOYMENT_SETTINGS === 'enabled'
+      ? { readStored: async () => await readDeploymentSetting(db, 'telegram') }
+      : {}),
+    vault: deps.vault,
+    envToken: env.ALERTS_TELEGRAM_BOT_TOKEN,
+  })
+
   /**
    * What the operator configures from the dashboard rather than from a file on
    * the host (migration 0043).
@@ -638,6 +655,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
       db,
       env,
       testEmailRateLimiter: deps.testEmailRateLimiter,
+      telegramBot,
       ...(deps.vault ? { vault: deps.vault } : {}),
     }),
   )
@@ -699,6 +717,23 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
             },
           }
         : {}),
+    }),
+  )
+
+  // Alerts (migration 0057): rules, channels, the Telegram connect flow, test
+  // sends and the history. Unconditional, like mentions: Postgres only, and the
+  // worker evaluates and delivers. Webhooks and Telegram need the keyring, and
+  // say so per route rather than disappearing; ALERTS_ENABLED=false is
+  // reported so the screen can explain why nothing will be sent.
+  authed.route(
+    '/',
+    createAlertRoutes({
+      db,
+      enabled: env.ALERTS_ENABLED,
+      allowPrivateNetworks: env.ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS,
+      telegramBot,
+      rateLimiter: deps.testEmailRateLimiter,
+      ...(deps.vault ? { vault: deps.vault } : {}),
     }),
   )
 

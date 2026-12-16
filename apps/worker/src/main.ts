@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server'
 import {
+  createAlertsReader,
   createClickhouseMaintenance,
   createExportReader,
   createImportedAggregatesMaintenance,
@@ -18,6 +19,7 @@ import {
 } from '@openanalytics/domain'
 import {
   CredentialKeyringError,
+  createAlertWebhookSender,
   createCredentialVault,
   createFxTwitterClient,
   createMentionAvatarClient,
@@ -49,6 +51,10 @@ import { consumerNameFor, startIngest } from './ingest/index.ts'
 import { startMentionsPoller } from './mentions/poll.ts'
 import { startMetaAdsSync } from './ads/meta-sync.ts'
 import { startSearchConsoleSync } from './search-console/sync.ts'
+import { createAlertsDeliveryStore, startAlertsDelivery } from './alerts/deliver.ts'
+import { createAlertsEvaluatorStore, startAlertsEvaluator } from './alerts/evaluate.ts'
+import { createTelegramBotResolver } from './alerts/telegram-bot.ts'
+import { createTelegramLinkStore, startTelegramLinkPoller } from './alerts/telegram-link.ts'
 
 /**
  * Worker entrypoint.
@@ -728,6 +734,85 @@ if (env.DATABASE_URL) {
     })
   }
 
+  /**
+   * Alerts (Postgres migration 0057): the evaluator, the delivery drain and
+   * the Telegram connect poller. The evaluator needs only Postgres for revenue
+   * rules; the traffic, tracking, goal and summary rules read ClickHouse on the
+   * maintenance credential (it already holds SELECT on analytics.*), and do
+   * nothing without it. Telegram and webhook channels decrypt with the
+   * keyring; email needs nothing new. ALERTS_ENABLED=false stops all three.
+   * Sites with no channel are never evaluated, so the default costs nothing.
+   * The bot is the one stored in Account → Deployment, else
+   * ALERTS_TELEGRAM_BOT_TOKEN; every replica runs the poller loop and one of
+   * them, by a lease in Postgres, is the bot's poller.
+   */
+  const alertsReader =
+    env.ALERTS_ENABLED &&
+    env.CLICKHOUSE_URL &&
+    env.CLICKHOUSE_MAINTENANCE_USER &&
+    env.CLICKHOUSE_MAINTENANCE_PASSWORD
+      ? createAlertsReader({
+          url: env.CLICKHOUSE_URL,
+          database: env.CLICKHOUSE_DB,
+          username: env.CLICKHOUSE_MAINTENANCE_USER,
+          password: env.CLICKHOUSE_MAINTENANCE_PASSWORD,
+        })
+      : undefined
+  const telegramBot = createTelegramBotResolver({
+    db,
+    vault: revenue?.vault,
+    logger,
+    envToken: env.ALERTS_TELEGRAM_BOT_TOKEN,
+    readStored: env.DEPLOYMENT_SETTINGS === 'enabled',
+  })
+  const alertsEvaluator = env.ALERTS_ENABLED
+    ? startAlertsEvaluator({
+        store: createAlertsEvaluatorStore(db),
+        reader: alertsReader,
+        logger,
+        metrics: serviceMetrics.metrics,
+        appBaseUrl: env.APP_BASE_URL,
+      })
+    : null
+  const alertsDelivery = env.ALERTS_ENABLED
+    ? startAlertsDelivery({
+        store: createAlertsDeliveryStore(db),
+        vault: revenue?.vault,
+        telegram: telegramBot,
+        webhook: createAlertWebhookSender({
+          allowPrivateNetworks: env.ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS,
+          version: env.SERVICE_VERSION,
+        }),
+        logger,
+        metrics: serviceMetrics.metrics,
+        appBaseUrl: env.APP_BASE_URL,
+      })
+    : null
+  const telegramLinks =
+    env.ALERTS_ENABLED && revenue
+      ? startTelegramLinkPoller({
+          store: createTelegramLinkStore(db),
+          vault: revenue.vault,
+          telegram: telegramBot,
+          logger,
+        })
+      : null
+  if (alertsEvaluator) {
+    logger.info('alerts_started', {
+      clickhouse_rules: alertsReader !== undefined,
+      telegram_and_webhooks: revenue !== undefined,
+      dashboard_links: env.APP_BASE_URL !== undefined,
+    })
+    if (!alertsReader) {
+      logger.warn('alerts_clickhouse_rules_not_started', {
+        reason:
+          'CLICKHOUSE_URL/CLICKHOUSE_MAINTENANCE_USER/CLICKHOUSE_MAINTENANCE_PASSWORD missing',
+      })
+    }
+  } else {
+    logger.info('alerts_not_started', { reason: 'ALERTS_ENABLED=false' })
+  }
+
   // Batch ingest is the worker's other half (docs snapshot 02 §7.5). It needs
   // the queue and ClickHouse as well as the database, and returns null without
   // them rather than starting a consumer that could take delivery of events it
@@ -777,6 +862,11 @@ if (env.DATABASE_URL) {
     await metaAdsSync?.stop()
     // The same: it reads Google and writes Search Console rows.
     await searchConsoleSync?.stop()
+    // The evaluator before the drain: it is what produces deliveries, so the
+    // drain then works a set nothing is still adding to.
+    await alertsEvaluator?.stop()
+    await telegramLinks?.stop()
+    await alertsDelivery?.stop()
     // Observes only; nothing waits on it, so it stops wherever it is.
     await backupWatch?.stop()
     // After every job, so the last tick's counters make the final push.
@@ -788,6 +878,7 @@ if (env.DATABASE_URL) {
     await revenueEventsStore?.close()
     await subscriptionLifecycleStore?.close()
     await searchConsoleStore?.close()
+    await alertsReader?.close()
     await revenueAttributionsStore?.close()
     await revenueRollupsStore?.close()
     await deletionQueueClient?.quit()
