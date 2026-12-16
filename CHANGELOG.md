@@ -11,10 +11,68 @@ Releases before 0.6.0 have their notes on the
 ## [Unreleased]
 
 Polar payments link to the visits that produced them with little or no setup,
+and revenue follows the dashboard's filters. Alerts reach Telegram, email and
+webhooks. The overview splits new and returning visitors, and `visitor_type`
+filters every report, revenue included. A Visitors tab finds a visitor and
+opens their profile. A site can serve the tracker through its own domain. And
+funnels follow the range and the filters.
+
+A minor release: it adds migrations and settings. The sections below carry
+each feature's own upgrade notes; this list is all of them, in the order to
+take them.
+
+**Upgrading to this release.**
+
+1. **Back up first** (`upgrade.sh` does), as for every migration.
+2. **Migrations run on the upgrade**, all additive:
+   - Postgres **0056** (attribution history replay state, and a Polar
+     re-list backfill where stored orders need it) and **0057** (alerts:
+     seven `alert_*` tables and two indexes on `revenue_objects` and
+     `revenue_subscriptions`, built in the migration and blocking writes to
+     those tables while they build: seconds on most installs, a quiet hour on
+     one with millions of charges).
+   - ClickHouse **0034** (`revenue_events.checkout_reference`,
+     `revenue_attributions.subscription_id` and its skip index) and **0035**
+     (`visitor_first_seen` and its materialized view). No new grant: the
+     ClickHouse container does not need recreating.
+3. **Upgrade every service together**, as `upgrade.sh` does. If you roll by
+   hand: the query gateway before or with the api, the collector before or
+   with the api and the tracker, and every worker. A worker from before this
+   release cannot advance the attribution replay or keep first-seen exact,
+   and costs repeated work while it runs.
+4. **Settings.** New compose files and blueprints carry all of these; an
+   existing hand-written env needs them added.
+   - `APP_BASE_URL` on the **worker** (the api's value), so alerts link to
+     the dashboard.
+   - `COLLECTOR_INTERNAL_URL: http://collector:8086` on the **api**, and the
+     api's public query-signing key (`QUERY_SIGNING_PUBLIC_KEY`) on the
+     **collector**, for visitor search by your own user id. If you had set
+     `COLLECTOR_INTERNAL_URL` by hand, change `:8083` to `:8086`. Never
+     publish 8086, and have your own proxy, if any, refuse `/internal/*`.
+   - Optional: `ALERTS_ENABLED`, `ALERTS_TELEGRAM_BOT_TOKEN`,
+     `ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS` (api and worker);
+     `QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY` (gateway, default `2`);
+     `IDENTIFY_LOOKUP_PORT`, `IDENTIFY_LOOKUP_HOSTNAME`,
+     `IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL`.
+5. **Backfills run themselves.** The `migrate` container fills
+   `visitor_first_seen` from session history (`backfill-first-seen
+--if-needed`, once, recorded in `backfill_ledger`); if you run migrations
+   yourself, run it once after ClickHouse 0035. Every site's revenue
+   attribution is replayed in the background in bounded chunks (watch
+   `worker_revenue_attribution_replay`), and Postgres 0056 enqueues the Polar
+   re-list it needs.
+6. **API changes to read**: revenue reads take `filters` (including
+   `visitor_type`) instead of refusing it; `SubscriptionPurchaseKind` gains
+   `trial`; the MCP `visitor` tool returns a profile; `READ_MAX_RANGE_DAYS`
+   now holds the visitor reads on `/v1/read`.
+
+### Polar linking and revenue under a filter
+
+Polar payments link to the visits that produced them with little or no setup,
 a subscription's renewals stay with the source that brought the subscriber,
 and revenue follows the dashboard's filters.
 
-**Upgrade notes.**
+**Upgrade notes (revenue).**
 
 1. **Migrations.** Postgres 0056 and ClickHouse 0034 run on the upgrade.
    - ClickHouse 0034 adds `revenue_events.checkout_reference` and
