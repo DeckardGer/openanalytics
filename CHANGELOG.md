@@ -1137,6 +1137,9 @@ Found in review of the release candidate, in features this release adds.
   runs the words together (`orderid`, `checkoutsessionid`) is dropped like
   `order_id`, and a value is dropped when a checkout reference appears
   anywhere in it (a note, a thank-you URL), not only as the whole value.
+- **Checkout linking respects consent at the time of checkout.** Granting
+  consent later cannot replay an earlier confirmation page or checkout
+  reference. Withdrawing consent drops links still waiting for site settings.
 
 - **Deleting a site removes its alert emails** from the shared outbox,
   queued and sent, and an alert in flight when the deletion starts queues

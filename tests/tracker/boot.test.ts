@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { runInThisContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONFIG_CACHE_TTL_MS } from '../../apps/tracker/src/config.ts'
+import type { Tracker } from '../../apps/tracker/src/core.ts'
 import { INGEST_CONTENT_TYPE } from '../../apps/tracker/src/transport.ts'
 import { resetBrowser } from './harness.ts'
 
@@ -40,12 +41,17 @@ interface Sent {
 
 let sent: Sent[] = []
 
-type Capabilities = { cookie?: boolean; fetch?: boolean; sendBeacon?: boolean }
+type Capabilities = { revenue?: boolean; cookie?: boolean; fetch?: boolean; sendBeacon?: boolean }
 
 const originalFetch = globalThis.fetch
 const originalSendBeacon = globalThis.navigator.sendBeacon
 
-function setCapabilities({ cookie = false, fetch = true, sendBeacon = true }: Capabilities): void {
+function setCapabilities({
+  revenue = false,
+  cookie = false,
+  fetch = true,
+  sendBeacon = true,
+}: Capabilities): void {
   const globals = globalThis as unknown as Record<string, unknown>
 
   globals['fetch'] = fetch
@@ -65,6 +71,7 @@ function setCapabilities({ cookie = false, fetch = true, sendBeacon = true }: Ca
             new Response(
               JSON.stringify({
                 config_version: 1,
+                attributed_revenue: revenue,
                 visitor_identity: cookie ? 'cookie' : 'cookieless',
               }),
               {
@@ -86,27 +93,38 @@ function setCapabilities({ cookie = false, fetch = true, sendBeacon = true }: Ca
     : undefined
 }
 
-/** Writes the customer's snippet into the page and loads the bundle entry. */
-async function boot(attributes: Record<string, string> = {}): Promise<void> {
+/** Writes the customer's snippet into the page. */
+function snippet(attributes: Record<string, string>): void {
   const script = document.createElement('script')
   script.setAttribute('data-key', TRACKING_KEY)
   script.setAttribute('data-collector', COLLECTOR_URL)
   for (const [name, value] of Object.entries(attributes)) script.setAttribute(name, value)
   document.head.appendChild(script)
+}
 
+async function boot(attributes: Record<string, string> = {}): Promise<void> {
+  snippet(attributes)
   vi.resetModules()
   await import('../../apps/tracker/src/browser.ts')
 }
 
-interface InstalledTracker {
-  track(name: string, properties?: Record<string, unknown>): void
-  stop(): void
+// Run synchronously so a test can navigate or change consent before the
+// config fetch resolves. One settle() lets that response reach the tracker.
+let bundle: string | undefined
+function bootBundle(attributes: Record<string, string> = {}): Tracker {
+  snippet(attributes)
+  if (!bundle) {
+    execFileSync(process.execPath, ['scripts/build-tracker.mjs'])
+    bundle = readFileSync('apps/tracker/bundle/oa.js', 'utf8')
+  }
+  runInThisContext(bundle)
+  return installed()
 }
 
-function installed(): InstalledTracker {
+function installed(): Tracker {
   const tracker = (globalThis as unknown as Record<string, unknown>)['oa']
   expect(tracker).toBeTypeOf('object')
-  return tracker as InstalledTracker
+  return tracker as Tracker
 }
 
 /** Every configuration GET this page made. */
@@ -333,7 +351,7 @@ describe('tracker boot path', () => {
   it('keeps consent in memory only in strict mode', async () => {
     const local = vi.spyOn(window.localStorage, 'setItem')
     await boot({ 'data-storage': 'none' })
-    ;(installed() as unknown as { consent(state: string): void }).consent('granted')
+    installed().consent('granted')
 
     expect(local).not.toHaveBeenCalled()
     expect(window.localStorage.getItem('oa.consent')).toBeNull()
@@ -373,18 +391,8 @@ it('waits for site config on a pre-consented page so the landing view and first 
 
 it('keeps the public API and wire names intact in the minified browser bundle', async () => {
   setCapabilities({ cookie: true })
-  const script = document.createElement('script')
-  script.dataset['key'] = TRACKING_KEY
-  script.dataset['collector'] = COLLECTOR_URL
-  script.dataset['visitorConsent'] = 'granted'
-  document.head.appendChild(script)
-  execFileSync(process.execPath, ['scripts/build-tracker.mjs'])
-  runInThisContext(readFileSync('apps/tracker/bundle/oa.js', 'utf8'))
+  const tracker = bootBundle({ 'data-visitor-consent': 'granted' })
   await settle()
-  const tracker = installed() as InstalledTracker & {
-    visitorConsent(allow: boolean): void
-    flush(): void
-  }
   expect(JSON.parse(String(batches()[0]?.payload))).toMatchObject({
     tracking_key: TRACKING_KEY,
     client_visitor_id: expect.stringMatching(/^[a-f0-9]{32}$/),
@@ -393,4 +401,93 @@ it('keeps the public API and wire names intact in the minified browser bundle', 
   tracker.track('after_revoke')
   tracker.flush()
   expect(JSON.parse(String(batches().at(-1)?.payload))).not.toHaveProperty('client_visitor_id')
+})
+
+describe('checkout consent in the minified browser bundle', () => {
+  const id = '12345678-9abc-4def-8123-456789abcdef'
+  const confirmation = '/thanks?checkout_id=' + id
+  const explicit = { 'data-require-consent': 'true' }
+  const conversions = () =>
+    batches()
+      .flatMap(
+        ({ payload }) => (JSON.parse(String(payload)) as { events: { type: string }[] }).events,
+      )
+      .filter((event) => event.type === 'conversion')
+
+  beforeEach(() => {
+    setCapabilities({ revenue: true })
+    resetBrowser(confirmation)
+  })
+
+  it('never links a pre-consent checkout after an SPA navigation and a late config', async () => {
+    const tracker = bootBundle(explicit)
+    const ref = tracker.checkoutRef()
+    window.history.pushState(null, '', '/account')
+    tracker.consent('granted')
+    await settle()
+    // A reference is stable for the page, even when its first use made it
+    // ineligible for attribution. Asking again must not revive the link.
+    expect(tracker.checkoutRef()).toBe(ref)
+    tracker.flush()
+    expect(conversions()).toEqual([])
+    expect(JSON.stringify(sent)).not.toContain(id)
+    expect(JSON.stringify(sent)).not.toContain(ref)
+  })
+
+  it.each(['before', 'after'])(
+    'does not replay the confirmation when config arrives %s consent',
+    async (order) => {
+      const tracker = bootBundle(explicit)
+      if (order === 'before') await settle()
+      tracker.consent('granted')
+      await settle()
+      tracker.flush()
+      // Consent is prospective, even on the same page. A new visit with
+      // consent may link, regardless of which arrived first.
+      expect(conversions()).toEqual([])
+      window.history.pushState(null, '', '/account')
+      window.history.pushState(null, '', confirmation)
+      expect(conversions()).toMatchObject([{ name: 'oa:purchase', properties: { order_id: id } }])
+    },
+  )
+
+  it.each(['denied', 'unknown'] as const)(
+    'discards links awaiting config on withdrawal (%s)',
+    async (state) => {
+      localStorage.setItem('oa.consent', 'granted')
+      const tracker = bootBundle(explicit)
+      const ref = tracker.checkoutRef()
+      tracker.consent(state)
+      window.history.pushState(null, '', '/account')
+      tracker.consent('granted')
+      await settle()
+      expect(tracker.checkoutRef()).toBe(ref)
+      tracker.flush()
+      expect(conversions()).toEqual([])
+    },
+  )
+
+  it('forgets pending links when collection pauses and ignores checkouts during the pause', async () => {
+    const tracker = bootBundle()
+    tracker.applyConfig({ disabled: true })
+    tracker.checkoutRef()
+    window.history.pushState(null, '', '/account')
+    // The initial config re-enables collection and turns attribution on.
+    await settle()
+    tracker.flush()
+    expect(conversions()).toEqual([])
+  })
+
+  it('still deduplicates a purchase already sent before withdrawal', async () => {
+    localStorage.setItem('oa.consent', 'granted')
+    const tracker = bootBundle(explicit)
+    await settle()
+    tracker.flush()
+    expect(conversions()).toHaveLength(1)
+    tracker.consent('denied')
+    window.history.pushState(null, '', '/account')
+    tracker.consent('granted')
+    window.history.pushState(null, '', confirmation)
+    expect(conversions()).toHaveLength(1)
+  })
 })
