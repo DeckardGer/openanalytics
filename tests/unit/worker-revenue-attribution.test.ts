@@ -42,6 +42,8 @@ const advanceRecomputeMock = vi.fn()
 const markRecomputeMock = vi.fn()
 const projectedMock = vi.fn()
 const oldestChangedObjectMock = vi.fn()
+/** The oldest `updated_at` among charge heads the projection has not caught up with. */
+const oldestUnprojectedMock = vi.fn()
 /** The site's own `attributed_revenue` switch (ADR-0064 D4a). */
 const ingestSettingsMock = vi.fn()
 
@@ -62,6 +64,8 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     readSiteIngestSettings: (...args: unknown[]) => ingestSettingsMock(...args),
     readOldestChangedRevenueObjectOccurrence: (...args: unknown[]) =>
       oldestChangedObjectMock(...args),
+    readOldestUnprojectedRevenueChargeUpdate: (...args: unknown[]) =>
+      oldestUnprojectedMock(...args),
   }
 })
 
@@ -296,6 +300,7 @@ function resetDefaultMocks(): void {
   // The ordinary path: the projection is quiet and nothing old changed.
   projectedMock.mockResolvedValue(true)
   oldestChangedObjectMock.mockResolvedValue(null)
+  oldestUnprojectedMock.mockResolvedValue(null)
   releaseMock.mockResolvedValue(undefined)
   listSitesMock.mockResolvedValue([SITE_A])
   oldestChangedMock.mockResolvedValue(null)
@@ -403,6 +408,56 @@ describe('the watermark', () => {
     expect(result.attributed).toBe(1)
     expect(result.rows).toBe(0)
     expect(advanceMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops short of a charge head the projection has not reached yet (fresh connect)', async () => {
+    // A fresh connect: the backfill wrote its heads, and this pass runs before
+    // the projection has put them in ClickHouse, so it reads no facts at all.
+    // Advancing to now would put the watermark past those heads' `updated_at`,
+    // the changed-head escape hatch would never see them again, and every
+    // charge older than the rolling window would stay unattributed forever.
+    claimMock.mockResolvedValue({
+      computedThrough: new Date(0),
+      runSeq: 0,
+      rollupRecomputeFrom: null,
+      rollupGenerationSeq: 1,
+    })
+    projectedMock.mockResolvedValue(false)
+    const writtenAt = NOW - 5 * 60_000
+    oldestUnprojectedMock.mockResolvedValue(new Date(writtenAt))
+    const built = fakes({ charges: { [SITE_A]: [] } })
+    const context = deps({ _fakes: built })
+
+    await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+
+    const advance = advanceMock.mock.calls[0]?.[1] as { computedThrough: Date }
+    expect(advance.computedThrough.getTime()).toBe(writtenAt - 1)
+  })
+
+  it('stops short of an unprojected head on the attributing path too', async () => {
+    projectedMock.mockResolvedValue(false)
+    const writtenAt = NOW - 30_000
+    oldestUnprojectedMock.mockResolvedValue(new Date(writtenAt))
+    const context = deps()
+
+    await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+
+    const advance = advanceMock.mock.calls[0]?.[1] as { computedThrough: Date }
+    expect(advance.computedThrough.getTime()).toBe(writtenAt - 1)
+  })
+
+  it('does not ask about unprojected heads when the projection was quiet', async () => {
+    const context = deps()
+    await attributeRevenueOnce(
+      context.deps as unknown as Parameters<typeof attributeRevenueOnce>[0],
+    )
+    expect(oldestUnprojectedMock).not.toHaveBeenCalled()
+    const advance = advanceMock.mock.calls[0]?.[1] as { computedThrough: Date }
+    expect(advance.computedThrough.getTime()).toBe(NOW)
   })
 })
 

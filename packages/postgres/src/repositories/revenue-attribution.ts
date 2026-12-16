@@ -508,6 +508,41 @@ export async function readOldestChangedRevenueObjectOccurrence(
   return Number.isNaN(parsed.getTime()) ? null : parsed
 }
 
+/**
+ * The oldest `updated_at` among a site's CHARGE heads the projection has not
+ * caught up with (`projected_version < version`), or null when there is none.
+ *
+ * The attribution job caps its watermark just below this instant. Without the
+ * cap a fresh connect loses its history: the backfill writes the heads, the
+ * first attribution pass runs before the projection has put them in
+ * ClickHouse (it reads no facts), and the watermark advances past the heads'
+ * `updated_at`. The changed-head escape hatch above asks for heads changed
+ * AFTER the watermark, so it never sees them again, and every charge older
+ * than the rolling window stays unattributed for good. With the cap the next
+ * pass after the projection lands still finds those heads "changed since the
+ * watermark" and reads back to them.
+ */
+export async function readOldestUnprojectedRevenueChargeUpdate(
+  db: Executor,
+  siteId: string,
+): Promise<Date | null> {
+  const rows = await db
+    .select({ oldest: sql<string | null>`min(${revenueObjects.updatedAt})` })
+    .from(revenueObjects)
+    .where(
+      and(
+        eq(revenueObjects.siteId, siteId),
+        eq(revenueObjects.objectKind, 'charge'),
+        sql`${revenueObjects.projectedVersion} < ${revenueObjects.version}`,
+      ),
+    )
+
+  const oldest = rows[0]?.oldest
+  if (oldest === null || oldest === undefined) return null
+  const parsed = new Date(oldest)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
 export async function readOldestChangedRevenueChargeOccurrence(
   db: Executor,
   input: { readonly siteId: string; readonly changedAfter: Date },

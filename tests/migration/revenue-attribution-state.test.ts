@@ -17,6 +17,7 @@ import {
   newId,
   purgeSitePostgres,
   readOldestChangedRevenueChargeOccurrence,
+  readOldestUnprojectedRevenueChargeUpdate,
   readOldestRevenueAttributionWatermark,
   recordRevenueMatchHints,
   releaseRevenueAttributionSite,
@@ -447,6 +448,24 @@ describeIfPostgres('revenue attribution state', () => {
         changedAfter: new Date('2027-01-01T00:00:00.000Z'),
       })
       expect(oldest).toBeNull()
+    })
+
+    it('reports when the oldest not-yet-projected charge head was written, and null once projected', async () => {
+      // The watermark cap for a fresh connect: heads the projection has not
+      // reached yet must stay "changed since the watermark".
+      const siteId = await makeSite()
+      await applyCharge(siteId, `ch_${newId()}`, '2026-08-01T00:00:00.000Z')
+      const { rows } = await pool.query<{ updated_at: Date }>(
+        `SELECT updated_at FROM revenue_objects WHERE site_id = $1`,
+        [siteId],
+      )
+      const pending = await readOldestUnprojectedRevenueChargeUpdate(db, siteId)
+      expect(pending?.getTime()).toBe(rows[0]!.updated_at.getTime())
+
+      await pool.query(`UPDATE revenue_objects SET projected_version = version WHERE site_id = $1`, [
+        siteId,
+      ])
+      expect(await readOldestUnprojectedRevenueChargeUpdate(db, siteId)).toBeNull()
     })
   })
 

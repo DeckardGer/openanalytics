@@ -319,6 +319,7 @@ export {
   listSitesForRevenueAttribution,
   markRevenueRollupRecompute,
   readOldestChangedRevenueChargeOccurrence,
+  readOldestUnprojectedRevenueChargeUpdate,
   readOldestChangedRevenueObjectOccurrence,
   readOldestRevenueAttributionWatermark,
   releaseRevenueAttributionSite,

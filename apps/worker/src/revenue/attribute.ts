@@ -27,6 +27,7 @@ import {
   readOldestChangedRevenueChargeOccurrence,
   readOldestChangedRevenueObjectOccurrence,
   readOldestRevenueAttributionWatermark,
+  readOldestUnprojectedRevenueChargeUpdate,
   readRevenueMatchHintsByOrder,
   readSiteIngestSettings,
   releaseRevenueAttributionSite,
@@ -353,6 +354,22 @@ export async function attributeSite(
     // length.
     const projectedBeforeRead = await isSiteFullyProjected(deps.db, siteId)
 
+    // --- How far the watermark may move -----------------------------------
+    //
+    // To `now`, unless a charge head is still waiting for the projection. Its
+    // fact is not in the read below, so this pass cannot attribute it, and a
+    // watermark past its `updated_at` would hide it from the changed-head
+    // escape hatch for good: on a fresh connect that is every backfilled charge
+    // older than the rolling window. Stopping one millisecond short of it keeps
+    // the head "changed since the watermark", so the pass after the projection
+    // lands reads back to it. Asked only when the projection is behind, which
+    // on the ordinary tick it is not.
+    const unprojectedSince = projectedBeforeRead
+      ? null
+      : await readOldestUnprojectedRevenueChargeUpdate(deps.db, siteId)
+    const advanceToMs =
+      unprojectedSince === null ? nowMs : Math.min(nowMs, unprojectedSince.getTime() - 1)
+
     // --- The rollup range, and the escape hatch the horizon cannot provide --
     //
     // The ATTRIBUTION horizon is charge-only, and rightly so — only a charge
@@ -493,7 +510,7 @@ export async function attributeSite(
       // out of the horizon would be rediscovered by the staleness clause on
       // every single tick forever.
       await runRollup()
-      await advance(deps, siteId, nowMs)
+      await advance(deps, siteId, { computedThroughMs: advanceToMs, nowMs })
       // Counted as a run, like every other path that reaches a decided state.
       // `revenueAttributionRuns` means "a site was processed and its watermark
       // advanced", so an empty horizon is a run — otherwise the counter would
@@ -542,7 +559,7 @@ export async function attributeSite(
         charges: chargeFacts.length,
       })
       await runRollup()
-      await advance(deps, siteId, nowMs)
+      await advance(deps, siteId, { computedThroughMs: advanceToMs, nowMs })
       deps.metrics.increment(WORKER_METRICS.revenueAttributionRuns)
       return { status: 'ok', rows: 0, matchedVia: NO_MATCHES }
     }
@@ -723,7 +740,7 @@ export async function attributeSite(
     // recomputes the same horizon and finds nothing left to do.
     await runRollup()
 
-    await advance(deps, siteId, nowMs)
+    await advance(deps, siteId, { computedThroughMs: advanceToMs, nowMs })
     deps.metrics.increment(WORKER_METRICS.revenueAttributionRuns)
 
     if (plan.changed > 0) {
@@ -989,13 +1006,13 @@ export function toAttributionRow(input: {
 async function advance(
   deps: RevenueAttributionDeps,
   siteId: string,
-  computedThroughMs: number,
+  to: { readonly computedThroughMs: number; readonly nowMs: number },
 ): Promise<void> {
   await advanceRevenueAttributionWatermark(deps.db, {
     siteId,
     claimedBy: deps.claimedBy,
-    computedThrough: new Date(computedThroughMs),
-    now: new Date(computedThroughMs),
+    computedThrough: new Date(to.computedThroughMs),
+    now: new Date(to.nowMs),
   })
 }
 
