@@ -49,7 +49,7 @@ import { scrubDimCut } from "./scrub-dim";
  * value at that bucket (`anchorKey`), through the y scale the line uses, so
  * a sale reads against the traffic it came with. Faces stand above their
  * point on a thin stem, with a dot on the line; small marks (a dense chart's
- * glyphs, a lone note's flag) sit just above it with the dot and no stem
+ * glyphs, a bucket of `stemless` kinds) sit just above it with the dot and no stem
  * (`lib/marker-placement.ts`). A bucket where the series has no value keeps
  * the plot's bottom.
  *
@@ -111,7 +111,7 @@ export type EventMarkerKind<P = unknown> = {
    */
   face?: (items: readonly EventMarkerItem<string, P>[]) => ReactNode | null;
   /**
-   * This kind's mark stands on its own (a note's flag has a pole): a bucket
+   * This kind's mark stands on its own (a mark with a pole of its own): a bucket
    * holding only this kind sits just above the line without a stem, even
    * when the chart draws faces.
    */

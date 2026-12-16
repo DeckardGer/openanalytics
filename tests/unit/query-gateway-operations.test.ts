@@ -234,6 +234,11 @@ describe('operation registry', () => {
       'analytics.revenue_order_objects',
       'analytics.revenue_purchase_kinds',
       'analytics.revenue_purchase_population',
+      // The recurring part of each revenue bucket, for the chart's new and
+      // recurring split: a fact read at each timeseries grain.
+      'analytics.revenue_recurring_day',
+      'analytics.revenue_recurring_day_local',
+      'analytics.revenue_recurring_hour',
       // Revenue by segment (referrer × country × device): the site totals with
       // the hidden-segment count, and the shown segments ranked.
       'analytics.revenue_segment_totals',
@@ -1599,6 +1604,9 @@ describe('timezone binding', () => {
       'analytics.overview_hour',
       'analytics.pages_day',
       'analytics.pages_hour',
+      // The recurring split buckets like the revenue it splits.
+      'analytics.revenue_recurring_day_local',
+      'analytics.revenue_recurring_hour',
       'analytics.revenue_timeseries_day_local',
       'analytics.revenue_timeseries_hour',
       'analytics.sessions_finalized_day_local',

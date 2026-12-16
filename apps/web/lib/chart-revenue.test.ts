@@ -6,6 +6,8 @@ import {
   hasRevenueBars,
   loadChartRevenue,
   pickRevenueCurrency,
+  revenueBarMax,
+  revenueBarParts,
   revenueLayers,
   revenueResolutionFor,
   revenueTooltipModel,
@@ -35,6 +37,7 @@ const point = (
   refund_count: 0,
   dispute_count: 0,
   unconverted_count: 0,
+  recurring_gross_minor: 0,
   ...overrides,
 })
 
@@ -85,6 +88,19 @@ describe("summing daily revenue into the chart's week buckets", () => {
     const { buckets } = bucketRevenue(weekStarts, endMs, days)
     expect(buckets.get(weekStarts[0]!)?.netMinor).toBe(700)
     expect(buckets.get(weekStarts[1]!)?.netMinor).toBe(300)
+  })
+
+  it("adds up each week's recurring part, and has none when one day could not be split", () => {
+    const days = [
+      point("2026-06-21T22:00:00.000Z", { charge_gross_minor: 1100, recurring_gross_minor: 600 }),
+      point("2026-06-24T22:00:00.000Z", { charge_gross_minor: 2200, recurring_gross_minor: 0 }),
+      point("2026-06-30T22:00:00.000Z", { charge_gross_minor: 600, recurring_gross_minor: 600 }),
+      point("2026-07-01T22:00:00.000Z", { charge_gross_minor: 900, recurring_gross_minor: null }),
+    ]
+    const { buckets } = bucketRevenue(weekStarts, endMs, days)
+    expect(buckets.get(weekStarts[0]!)?.recurringGrossMinor).toBe(600)
+    // A week is only split if every day in it was: half a split is no split.
+    expect(buckets.get(weekStarts[1]!)?.recurringGrossMinor).toBeNull()
   })
 
   it("drops days outside the plotted weeks", () => {
@@ -299,14 +315,118 @@ const bucket = (overrides: Partial<RevenueBucket> = {}): RevenueBucket => ({
   currency: "EUR",
   netMinor: 0,
   grossMinor: 0,
+  recurringGrossMinor: 0,
   refundMinor: 0,
+  feeMinor: 0,
+  disputeMinor: 0,
   sales: 0,
   unconverted: 0,
   otherCurrencies: false,
   ...overrides,
 })
 
+describe("a revenue bar's parts: new, then recurring, then refunded", () => {
+  // The bar is as tall as it always was: what was kept (net, never below
+  // zero) and the refunds on top of it.
+  const height = (parts: ReturnType<typeof revenueBarParts>) =>
+    parts.newMinor + parts.recurringMinor + parts.refundMinor
+
+  it("shares what was kept between new and recurring as the day's charges were", () => {
+    // €61 charged, €19 of it renewals; fees and refunds took the kept part
+    // to €56, and €4.70 went back.
+    const day = bucket({ grossMinor: 6100, recurringGrossMinor: 1900, netMinor: 5600, refundMinor: 470 })
+    const parts = revenueBarParts(day)
+    expect(height(parts)).toBeCloseTo(5600 + 470, 6)
+    expect(parts.refundMinor).toBe(470)
+    expect(parts.recurringMinor / (parts.newMinor + parts.recurringMinor)).toBeCloseTo(1900 / 6100, 6)
+    // The chart's scale is sized to the same height.
+    expect(revenueBarMax({ currency: "EUR", buckets: new Map([[day.startMs, day]]) })).toBe(6070)
+  })
+
+  it("draws a renewals-only day all recurring, and a day of first purchases all new", () => {
+    expect(revenueBarParts(bucket({ grossMinor: 1900, recurringGrossMinor: 1900, netMinor: 1800 }))).toEqual({
+      newMinor: 0,
+      recurringMinor: 1800,
+      refundMinor: 0,
+    })
+    expect(revenueBarParts(bucket({ grossMinor: 4200, recurringGrossMinor: 0, netMinor: 4000 }))).toEqual({
+      newMinor: 4000,
+      recurringMinor: 0,
+      refundMinor: 0,
+    })
+  })
+
+  it("draws a day refunded past what it took as its refund alone", () => {
+    expect(revenueBarParts(bucket({ grossMinor: 300, recurringGrossMinor: 300, netMinor: -200, refundMinor: 500 }))).toEqual({
+      newMinor: 0,
+      recurringMinor: 0,
+      refundMinor: 500,
+    })
+  })
+
+  it("keeps the kept part unsplit, in the bar's own green, when the split is unknown", () => {
+    // Not read (a range over the cap, or a failed read), or no charge to
+    // take a proportion from (money back from a won dispute).
+    expect(revenueBarParts(bucket({ grossMinor: 5000, recurringGrossMinor: null, netMinor: 4800 }))).toEqual({
+      newMinor: 4800,
+      recurringMinor: 0,
+      refundMinor: 0,
+    })
+    expect(revenueBarParts(bucket({ grossMinor: 0, recurringGrossMinor: 0, netMinor: 900 }))).toEqual({
+      newMinor: 900,
+      recurringMinor: 0,
+      refundMinor: 0,
+    })
+  })
+})
+
 describe("the tooltip's revenue section", () => {
+  it("splits the charges into new and recurring, then what went back, then fees", () => {
+    const model = revenueTooltipModel(
+      bucket({
+        grossMinor: 61_000,
+        recurringGrossMinor: 19_000,
+        refundMinor: 4_700,
+        feeMinor: 1_800,
+        netMinor: 61_000 - 4_700 - 1_800,
+        sales: 6,
+      }),
+      100
+    )
+    expect(model.net).toBe("€545.00")
+    expect(model.lines).toEqual([
+      { label: "New", value: "€420.00", part: "new" },
+      { label: "Recurring", value: "€190.00", part: "recurring" },
+      { label: "Refunded", value: "−€47.00", part: "refund" },
+      { label: "Fees", value: "−€18.00" },
+      { label: "Revenue per visitor", value: "€5.45" },
+    ])
+  })
+
+  it("leaves out a part a day did not have", () => {
+    const renewals = revenueTooltipModel(
+      bucket({ grossMinor: 1_900, recurringGrossMinor: 1_900, netMinor: 1_900 }),
+      10
+    )
+    expect(renewals.lines.map((line) => line.label)).toEqual(["Recurring", "Revenue per visitor"])
+  })
+
+  it("says Gross, not new, when the split is unknown", () => {
+    const model = revenueTooltipModel(
+      bucket({ grossMinor: 5_000, recurringGrossMinor: null, netMinor: 5_000 }),
+      10
+    )
+    expect(model.lines.map((line) => line.label)).toEqual(["Gross", "Revenue per visitor"])
+  })
+
+  it("names disputes the provider kept, so the lines add up to net", () => {
+    const model = revenueTooltipModel(
+      bucket({ grossMinor: 5_000, netMinor: 4_000, disputeMinor: 1_000 }),
+      10
+    )
+    expect(model.lines).toContainEqual({ label: "Disputes", value: "−€10.00" })
+  })
+
   it("keeps net and leaves out lines that are zero", () => {
     const model = revenueTooltipModel(bucket(), 120)
     expect(model.net).toBe("€0.00")
@@ -320,15 +440,10 @@ describe("the tooltip's revenue section", () => {
       100
     )
     expect(model.lines).toEqual([
-      { label: "Gross", value: "€50.00" },
-      { label: "Refunds", value: "−€12.00" },
+      { label: "New", value: "€50.00", part: "new" },
+      { label: "Refunded", value: "−€12.00", part: "refund" },
       { label: "Revenue per visitor", value: "€0.38" },
     ])
-  })
-
-  it("leaves the sale count to the markers line", () => {
-    const model = revenueTooltipModel(bucket({ netMinor: 3800, grossMinor: 3800, sales: 2 }), 100)
-    expect(model.lines.map((line) => line.label)).not.toContain("Sales")
   })
 
   it("prints less than a minor unit per visitor with its sign", () => {
@@ -351,8 +466,8 @@ describe("the tooltip's revenue section", () => {
       100
     )
     expect(model.lines.map((line) => line.label)).toEqual([
-      "Gross",
-      "Refunds",
+      "New",
+      "Refunded",
       "Revenue per visitor",
     ])
     expect(model.notes).toEqual([])

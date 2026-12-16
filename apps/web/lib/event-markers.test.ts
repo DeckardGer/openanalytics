@@ -143,7 +143,7 @@ function drawnStack(slots: readonly MarkerSlot[]) {
 }
 
 describe("a tall stack: a note flag over two faces with '+N' badges", () => {
-  // Jul 11 in the mock data: a buyer's face, an author's face, a note's flag.
+  // Two faces and a note's flag, the tallest stack the layer draws.
   const [buyer, author, flag] = drawnStack(["face", "face", "glyph"])
 
   it("keeps the two faces' halos apart", () => {

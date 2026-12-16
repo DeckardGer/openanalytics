@@ -711,6 +711,10 @@ export const TIMEZONE_OPERATIONS: ReadonlySet<string> = new Set([
   // bound to any of the three is a "bound unused parameter" rejection.
   'analytics.revenue_timeseries_hour',
   'analytics.revenue_timeseries_day_local',
+  // The recurring part of those buckets (the chart's new/recurring split),
+  // cut in the same zone.
+  'analytics.revenue_recurring_hour',
+  'analytics.revenue_recurring_day_local',
   // The subscription MRR chart (Perier gap 7) buckets in the site's local day.
   'analytics.subscription_timeseries_day',
   // Lifetime value cohorts group by the site's local calendar month.
@@ -815,6 +819,11 @@ export interface ResolvedRevenue {
   readonly timeseriesOperation: string
   /** The range-total operation — the summary surface. */
   readonly summaryOperation: string
+  /**
+   * The recurring part of the timeseries' buckets, at the same grain and in
+   * the same zone: a fact read, so capped at the hour-rollup span.
+   */
+  readonly recurringOperation: string
   readonly withTimezone: boolean
   readonly effectiveFrom: string
   readonly effectiveTo: string
@@ -860,6 +869,7 @@ export function resolveRevenue(
       grain: 'day',
       timeseriesOperation: 'analytics.revenue_timeseries_day',
       summaryOperation: 'analytics.revenue_summary_day',
+      recurringOperation: 'analytics.revenue_recurring_day',
       withTimezone: false,
       effectiveFrom,
       effectiveTo,
@@ -873,6 +883,7 @@ export function resolveRevenue(
       grain: 'day',
       timeseriesOperation: 'analytics.revenue_timeseries_day_local',
       summaryOperation: 'analytics.revenue_summary_hour',
+      recurringOperation: 'analytics.revenue_recurring_day_local',
       withTimezone: true,
       effectiveFrom,
       effectiveTo,
@@ -884,6 +895,7 @@ export function resolveRevenue(
     grain: 'hour',
     timeseriesOperation: 'analytics.revenue_timeseries_hour',
     summaryOperation: 'analytics.revenue_summary_hour',
+    recurringOperation: 'analytics.revenue_recurring_hour',
     withTimezone: true,
     effectiveFrom,
     effectiveTo,

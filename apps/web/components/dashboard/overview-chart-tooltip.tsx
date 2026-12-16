@@ -1,14 +1,17 @@
 import type { ReactNode } from "react";
 import type { Mention } from "@/lib/api";
-import { revenueTooltipModel, type RevenueBucket } from "@/lib/chart-revenue";
-import { MentionGlyph, NoteGlyph, SaleGlyph } from "./chart-marker-glyphs";
-import { UserAvatar } from "@/components/ui/user-avatar";
+import {
+  revenueTooltipModel,
+  type RevenueBarPart,
+  type RevenueBucket,
+} from "@/lib/chart-revenue";
+import { MentionGlyph, NoteGlyph } from "./chart-marker-glyphs";
+import { cn } from "@/lib/utils";
 import { MentionAvatar } from "./mention-avatar";
 
 /**
  * The overview chart's day tooltip: what one bucket held, in sections read top
- * to bottom: when, traffic, money, and what happened (sales, mentions and
- * notes).
+ * to bottom: when, traffic, money, and what happened (mentions and notes).
  *
  * Presentational and pure so its rules are tested by rendering it. The width
  * is fixed, so the panel does not jump as the cursor scrubs from a quiet day
@@ -25,7 +28,7 @@ export const AVG_VISIT_COLOR = "var(--chart-2)";
 
 const intFmt = new Intl.NumberFormat("en-US");
 
-/** Faces before a sale or mention count; the count says how many there are. */
+/** Faces before a mention count; the count says how many there are. */
 const TOOLTIP_FACES = 3;
 
 const plural = (count: number, one: string, many: string) =>
@@ -39,17 +42,9 @@ export type OverviewTooltipContentProps = {
   /** This bucket's revenue; `null` when the layer is off, hidden or unreadable. */
   revenue: RevenueBucket | null;
   /** Marker counts for the bucket, after the legend's show/hide choice. */
-  sales: number;
   mentions: number;
   /** Notes pinned in the bucket; the popover on the marker shows their text. */
   notes?: number;
-  /**
-   * The bucket's buyers' anonymous ids, distinct, newest sale first; the
-   * first three are drawn as small faces before the count, the same faces the
-   * realtime views draw (see `lib/marker-faces.ts`). Sales that matched no
-   * visitor have none.
-   */
-  saleVisitors?: readonly string[];
   /**
    * Who wrote the bucket's mentions, ranked, pictures only; the first three
    * are drawn as small faces before the count.
@@ -93,21 +88,49 @@ function Section({ children }: { children: ReactNode }) {
   return <div className="border-t border-white/10 px-3 py-2.5">{children}</div>;
 }
 
+/**
+ * A revenue line's part of the bar, in the bar's own order of lightness on
+ * the dark surface: new revenue solid green, recurring a lighter green, the
+ * refunded part a faint tint behind a dashed outline.
+ */
+function PartSwatch({ part }: { part: RevenueBarPart }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={
+        part === "refund"
+          ? "size-2 shrink-0 rounded-[2px] border border-dashed border-success bg-success/15"
+          : cn(
+              "size-2 shrink-0 rounded-[2px]",
+              // Lighter, not fainter: on the dark surface a fainter green
+              // reads darker, so recurring is the green mixed toward white.
+              part === "new" ? "bg-success" : "bg-[color-mix(in_srgb,var(--success)_50%,white)]"
+            )
+      }
+      data-revenue-part={part}
+    />
+  );
+}
+
 function Row({
   label,
   value,
   dot,
   dash,
+  part,
 }: {
   label: ReactNode;
   value: string;
   dot?: string;
   /** A short dashed stroke in the series colour: the previous period's line. */
   dash?: string;
+  /** The part of the revenue bar the line is. */
+  part?: RevenueBarPart;
 }) {
   return (
     <div className="flex items-center justify-between gap-4">
       <span className="flex min-w-0 items-center gap-2 text-chart-tooltip-muted">
+        {part ? <PartSwatch part={part} /> : null}
         {dot ? (
           <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: dot }} />
         ) : null}
@@ -132,10 +155,8 @@ export function OverviewTooltipContent({
   visitors,
   pageviews,
   revenue,
-  sales,
   mentions,
   notes = 0,
-  saleVisitors = [],
   mentionAuthors = [],
   series = ALL_SERIES,
   previous = null,
@@ -143,7 +164,7 @@ export function OverviewTooltipContent({
 }: OverviewTooltipContentProps) {
   const counts: Record<TrafficSeries, number> = { visitors, pageviews };
   const money = revenue ? revenueTooltipModel(revenue, visitors) : null;
-  const hasMarkers = sales > 0 || mentions > 0 || notes > 0;
+  const hasMarkers = mentions > 0 || notes > 0;
 
   return (
     <div className="w-56 select-none text-xs text-chart-tooltip-foreground">
@@ -194,7 +215,12 @@ export function OverviewTooltipContent({
           {money.lines.length > 0 ? (
             <div className="mt-1.5 flex flex-col gap-1">
               {money.lines.map((line) => (
-                <Row key={line.label} label={line.label} value={line.value} />
+                <Row
+                  key={line.label}
+                  label={line.label}
+                  part={line.part}
+                  value={line.value}
+                />
               ))}
             </div>
           ) : null}
@@ -204,23 +230,6 @@ export function OverviewTooltipContent({
       {hasMarkers ? (
         <Section>
           <div className="flex flex-col gap-1.5">
-            {sales > 0 ? (
-              <p className="flex items-center gap-2">
-                <span className="flex size-2 items-center justify-center">
-                  <SaleGlyph tone="dark" />
-                </span>
-                {saleVisitors.length > 0 ? (
-                  <span className="flex -space-x-1">
-                    {saleVisitors.slice(0, TOOLTIP_FACES).map((visitor) => (
-                      <span className="flex rounded-full ring-1 ring-black/50" key={visitor}>
-                        <UserAvatar seed={visitor} size={16} />
-                      </span>
-                    ))}
-                  </span>
-                ) : null}
-                {plural(sales, "sale", "sales")}
-              </p>
-            ) : null}
             {mentions > 0 ? (
               <p className="flex items-center gap-2">
                 <span className="flex size-2 items-center justify-center">

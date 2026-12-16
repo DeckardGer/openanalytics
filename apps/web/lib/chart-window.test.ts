@@ -72,6 +72,7 @@ describe("where the revenue and marker layers stop", () => {
       refund_count: 0,
       dispute_count: 0,
       unconverted_count: 0,
+      recurring_gross_minor: 0,
     }
     expect(bucketRevenue(starts, window.layerEndMs, [point]).buckets.size).toBe(0)
   })

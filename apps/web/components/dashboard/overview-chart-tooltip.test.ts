@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
 import type { RevenueBucket } from "@/lib/chart-revenue"
-import { MentionGlyph, NoteGlyph, SaleGlyph } from "./chart-marker-glyphs"
+import { MentionGlyph, NoteGlyph } from "./chart-marker-glyphs"
 import { OverviewTooltipContent } from "./overview-chart-tooltip"
 
 const bucket = (overrides: Partial<RevenueBucket> = {}): RevenueBucket => ({
@@ -11,7 +11,10 @@ const bucket = (overrides: Partial<RevenueBucket> = {}): RevenueBucket => ({
   currency: "EUR",
   netMinor: 0,
   grossMinor: 0,
+  recurringGrossMinor: 0,
   refundMinor: 0,
+  feeMinor: 0,
+  disputeMinor: 0,
   sales: 0,
   unconverted: 0,
   otherCurrencies: false,
@@ -25,7 +28,6 @@ const render = (props: Partial<Parameters<typeof OverviewTooltipContent>[0]> = {
       visitors: 3165,
       pageviews: 6406,
       revenue: null,
-      sales: 0,
       mentions: 0,
       ...props,
     })
@@ -54,16 +56,37 @@ describe("the overview chart's day tooltip", () => {
       render({ revenue: bucket({ netMinor: 3800, refundMinor: 1200, sales: 2 }) })
     )
     expect(out).toContain("Revenue €38.00")
-    expect(out).toContain("Refunds −€12.00")
+    expect(out).toContain("Refunded −€12.00")
     expect(out).not.toContain("Gross")
   })
 
-  it("counts sales once, in the markers line, not again under revenue", () => {
-    const out = text(
-      render({ sales: 3, revenue: bucket({ netMinor: 3800, grossMinor: 3800, sales: 2 }) })
+  it("splits the day's money the way its bar does: new, recurring, refunded, then fees", () => {
+    const html = render({
+      revenue: bucket({
+        grossMinor: 61_000,
+        recurringGrossMinor: 19_000,
+        refundMinor: 4_700,
+        feeMinor: 1_800,
+        netMinor: 54_500,
+      }),
+    })
+    expect(text(html)).toContain(
+      "Revenue €545.00 New €420.00 Recurring €190.00 Refunded −€47.00 Fees −€18.00"
     )
-    expect(out).toContain("3 sales")
-    expect(out).not.toMatch(/Sales \d/)
+    // Each part's row is keyed by a swatch of its part of the bar; fees have
+    // no part of the bar and no swatch.
+    for (const part of ["new", "recurring", "refund"]) {
+      expect(html).toContain(`data-revenue-part="${part}"`)
+    }
+    expect(html.match(/data-revenue-part=/g)).toHaveLength(3)
+  })
+
+  it("has no sales line: the chart marks no sales, its bars are the money", () => {
+    // A caller still handing over a sale count draws nothing for it.
+    const props = { sales: 3, mentions: 1, revenue: bucket({ netMinor: 3800, grossMinor: 3800, sales: 2 }) }
+    const out = text(render(props as Partial<Parameters<typeof OverviewTooltipContent>[0]>))
+    expect(out).not.toMatch(/\bsales?\b/i)
+    expect(out).toContain("1 mention")
   })
 
   it("never says revenue isn't filtered: under a filter it is", () => {
@@ -87,14 +110,8 @@ describe("the overview chart's day tooltip", () => {
     expect(out).toContain("2 sales could not be converted")
   })
 
-  it("summarises markers in one line each", () => {
-    const out = text(render({ sales: 3, mentions: 1 }))
-    expect(out).toContain("3 sales")
-    expect(out).toContain("1 mention")
-  })
-
-  it("summarises notes in a line of their own, after sales and mentions", () => {
-    const one = text(render({ sales: 1, mentions: 1, notes: 1 }))
+  it("summarises notes in a line of their own, after mentions", () => {
+    const one = text(render({ mentions: 1, notes: 1 }))
     expect(one).toContain("1 note")
     expect(one.indexOf("1 mention")).toBeLessThan(one.indexOf("1 note"))
     expect(text(render({ notes: 2 }))).toContain("2 notes")
@@ -106,8 +123,7 @@ describe("the overview chart's day tooltip", () => {
   })
 
   it("draws the chart's glyphs in their dark-surface variant, filled, not hollow", () => {
-    const html = render({ sales: 3, mentions: 1 })
-    expect(html).toContain(renderToStaticMarkup(createElement(SaleGlyph, { tone: "dark" })))
+    const html = render({ mentions: 1 })
     expect(html).toContain(renderToStaticMarkup(createElement(MentionGlyph, { tone: "dark" })))
     // The light-surface glyph's dark fill disappears on the tooltip and leaves
     // only its white ring.
@@ -137,18 +153,6 @@ describe("the overview chart's day tooltip", () => {
 
   it("has no faces without authors", () => {
     expect(render({ mentions: 2 })).not.toContain("<img")
-  })
-
-  it("puts up to three buyer faces before the sale count", () => {
-    const html = render({ sales: 3, saleVisitors: ["anon_a", "anon_b", "anon_c", "anon_d"] })
-    // Before hydration each face is its 16px placeholder disc.
-    const faces = html.match(/width:16px;height:16px/g) ?? []
-    expect(faces.length).toBe(3)
-    expect(html.lastIndexOf("width:16px;height:16px")).toBeLessThan(html.indexOf("3 sales"))
-  })
-
-  it("has no buyer faces when no sale matched a visitor", () => {
-    expect(render({ sales: 2 })).not.toContain("width:16px;height:16px")
   })
 
   it("adds a Previous line under each series, named by the previous bucket's date", () => {

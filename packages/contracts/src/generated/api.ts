@@ -11875,6 +11875,17 @@ export interface paths {
          *     `unconverted_count` per bucket lets a chart mark a bucket whose total is
          *     incomplete without a second request; the per-currency amounts are on the
          *     summary, which is the only surface that can act on them.
+         *
+         *     **Each bucket's charge gross is split into new and recurring.**
+         *     `recurring_gross_minor` is the part renewals and plan changes brought,
+         *     by the purchase kind the subscription invoice join gives each charge
+         *     (the rule `recurring_revenue_minor` on `/revenue/attribution` uses, so
+         *     the two agree exactly); the rest of `charge_gross_minor` is new revenue,
+         *     one-off purchases and first subscription payments. It follows `filters`
+         *     like every other measure. The split is read from the transactions
+         *     rather than the rollups, so it is `null` (never zero) on a range longer
+         *     than 400 days, and on every bucket when that read failed, which
+         *     `meta.partial` then says.
          */
         get: operations["getRevenueTimeseries"];
         put?: never;
@@ -18094,6 +18105,22 @@ export interface components {
             dispute_count: number;
             /** Format: int64 */
             unconverted_count: number;
+            /**
+             * Format: int64
+             * @description The part of `charge_gross_minor` from subscription renewals and plan
+             *     changes: converted charges whose purchase kind (the invoice join of
+             *     `/revenue/subscriptions/summary`) is neither a new subscription nor
+             *     a one-off purchase. `charge_gross_minor - recurring_gross_minor` is
+             *     new revenue. A trial's start order is worth nothing and adds to
+             *     neither; a charge whose invoice has not been seen yet reads as a
+             *     one-off until it is. Refunds, disputes and fees are not split:
+             *     they are their own measures, and a refund often belongs to a charge
+             *     in another bucket.
+             *
+             *     `null` when the split was not read: a range longer than 400 days
+             *     (the transaction-level cap), or a failed read (`meta.partial`).
+             */
+            recurring_gross_minor: number | null;
         };
         RevenueTimeseriesResponse: {
             meta: components["schemas"]["AnalyticsMeta"];

@@ -54,6 +54,9 @@ const world = {
   subscriptionDayRows: [] as Record<string, unknown>[],
   purchaseKindRows: [] as Record<string, unknown>[],
   purchaseKindsFail: false,
+  /** `analytics.revenue_recurring_*`: the recurring part of each bucket. */
+  recurringRows: [] as Record<string, unknown>[],
+  recurringFails: false,
 }
 
 vi.mock('@openanalytics/postgres', async (importOriginal) => {
@@ -145,7 +148,22 @@ function buildApp(userId: string | null) {
       } else if (operation.startsWith('analytics.revenue_summary')) {
         rows = world.summaryRow === null ? [] : [world.summaryRow]
       } else if (operation.startsWith('analytics.revenue_timeseries')) {
-        rows = [{ bucket: '2026-07-20 10:00:00', ...(world.summaryRow ?? {}) }]
+        rows = [
+          { bucket: '2026-07-20 10:00:00', ...(world.summaryRow ?? {}) },
+          { bucket: '2026-07-20 11:00:00', ...(world.summaryRow ?? {}) },
+        ]
+      } else if (operation.startsWith('analytics.revenue_recurring')) {
+        if (world.recurringFails) return Promise.reject(new Error('gateway said no'))
+        rows = world.recurringRows
+      } else if (operation === 'analytics.filtered_revenue_timeseries_hour') {
+        rows = [
+          {
+            bucket: '2026-07-20 10:00:00.000',
+            ...SUMMARY_ROW,
+            charge_gross_minor: '70000',
+            recurring_gross_minor: '25000',
+          },
+        ]
       } else if (operation === 'analytics.revenue_unconverted') {
         if (world.unconvertedFails) return Promise.reject(new Error('gateway said no'))
         rows = world.unconvertedRows
@@ -264,6 +282,8 @@ beforeEach(() => {
   world.subscriptionDayRows = []
   world.purchaseKindRows = []
   world.purchaseKindsFail = false
+  world.recurringRows = []
+  world.recurringFails = false
   freshnessRows.value = [{ watermark: '2026-07-20 09:00:00.000', buckets: '5' }]
   world.attributionState = {
     siteId: SITE,
@@ -974,6 +994,66 @@ describe('timeseries', () => {
     expect(body.series[0]?.bucket).toBe('2026-07-20T10:00:00.000Z')
     expect(body.series[0]?.net_minor).toBe(91_000)
     expect(body.series[0]?.currency).toBe('USD')
+  })
+
+  type Series = {
+    meta: { partial: boolean }
+    series: { bucket: string; charge_gross_minor: number; recurring_gross_minor: number | null }[]
+  }
+
+  it('splits each bucket: the recurring part beside the gross, zero where there was none', async () => {
+    world.recurringRows = [{ bucket: '2026-07-20 10:00:00.000', recurring_gross_minor: '45000' }]
+    const response = await get(`/v1/sites/${SITE}/revenue/timeseries?${RANGE}`)
+    expect(response.status).toBe(200)
+    // The same grain and zone as the buckets it splits.
+    expect(gatewayCalls).toContain('analytics.revenue_recurring_hour')
+    expect(gatewayParams['analytics.revenue_recurring_hour']).toMatchObject({
+      site_id: SITE,
+      from: '2026-07-20T00:00:00.000Z',
+      to: '2026-07-21T00:00:00.000Z',
+      timezone: 'UTC',
+    })
+    const body = (await response.json()) as Series
+    expect(body.series.map((point) => point.recurring_gross_minor)).toEqual([45_000, 0])
+    expect(body.series[0]?.charge_gross_minor).toBe(120_000)
+    expect(body.meta.partial).toBe(false)
+  })
+
+  it('says it could not split, never that nothing recurred, when the recurring read fails', async () => {
+    world.recurringFails = true
+    const response = await get(`/v1/sites/${SITE}/revenue/timeseries?${RANGE}`)
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as Series
+    expect(body.series.map((point) => point.recurring_gross_minor)).toEqual([null, null])
+    expect(body.series[0]?.charge_gross_minor).toBe(120_000)
+    expect(body.meta.partial).toBe(true)
+  })
+
+  it('does not split a range longer than the fact reads may scan', async () => {
+    const response = await get(
+      `/v1/sites/${SITE}/revenue/timeseries?from=2024-01-01T00:00:00.000Z&to=2026-07-20T00:00:00.000Z&timezone=UTC`,
+    )
+    expect(response.status).toBe(200)
+    expect(gatewayCalls).toContain('analytics.revenue_timeseries_day')
+    expect(gatewayCalls.some((operation) => operation.includes('recurring'))).toBe(false)
+    const body = (await response.json()) as Series
+    expect(body.series.every((point) => point.recurring_gross_minor === null)).toBe(true)
+    // By design, not a failure.
+    expect(body.meta.partial).toBe(false)
+  })
+
+  it('takes a filtered bucket’s recurring part from the filtered read itself', async () => {
+    const US = encodeURIComponent(
+      JSON.stringify([{ dimension: 'country', operator: 'is', values: ['US'] }]),
+    )
+    const response = await get(`/v1/sites/${SITE}/revenue/timeseries?${RANGE}&filters=${US}`)
+    expect(response.status).toBe(200)
+    expect(gatewayCalls).toContain('analytics.filtered_revenue_timeseries_hour')
+    expect(gatewayCalls.some((operation) => operation.includes('revenue_recurring'))).toBe(false)
+    const body = (await response.json()) as Series
+    expect(body.series).toEqual([
+      expect.objectContaining({ charge_gross_minor: 70_000, recurring_gross_minor: 25_000 }),
+    ])
   })
 
   it('refuses a minute resolution at the edge', async () => {

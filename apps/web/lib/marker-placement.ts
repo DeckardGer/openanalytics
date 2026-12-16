@@ -9,7 +9,8 @@
  *
  * The stack sits on the line: above its point, with a small dot on the line.
  * A stack of faces stands on a 1px stem, 12px long; small marks (a dense
- * chart's glyphs, a lone note's flag) sit 4px above the point with no stem.
+ * chart's glyphs, a bucket of `stemless` kinds) sit 4px above the point with
+ * no stem.
  * Near the top of the plot the stack flips below the point; a stack too tall
  * for either side is clamped inside the plot. Where the line has no value,
  * the stack sits on the plot's bottom.
@@ -64,8 +65,8 @@ export interface MarkerGeometry {
 
 /**
  * Whether a bucket's stack stands on a stem: in faces mode, unless every
- * mark in it is one that stands on its own (`stemless`: a note's flag has a
- * pole of its own). A dense chart's glyphs never do; they sit close enough
+ * mark in it is one that stands on its own (`stemless`: a mark with a pole
+ * of its own). A dense chart's glyphs never do; they sit close enough
  * to their point to read without one.
  */
 export function markerHasStem(

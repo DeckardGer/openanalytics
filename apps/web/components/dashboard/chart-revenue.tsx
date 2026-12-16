@@ -20,6 +20,7 @@ import {
 import {
   loadChartRevenue,
   revenueBarMax,
+  revenueBarParts,
   type ChartGrain,
   type ChartRevenueDeps,
   type RevenueModel,
@@ -29,7 +30,9 @@ import { MOCK_REVENUE_TIMESERIES } from "@/lib/mock";
 
 /**
  * Revenue bars behind the overview chart's traffic: one bar per bucket, its
- * height the bucket's net on a scale of its own, read off a right-hand axis.
+ * height the bucket's net and refunds on a scale of its own, read off a
+ * right-hand axis. Bottom up it is new revenue, recurring revenue and the
+ * refunded part (`revenueBarParts` says how a day is shared between them).
  *
  * The rules (who may read, which grain, how days become weeks, which currency)
  * live in `lib/chart-revenue.ts`; this file is the read and the drawing.
@@ -40,7 +43,7 @@ import { MOCK_REVENUE_TIMESERIES } from "@/lib/mock";
 /* ------------------------------------------------------------------ */
 
 const LIVE_DEPS: ChartRevenueDeps = {
-  // Shared with the sale markers: one connection read per site, not one each.
+  // Shared with the breakdown cards: one connection read per site, not one each.
   revenueState: liveRevenueState,
   revenueTimeseries: (siteId, range, options) =>
     revenue.timeseries(siteId, range, options),
@@ -130,12 +133,82 @@ function useRevenueScale(model: RevenueModel, placement: RevenueAxisPlacement) {
 }
 
 const BAR_FILL = "var(--success)";
-const BAR_FILL_OPACITY = 0.22;
-/** As the chart's main series the bars carry the weight a traffic area does. */
-const PRIMARY_BAR_FILL_OPACITY = 0.55;
-const REFUND_STROKE = "var(--muted-foreground)";
+/**
+ * The bar's weight behind the traffic, and as the chart's main series (the
+ * Revenue tile pressed), where it carries the weight a traffic area does: new
+ * revenue's fill, recurring revenue's lighter fill of the same green, the
+ * refunded part's lighter tint still, and that part's dashed outline.
+ */
+const BAR_TONE = {
+  secondary: { fill: 0.22, recurringFill: 0.12, refundFill: 0.07, refundStroke: 0.6 },
+  primary: { fill: 0.55, recurringFill: 0.3, refundFill: 0.14, refundStroke: 0.85 },
+} as const;
 /** At most this wide, and never more than 60% of a bucket. */
 const MAX_BAR_WIDTH = 24;
+/** The bar's outer top corners. */
+const BAR_RADIUS = 2;
+/** A new or recurring part never shrinks below this, so a sliver still shows. */
+const MIN_PART_HEIGHT = 2;
+/** A refunded part never shrinks below this, so its dashed top still shows. */
+const MIN_REFUND_HEIGHT = 3;
+
+const round = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * A bar's outline from `bottom` up to `top`, with only its top corners
+ * rounded, and left open along the bottom: a fill closes it, a stroke
+ * draws the sides and the top and never a line across the bar.
+ */
+function barOutline(x: number, width: number, top: number, bottom: number, radius: number): string {
+  const r = round(Math.max(0, Math.min(radius, width / 2, bottom - top)));
+  const [l, rt, t, b] = [round(x), round(x + width), round(top), round(bottom)];
+  if (r === 0) return `M${l},${b} V${t} H${rt} V${b}`;
+  return (
+    `M${l},${b} V${round(top + r)} A${r},${r} 0 0 1 ${round(x + r)},${t} ` +
+    `H${round(x + width - r)} A${r},${r} 0 0 1 ${rt},${round(top + r)} V${b}`
+  );
+}
+
+/**
+ * One bucket's bar as one shape in up to three parts, stacked from the
+ * baseline: new revenue, recurring revenue straight on top of it, and the
+ * refunded part on top of that. Heights are in pixels; a part of height 0 is
+ * not there and is null. Only the topmost part's outer corners are round, so
+ * every joint is square and the parts read as one bar. A part that is there
+ * but under a pixel or two keeps a minimum height (the refund a little more,
+ * for its dashed top), and the parts above it still stand on it.
+ */
+export function revenueBarShape({
+  x,
+  width,
+  baseline,
+  newHeight,
+  recurringHeight,
+  refundHeight,
+}: {
+  x: number;
+  width: number;
+  baseline: number;
+  newHeight: number;
+  recurringHeight: number;
+  refundHeight: number;
+}): { new: string | null; recurring: string | null; refund: string | null } {
+  const heights = [
+    newHeight > 0 ? Math.max(newHeight, MIN_PART_HEIGHT) : 0,
+    recurringHeight > 0 ? Math.max(recurringHeight, MIN_PART_HEIGHT) : 0,
+    refundHeight > 0 ? Math.max(refundHeight, MIN_REFUND_HEIGHT) : 0,
+  ];
+  const topmost = heights.findLastIndex((height) => height > 0);
+  let bottom = baseline;
+  const [fresh, recurring, refund] = heights.map((height, index) => {
+    if (height === 0) return null;
+    const top = bottom - height;
+    const path = barOutline(x, width, top, bottom, index === topmost ? BAR_RADIUS : 0);
+    bottom = top;
+    return path;
+  });
+  return { new: fresh ?? null, recurring: recurring ?? null, refund: refund ?? null };
+}
 
 const SERIES_PHASES = new Set(["revealing", "ready", "exitingReady"]);
 
@@ -156,8 +229,7 @@ export function RevenueBars({
   const { data, xAccessor, xScale, innerWidth, columnWidth, chartPhase } =
     useChartStable();
   const yScale = useRevenueScale(model, placement);
-  const fillOpacity =
-    placement === "primary" ? PRIMARY_BAR_FILL_OPACITY : BAR_FILL_OPACITY;
+  const tone = BAR_TONE[placement];
   if (!SERIES_PHASES.has(chartPhase) || model.buckets.size === 0) return null;
 
   const slot = columnWidth > 0 ? columnWidth : innerWidth;
@@ -175,43 +247,51 @@ export function RevenueBars({
         const date = xAccessor(point);
         const bucket = model.buckets.get(date.getTime());
         if (!bucket) return null;
-        // Negative net (refunds over charges) clamps at zero; the refund
-        // outline still shows what went back.
-        const net = Math.max(0, bucket.netMinor);
-        const refund = Math.max(0, bucket.refundMinor);
-        if (net === 0 && refund === 0) return null;
+        // Negative net (refunds over charges) has no kept part; the refunded
+        // part still shows what went back.
+        const parts = revenueBarParts(bucket);
+        const kept = parts.newMinor + parts.recurringMinor;
+        if (kept + parts.refundMinor <= 0) return null;
         const centre = xScale(date) ?? 0;
         // The plot runs edge to edge: keep the first and last bars whole.
         const x = Math.min(Math.max(centre - barWidth / 2, 0), innerWidth - barWidth);
-        const netTop = yScale(net) ?? baseline;
-        const refundTop = yScale(net + refund) ?? netTop;
+        const at = (minor: number) => yScale(minor) ?? baseline;
+        const shape = revenueBarShape({
+          x,
+          width: barWidth,
+          baseline,
+          newHeight: parts.newMinor > 0 ? baseline - at(parts.newMinor) : 0,
+          recurringHeight: parts.recurringMinor > 0 ? at(parts.newMinor) - at(kept) : 0,
+          refundHeight: parts.refundMinor > 0 ? at(kept) - at(kept + parts.refundMinor) : 0,
+        });
         return (
-          <g key={bucket.startMs}>
-            {net > 0 ? (
-              <rect
+          <g data-revenue-bar="" key={bucket.startMs}>
+            {shape.new ? (
+              <path d={shape.new} fill={BAR_FILL} fillOpacity={tone.fill} />
+            ) : null}
+            {shape.recurring ? (
+              // Renewals and plan changes: the same bar continuing up in a
+              // lighter green, solid, since it is money kept.
+              <path
+                d={shape.recurring}
+                data-revenue-recurring=""
                 fill={BAR_FILL}
-                fillOpacity={fillOpacity}
-                height={Math.max(1, baseline - netTop)}
-                rx={2}
-                width={barWidth}
-                x={x}
-                y={netTop}
+                fillOpacity={tone.recurringFill}
               />
             ) : null}
-            {refund > 0 ? (
-              // A refund is money that left: an outline, never a fill, so it
-              // can't be read as income.
-              <rect
-                fill="none"
-                height={Math.max(1, netTop - refundTop - 1)}
-                rx={2}
-                stroke={REFUND_STROKE}
+            {shape.refund ? (
+              // Money that went back: the same bar continuing up, in a light
+              // tint of its green behind a dashed outline, so it can't be
+              // read as income kept.
+              <path
+                d={shape.refund}
+                data-revenue-refund=""
+                fill={BAR_FILL}
+                fillOpacity={tone.refundFill}
+                stroke={BAR_FILL}
                 strokeDasharray="3 2"
-                strokeOpacity={0.7}
+                strokeOpacity={tone.refundStroke}
                 strokeWidth={1}
-                width={Math.max(1, barWidth - 1)}
-                x={x + 0.5}
-                y={refundTop + 0.5}
               />
             ) : null}
           </g>

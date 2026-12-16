@@ -23,7 +23,7 @@ import type {
   RevenueFilterMeta,
   SiteRole,
 } from "./api";
-import { hasRevenueAccess, type ChartMarkerDeps } from "./chart-markers";
+import { hasRevenueAccess, type RevenueStateRead } from "./chart-markers";
 import { formatMoney, formatMoneyCompact } from "./currencies";
 import { referrerLabel } from "./source-rows";
 
@@ -288,7 +288,7 @@ export function seeAllColumns(cut: SeeAllCut, revenue: boolean): string[] {
 }
 
 export type RowRevenueDeps = {
-  revenueState: ChartMarkerDeps["revenueState"];
+  revenueState: RevenueStateRead;
   attribution: (
     siteId: string,
     range: AnalyticsRange,

@@ -1196,8 +1196,27 @@ Found in review of the release candidate, in features this release adds.
   every five. The first sale alert after connecting can be five minutes late;
   nothing in between is skipped.
 
+- **The overview chart's refunds and notes look like the rest of it.** A day
+  with refunds is one revenue bar: the kept revenue solid, the refunded part
+  continuing on top in a light green behind a dashed outline. A note is the
+  app's flag icon, centred on its day, and on a stem like a mention's face.
+- **A day's revenue bar splits new from recurring.** From the bottom up: new
+  revenue (one-off purchases and first subscription payments) in the solid
+  green, recurring revenue (renewals and plan changes) in a lighter green,
+  then the refunded part. The bar is as tall as before; the tooltip prints
+  New, Recurring, Refunded and Fees under net. The revenue timeseries
+  (`/v1/sites/{site_id}/revenue/timeseries` and `/v1/read`) gains
+  `recurring_gross_minor` per bucket, by the same purchase-kind rule as
+  revenue by source's `recurring_revenue_minor`, following the filters; it
+  is `null` on a range over 400 days or when its read failed.
+- **The overview chart no longer marks sales.** The revenue bars are the
+  money; a sale's face on most days crowded them and led nowhere. Mentions
+  and notes stay.
+
 #### Fixed
 
+- **Hovering a note popover on the overview chart no longer throws the
+  crosshair back to the chart's first day.**
 - **An application reads revenue only when its authorization carries
   `revenue:read`.** The Search Console landing pages on
   `/v1/sites/{site_id}/marketing/search-console/landing-pages` open to an

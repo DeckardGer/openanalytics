@@ -837,7 +837,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'revenue_timeseries',
     title: 'Revenue Timeseries',
     description:
-      'The same revenue measures bucketed over time, one point per hour or per day, for trends. Same currency, minor-unit and owner-only rules as revenue_summary, and the same `meta.revenue.connection_status` caveat. It returns no customer, order or transaction identifiers; individual transactions are not readable from any tool.',
+      'The same revenue measures bucketed over time, one point per hour or per day, for trends. Each point also has `recurring_gross_minor`, the part of its gross from renewals and plan changes (the rest is new revenue), or null when the split was not read. Same currency, minor-unit and owner-only rules as revenue_summary, and the same `meta.revenue.connection_status` caveat. It returns no customer, order or transaction identifiers; individual transactions are not readable from any tool.',
     path: '/read/revenue/timeseries',
     params: [...RANGE_PARAMS, REVENUE_RESOLUTION_PARAM, REVENUE_FILTERS_PARAM],
     needsSite: true,

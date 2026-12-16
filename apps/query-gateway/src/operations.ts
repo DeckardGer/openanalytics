@@ -5057,6 +5057,102 @@ const subscriptionOperations: readonly QueryOperation[] = [
 ]
 
 // ---------------------------------------------------------------------------
+// The recurring part of each revenue bucket: how much of a bucket's charge
+// gross was renewals and plan changes, so a chart can split a day's revenue
+// into new and recurring.
+//
+// The rollups cannot answer it: `revenue_15m` / `revenue_1d` are keyed by
+// (site, bucket) with no purchase kind, and a charge's kind comes from an
+// invoice that can land after the bucket was computed. So this reads the money
+// facts with the invoice join, exactly as revenue by source does, and its
+// recurring rule is that read's own `is_conversion = 0`: a charge that is
+// neither a new subscription nor a one-off purchase (renewal, plan change, or
+// a trial's start order, which is worth nothing). The two therefore agree to
+// the minor unit. Only converted, money-moving charges count: the same charges
+// the rollup's `charge_gross_minor` adds up, so recurring never exceeds it.
+//
+// Buckets mirror the timeseries reads (UTC day, local day, local hour) and
+// only buckets with a recurring charge are returned; the api fills the rest
+// with zero. A fact scan, so the hour-rollup cap: a longer range gets no split.
+// The filtered twin is not here: `filtered_revenue_timeseries_*` already reads
+// the facts, so it carries `recurring_gross_minor` itself.
+// ---------------------------------------------------------------------------
+
+/** The charges that count as recurring revenue; `cur` is `ATTRIBUTION_CHARGE_FACTS`. */
+const RECURRING_CHARGE_ELIGIBLE = [
+  ...ATTRIBUTION_CHARGE_ELIGIBLE,
+  "cur.conversion_source != 'unavailable'",
+  'cur.is_conversion = 0',
+]
+
+function defineRevenueRecurring(definition: {
+  id: string
+  summary: string
+  bucketExpr: string
+  alignment: RangeAlignment
+  withTimezone: boolean
+  maxRows: number
+}): QueryOperation {
+  return defineOperation({
+    id: definition.id,
+    summary: definition.summary,
+    requiresSiteScope: true,
+    params: rangeParamsSchema({
+      maxRangeMs: MAX_SPAN_HOUR_MS,
+      alignment: definition.alignment,
+      withTimezone: definition.withTimezone,
+      withLimit: false,
+    }),
+    sql: [
+      'SELECT',
+      `  ${definition.bucketExpr} AS bucket,`,
+      '  sum(cur.reporting_gross_minor) AS recurring_gross_minor',
+      'FROM (',
+      ATTRIBUTION_CHARGE_FACTS,
+      ') AS cur',
+      `WHERE ${RECURRING_CHARGE_ELIGIBLE.join('\n  AND ')}`,
+      'GROUP BY bucket',
+      'ORDER BY bucket',
+    ].join('\n'),
+    maxRows: definition.maxRows,
+    bind: (params: Record<string, unknown>) => ({
+      site_id: params['site_id'] as string,
+      from: toClickHouseInstant(params['from'] as string),
+      to: toClickHouseInstant(params['to'] as string),
+      ...(definition.withTimezone ? { tz: params['timezone'] as string } : {}),
+    }),
+  })
+}
+
+/** One per revenue timeseries read, at the same grain and in the same zone. */
+const revenueRecurringOperations: readonly QueryOperation[] = [
+  defineRevenueRecurring({
+    id: 'analytics.revenue_recurring_hour',
+    summary: 'Renewal and plan-change charge gross per timezone-local hour.',
+    bucketExpr: bucketUtc('toStartOfHour(cur.occurred_at, {tz:String})'),
+    alignment: 'quarter',
+    withTimezone: true,
+    maxRows: 2_300,
+  }),
+  defineRevenueRecurring({
+    id: 'analytics.revenue_recurring_day',
+    summary: 'Renewal and plan-change charge gross per UTC day.',
+    bucketExpr: bucketUtc('toStartOfDay(cur.occurred_at)'),
+    alignment: 'day',
+    withTimezone: false,
+    maxRows: 500,
+  }),
+  defineRevenueRecurring({
+    id: 'analytics.revenue_recurring_day_local',
+    summary: 'Renewal and plan-change charge gross per timezone-local day.',
+    bucketExpr: bucketUtc('toStartOfDay(cur.occurred_at, {tz:String})'),
+    alignment: 'quarter',
+    withTimezone: true,
+    maxRows: 500,
+  }),
+]
+
+// ---------------------------------------------------------------------------
 // Customer lifetime value (Perier fork).
 //
 // Five families of read over one customer table built at read time:
@@ -8349,7 +8445,9 @@ const FILTERED_REVENUE_FACTS = [
   '    argMax(re.reporting_gross_minor, re.version) AS gross,',
   '    argMax(re.reporting_net_minor, re.version) AS net,',
   '    argMax(re.conversion_source, re.version) AS conversion_source,',
-  '    argMax(re.parent_object_id, re.version) AS parent_object_id',
+  '    argMax(re.parent_object_id, re.version) AS parent_object_id,',
+  // For the purchase-kind join of the filtered timeseries' recurring part.
+  '    argMax(re.order_id, re.version) AS order_id',
   '  FROM revenue_events AS re',
   '  WHERE re.site_id = {site_id:UUID}',
   "    AND re.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
@@ -8376,12 +8474,19 @@ const REVENUE_MOVED = "cur.status NOT IN ('failed', 'canceled', 'cancelled')"
  *   * an early-fraud warning is a dispute with no money.
  *
  * `o.effect` is the dispute's: 1 withdrawn, 2 reinstated, 0 none.
+ *
+ * A bucketed read also carries `recurring_gross_minor`, the part of the
+ * bucket's charge gross renewals and plan changes brought, by the same
+ * invoice join and rule as `revenue_recurring_*` (and revenue by source's
+ * `recurring_revenue_minor`). A range total has no use for it and skips the
+ * join.
  */
 function filteredRevenueMeasuresSql(bucketExpr: string | null): string {
   const back = "(o.kind = 'refund' OR (o.kind = 'dispute' AND o.effect = 1))"
+  const bucketed = bucketExpr !== null
   return [
     'SELECT',
-    ...(bucketExpr === null ? [] : [`  ${bucketExpr} AS bucket,`]),
+    ...(bucketed ? [`  ${bucketExpr} AS bucket,`] : []),
     "  sumIf(o.gross, o.conv = 1 AND o.kind = 'charge') AS charge_gross_minor,",
     "  sumIf(o.gross, o.conv = 1 AND o.kind = 'refund') AS refund_minor,",
     "  sumIf(o.gross, o.conv = 1 AND o.kind = 'dispute' AND o.effect != 0) AS dispute_withdrawn_minor,",
@@ -8391,6 +8496,11 @@ function filteredRevenueMeasuresSql(bucketExpr: string | null): string {
     "  countIf(o.conv = 1 AND o.kind = 'charge') AS charge_count,",
     "  countIf(o.conv = 1 AND o.kind = 'refund') AS refund_count,",
     "  countIf(o.conv = 1 AND o.kind = 'dispute') AS dispute_count,",
+    ...(bucketed
+      ? [
+          "  sumIf(o.gross, o.conv = 1 AND o.kind = 'charge' AND o.recurring = 1) AS recurring_gross_minor,",
+        ]
+      : []),
     '  countIf(o.conv = 0) AS unconverted_count',
     'FROM (',
     '  SELECT',
@@ -8399,16 +8509,25 @@ function filteredRevenueMeasuresSql(bucketExpr: string | null): string {
     '    toInt64(cur.gross) AS gross,',
     '    toInt64(cur.net) AS net,',
     "    toUInt8(cur.conversion_source != 'unavailable') AS conv,",
+    // Not a new subscription or a one-off: revenue by source's `is_conversion = 0`.
+    ...(bucketed
+      ? [
+          `    toUInt8(${purchaseKindExpr('cur.object_kind')} NOT IN ('new', 'one_off')) AS recurring,`,
+        ]
+      : []),
     "    toUInt8(multiIf(cur.object_kind != 'dispute', 0, cur.status = 'won', 2, startsWith(cur.status, 'warning_'), 0, 1)) AS effect",
     '  FROM (',
     FILTERED_REVENUE_FACTS.replace(/^/gm, '  '),
     '  ) AS cur',
+    ...(bucketed
+      ? purchaseKindJoins('cur.object_id', 'cur.order_id').map((line) => `  ${line}`)
+      : []),
     `  WHERE ${REVENUE_MOVED}`,
     `    AND ${REVENUE_PAYMENT_KEY} IN (`,
     indentSql(revenueSelectedPaymentsSql(), '      '),
     '    )',
     ') AS o',
-    ...(bucketExpr === null ? [] : ['GROUP BY bucket', 'ORDER BY bucket']),
+    ...(bucketed ? ['GROUP BY bucket', 'ORDER BY bucket'] : []),
   ].join('\n')
 }
 
@@ -9551,6 +9670,7 @@ const OPERATIONS: readonly QueryOperation[] = [
   ...revenueOperations,
   ...revenueAttributionOperations,
   ...subscriptionOperations,
+  ...revenueRecurringOperations,
   ...lifetimeValueOperations,
   ...searchConsoleOperations,
   ...siteCardOperations,

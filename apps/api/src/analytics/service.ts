@@ -2891,7 +2891,7 @@ export class AnalyticsService {
     const range = { from: resolved.effectiveFrom, to: resolved.effectiveTo }
     const filter = await this.#revenueFilter(req, range)
 
-    const [primary, freshness, leftOut] = await Promise.all([
+    const [primary, freshness, leftOut, recurring] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
         filter === null
           ? resolved.timeseriesOperation
@@ -2906,6 +2906,8 @@ export class AnalyticsService {
       ),
       this.#freshness(req.siteId, req.cacheEpoch, null),
       filter === null ? null : this.#revenueLeftOut(req, range),
+      // A filtered read already carries its own split.
+      filter === null ? this.#queryRevenueRecurring(req, resolved, range) : null,
     ])
 
     return {
@@ -2919,13 +2921,64 @@ export class AnalyticsService {
           comparisonRange: null,
           truncated: primary.meta.truncated,
           cached: primary.meta.cached,
+          partial: recurring?.degraded === true,
         }),
         revenue: this.#revenueMeta(req.connection, leftOut),
       },
-      series: primary.rows.map((row) => ({
-        bucket: bucketToIso(row['bucket']),
-        ...mapRevenueTotals(row, req.reportingCurrency),
-      })),
+      series: primary.rows.map((row) => {
+        const bucket = bucketToIso(row['bucket'])
+        return {
+          bucket,
+          ...mapRevenueTotals(row, req.reportingCurrency),
+          recurring_gross_minor:
+            recurring === null
+              ? num(row['recurring_gross_minor'])
+              : recurring.byBucket === null
+                ? null
+                : (recurring.byBucket.get(bucket) ?? 0),
+        }
+      }),
+    }
+  }
+
+  /**
+   * The recurring part of each bucket of an unfiltered timeseries, keyed by
+   * the bucket's ISO instant; only buckets with a recurring charge come back,
+   * so a missing one is zero.
+   *
+   * The rollups have no purchase kind, so this is a fact read (the invoice
+   * join revenue by source uses) at the timeseries' own grain and zone. Over
+   * the fact reads' span cap it is not asked at all, and a failure degrades
+   * like the unconverted remainder: the buckets still answer, their split is
+   * `null` rather than zero, and `partial` says why.
+   */
+  async #queryRevenueRecurring(
+    req: RevenueTimeseriesRequest,
+    resolved: { recurringOperation: string; withTimezone: boolean },
+    range: { from: string; to: string },
+  ): Promise<{ byBucket: Map<string, number> | null; degraded: boolean }> {
+    const spanMs = Date.parse(range.to) - Date.parse(range.from)
+    if (spanMs > REVENUE_ATTRIBUTION_MAX_SPAN_DAYS * 86_400_000) {
+      return { byBucket: null, degraded: false }
+    }
+    try {
+      const result = await this.#gateway.query<Record<string, unknown>>(
+        resolved.recurringOperation,
+        {
+          site_id: req.siteId,
+          ...range,
+          ...(resolved.withTimezone ? { timezone: req.timezone } : {}),
+        },
+        { cacheEpoch: req.cacheEpoch },
+      )
+      return {
+        byBucket: new Map(
+          result.rows.map((row) => [bucketToIso(row['bucket']), num(row['recurring_gross_minor'])]),
+        ),
+        degraded: false,
+      }
+    } catch {
+      return { byBucket: null, degraded: true }
     }
   }
 
@@ -3872,9 +3925,10 @@ export class AnalyticsService {
 }
 
 /**
- * Longest range the revenue breakdown serves. The gateway's own cap is the
- * hour-rollup span (`MAX_SPAN_HOUR_DAYS`, 400 days by default); this is the
- * same number, refused here by name before the gateway sees it.
+ * Longest range the revenue breakdown serves, and the longest a timeseries'
+ * new/recurring split is read for. The gateway's own cap is the hour-rollup
+ * span (`MAX_SPAN_HOUR_DAYS`, 400 days by default); this is the same number,
+ * refused here by name before the gateway sees it.
  */
 const REVENUE_ATTRIBUTION_MAX_SPAN_DAYS = 400
 const QUARTER_HOUR_MS = 15 * 60_000

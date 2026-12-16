@@ -1076,14 +1076,16 @@ const mockSale = (
 };
 
 /**
- * Charges for the chart's sale markers, newest first. One is unconverted EUR.
- * Each carries its buyer's anonymous id for that day: the two paying visitors'
- * where they fit, a buyer of their own otherwise, and one that matched no
- * visitor and keeps the diamond.
+ * The mock charges behind the chart's revenue bars and the attribution cuts,
+ * newest first. One is unconverted EUR. Each carries its buyer's anonymous id
+ * for that day: the two paying visitors' where they fit, a buyer of their own
+ * otherwise, and one that matched no visitor.
  */
-export const MOCK_SALES: RevenueTransaction[] = [
+const MOCK_SALES: RevenueTransaction[] = [
   mockSale(1, 28, 10, 4_900, { purchase_kind: "renewal", visitor: "v_mock_payer_one" }),
   mockSale(2, 22, 13, 19_900, { product_name: "Team", visitor: "v_mock_payer_two" }),
+  // An upgrade the same day: new and recurring revenue in one bar.
+  mockSale(8, 22, 9, 10_000, { purchase_kind: "plan_change", product_name: "Team" }),
   mockSale(3, 21, 19, 4_900, { visitor: "v_mock_buyer_june21_a" }),
   mockSale(4, 21, 17, 4_900, { visitor: "v_mock_buyer_june21_b" }),
   mockSale(5, 21, 15, 4_500, {
@@ -1101,17 +1103,22 @@ export const MOCK_SALES: RevenueTransaction[] = [
     reporting: { amount_minor: 4_900 - 172 - 2_000, currency: "USD" },
     visitor: "v_mock_buyer_june14",
   }),
+  // A first purchase on the day of that refund: new, recurring and refunded
+  // in one bar.
+  mockSale(9, 14, 7, 9_900, { visitor: "v_mock_buyer_june14_b" }),
   // Matched no visitor: nothing a match would fill in (no signal, no
-  // confidence, no buyer id), so no face and the diamond stays.
+  // confidence, no buyer id).
   mockSale(7, 4, 12, 4_900, { matched_via: "none", confidence: "none", visitor: null }),
 ];
 
 /**
- * The chart's revenue bars, derived from `MOCK_SALES` so a bar and the sale
- * markers under it always agree: one point per UTC day that had a sale, in the
+ * The chart's revenue bars, derived from `MOCK_SALES` so the bars and the
+ * attribution cuts agree: one point per UTC day that had a sale, in the
  * reporting currency (USD). The unconverted EUR sale adds nothing to the money
  * and counts in `unconverted_count`, and the partly refunded renewal carries
- * its refund, so mock mode shows the refund outline and the footnote.
+ * its refund, so mock mode shows the refunded part and the footnote. Renewals
+ * and plan changes are the recurring part: 28 June is renewals only, 22 June
+ * new and recurring, 14 June new, recurring and refunded.
  */
 export const MOCK_REVENUE_TIMESERIES: RevenueTimeseriesResponse = {
   meta: { ...MOCK_ANALYTICS_META, resolution: "day" },
@@ -1132,11 +1139,15 @@ export const MOCK_REVENUE_TIMESERIES: RevenueTimeseriesResponse = {
         refund_count: 0,
         dispute_count: 0,
         unconverted_count: 0,
+        recurring_gross_minor: 0,
       };
       if (sale.reporting === null) {
         point.unconverted_count += 1;
       } else {
         point.charge_gross_minor += sale.gross.amount_minor;
+        if (sale.purchase_kind === "renewal" || sale.purchase_kind === "plan_change") {
+          point.recurring_gross_minor = (point.recurring_gross_minor ?? 0) + sale.gross.amount_minor;
+        }
         point.refund_minor += sale.refund.amount_minor;
         point.refund_count += sale.refund.amount_minor > 0 ? 1 : 0;
         point.fee_minor += sale.fee.amount_minor;
@@ -1168,6 +1179,8 @@ const MOCK_SALE_TOUCHES: Record<
   // The EUR sale with no rate, from ChatGPT's app too: Direct's unconverted order.
   ch_mock_5: { referrer_domain: "", utm_source: "chatgpt.com", entry_page: "/" },
   ch_mock_6: { referrer_domain: "google.com", utm_source: "", entry_page: "/pricing" },
+  ch_mock_8: { referrer_domain: "google.com", utm_source: "", entry_page: "/pricing" },
+  ch_mock_9: { referrer_domain: "news.ycombinator.com", utm_source: "", entry_page: "/blog/why-we-left-ga" },
 };
 
 /**

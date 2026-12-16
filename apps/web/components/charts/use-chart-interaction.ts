@@ -51,6 +51,11 @@ interface ChartInteractionResult {
   interactionStyle: React.CSSProperties;
 }
 
+/** The event happened in the handler's own DOM, not in a portal of its React tree. */
+function isWithin(currentTarget: Element, target: EventTarget | null): boolean {
+  return target instanceof Node && currentTarget.contains(target);
+}
+
 export function useChartInteraction({
   xScale,
   yScale,
@@ -142,6 +147,15 @@ export function useChartInteraction({
       event: React.MouseEvent<SVGGElement> | React.TouchEvent<SVGGElement>,
       touchIndex = 0
     ): number | null => {
+      // A portal (a marker's popover, opened from the plot) bubbles its React
+      // events through this `<g>` although its DOM lives in <body>, and
+      // `localPoint` measures from the event's own target: over the popover
+      // that read as x≈0, and the crosshair jumped to the first bucket. Only
+      // the plot's own DOM moves the chart.
+      if (!isWithin(event.currentTarget, event.target)) {
+        return null;
+      }
+
       let point: { x: number; y: number } | null = null;
 
       if ("touches" in event) {
@@ -227,6 +241,11 @@ export function useChartInteraction({
 
   const handleTouchStart = useCallback(
     (event: React.TouchEvent<SVGGElement>) => {
+      // A touch in a portal (a marker's popover) is the popover's: no
+      // scrub, and no preventDefault that would swallow its taps.
+      if (!isWithin(event.currentTarget, event.target)) {
+        return;
+      }
       if (event.touches.length === 1) {
         event.preventDefault();
         const chartX = getChartX(event, 0);
@@ -270,6 +289,11 @@ export function useChartInteraction({
 
   const handleTouchMove = useCallback(
     (event: React.TouchEvent<SVGGElement>) => {
+      // A touch in a portal (a marker's popover) is the popover's: no
+      // scrub, and no preventDefault that would swallow its taps.
+      if (!isWithin(event.currentTarget, event.target)) {
+        return;
+      }
       if (event.touches.length === 1) {
         event.preventDefault();
         const chartX = getChartX(event, 0);
