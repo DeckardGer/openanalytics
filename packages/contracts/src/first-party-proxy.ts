@@ -10,18 +10,26 @@
  * drops every cross-site `sendBeacon` today — stop applying at all.
  * `scripts/blocklist-check.mjs` measures this against the real lists.
  *
- * The proxy forwards exactly four requests, and nothing else:
+ * The proxy forwards exactly four requests, each with its one method, and
+ * nothing else:
  *
- *   {prefix}/{script}              → GET  /oa.js
- *   {prefix}/v1/events             → POST /v1/events
- *   {prefix}/v1/realtime/heartbeat → POST /v1/realtime/heartbeat
- *   {prefix}/v1/tracker/config     → GET  /v1/tracker/config
+ *   GET  {prefix}/{script}              → GET  /oa.js
+ *   POST {prefix}/v1/events             → POST /v1/events               (vouched)
+ *   POST {prefix}/v1/realtime/heartbeat → POST /v1/realtime/heartbeat   (vouched)
+ *   GET  {prefix}/v1/tracker/config     → GET  /v1/tracker/config
  *
- * **It must not forward anything else.** The proxy adds the site's secret
- * `server_ingest` key to what it forwards; a catch-all forwarder would hand that
+ * **It must not forward anything else.** The proxy adds the site's secret key
+ * to the two *vouched* routes — the only two that read a visitor's address —
+ * and to nothing else: the script and the config are public, and a key on
+ * them is a key exposed for nothing. A catch-all forwarder would hand that
  * credential to every visitor who asked for some other path. The key travels
  * in its own header, never `Authorization`, so even a catch-all that reached
  * `/v1/server/*` would not authenticate there — but the allowlist is the rule.
+ *
+ * **It must not follow a redirect.** A redirect would carry the key to wherever
+ * it pointed, so every proxy talks only to the collector origin it was
+ * configured with: TLS-verified, with a 3xx (other than 304) treated as an
+ * error rather than a place to go.
  *
  * Dependency-free on purpose: `scripts/blocklist-check.mjs` imports this file
  * directly under Node's type stripping, so the paths it checks are the paths
@@ -60,6 +68,14 @@ export const FIRST_PARTY_PROXY = {
 } as const
 
 /**
+ * The largest request body a proxy reads before refusing with 413: the
+ * collector's own `EVENT_LIMITS.maxBatchBytes`, so nothing the collector would
+ * accept is refused and nothing larger is buffered. A literal here because this
+ * file imports nothing; a unit test holds the two equal.
+ */
+export const FIRST_PARTY_PROXY_MAX_BODY_BYTES = 262_144
+
+/**
  * Request headers the proxy passes from the browser to the collector, and the
  * only ones. Cookies in particular never travel: the proxy runs on the site's
  * origin, so the browser sends it the site's own cookies, and the collector has
@@ -88,14 +104,38 @@ export const FIRST_PARTY_PROXY_RETURNED_HEADERS = [
   'retry-after',
 ] as const
 
-/** The proxied path (under the prefix) → the collector path, exactly. */
+export interface FirstPartyProxyRoute {
+  /** The collector path. */
+  readonly target: string
+  /** The one method the route answers. Anything else is a 405. */
+  readonly method: 'GET' | 'POST'
+  /**
+   * Whether the proxy sends the visitor's address and its key with this route.
+   * True only for the two ingest routes, the only ones that read an address.
+   */
+  readonly vouched: boolean
+}
+
+/** The proxied path (under the prefix, with its leading slash) → its route. */
 export function firstPartyProxyRoutes(
   scriptName: string = FIRST_PARTY_PROXY.scriptName,
-): Readonly<Record<string, string>> {
+): Readonly<Record<string, FirstPartyProxyRoute>> {
   return {
-    [`/${scriptName}`]: TRACKER_ENDPOINTS.script,
-    [TRACKER_ENDPOINTS.events]: TRACKER_ENDPOINTS.events,
-    [TRACKER_ENDPOINTS.heartbeat]: TRACKER_ENDPOINTS.heartbeat,
-    [TRACKER_ENDPOINTS.config]: TRACKER_ENDPOINTS.config,
+    [`/${scriptName}`]: { target: TRACKER_ENDPOINTS.script, method: 'GET', vouched: false },
+    [TRACKER_ENDPOINTS.events]: {
+      target: TRACKER_ENDPOINTS.events,
+      method: 'POST',
+      vouched: true,
+    },
+    [TRACKER_ENDPOINTS.heartbeat]: {
+      target: TRACKER_ENDPOINTS.heartbeat,
+      method: 'POST',
+      vouched: true,
+    },
+    [TRACKER_ENDPOINTS.config]: {
+      target: TRACKER_ENDPOINTS.config,
+      method: 'GET',
+      vouched: false,
+    },
   }
 }

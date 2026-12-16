@@ -19,6 +19,7 @@ import {
   proxyScriptTag,
   proxySnippet,
   proxySnippetFile,
+  trustedCollectorOrigin,
   type ProxyPlatform,
 } from "@/lib/first-party-proxy";
 import { useAction } from "@/lib/use-api";
@@ -156,10 +157,16 @@ export function FirstPartyProxyPanel({
     setRevealed(false);
   });
 
-  const snippet = proxySnippet(platform, {
-    collector: COLLECTOR_BASE_URL || "https://c.analytics.example.com",
-    prefix: shownPrefix,
-  });
+  // The proxy sends the site's secret key to this address, so it is printed
+  // only for a configured https collector — never with a guess in its place.
+  // Mock mode has no collector, and prints the documentation host.
+  const collector = LIVE_API
+    ? trustedCollectorOrigin(COLLECTOR_BASE_URL)
+    : "https://c.analytics.example.com";
+  const snippet =
+    collector === null
+      ? null
+      : proxySnippet(platform, { collector, prefix: shownPrefix });
   const tag = proxyScriptTag({ key: siteKey, prefix: shownPrefix });
 
   return (
@@ -289,16 +296,30 @@ export function FirstPartyProxyPanel({
               </button>
             ))}
           </div>
-          <div className="relative">
-            <Code caption={proxySnippetFile(platform, shownPrefix)}>{snippet}</Code>
-            <div className="absolute right-1.5 top-0.5">
-              <CopyButton label="Copy proxy code" text={snippet} />
-            </div>
-          </div>
-          <Note>
-            It forwards exactly four paths and nothing else, and never your
-            visitors&apos; cookies.
-          </Note>
+          {snippet === null ? (
+            <Note>
+              This install has no https collector address configured
+              (NEXT_PUBLIC_COLLECTOR_URL), so there is no proxy to print: the
+              proxy sends your key to that address, and must name it exactly.
+            </Note>
+          ) : (
+            <>
+              <div className="relative">
+                <Code caption={proxySnippetFile(platform, shownPrefix)}>
+                  {snippet}
+                </Code>
+                <div className="absolute right-1.5 top-0.5">
+                  <CopyButton label="Copy proxy code" text={snippet} />
+                </div>
+              </div>
+              <Note>
+                It forwards exactly four paths, each with its one method, and
+                nothing else. Your key goes only with the two that send
+                events, only to {collector}, and never follows a redirect.
+                Your visitors&apos; cookies never leave your site.
+              </Note>
+            </>
+          )}
         </Step>
 
         <Step index={4} title="Use this tag instead of the one above">

@@ -17,15 +17,41 @@ import {
   nextRouteFile,
   proxyScriptTag,
   proxySnippet,
+  trustedCollectorOrigin,
 } from "@/lib/first-party-proxy";
 
 const page = docPage("proxy");
 export const metadata = docsMetadata(page);
 
-const COLLECTOR = COLLECTOR_BASE_URL || "https://c.analytics.example.com";
+/**
+ * The collector the snippets forward to. They carry the site's secret key
+ * there, so they are printed only for a configured https collector; without
+ * one, the page says where to find them instead of printing a guess.
+ */
+const COLLECTOR = trustedCollectorOrigin(COLLECTOR_BASE_URL);
 const PREFIX = DEFAULT_PROXY_PREFIX;
-const snippet = (platform: Parameters<typeof proxySnippet>[0]) =>
-  proxySnippet(platform, { collector: COLLECTOR, prefix: PREFIX });
+
+function ProxyCode({
+  platform,
+  caption,
+}: {
+  platform: Parameters<typeof proxySnippet>[0];
+  caption: string;
+}) {
+  if (COLLECTOR === null) {
+    return (
+      <DocNote>
+        This install has no https collector address configured, so the code is
+        not printed here. Settings, Installation prints it for your site.
+      </DocNote>
+    );
+  }
+  return (
+    <DocCode caption={caption}>
+      {proxySnippet(platform, { collector: COLLECTOR, prefix: PREFIX })}
+    </DocCode>
+  );
+}
 
 export default function ProxyDocsPage() {
   return (
@@ -60,21 +86,28 @@ export default function ProxyDocsPage() {
       <DocSection title="How it works">
         <p>
           A small proxy on your site forwards four requests to your
-          collector, and nothing else:
+          collector, each with its one method, and nothing else:
         </p>
         <DocTable
-          head={["On your site", "Forwarded to"]}
+          head={["Method", "On your site", "Forwarded to"]}
           rows={[
-            [<Code key="a">{PREFIX}/s.js</Code>, <Code key="b">/oa.js</Code>],
             [
+              "GET",
+              <Code key="a">{PREFIX}/s.js</Code>,
+              <Code key="b">/oa.js</Code>,
+            ],
+            [
+              "POST",
               <Code key="a">{PREFIX}/v1/events</Code>,
               <Code key="b">/v1/events</Code>,
             ],
             [
+              "POST",
               <Code key="a">{PREFIX}/v1/realtime/heartbeat</Code>,
               <Code key="b">/v1/realtime/heartbeat</Code>,
             ],
             [
+              "GET",
               <Code key="a">{PREFIX}/v1/tracker/config</Code>,
               <Code key="b">/v1/tracker/config</Code>,
             ],
@@ -88,6 +121,14 @@ export default function ProxyDocsPage() {
           each visitor&apos;s address in <Code>X-OA-Client-IP</Code>, together
           with a secret key in <Code>X-OA-Proxy-Key</Code>, and the collector
           believes the address only when that key belongs to the same site.
+        </p>
+        <p>
+          The key goes only with the two <Code>POST</Code>s, the only requests
+          that carry a visitor&apos;s address; the script and the config are
+          public and travel without it. Every proxy talks only to your
+          collector&apos;s https address, checks its certificate, and treats a
+          redirect as an error rather than following it, so the key cannot be
+          sent anywhere else.
         </p>
       </DocSection>
 
@@ -111,10 +152,11 @@ export default function ProxyDocsPage() {
       <DocSection title="2. Add the proxy">
         <p>
           Pick the one that matches where your site runs. Each forwards the
-          four paths above and nothing else, sends the collector only the
-          headers it reads (never your site&apos;s cookies), and takes the
-          visitor&apos;s address from the connection, not from anything the
-          visitor sent.
+          four paths above with their methods and nothing else, sends the
+          collector only the headers it reads (never your site&apos;s cookies),
+          returns only the headers the tracker needs, refuses a body larger
+          than the collector accepts, and takes the visitor&apos;s address from
+          the connection, not from anything the visitor sent.
         </p>
 
         <h3 className="mt-2 text-sm font-medium">Next.js (App Router)</h3>
@@ -126,7 +168,7 @@ export default function ProxyDocsPage() {
           self-hosted behind your own proxy, read the header that proxy sets
           from the connection instead.
         </p>
-        <DocCode caption={nextRouteFile(PREFIX)}>{snippet("nextjs")}</DocCode>
+        <ProxyCode caption={nextRouteFile(PREFIX)} platform="nextjs" />
 
         <h3 className="mt-2 text-sm font-medium">Cloudflare Worker</h3>
         <p>
@@ -136,18 +178,20 @@ export default function ProxyDocsPage() {
           address comes from <Code>CF-Connecting-IP</Code>, which Cloudflare
           sets and a visitor cannot.
         </p>
-        <DocCode caption="src/index.js">{snippet("cloudflare")}</DocCode>
+        <ProxyCode caption="src/index.js" platform="cloudflare" />
 
         <h3 className="mt-2 text-sm font-medium">nginx</h3>
         <p>
-          The <Code>map</Code> goes at <Code>http</Code> level once; the{" "}
-          <Code>location</Code> in your site&apos;s <Code>server</Code> block.
-          Replace the key placeholder, or include it from a file only root
-          can read. If a CDN or load balancer sits in front of nginx, set up
-          the <Code>realip</Code> module so <Code>$remote_addr</Code> is the
-          visitor.
+          The <Code>map</Code> goes at <Code>http</Code> level once; the two{" "}
+          <Code>location</Code> blocks in your site&apos;s <Code>server</Code>{" "}
+          block. Replace the key placeholder, or include it from a file only
+          root can read. <Code>proxy_ssl_trusted_certificate</Code> names
+          Debian&apos;s and Alpine&apos;s CA bundle; on RHEL and its kin it is{" "}
+          <Code>/etc/pki/tls/certs/ca-bundle.crt</Code>. If a CDN or load
+          balancer sits in front of nginx, set up the <Code>realip</Code>{" "}
+          module so <Code>$remote_addr</Code> is the visitor.
         </p>
-        <DocCode caption="nginx">{snippet("nginx")}</DocCode>
+        <ProxyCode caption="nginx" platform="nginx" />
 
         <h3 className="mt-2 text-sm font-medium">Caddy</h3>
         <p>
@@ -155,7 +199,7 @@ export default function ProxyDocsPage() {
           <Code>handle</Code>, with <Code>{PROXY_KEY_ENV}</Code> in
           Caddy&apos;s environment.
         </p>
-        <DocCode caption="Caddyfile">{snippet("caddy")}</DocCode>
+        <ProxyCode caption="Caddyfile" platform="caddy" />
       </DocSection>
 
       <DocSection title="3. Point the tag at your proxy">
