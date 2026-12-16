@@ -11,6 +11,7 @@ import {
   LIFETIME_VALUE_MAX_SPAN_DAYS,
   LIFETIME_VALUE_PRIOR_K,
   lifetimeValueByChannel,
+  mergeLifetimeValueCounts,
   rankLifetimeValueRows,
   type LifetimeValueAcquisitionDimension,
   type LifetimeValueCounts,
@@ -104,6 +105,24 @@ import {
   lifetimeValueTotals,
 } from './lifetime-value.ts'
 import { encodeRevenueCursor, type RevenueCursor } from './revenue-cursor.ts'
+import { foldBySource } from './referrer-sources.ts'
+
+/**
+ * The revenue breakdown's own order (the gateway statement's `ORDER BY`), for
+ * rows folded after it: the unattributed row first, then by revenue, orders
+ * and value.
+ */
+function byAttributionRank(
+  a: { value: string | null; revenueMinor: number; orders: number },
+  b: { value: string | null; revenueMinor: number; orders: number },
+): number {
+  if ((a.value === null) !== (b.value === null)) return a.value === null ? -1 : 1
+  return (
+    b.revenueMinor - a.revenueMinor ||
+    b.orders - a.orders ||
+    (a.value ?? '').localeCompare(b.value ?? '')
+  )
+}
 import type { IdentifyHasher } from '../identify-lookup.ts'
 import {
   searchVisitors,
@@ -3272,7 +3291,7 @@ export class AnalyticsService {
       filter === null ? null : this.#revenueLeftOut(req, range),
     ])
 
-    const rows = result.rows.map((row) => ({
+    const hostRows = result.rows.map((row) => ({
       value: row['value'] === null || row['value'] === undefined ? null : str(row['value']),
       revenueMinor: num(row['revenue_minor']),
       recurringRevenueMinor: num(row['recurring_revenue_minor']),
@@ -3280,13 +3299,36 @@ export class AnalyticsService {
       unconvertedOrders: num(row['unconverted_orders']),
       buyers: num(row['buyers']),
     }))
+    // One row per source, as the Sources card shows it (`foldBySource`).
+    // Buyers are summed: a buyer is under one host of a touch, so the sum is
+    // their count unless one person's payments came in through two hosts of
+    // the same source. Visitors are summed below, the over-count the Sources
+    // card makes for a visitor who arrived through both.
+    const folded =
+      req.dimension === 'referrer_domain'
+        ? foldBySource(
+            hostRows,
+            (row) => row.value,
+            (into, row) => ({
+              value: into.value,
+              revenueMinor: into.revenueMinor + row.revenueMinor,
+              recurringRevenueMinor: into.recurringRevenueMinor + row.recurringRevenueMinor,
+              orders: into.orders + row.orders,
+              unconvertedOrders: into.unconvertedOrders + row.unconvertedOrders,
+              buyers: into.buyers + row.buyers,
+            }),
+          )
+        : null
+    const rows = folded === null ? hostRows : [...folded.rows].sort(byAttributionRank)
+    const hostsOf = (row: (typeof hostRows)[number]): readonly string[] =>
+      folded?.hosts.get(row) ?? (row.value === null ? [] : [row.value])
 
     const spanMs = Date.parse(range.to) - Date.parse(range.from)
     let visitorsAvailable = spanMs <= MAX_FUNNEL_RANGE_MS
     let visitorsDegraded = false
     let visitorsCached = true
     const visitorsByValue = new Map<string, number>()
-    const values = rows
+    const values = hostRows
       .map((row) => row.value)
       .filter((value): value is string => value !== null && value.length <= 2048)
     if (visitorsAvailable && values.length > 0) {
@@ -3335,7 +3377,9 @@ export class AnalyticsService {
         // with buyers is a fact about identities (see the contract), not an
         // error, and the rates are null rather than infinite.
         const visitors =
-          !visitorsAvailable || row.value === null ? null : (visitorsByValue.get(row.value) ?? 0)
+          !visitorsAvailable || row.value === null
+            ? null
+            : hostsOf(row).reduce((sum, host) => sum + (visitorsByValue.get(host) ?? 0), 0)
         const ratable = visitors !== null && visitors > 0
         return {
           value: row.value,
@@ -3653,7 +3697,16 @@ export class AnalyticsService {
         values.push({ ...counts, value: str(row['value']) })
       }
     }
-    const ranked = rankLifetimeValueRows(isChannel ? lifetimeValueByChannel(tuples) : values, site)
+    // A customer has one first touch, so a source's hosts sum exactly.
+    const byValue =
+      req.dimension === 'referrer_domain'
+        ? foldBySource(
+            values,
+            (row) => row.value,
+            (into, row) => ({ ...mergeLifetimeValueCounts(into, row), value: into.value }),
+          ).rows
+        : values
+    const ranked = rankLifetimeValueRows(isChannel ? lifetimeValueByChannel(tuples) : byValue, site)
     // The gateway cut values by revenue at `limit` (the touch tuples at their
     // own cap); a site row with more customers than the rows hold says so.
     const shown =

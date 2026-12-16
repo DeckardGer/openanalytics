@@ -17504,7 +17504,10 @@ export interface components {
             /**
              * @description The touch's value for this dimension. `null` is the unattributed
              *     row (no matched attribution); the empty string is a real value
-             *     (no referrer, no UTM tag).
+             *     (no referrer, no UTM tag). For `referrer_domain`, one row is one
+             *     source as the Sources card names it: the hosts of one source
+             *     (`facebook.com` and `l.facebook.com`) are summed into the row of
+             *     the one that earned the most, whose host this is.
              */
             value: string | null;
             /**
@@ -17900,7 +17903,7 @@ export interface components {
         };
         /** @description One value of the dimension and the customers it acquired. */
         LifetimeValueAcquisitionRow: {
-            /** @description The dimension value of the customers' first touch. An empty string is a real value: no referrer (Direct), no UTM tag, unknown country or device. For `channel`, one of the Sources card's channels. */
+            /** @description The dimension value of the customers' first touch. An empty string is a real value: no referrer (Direct), no UTM tag, unknown country or device. For `channel`, one of the Sources card's channels. For `referrer_domain`, one row is one source as the Sources card names it: the hosts of one source are summed into the row of the first of them by revenue, whose host this is. */
             value: string;
             /**
              * Format: int64

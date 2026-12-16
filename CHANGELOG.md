@@ -1206,6 +1206,11 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **Revenue by source names a source once.** `facebook.com` and
+  `l.facebook.com`, or `reddit.com` and `old.reddit.com`, were two rows both
+  labelled Facebook or Reddit, each with part of the money. Revenue by source
+  and lifetime value by referrer now fold a source's hosts into one row, as
+  the Sources card does, under the host that earned the most.
 - **An application reads revenue only when its authorization carries
   `revenue:read`.** The Search Console landing pages on
   `/v1/sites/{site_id}/marketing/search-console/landing-pages` open to an
