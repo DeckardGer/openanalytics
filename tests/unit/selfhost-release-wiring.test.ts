@@ -650,7 +650,7 @@ describe('the read ceilings on the oa_read profile', () => {
         'infra/selfhost/dokploy/docker-compose.yml',
       ]) {
         const block =
-          /\n  clickhouse:\n([\s\S]*?)(?=\n  [a-z][a-z0-9-]*:\n|\n[a-z]+:\n|$)/.exec(
+          /\n {2}clickhouse:\n([\s\S]*?)(?=\n {2}[a-z][a-z0-9-]*:\n|\n[a-z]+:\n|$)/.exec(
             read(file),
           )?.[1] ?? ''
         expect(block, file).toContain(`${knob}:`)
