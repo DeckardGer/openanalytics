@@ -7,14 +7,15 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover";
 import {
   CHANNELS,
-  CHANNEL_LABEL,
   DIMENSION_GROUPS,
   DIMENSION_LABEL,
   MAX_VALUES_PER_CLAUSE,
   MAX_VALUE_LENGTH,
   canAddClause,
   describeClause,
+  filterValueLabel,
   isEventDimension,
+  isFixedValueDimension,
   isNegative,
   isSubstring,
   isValueAllowed,
@@ -24,7 +25,13 @@ import {
   type FilterDimension,
   type FilterOperator,
 } from "@/lib/analytics-filters";
+import { VISITOR_TYPES } from "@/lib/new-vs-returning";
 import { cn } from "@/lib/utils";
+
+/** The names a fixed-value dimension is picked from, instead of typed. */
+function fixedValues(dimension: FilterDimension): readonly string[] {
+  return dimension === "visitor_type" ? VISITOR_TYPES : CHANNELS;
+}
 
 /**
  * The filter builder: the header's Filter button and the form behind it.
@@ -57,6 +64,7 @@ const VALUE_PLACEHOLDER: Record<FilterDimension, string> = {
   device_type: "desktop, mobile or tablet",
   browser: "chrome",
   os: "macos",
+  visitor_type: "",
   entry_page: "/pricing",
   exit_page: "/pricing",
   page: "/pricing",
@@ -167,7 +175,9 @@ function FilterForm({ onAdded }: { onAdded: () => void }) {
     ...new Set([...values, ...(typed === "" ? [] : [typed])]),
   ].filter((value) => isValueAllowed(dimension, operator, value));
   const offersEmpty =
-    !isSubstring(operator) && !isEventDimension(dimension) && dimension !== "channel";
+    !isSubstring(operator) &&
+    !isEventDimension(dimension) &&
+    !isFixedValueDimension(dimension);
   const clauseValues = [...(direct && offersEmpty ? [""] : []), ...pending].slice(
     0,
     MAX_VALUES_PER_CLAUSE
@@ -239,9 +249,9 @@ function FilterForm({ onAdded }: { onAdded: () => void }) {
         </NativeSelect>
       </div>
 
-      {dimension === "channel" ? (
+      {isFixedValueDimension(dimension) ? (
         <div className="flex flex-wrap gap-1.5">
-          {CHANNELS.map((channel) => {
+          {fixedValues(dimension).map((channel) => {
             const on = values.includes(channel);
             return (
               <button
@@ -262,7 +272,7 @@ function FilterForm({ onAdded }: { onAdded: () => void }) {
                 }
                 type="button"
               >
-                {CHANNEL_LABEL[channel]}
+                {filterValueLabel(dimension, channel)}
               </button>
             );
           })}

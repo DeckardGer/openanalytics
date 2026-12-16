@@ -8,6 +8,80 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### New and returning visitors
+
+**Operator steps.**
+
+1. **ClickHouse migration 0034 runs on the upgrade** (`visitor_first_seen` and
+   its view over `session_facts_versions`). Additive. No new grant, so
+   ClickHouse does not need recreating for it.
+2. **History is filled for you** on a Compose, Coolify or Dokploy install: the
+   migrate container runs `backfill-first-seen` after the migrations, on every
+   start. It writes only what is missing, is safe with the worker running, and
+   a second run writes nothing. If it fails the stack starts anyway and the
+   log says `history fill backfill-first-seen failed`; the next start retries.
+3. **If you run migrations yourself**, run it once after 0034, in the migrate
+   image: `node packages/clickhouse/dist/cli.js backfill-first-seen --dry-run`
+   counts what it would write, and the same command without `--dry-run` writes
+   it (`--site <uuid>` limits it to one site). Until it has run, every visitor
+   the install already knew counts as new on their next visit.
+4. **Upgrade the query gateway before or with the api**, as always: the api
+   asks for two new gateway operations.
+5. **Cookieless sites see mostly "Unknown".** That is the feature being honest,
+   not a fault: turning on the first-party cookie (Settings → General) is what
+   makes visitors recognisable, from that day on.
+
+#### Added
+
+- **A New vs returning card on the overview.** Over the range, a visitor is
+  **new** when their first visit ever to the site starts inside it and
+  **returning** when they had a visit before it. "First visit ever" is read
+  from a per-visitor first-seen record, not from the range, so a longer range
+  does not change who is new. Each row shows its share, and on hover its
+  visits, engagement and pages per visit.
+- **Only recognisable visitors are classified.** A cookie-mode visitor or an
+  identified user can be told apart across days. A cookieless visitor is a
+  different id every day, so they are counted as **Unknown** and never guessed
+  to be new; on a cookieless site the card says so and points at the
+  first-party cookie setting. A cookie visitor who signs up is not new that
+  day, and neither is a known user on a new browser: either identity seen
+  before the range makes the visitor returning.
+- **`visitor_type` is a filter on every filterable read**, with `is` and
+  `is_not` over `new`, `returning` and `unknown`. Click a row of the card, or
+  pick Visitor type in the Filter builder, and pages, sources, locations,
+  devices, sessions, custom events, outbound links and funnels describe that
+  group. It is relative to the range being read, so a comparison period is
+  classified against its own start. Not accepted on a public share.
+- **`GET /v1/sites/{site_id}/analytics/new-vs-returning`** and
+  **`GET /v1/read/analytics/new-vs-returning`** (a private key may read it:
+  counts only), and the MCP tool **`new_vs_returning`**, also offered to the
+  assistant. Per type: visitors, sessions, engaged sessions and page views;
+  `visits` reads the same sessions as first, repeat and unknown visits; and
+  `visitor_identity` says which identity mode the site is in. At most 92
+  days, with or without filters (`RANGE_TOO_LARGE` past it), live data only.
+- **`backfill-first-seen`** on the ClickHouse CLI, and `visitor_first_seen` as
+  a site deletion target (a deleted site's first-seen rows go with it).
+
+#### Cost
+
+Measured on a synthetic site of 1.2M sessions over 92 days (745k visitors, a
+first-seen table of 2.5M identities), ClickHouse 26.3 in a 1.5 GB container
+with the small-host config, warm:
+
+| Read                                  | 7 days        | 30 days        | 92 days        |
+| ------------------------------------- | ------------- | -------------- | -------------- |
+| New vs returning                      | 0.10 s, 42 MB | 0.30 s, 147 MB | 0.60 s, 283 MB |
+| New vs returning, with a filter       | 0.12 s, 44 MB | 0.53 s, 188 MB | 1.3 s, 364 MB  |
+| Sessions filtered by `visitor_type`   | 0.11 s, 43 MB | 0.25 s, 170 MB | 0.49 s, 274 MB |
+| Sessions filtered by country (before) | 0.04 s, 12 MB | 0.31 s, 68 MB  | 0.72 s, 154 MB |
+
+The last row is an existing filtered read, for scale: a filter set that does
+not name `visitor_type` costs what it cost before, because the lookup stays
+closed. A read that does name it scans the site's first-seen rows once (about
+0.1 s and 30 to 120 MB here). The backfill of that site took 0.33 s.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

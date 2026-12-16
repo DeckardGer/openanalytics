@@ -22,6 +22,7 @@ import {
   Tag01Icon,
   Tap01Icon,
   Target01Icon,
+  UserMultipleIcon,
   UserStoryIcon
 } from "hugeicons-react";
 import { AnimatePresence, motion, useSpring } from "motion/react";
@@ -197,6 +198,8 @@ function filterMark(clause: FilterClause, value: string): React.ReactNode {
       return <InternetIcon className={plain} />;
     case "event":
       return <Target01Icon className={plain} />;
+    case "visitor_type":
+      return <UserMultipleIcon className={plain} />;
   }
 }
 

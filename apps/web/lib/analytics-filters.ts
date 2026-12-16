@@ -33,6 +33,7 @@
  * the one that refuses what this copy gets wrong.
  */
 
+import { VISITOR_TYPE_LABEL, VISITOR_TYPES } from "./new-vs-returning";
 import { trackerEventLabel } from "./outbound-links";
 
 export const FILTER_DIMENSIONS = [
@@ -53,6 +54,7 @@ export const FILTER_DIMENSIONS = [
   "page",
   "hostname",
   "event",
+  "visitor_type",
 ] as const;
 
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number];
@@ -115,13 +117,21 @@ export function isSubstring(operator: FilterOperator): boolean {
 }
 
 /**
- * The operators a dimension takes: all four, except a channel, which is one
- * of eight fixed names and has no substring worth asking for.
+ * The dimensions whose value is one of a few fixed names, picked from a list
+ * rather than typed: a channel (eight) and a visitor type (three).
+ */
+export function isFixedValueDimension(dimension: FilterDimension): boolean {
+  return dimension === "channel" || dimension === "visitor_type";
+}
+
+/**
+ * The operators a dimension takes: all four, except a channel and a visitor
+ * type, which are fixed names with no substring worth asking for.
  */
 export function operatorsFor(
   dimension: FilterDimension
 ): readonly FilterOperator[] {
-  return dimension === "channel" ? ["is", "is_not"] : FILTER_OPERATORS;
+  return isFixedValueDimension(dimension) ? ["is", "is_not"] : FILTER_OPERATORS;
 }
 
 /** What the chip row and the builder call each dimension. */
@@ -143,6 +153,7 @@ export const DIMENSION_LABEL: Record<FilterDimension, string> = {
   page: "Page",
   hostname: "Hostname",
   event: "Event",
+  visitor_type: "Visitor type",
 };
 
 /** The builder's groups, in the order a visit happens. */
@@ -162,7 +173,10 @@ export const DIMENSION_GROUPS: readonly {
       "utm_content",
     ],
   },
-  { label: "Visitor", dimensions: ["country", "city", "device_type", "browser", "os"] },
+  {
+    label: "Visitor",
+    dimensions: ["visitor_type", "country", "city", "device_type", "browser", "os"],
+  },
   {
     label: "Behaviour",
     dimensions: ["entry_page", "exit_page", "page", "hostname", "event"],
@@ -258,6 +272,9 @@ export function filterValueLabel(
   if (dimension === "event") return trackerEventLabel(value) ?? value;
   if (dimension === "channel") {
     return CHANNEL_LABEL[value as (typeof CHANNELS)[number]] ?? value;
+  }
+  if (dimension === "visitor_type") {
+    return VISITOR_TYPE_LABEL[value as keyof typeof VISITOR_TYPE_LABEL] ?? value;
   }
   if (dimension === "device_type") {
     const device: Record<string, string> = {
@@ -418,7 +435,8 @@ export function parseFilters(raw: string | null): FilterClause[] {
 /**
  * Whether a value can be asked for at all. The empty value is a real stored
  * value for a session attribute (no referrer is Direct) and names nothing as
- * a page, an event or a fragment to search for. A channel is one of eight.
+ * a page, an event or a fragment to search for. A channel is one of eight,
+ * a visitor type one of three.
  */
 export function isValueAllowed(
   dimension: FilterDimension,
@@ -428,6 +446,9 @@ export function isValueAllowed(
   if (value === "") return !isSubstring(operator) && !isEventDimension(dimension);
   if (dimension === "channel") {
     return (CHANNELS as readonly string[]).includes(value);
+  }
+  if (dimension === "visitor_type") {
+    return (VISITOR_TYPES as readonly string[]).includes(value);
   }
   return true;
 }

@@ -21,6 +21,7 @@ import type {
   AnalyticsSessionsResponse,
   AnalyticsSourcesResponse,
   OutboundLinksResponse,
+  VisitorTypesResponse,
   ApiKeySummary,
   ChartNote,
   ConnectedApp,
@@ -462,6 +463,18 @@ export const MOCK_OUTBOUND_LINKS: OutboundLinksResponse = {
     { host: "youtube.com", url: null, clicks: 96, visitors: 81 },
     { host: "discord.gg", url: null, clicks: 58, visitors: 52 },
   ],
+};
+
+/** The demo site is in cookie mode, with a few visitors who declined it. */
+export const MOCK_NEW_VS_RETURNING: VisitorTypesResponse = {
+  meta: MOCK_ANALYTICS_META,
+  visitor_identity: "cookie",
+  types: {
+    new: { visitors: 6210, sessions: 7018, engaged_sessions: 3290, pageviews: 15440 },
+    returning: { visitors: 2684, sessions: 5920, engaged_sessions: 4144, pageviews: 20130 },
+    unknown: { visitors: 912, sessions: 912, engaged_sessions: 310, pageviews: 1460 },
+  },
+  visits: { first: 6210, repeat: 6728, unknown: 912 },
 };
 
 /** The URLs under the demo hosts, for the See all list's expanders. */

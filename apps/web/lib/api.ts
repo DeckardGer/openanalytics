@@ -75,6 +75,7 @@ export type ReferrerPathsResponse = Schemas["ReferrerPathsResponse"];
 export type ReferrerPathRow = Schemas["ReferrerPathRow"];
 export type OutboundLinksResponse = Schemas["OutboundLinksResponse"];
 export type OutboundLinkRow = Schemas["OutboundLinkRow"];
+export type VisitorTypesResponse = Schemas["VisitorTypesResponse"];
 export type AnalyticsGeographyResponse = Schemas["AnalyticsGeographyResponse"];
 export type GeographyRow = Schemas["GeographyRow"];
 export type AnalyticsDevicesResponse = Schemas["AnalyticsDevicesResponse"];
@@ -2049,6 +2050,30 @@ export function getOutboundLinks(
   if (filters) query.set("filters", filters);
   return api.get<OutboundLinksResponse>(
     `/v1/sites/${encodeURIComponent(siteId)}/analytics/outbound-links?${query}`,
+    rest
+  );
+}
+
+/**
+ * New, returning and unknown visitors of a range. Answered from the session
+ * facts, so the api caps it at 92 days with or without a filter, and it
+ * carries the site's identity mode: on a cookieless site most visitors are
+ * unknown, and the card says why.
+ */
+export function getNewVsReturning(
+  siteId: string,
+  range: AnalyticsRange,
+  options?: RequestOptions & { filters?: string }
+): Promise<VisitorTypesResponse> {
+  const { filters, ...rest } = options ?? {};
+  const query = new URLSearchParams({
+    from: range.from,
+    to: range.to,
+    timezone: range.timezone,
+  });
+  if (filters) query.set("filters", filters);
+  return api.get<VisitorTypesResponse>(
+    `/v1/sites/${encodeURIComponent(siteId)}/analytics/new-vs-returning?${query}`,
     rest
   );
 }

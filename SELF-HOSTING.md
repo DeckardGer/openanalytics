@@ -1388,6 +1388,50 @@ so the container has to be **recreated**, not restarted
 that adds a worker-written table. Until it is, a batch carrying crawler hits
 fails its insert and is retried; visitor events are unaffected.
 
+### New and returning visitors
+
+The overview's New vs returning card, the `visitor_type` filter and the
+`new-vs-returning` read all answer from one table, `visitor_first_seen`: for
+each visitor the site can recognise, when their first session ever began. A
+visitor is new in a range when that moment is inside it and returning when it
+is before it.
+
+**Who is recognised.** A visitor with the first-party cookie (Settings →
+General, per site) and an identified user, in either identity mode. A
+cookieless visitor is a different id every UTC day by design, so nothing is
+recorded for them and they are counted as Unknown, never as new. Recognition
+starts when a stable identity is first seen: on the day a site turns the
+cookie on, its existing audience is new once more.
+
+**Upgrading into it.** ClickHouse migration 0034 creates the table and a
+materialized view that keeps it from then on. It needs no new grant, so the
+ClickHouse container does not have to be recreated for it. The view only sees
+sessions written after it exists, so history is a separate fill:
+`backfill-first-seen` reads the stored session facts and writes each
+recognised visitor's first session. The `migrate` container runs it after the
+migrations, on every start; it writes only what is missing, is safe with the
+worker running, and a failure is logged (`history fill backfill-first-seen
+failed`) and retried on the next start rather than stopping the stack. To run
+it by hand, or to see what it would write:
+
+```sh
+docker compose run --rm migrate node packages/clickhouse/dist/cli.js backfill-first-seen --dry-run
+docker compose run --rm migrate node packages/clickhouse/dist/cli.js backfill-first-seen
+```
+
+`--site <uuid>` limits it to one site. Until it has run, a visitor the install
+already knew counts as new on their next visit.
+
+**What it costs.** The reads scan the range's session facts and the site's
+first-seen rows, so they are capped at 92 days. On 1.2M sessions over 92 days
+the card took 0.6 s and 283 MB of ClickHouse memory, and 0.1 s and 42 MB for a
+week. A filter set that does not name `visitor_type` costs what it did before.
+
+**Deleting.** `visitor_first_seen` is purged with the site. To rebuild one
+site's rows, delete them and refill:
+`ALTER TABLE analytics.visitor_first_seen DELETE WHERE site_id = '<uuid>'`,
+then `backfill-first-seen --site <uuid>`.
+
 ### Health
 
 Every service answers `GET /health` on its own port with a dependency list, and

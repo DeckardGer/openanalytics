@@ -178,12 +178,45 @@ export default function DashboardDocsPage() {
           token or an email address reads <Code>[redacted]</Code>. Being a
           custom event, it also works as a funnel step and a goal.
         </p>
+        <DocHeading>New vs returning</DocHeading>
+        <p>
+          How many of the range&apos;s visitors came for the first time and
+          how many came back. A visitor is <strong>new</strong> when their
+          first visit ever to your site starts inside the range, and{" "}
+          <strong>returning</strong> when they had a visit before it. The
+          answer comes from a record of when each visitor was first seen, not
+          from the range, so a longer range does not change who counts as
+          new. It does depend on where the range starts: the same person is
+          new in the month they arrived and returning the week after.
+        </p>
+        <p>
+          Only a visitor the site can recognise from one day to the next can
+          be told apart: one in{" "}
+          <DocLink slug="privacy">cookie mode</DocLink> (the optional
+          first-party cookie), or one you
+          identified (a signed-in user), in either mode. A cookieless visitor
+          is a different id every day, so the card counts them as{" "}
+          <strong>Unknown</strong> and never guesses. On a cookieless site
+          that is nearly everyone, and the card says so. Turning cookie mode
+          on recognises visitors from that day on; anyone who came only
+          before it is new on their first visit after.
+        </p>
+        <DocList
+          items={[
+            "A visitor with a cookie who signs up is not a new visitor that day: the cookie was here before. A known user on a new browser is not new either: the account was. Someone browsing signed out on a second device is that device's cookie until they sign in there.",
+            "Each row is a filter. Click Returning to see what returning visitors read, where they came from and how they convert; Alt-click to leave them out. The Filter button has the same choice under Visitor type.",
+            "Hover a row for its visits, how many were engaged and the pages per visit. A new visitor has exactly one first visit in the range, so first visits equal new visitors.",
+            "The three rows add up to the visitors who began a visit in the range. That is counted per visit, so it can sit slightly off the Visitors tile, which counts ids with a pageview.",
+            "It covers at most 92 days, with or without filters, and live data only: imported days carry no visits.",
+          ]}
+        />
         <DocHeading>Filters</DocHeading>
         <p>
           A filter keeps only the visits that match it, and the whole
           overview re-reads for those visits: the totals, the chart, the
           comparison, bounce rate and visit length, pages, sources, referring
-          pages, locations, devices, custom events and outbound links. What
+          pages, locations, devices, new and returning visitors, custom
+          events and outbound links. What
           you have picked
           appears as marks on the bar at the bottom of the screen &mdash; a
           favicon, a flag, a device glyph &mdash; and each mark clears on its
@@ -205,6 +238,7 @@ export default function DashboardDocsPage() {
           items={[
             "A filter selects visits, and the report then describes everything those visits did. Keeping the visits from Google shows every page they went on to read, not only the page they landed on.",
             "Source, channel, the UTM tags, country, city, device, browser, operating system, entry page and exit page are one value per visit, taken where the visit began. A filter compares that value.",
+            "Visitor type is one value per visit too: whether its visitor is new, returning or unknown over the range on screen. It is relative to the range, so the previous period in a comparison is judged against its own start.",
             "Page, hostname and event are things that happened during a visit, and a visit has many. “Page is /pricing” keeps the visits that viewed /pricing at least once, and the Pages card then still lists every other page those visits viewed.",
             "“Page is not /pricing” keeps the visits that never viewed /pricing. It does not mean “viewed some other page”, which is nearly every visit. The same goes for “never fired signup”.",
             "An event filter matches any custom event or conversion by its name, and can also ask for one property: signup with plan = pro. The tracker's own events are names too: oa:outbound_link keeps the visits that left by a link (with host = github.com, the ones that left for GitHub), and oa:scroll_50 the visits that scrolled at least halfway down a page.",

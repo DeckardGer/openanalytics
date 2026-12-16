@@ -450,3 +450,60 @@ and SELECT on `crawler_hits` (SELECT because ClickHouse checks the inserting
 user's SELECT on a view's source), which takes effect on a container recreate.
 The published crawler address ranges it is verified against live in Postgres
 (`crawler_ip_ranges`, Postgres migration 0054).
+
+### 0034 — per-visitor first seen (new and returning visitors)
+
+| Version | Subject                                                                                          |
+| ------- | ------------------------------------------------------------------------------------------------ |
+| 0034    | `visitor_first_seen` (AggregatingMergeTree, `min`) fed by `visitor_first_seen_mv` over the facts |
+
+One row per (site, stable identity) with the earliest `session_start` any
+session carrying that identity ever had. A stable identity is a cookie-mode
+visitor id (an anonymous id with the `v_` prefix) or an identify() user hash; a
+cookieless daily id is never written, and its visitors are reported as
+`unknown`. A session carrying both writes both rows, which is how a cookie
+visitor who identifies later, and a known user on a new browser, are both
+returning rather than new.
+
+This is the one materialized view over `session_facts_versions`, and the rule
+above ("session and bounce are not an incremental view") still stands: that
+rule exists because a late event must be able to undo what a view recorded,
+and a minimum of start times has nothing to undo. Events are append-only, so a
+recompute only moves a session's start earlier or leaves it. The view reads
+`retracted = 0`, so a tombstone writes nothing. And `min` is idempotent, so a
+retried insert, a replayed batch and the backfill cannot disagree with it. The
+migration's header argues each step.
+
+The column is `SimpleAggregateFunction(min, DateTime64(3))`, a plain stored
+value, so a reader filters `first_seen < {range start}` on it before any merge:
+any part holding an earlier value proves the minimum is earlier. No `FINAL`, no
+`-Merge`. Not partitioned, because the key has no time in it.
+
+No new grant: the view fires inside the finalizer's insert into
+`session_facts_versions`, which `oa_ingest` already inserts into and selects
+from, and the reader has `SELECT ON analytics.*`. The table is a site deletion
+target (41 → 42 ClickHouse targets). There is no per-visitor erasure path in
+the product to register it with.
+
+History is a separate, explicit step:
+`node packages/clickhouse/dist/cli.js backfill-first-seen [--dry-run] [--site <uuid>]...`
+fills the table from the stored session facts, one statement per site. It
+writes a row only for an identity the table lacks or holds with a later first
+seen, so a second run writes nothing, and it is safe beside a running worker.
+It records itself in `backfill_ledger` as `visitor_first_seen`. The
+self-hosted migrate container runs it on every start, after the migrations;
+without it, every visitor an install already knew is "new" on their next
+visit. Measured on 1.2M sessions and 422k stable identities: 0.33 s and
+200 MB for the first run, 0.26 s for a second run that writes nothing.
+
+What it reads is what the facts still hold. `ReplacingMergeTree(version)`
+merges superseded versions away, so the fill usually sees one version per
+session where the view saw each as it was written. Under the rules above that
+is the same answer.
+
+A rebuild is a delete and a refill:
+`ALTER TABLE visitor_first_seen DELETE WHERE site_id = '<uuid>'`, then
+`backfill-first-seen --site <uuid>`.
+
+Rollback: drop the view, then the table, and take the name out of
+`DELETION_CLICKHOUSE_TARGETS` in the same release.
