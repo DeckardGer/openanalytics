@@ -33,6 +33,11 @@ const SENSITIVE_KEY_PATTERNS: readonly RegExp[] = [
   // Write-only ingest identifier (docs snapshot 01 §3.2). Not a read
   // credential, but a leaked one still forges events; logs carry `site_id`.
   /tracking[-_]?key/i,
+  // The first-party proxy's two headers (`X-OA-Proxy-Key`, `X-OA-Client-IP`):
+  // a secret server key, and a raw visitor address. Matched loosely enough to
+  // catch them as a header map's keys and as camelCase fields.
+  /proxy[-_]?key/i,
+  /client[-_]?ip/i,
 ]
 
 /**
@@ -52,6 +57,9 @@ const SECRET_VALUE_PATTERNS: readonly (readonly [RegExp, string])[] = [
   // Provider tokens with stable prefixes: Stripe secret keys (`sk_`), Stripe
   // webhook secrets (`whsec_`), Resend API keys (`re_`).
   [/\b(?:sk|whsec|re)_[A-Za-z0-9_-]{8,}/gi, REDACTED],
+  // This product's secret keys: `oa_sk_` reads, `oa_ik_` ingests and vouches
+  // for a first-party proxy. Their shape is the scheme and base64url.
+  [/\boa_(?:sk|ik)_[A-Za-z0-9_-]{8,}/g, REDACTED],
   // `Authorization: Bearer …` echoed into an error or a request dump.
   [/\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, `$1${REDACTED}`],
   // Key-bearing query parameters in URL-shaped text — `?key=`, `&tracking_key=`,
