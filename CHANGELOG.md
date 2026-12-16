@@ -1262,6 +1262,9 @@ Found in review of the release candidate, in features this release adds.
   state and fade together, and the bar is a thin line under the row instead
   of a fill behind it, so the white highlight is the row's only background
   and no bar changes colour as it glides past.
+- **A visitor profile shows a Polar payment as paid.** Its badge took only
+  Stripe's word for money that moved (`succeeded`); a Polar order says
+  `paid`, and was drawn as a grey, not-yet-settled payment.
 - **An application reads revenue only when its authorization carries
   `revenue:read`.** The Search Console landing pages on
   `/v1/sites/{site_id}/marketing/search-console/landing-pages` open to an

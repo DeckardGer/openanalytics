@@ -529,7 +529,7 @@ function PaymentsSection({
               </span>
               <Badge
                 size="sm"
-                variant={payment.status === "succeeded" ? "success" : "secondary"}
+                variant={payment.status === "succeeded" || payment.status === "paid" ? "success" : "secondary"}
               >
                 {payment.status}
               </Badge>
