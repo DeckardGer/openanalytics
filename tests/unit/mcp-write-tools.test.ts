@@ -146,6 +146,7 @@ const EXPECTED_READ_TOOLS = [
   'funnel_results',
   'recent_visitors',
   'visitor',
+  'visitor_search',
   'revenue_summary',
   'revenue_timeseries',
   'revenue_by_source',
@@ -218,9 +219,10 @@ describe('the tool roster is pinned by name, not derived', () => {
     // `lifetime_value_cohorts`) and Google Search Console (`search_console`,
     // `search_console_landing_pages`) 51, the three AI crawler reads
     // (`ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`) 54, and
-    // the outbound-link destinations (`outbound_links`) 55.
-    expect(MCP_TOOLS).toHaveLength(55)
-    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(55)
+    // the outbound-link destinations (`outbound_links`) 55, and visitor search
+    // (`visitor_search`) 56.
+    expect(MCP_TOOLS).toHaveLength(56)
+    expect(EXPECTED_READ_TOOLS.length + EXPECTED_WRITE_TOOLS.length).toBe(56)
     // The five that were missing until the roster was pinned. Named
     // individually so a regression says which one went.
     for (const name of [
@@ -256,7 +258,12 @@ describe('annotations divide reads from writes', () => {
   it('every named read tool is read-only and dispatches with GET', () => {
     for (const name of EXPECTED_READ_TOOLS) {
       const t = tool(name)
-      expect(t.method ?? 'GET', `${name} is a read`).toBe('GET')
+      // The one exception, by name: visitor search can carry the site's own
+      // user id, which belongs in a body and never in a URL a log could keep.
+      // It is still a read — annotated read-only, dispatched on the read arm.
+      expect(t.method ?? 'GET', `${name} is a read`).toBe(
+        name === 'visitor_search' ? 'POST' : 'GET',
+      )
       expect(isReadOnlyTool(t), `${name} is a read`).toBe(true)
     }
   })
@@ -353,7 +360,7 @@ describe('the assistant sees the analytics and revenue reads, and nothing else',
 
   it('excludes the per-visitor reads (Perier fork: aggregates only for the assistant)', () => {
     const names = ASSISTANT_TOOLS.map((t) => t.name)
-    for (const name of ['recent_visitors', 'visitor']) {
+    for (const name of ['recent_visitors', 'visitor', 'visitor_search']) {
       expect(names, `${name} must not reach the assistant`).not.toContain(name)
     }
   })

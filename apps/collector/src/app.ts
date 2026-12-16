@@ -7,6 +7,11 @@ import { publicIngestCors } from './cors.ts'
 import type { CollectorDeps } from './deps.ts'
 import { createEventRoutes } from './events.ts'
 import { createHeartbeatRoutes } from './heartbeat.ts'
+import {
+  createIdentifyLookupRoutes,
+  IDENTIFY_LOOKUP_PATH,
+  type IdentifyLookupOptions,
+} from './identify-lookup.ts'
 import { createIngestLimiter } from './limiter.ts'
 import { createServerIngestRoutes } from './server-ingest.ts'
 import { createTrackerConfigRoutes, type TrackerConfigStore } from './tracker-config.ts'
@@ -53,6 +58,12 @@ export interface AppDeps {
   /** Queue, realtime cache, policy and identity key. Absent in a config-only
    * deployment and in the M4 contract tests. */
   readonly ingest?: CollectorDeps
+  /**
+   * The api's identify() lookup for visitor search (`identify-lookup.ts`).
+   * Absent unless the identity key and the api's verify key are both
+   * configured, and then the path is a 404.
+   */
+  readonly identifyLookup?: IdentifyLookupOptions
 }
 
 export function createApp(deps: AppDeps) {
@@ -126,6 +137,11 @@ export function createApp(deps: AppDeps) {
   }
 
   app.route(`/${API_VERSION}`, v1)
+
+  // POST /internal/identify-hash — signed by the api, never by a browser
+  if (deps.identifyLookup) {
+    app.route(IDENTIFY_LOOKUP_PATH, createIdentifyLookupRoutes(deps.identifyLookup))
+  }
 
   return app
 }

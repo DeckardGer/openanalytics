@@ -530,6 +530,9 @@ services:
       AUTH_BASE_URL: ${SERVICE_URL_API}
       APP_BASE_URL: ${SERVICE_URL_WEB}
       COLLECTOR_BASE_URL: ${SERVICE_URL_COLLECTOR}
+      # Visitor search hashes the site's own user id on the collector, which
+      # holds the identity key; the api calls it on the internal network.
+      COLLECTOR_INTERNAL_URL: http://collector:8083
       AUTH_TRUSTED_ORIGINS: ${SERVICE_URL_WEB}
       PRODUCT_NAME: Open Analytics
       AUTH_SECRET: ${SERVICE_BASE64_64_AUTHSECRET}
@@ -596,6 +599,10 @@ services:
       # To use MaxMind instead, or a newer build than the one-shot fetched: copy
       # your file into the volume and point this at it.
       GEOIP_DB_PATH: /geoip/dbip-city-lite.mmdb
+      # The api's PUBLIC query-signing key, for the one request the api makes
+      # here: the identify() lookup behind visitor search. The gateway's key
+      # volume holds that public half and nothing else, so it is shared.
+      QUERY_SIGNING_PUBLIC_KEY_FILE: /keys/query.public.pem
     volumes:
       # A named volume rather than a bind mount, and it starts **empty**: this
       # platform has no checkout to mount from. So geo is null until somebody
@@ -605,6 +612,7 @@ services:
       # `docker cp <file> <collector>:/geoip/` fills it, and SELF-HOSTING.md
       # says so under GeoIP.
       - geoip:/geoip
+      - keys-gateway:/keys:ro
     # Traefik picks a container's port from the ports it exposes, and the six
     # backend services share a Dockerfile that declares none. Without this the
     # proxy has nowhere to send the request, so the router is dropped and its

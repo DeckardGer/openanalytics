@@ -137,6 +137,17 @@ services:
     depends_on:
       keygen: { condition: service_completed_successfully }
 
+  # The api's public query key again, for the collector's identify() lookup
+  # behind visitor search. The gateway's volume holds that half and nothing
+  # else, so the collector mounts it read-only rather than a fourth volume.
+  collector:
+    environment:
+      QUERY_SIGNING_PUBLIC_KEY_FILE: /keys/query.public.pem
+    volumes:
+      - keys-gateway:/keys:ro
+    depends_on:
+      keygen: { condition: service_completed_successfully }
+
   realtime:
     environment:
       REALTIME_TOKEN_VERIFY_KEY_FILE: /keys/realtime.public.pem

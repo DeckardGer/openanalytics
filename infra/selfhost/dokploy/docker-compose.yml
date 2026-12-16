@@ -387,6 +387,9 @@ services:
       AUTH_BASE_URL: https://${API_DOMAIN}
       APP_BASE_URL: https://${APP_DOMAIN}
       COLLECTOR_BASE_URL: https://${COLLECTOR_DOMAIN}
+      # Visitor search hashes the site's own user id on the collector, which
+      # holds the identity key; the api calls it on the internal network.
+      COLLECTOR_INTERNAL_URL: http://collector:8083
       AUTH_TRUSTED_ORIGINS: https://${APP_DOMAIN}
       PRODUCT_NAME: Open Analytics
       AUTH_SECRET: ${AUTH_SECRET}
@@ -431,10 +434,15 @@ services:
       # instead, or a newer build: copy your file into the volume and point
       # this at it.
       GEOIP_DB_PATH: /geoip/dbip-city-lite.mmdb
+      # The api's PUBLIC query-signing key, for the one request the api makes
+      # here: the identify() lookup behind visitor search. The gateway's key
+      # volume holds that public half and nothing else, so it is shared.
+      QUERY_SIGNING_PUBLIC_KEY_FILE: /keys/query.public.pem
     volumes:
       # Not read-only: `docker cp` into the running container is the documented
       # way to refresh the database or swap in MaxMind.
       - geoip:/geoip
+      - keys-gateway:/keys:ro
     healthcheck: *node-healthcheck
     depends_on:
       migrate: { condition: service_completed_successfully }

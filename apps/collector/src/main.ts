@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server'
+import { loadVerifyKey } from '@openanalytics/auth/service-signature'
 import { createServiceMetrics } from '@openanalytics/observability'
 import { createDatabase, createPool } from '@openanalytics/postgres'
 import {
@@ -9,6 +10,7 @@ import {
 } from '@openanalytics/redis'
 import { bootstrapService } from './bootstrap.ts'
 import { createApp } from './app.ts'
+import type { IdentifyLookupOptions } from './identify-lookup.ts'
 import type { CollectorDeps } from './deps.ts'
 import { createFallbackLimiter } from './fallback-limiter.ts'
 import { createGeoLookupFromFile } from './geoip.ts'
@@ -211,6 +213,30 @@ if (trackerScript === undefined) {
   })
 }
 
+// The api's identify() lookup for visitor search (`identify-lookup.ts`): the
+// identity key it already holds, and the public half of the api's signing key.
+// A bad key is a configuration error worth refusing loudly at boot, the way
+// the gateway refuses one.
+let identifyLookup: IdentifyLookupOptions | undefined
+if (env.ANONYMOUS_IDENTITY_SECRET && env.QUERY_SIGNING_PUBLIC_KEY) {
+  identifyLookup = {
+    identityKey: {
+      secret: env.ANONYMOUS_IDENTITY_SECRET,
+      keyVersion: env.ANONYMOUS_IDENTITY_KEY_VERSION,
+    },
+    verifyKey: loadVerifyKey(env.QUERY_SIGNING_PUBLIC_KEY),
+    audience: env.IDENTIFY_LOOKUP_AUDIENCE ?? `identify-lookup:${env.ENVIRONMENT}`,
+    ...(env.QUERY_SIGNING_KEY_ID ? { keyId: env.QUERY_SIGNING_KEY_ID } : {}),
+  }
+  logger.info('identify_lookup_mounted')
+} else {
+  logger.info('identify_lookup_unmounted', {
+    // Which half is missing, never its value.
+    identity_key: env.ANONYMOUS_IDENTITY_SECRET !== undefined,
+    verify_key: env.QUERY_SIGNING_PUBLIC_KEY !== undefined,
+  })
+}
+
 const app = createApp({
   env,
   logger,
@@ -221,6 +247,7 @@ const app = createApp({
   ...(trackerConfigStore === undefined ? {} : { trackerConfigStore }),
   ...(trackerScript === undefined ? {} : { trackerScript }),
   ...(ingest === undefined ? {} : { ingest }),
+  ...(identifyLookup === undefined ? {} : { identifyLookup }),
 })
 
 const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {

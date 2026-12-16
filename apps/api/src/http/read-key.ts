@@ -43,7 +43,9 @@ import {
   parseRecentLimit,
   parseTimezone,
   parseVisitorHash,
+  readSearchBody,
   recentWindow,
+  visitorSearchInput,
   type FunnelQuery,
   crawlerRequest,
   parseFilters,
@@ -57,6 +59,7 @@ import {
   parseSourcesGroupBy,
 } from './analytics.ts'
 import { parseCrawlerKey, parseCrawlerPurpose } from '../analytics/crawlers.ts'
+import { parseProfileDays, trailingDays } from '../analytics/visitor-profiles.ts'
 import type { CredentialUseRecorder } from './credential-events.ts'
 import { bearerToken, canonicalSiteId } from './middleware.ts'
 import {
@@ -103,6 +106,9 @@ export const PERSON_ONLY_ANALYTICS_READS: readonly string[] = [
   '/funnel',
   '/recent-visitors',
   '/visitor',
+  // Visitor search and profiles: individual visitors, as the two above.
+  '/visitors/search',
+  '/visitor-profile',
   // Outbound links are custom events (`oa:outbound_link`) under another name,
   // and a key reads no custom event.
   '/outbound-links',
@@ -1269,6 +1275,42 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
       includeRevenue: servesVisitorRevenue(principal),
     })
     return c.json(trail)
+  })
+
+  /**
+   * Visitor search and profiles, for a person.
+   *
+   * The dashboard's reads with the visitor reads' subtraction: a profile's
+   * `payments` and `subscriptions` are row-level money and never served here
+   * (ADR-0043 D15), and the summed lifetime `revenue` marker — and the
+   * with-revenue browse — follow `servesVisitorRevenue`.
+   */
+  reads.post('/visitors/search', async (c) => {
+    const principal = c.get('readPrincipal')
+    return c.json(
+      await analytics().visitorSearch({
+        siteId: principal.siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        ...visitorSearchInput(await readSearchBody(c.req.raw), new Date()),
+        includeRevenue: servesVisitorRevenue(principal),
+      }),
+    )
+  })
+
+  reads.get('/visitor-profile', async (c) => {
+    const principal = c.get('readPrincipal')
+    const query = c.req.query()
+    refuseFilters(query, 'A visitor profile')
+    return c.json(
+      await analytics().visitorProfile({
+        siteId: principal.siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        ...trailingDays(parseProfileDays(query['days']), new Date()),
+        visitor: parseVisitorHash(query),
+        includeRevenue: servesVisitorRevenue(principal),
+        includeMoneyRows: false,
+      }),
+    )
   })
 
   app.route('/read/analytics', reads)

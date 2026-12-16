@@ -301,6 +301,31 @@ describe('scopes decide what a key may read (D3)', () => {
 })
 
 describe('the person-only reads refuse a key (ADR-0042 D4)', () => {
+  it('403s a key on visitor search, a POST, before the body is read or hashed', async () => {
+    resolvedKey.value = {
+      id: 'key-1',
+      siteId: SITE,
+      type: 'private_read',
+      scopes: ['site:read', 'analytics:read'],
+    }
+    siteBasics.value = activeSite()
+    charges.length = 0
+    const app = buildApp({ withBusinessSubtree: true })
+    const res = await app.fetch(
+      new Request('http://api.test/v1/read/analytics/visitors/search', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ user_id: 'customer-42' }),
+      }),
+    )
+    expect(res.status).toBe(403)
+    const body = (await res.json()) as { error: { code: string; message: string } }
+    expect(body.error.code).toBe('FORBIDDEN')
+    expect(body.error.message).toContain('belongs to a person')
+    expect(gatewayCalls).toHaveLength(0)
+    expect(charges).toEqual([])
+  })
+
   it('403s a key holding analytics:read, before the ledger and the gateway', async () => {
     resolvedKey.value = {
       id: 'key-1',
@@ -317,6 +342,7 @@ describe('the person-only reads refuse a key (ADR-0042 D4)', () => {
       'funnel',
       'recent-visitors',
       'visitor',
+      'visitor-profile',
       // Outbound links are custom events (`oa:outbound_link`), and a key reads
       // no custom event.
       'outbound-links',

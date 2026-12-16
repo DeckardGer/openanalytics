@@ -2685,6 +2685,101 @@ paths:
         '503':
           $ref: '#/components/responses/AnalyticsUnavailable'
 
+  /v1/read/analytics/visitors/search:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+    post:
+      operationId: readAnalyticsVisitorSearch
+      tags: [read-key]
+      summary: Find visitors by your own user id or a visitor id, or browse them. Session or OAuth.
+      description: |
+        The same request and response as
+        `POST /v1/sites/{site_id}/analytics/visitors/search`. A `POST` because
+        `user_id` is the site's own identifier for a person, and a body is never
+        written to an access log the way a query string is.
+
+        A person's read, not a key's: a private key gets `403`, as on every
+        per-visitor read.
+
+        `kind: revenue` and the rows' `revenue` marker need an **owner** whose
+        credential also carries `revenue:read` — the visitor reads' rule. Anyone
+        else asking for `kind: revenue` gets `403`; the marker is absent, never
+        zero.
+
+        Requires the `analytics:read` scope.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisitorSearchRequest'
+      responses:
+        '200':
+          description: One page of visitors, newest last-seen first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorSearchResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/read/analytics/visitor-profile:
+    parameters:
+      - $ref: '#/components/parameters/SiteSelector'
+      - $ref: '#/components/parameters/VisitorHash'
+      - $ref: '#/components/parameters/VisitorProfileDays'
+    get:
+      operationId: readAnalyticsVisitorProfile
+      tags: [read-key]
+      summary: One visitor's profile over the last days. Session or OAuth.
+      description: |
+        The same response as `GET /v1/sites/{site_id}/analytics/visitor-profile`,
+        with the visitor reads' subtraction: **`payments` and `subscriptions`
+        are never served here.** They are row-level money, the transaction
+        journey's kind of data, and that stays off `/v1/read` for every
+        credential (ADR-0043 D15). The summed lifetime `revenue` marker follows
+        the rule `recent-visitors` gives: an owner whose credential carries
+        `revenue:read`, absent for anyone else.
+
+        A person's read, not a key's: a private key gets `403`.
+
+        Requires the `analytics:read` scope.
+      security:
+        - sessionCookie: []
+        - oauthAccessToken: ['analytics:read']
+      responses:
+        '200':
+          description: The visitor's profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsVisitorProfileResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/MissingScopeOrSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
   /v1/sites/{site_id}/members:
     parameters:
       - name: site_id
@@ -4238,6 +4333,137 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AnalyticsVisitorResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SiteSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/analytics/visitors/search:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+    post:
+      operationId: searchAnalyticsVisitors
+      tags: [analytics]
+      summary: Find visitors by your own user id or a visitor id, or browse them.
+      description: |
+        One page of visitors seen in the last `days` days (1–92, default 30),
+        newest last-seen first, one row per anonymous visitor id — the id the
+        realtime board, the recent-visitor list and the transaction journey
+        already show.
+
+        **Finding someone.** At most one of:
+
+        - `user_id` — the site's own identifier for a person, exactly as the
+          site passed it to `identify()`. It is hashed with the same site-scoped
+          derivation the collector stored it under, and only the hash is ever
+          compared: the raw value is not stored, logged or echoed back. Every
+          anonymous id that identified as that user in the range is returned.
+          A user id hashed under an identity key that has since been rotated
+          away cannot be found.
+        - `visitor` — an anonymous visitor id, or its first 6 or more
+          characters.
+
+        **Browsing.** `kind` narrows the list: `recent` (everyone), `identified`
+        (visitors who called `identify()` in the range), or `revenue` (visitors
+        with at least one attributed charge, at any time). `revenue` is
+        owner-only: a member who may not see revenue gets `403`.
+
+        `filters` (the `AnalyticsFilters` grammar) narrows the list to the
+        visitors of the sessions the filter selects, and the counts on each row
+        to those sessions.
+
+        **Paging** is a keyset: pass `next_cursor` back as `cursor`. A row that
+        changes between pages (a visitor who comes back) can move; nothing is
+        skipped or repeated otherwise.
+
+        A cookieless visitor id lives for one UTC day, so a cookieless person is
+        one row per day unless they called `identify()`. Read from the event
+        facts at the leading edge of ingest, so the newest rows are provisional.
+
+        For a caller holding `revenue:read` (owner-only) each row may carry a
+        `revenue` marker — attributed revenue at any time, lifetime to date.
+        Absent, never zero, for anyone else.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisitorSearchRequest'
+      responses:
+        '200':
+          description: One page of visitors, newest last-seen first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorSearchResponse'
+        '400':
+          $ref: '#/components/responses/AnalyticsBadRange'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SiteSuspended'
+        '404':
+          $ref: '#/components/responses/SiteNotFound'
+        '503':
+          $ref: '#/components/responses/AnalyticsUnavailable'
+
+  /v1/sites/{site_id}/analytics/visitor-profile:
+    parameters:
+      - $ref: '#/components/parameters/SiteIdPath'
+      - $ref: '#/components/parameters/VisitorHash'
+      - $ref: '#/components/parameters/VisitorProfileDays'
+    get:
+      operationId: getAnalyticsVisitorProfile
+      tags: [analytics]
+      summary: One visitor's profile — identity, acquisition, sessions, events, goals and money.
+      description: |
+        Everything the site knows about one visitor over the last `days` days
+        (1–92, default 90): who (the generated name is the client's, drawn
+        from `visitor`), when, from where they first came, every session with
+        its pages and events, the goals they reached, and — for an owner — what
+        they paid.
+
+        **"The visitor" is the asked-for id plus every anonymous id the same
+        `identify()` user was seen under in the range** (`identity.linked_visitors`,
+        at most 49). That is what `identify()` is for: a signed-in person whose
+        cookieless id rotated every day is one profile. Without `identify()`,
+        a cookieless visitor's profile is the one UTC day their id lived —
+        `identity.id_kind` says which kind of id this is, and the dashboard says
+        so. No IP address, city or raw user id is part of a profile.
+
+        **Acquisition** is the first page view of the profile in the range: its
+        referrer, tags, entry page and channel. For a cookieless visitor that is
+        the first page of their day, not necessarily of their life.
+
+        **Sessions** are the client-hinted sessions the visitor trail groups by,
+        newest first, each with its page views and events oldest first. The
+        timeline is capped at 1,000 entries; past that the *oldest* are dropped
+        and `meta.truncated` is true. Tracker events (`oa:` names) carry a
+        `label` in words.
+
+        **Money** (`revenue`, `payments`, `subscriptions`) is served to an
+        **owner** only, and absent — never zero or empty — for any other
+        member. It is lifetime to date, not range-bound: every attributed
+        charge whose attribution names one of the profile's anonymous ids or
+        its `identify()` user. Unconverted charges are listed but stay out of
+        the sum, as on the visitor trail. Refunds have no visitor and are not
+        netted.
+
+        An unknown id answers `200` with `found: false`. A deleted site is
+        `404` like every site read; its events are gone with it.
+      responses:
+        '200':
+          description: The visitor's profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsVisitorProfileResponse'
         '400':
           $ref: '#/components/responses/AnalyticsBadRange'
         '401':
@@ -16775,6 +17001,482 @@ components:
             the same conditions as `revenue`; absent — not empty — for
             callers without `revenue:read`.
 
+    VisitorSearchRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        At most one of `user_id` and `visitor`; neither browses. `kind`
+        narrows either. See `POST /v1/sites/{site_id}/analytics/visitors/search`.
+      properties:
+        user_id:
+          type: string
+          minLength: 1
+          maxLength: 256
+          writeOnly: true
+          description: |
+            The site's own identifier for a person, exactly as the site passed
+            it to `identify()` (surrounding whitespace is ignored, as it is at
+            ingest). Hashed server-side and compared as a hash; never stored,
+            logged or returned.
+        visitor:
+          type: string
+          minLength: 6
+          maxLength: 128
+          description: An anonymous visitor id, or its first 6 or more characters.
+        kind:
+          type: string
+          enum: [recent, identified, revenue]
+          default: recent
+          description: |
+            `recent`: everyone. `identified`: visitors who called `identify()`
+            in the range. `revenue`: visitors with an attributed charge at any
+            time — owner-only (`403` for anyone else).
+        days:
+          type: integer
+          minimum: 1
+          maximum: 92
+          default: 30
+          description: How many days back the search reaches, ending now.
+        filters:
+          type: string
+          maxLength: 8192
+          description: |
+            A session filter set, the `AnalyticsFilters` grammar as the same
+            JSON text the query parameter takes.
+        cursor:
+          type: string
+          maxLength: 512
+          description: The previous page's `next_cursor`. Opaque.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+
+    VisitorReadMeta:
+      type: object
+      additionalProperties: false
+      required: [requested_range, freshness, truncated, provisional]
+      description: |
+        Metadata for visitor search and profiles. They read the event facts
+        directly, as the recent-visitor reads do, so there is no rollup
+        resolution to report.
+      properties:
+        requested_range:
+          $ref: '#/components/schemas/DateRange'
+        freshness:
+          $ref: '#/components/schemas/AnalyticsFreshness'
+        truncated:
+          type: boolean
+          description: |
+            True when a row cap was reached — a full search page, or 1,000
+            timeline entries on a profile (the oldest are dropped). "There may
+            be more behind this."
+        provisional:
+          type: boolean
+          const: true
+          description: |
+            Always true: the newest events are read at the leading edge of
+            ingest, where late events can still arrive.
+
+    VisitorIdKind:
+      type: string
+      enum: [stable, daily]
+      description: |
+        `stable`: a first-party cookie id the site's consent allowed (cookie
+        mode), the same browser across days. `daily`: a cookieless id, which
+        changes at UTC midnight — without `identify()` it is one day of one
+        browser, and that is all a profile of it can show.
+
+    VisitorSearchRow:
+      type: object
+      additionalProperties: false
+      required:
+        - visitor
+        - id_kind
+        - identified
+        - country
+        - device_type
+        - browser
+        - os
+        - first_seen
+        - last_seen
+        - pageviews
+        - sessions
+        - events
+        - conversions
+      properties:
+        visitor:
+          type: string
+          description: The anonymous visitor id — the profile's `hash`.
+        id_kind:
+          $ref: '#/components/schemas/VisitorIdKind'
+        identified:
+          type: boolean
+          description: |
+            Whether this id called `identify()` in the range. The user id
+            itself, raw or hashed, is never returned.
+        country:
+          type: string
+          description: Two-letter country code, or empty when geo is unknown.
+        device_type:
+          type: string
+        browser:
+          type: string
+        os:
+          type: string
+        first_seen:
+          $ref: '#/components/schemas/UtcInstant'
+        last_seen:
+          $ref: '#/components/schemas/UtcInstant'
+        pageviews:
+          type: integer
+          minimum: 0
+        sessions:
+          type: integer
+          minimum: 0
+        events:
+          type: integer
+          minimum: 0
+          description: Custom events and conversions.
+        conversions:
+          type: integer
+          minimum: 0
+        revenue:
+          allOf:
+            - $ref: '#/components/schemas/VisitorRevenue'
+          description: |
+            Lifetime to date: attributed, converted charges at any time for this
+            id or its `identify()` user. Otherwise `VisitorRevenue`'s rules —
+            owner-only, a marker that is absent (never zero) for anyone else.
+
+    VisitorSearchResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, items, next_cursor]
+      properties:
+        meta:
+          $ref: '#/components/schemas/VisitorReadMeta'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VisitorSearchRow'
+        next_cursor:
+          type: [string, 'null']
+          description: Pass back as `cursor` for the next page; null on the last one.
+
+    VisitorProfileIdentity:
+      type: object
+      additionalProperties: false
+      required:
+        - id_kind
+        - identified
+        - linked_visitors
+        - first_seen
+        - last_seen
+        - country
+        - device_type
+        - browser
+        - os
+      properties:
+        id_kind:
+          $ref: '#/components/schemas/VisitorIdKind'
+        identified:
+          type: boolean
+          description: Whether any of the profile's ids called `identify()` in the range.
+        linked_visitors:
+          type: array
+          maxItems: 49
+          description: |
+            The other anonymous ids the same `identify()` user was seen under in
+            the range, newest first. Their activity is part of this profile.
+          items:
+            type: string
+        first_seen:
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        last_seen:
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        country:
+          type: string
+          description: The latest known country code, or empty.
+        device_type:
+          type: string
+          description: The latest known device, browser and OS — no versions, no IP.
+        browser:
+          type: string
+        os:
+          type: string
+
+    VisitorProfileActivity:
+      type: object
+      additionalProperties: false
+      required: [pageviews, sessions, events, conversions]
+      properties:
+        pageviews:
+          type: integer
+          minimum: 0
+        sessions:
+          type: integer
+          minimum: 0
+        events:
+          type: integer
+          minimum: 0
+          description: Custom events and conversions, tracker events included.
+        conversions:
+          type: integer
+          minimum: 0
+
+    VisitorAcquisition:
+      type: object
+      additionalProperties: false
+      required:
+        - first_touch_at
+        - referrer_domain
+        - utm_source
+        - utm_medium
+        - utm_campaign
+        - entry_page
+        - channel
+      description: The profile's first page view in the range, as a touch.
+      properties:
+        first_touch_at:
+          $ref: '#/components/schemas/UtcInstant'
+        referrer_domain:
+          type: string
+          description: Empty for a direct visit.
+        utm_source:
+          type: string
+        utm_medium:
+          type: string
+        utm_campaign:
+          type: string
+        entry_page:
+          type: string
+        channel:
+          $ref: '#/components/schemas/SourceChannel'
+
+    VisitorTimelineEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - event_id
+        - occurred_at
+        - type
+        - name
+        - label
+        - page_path
+        - page_title
+        - referrer_domain
+        - properties
+      properties:
+        event_id:
+          type: string
+        occurred_at:
+          $ref: '#/components/schemas/UtcInstant'
+        type:
+          type: string
+          enum: [page_view, custom_event, conversion, identify]
+          description: |
+            `identify` marks the moment the visitor signed in as one of the
+            site's users; which user is never part of the response.
+        name:
+          type: string
+          description: The event name for a custom event or conversion; empty otherwise.
+        label:
+          type: string
+          description: |
+            The entry in words: the page path for a page view, "Scrolled 50% of
+            the page" or "Clicked a link to example.com/x" for tracker events,
+            the name for the site's own events.
+        page_path:
+          type: string
+        page_title:
+          type: string
+        referrer_domain:
+          type: string
+        properties:
+          type: object
+          description: |
+            A custom event's or conversion's properties, as sanitized at ingest
+            (strings, numbers and booleans). Empty for other entries.
+          additionalProperties:
+            oneOf:
+              - type: string
+              - type: number
+              - type: boolean
+
+    VisitorProfileSession:
+      type: object
+      additionalProperties: false
+      required: [session_id, started_at, ended_at, pageviews, entries]
+      description: |
+        One client-hinted session, as the visitor trail groups them. Entries
+        with no hint are collected into one group with an empty `session_id`.
+      properties:
+        session_id:
+          type: string
+        started_at:
+          $ref: '#/components/schemas/UtcInstant'
+        ended_at:
+          $ref: '#/components/schemas/UtcInstant'
+        pageviews:
+          type: integer
+          minimum: 0
+        entries:
+          type: array
+          description: Oldest first.
+          items:
+            $ref: '#/components/schemas/VisitorTimelineEntry'
+
+    VisitorGoal:
+      type: object
+      additionalProperties: false
+      required: [name, count, last_at]
+      description: A conversion the visitor reached, with how often and when last.
+      properties:
+        name:
+          type: string
+        count:
+          type: integer
+          minimum: 1
+        last_at:
+          $ref: '#/components/schemas/UtcInstant'
+
+    VisitorPayment:
+      type: object
+      additionalProperties: false
+      required:
+        - object_id
+        - occurred_at
+        - status
+        - currency
+        - amount_minor
+        - reporting_currency
+        - reporting_amount_minor
+        - product_name
+        - purchase_kind
+        - session_id
+      description: |
+        One attributed charge. `object_id` opens the transaction's journey on
+        the dashboard. `session_id` is the attribution's **last-touch** session
+        — an approximation of where the payment happened, as on the visitor
+        trail.
+      properties:
+        object_id:
+          type: string
+        occurred_at:
+          $ref: '#/components/schemas/UtcInstant'
+        status:
+          type: string
+        currency:
+          type: string
+          description: The charge's own currency (ISO 4217).
+        amount_minor:
+          type: integer
+          format: int64
+          description: Gross, in `currency`'s minor unit.
+        reporting_currency:
+          type: string
+        reporting_amount_minor:
+          type: [integer, 'null']
+          format: int64
+          description: Gross in the site's reporting currency; null when it could not be converted.
+        product_name:
+          type: string
+        purchase_kind:
+          $ref: '#/components/schemas/SubscriptionPurchaseKind'
+        session_id:
+          type: string
+
+    VisitorSubscription:
+      type: object
+      additionalProperties: false
+      required:
+        - subscription_id
+        - status
+        - billing_interval
+        - started_at
+        - updated_at
+        - mrr_minor
+        - currency
+      description: The current state of a subscription one of the visitor's charges paid for.
+      properties:
+        subscription_id:
+          type: string
+        status:
+          type: string
+          description: The provider's latest status (`active`, `trialing`, `past_due`, `canceled`, …).
+        billing_interval:
+          type: string
+        started_at:
+          $ref: '#/components/schemas/UtcInstant'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        mrr_minor:
+          type: integer
+          format: int64
+          description: Current monthly recurring revenue in the site's reporting currency; 0 once ended.
+        currency:
+          type: string
+
+    AnalyticsVisitorProfileResponse:
+      type: object
+      additionalProperties: false
+      required: [meta, visitor, found, identity, activity, acquisition, sessions, goals]
+      properties:
+        meta:
+          $ref: '#/components/schemas/VisitorReadMeta'
+        visitor:
+          type: string
+          description: Echoed back. The dashboard draws the visitor's generated name from it.
+        found:
+          type: boolean
+          description: False when no id of the profile has activity in the range.
+        identity:
+          $ref: '#/components/schemas/VisitorProfileIdentity'
+        activity:
+          $ref: '#/components/schemas/VisitorProfileActivity'
+        acquisition:
+          oneOf:
+            - $ref: '#/components/schemas/VisitorAcquisition'
+            - type: 'null'
+          description: Null when the profile has no page view in the range.
+        sessions:
+          type: array
+          description: Newest session first.
+          items:
+            $ref: '#/components/schemas/VisitorProfileSession'
+        goals:
+          type: array
+          description: Conversions reached in the range, most recent first.
+          items:
+            $ref: '#/components/schemas/VisitorGoal'
+        revenue:
+          allOf:
+            - $ref: '#/components/schemas/VisitorRevenue'
+          description: |
+            Lifetime value to date — attributed, converted charges at any time.
+            Owner-only; absent, never zero, for anyone else and when there is
+            nothing attributed.
+        payments:
+          type: array
+          description: |
+            Every attributed charge, newest first, at most 200. Owner-only and
+            dashboard-only: absent on `/v1/read` and for any other member.
+          items:
+            $ref: '#/components/schemas/VisitorPayment'
+        subscriptions:
+          type: array
+          description: |
+            The subscriptions the payments belong to. Owner-only and
+            dashboard-only, like `payments`.
+          items:
+            $ref: '#/components/schemas/VisitorSubscription'
+
     MentionPlatform:
       type: string
       enum: [x]
@@ -18439,6 +19141,18 @@ components:
         type: string
         minLength: 1
         maxLength: 128
+    VisitorProfileDays:
+      name: days
+      in: query
+      required: false
+      description: |
+        How many days back a visitor profile reaches, ending now. Capped at the
+        funnel's 92 days: a profile reads the event facts per visitor.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 92
+        default: 90
     FunnelSteps:
       name: steps
       in: query

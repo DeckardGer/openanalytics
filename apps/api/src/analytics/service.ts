@@ -99,6 +99,14 @@ import {
   lifetimeValueTotals,
 } from './lifetime-value.ts'
 import { encodeRevenueCursor, type RevenueCursor } from './revenue-cursor.ts'
+import type { IdentifyHasher } from '../identify-lookup.ts'
+import {
+  searchVisitors,
+  visitorProfile,
+  type VisitorProfileInput,
+  type VisitorReadDeps,
+  type VisitorSearchInput,
+} from './visitor-profiles.ts'
 import {
   searchConsoleLandingPages,
   searchConsoleReport,
@@ -471,17 +479,49 @@ export interface AnalyticsServiceOptions {
    * quiet site stale, but it never calls a stalled pipeline healthy.
    */
   readonly pipelineHeartbeat?: () => Promise<PipelineHeartbeat | null>
+  /**
+   * The collector's identify() lookup, for visitor search by the site's own
+   * user id (`../identify-lookup.ts`). Absent, that one search answers
+   * "unavailable" and the rest of visitor search works.
+   */
+  readonly identifyHasher?: IdentifyHasher
 }
 
 export class AnalyticsService {
   readonly #gateway: AnalyticsGateway
   readonly #now: () => Date
   readonly #pipelineHeartbeat: (() => Promise<PipelineHeartbeat | null>) | undefined
+  readonly #identifyHasher: IdentifyHasher | undefined
 
   constructor(gateway: AnalyticsGateway, options: AnalyticsServiceOptions = {}) {
     this.#gateway = gateway
     this.#now = options.now ?? (() => new Date())
     this.#pipelineHeartbeat = options.pipelineHeartbeat
+    this.#identifyHasher = options.identifyHasher
+  }
+
+  /** What the visitor search and profile reads need from this service. */
+  #visitorDeps(): VisitorReadDeps {
+    return {
+      gateway: this.#gateway,
+      now: this.#now,
+      freshness: (siteId, cacheEpoch) => this.#freshness(siteId, cacheEpoch, null),
+      gatewayFilters: (siteId, filters, range, cacheEpoch) =>
+        this.#gatewayFilters(siteId, filters, range, cacheEpoch),
+      identifyHasher: this.#identifyHasher,
+    }
+  }
+
+  /** Visitor search (`./visitor-profiles.ts`). */
+  async visitorSearch(req: VisitorSearchInput): Promise<Schemas['VisitorSearchResponse']> {
+    return searchVisitors(this.#visitorDeps(), req)
+  }
+
+  /** One visitor's profile (`./visitor-profiles.ts`). */
+  async visitorProfile(
+    req: VisitorProfileInput,
+  ): Promise<Schemas['AnalyticsVisitorProfileResponse']> {
+    return visitorProfile(this.#visitorDeps(), req)
   }
 
   /**

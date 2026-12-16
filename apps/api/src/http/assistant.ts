@@ -123,10 +123,17 @@ const ASSISTANT_READ_PREFIXES = ['/read/analytics/', '/read/revenue/']
  * ADR-0046 D3 (custom events and their properties, performance, funnel
  * results, revenue by source, events before purchase, revenue by segment,
  * customer lifetime value); a
- * site owner asked for them. The two per-visitor reads stay out: the assistant's provider is a third
+ * site owner asked for them. The per-visitor reads stay out: the assistant's provider is a third
  * party, and a single visitor's journey is not an aggregate.
  */
-const ASSISTANT_EXCLUDED_PATHS = ['/read/analytics/recent-visitors', '/read/analytics/visitor']
+const ASSISTANT_EXCLUDED_PATHS = [
+  '/read/analytics/recent-visitors',
+  '/read/analytics/visitor',
+  // Visitor search and profiles: individual visitors too, and a search can
+  // carry the site's own user id, which no third-party model provider gets.
+  '/read/analytics/visitors/search',
+  '/read/analytics/visitor-profile',
+]
 export const ASSISTANT_TOOLS = MCP_TOOLS.filter(
   (tool) =>
     isReadOnlyTool(tool) &&

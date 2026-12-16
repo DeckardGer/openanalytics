@@ -254,6 +254,20 @@ const serviceSchemas = {
      */
     COLLECTOR_BASE_URL: url.optional(),
     /**
+     * Where the api reaches the collector's signed identify() lookup, when not
+     * through `COLLECTOR_BASE_URL` — an internal address such as
+     * `http://collector:8083` on a compose network. Visitor search hashes the
+     * site's own user id there, because the hashing key is the collector's
+     * and never the api's (see `ANONYMOUS_IDENTITY_SECRET` on the FORBIDDEN
+     * list below). Neither set: user-id search answers "unavailable".
+     *
+     * A URL, not a credential. The request is signed with
+     * `QUERY_SIGNING_PRIVATE_KEY` under `IDENTIFY_LOOKUP_AUDIENCE`, default
+     * `identify-lookup:<ENVIRONMENT>`.
+     */
+    COLLECTOR_INTERNAL_URL: url.optional(),
+    IDENTIFY_LOOKUP_AUDIENCE: z.string().min(1).optional(),
+    /**
      * Object storage (ADR-0032, D1 — the api mints signed URLs; the worker moves
      * the bytes). All five, because a signature needs the endpoint, the region,
      * the bucket and the key pair — a partial block cannot sign anything, so
@@ -348,6 +362,24 @@ const serviceSchemas = {
     // a rotation can still recognise the previous day's material.
     ANONYMOUS_IDENTITY_SECRET: secret.optional(),
     ANONYMOUS_IDENTITY_KEY_VERSION: z.coerce.number().int().min(1).default(1),
+    /**
+     * The verify half of the api's D-208 signing key, for the one request the
+     * api makes here: the identify() lookup behind visitor search
+     * (`apps/collector/src/identify-lookup.ts`). The api may not hold
+     * `ANONYMOUS_IDENTITY_SECRET`, so it asks this service — which does — to
+     * apply `externalUserIdHash` to a user id. A public key, so nothing for
+     * FORBIDDEN_KEYS; the private half stays on that list below.
+     *
+     * Optional: without it the lookup is not mounted, and searching visitors
+     * by the site's own user id answers "unavailable" while everything else
+     * about visitor search works.
+     */
+    QUERY_SIGNING_PUBLIC_KEY: z.string().min(16).optional(),
+    QUERY_SIGNING_KEY_ID: z.string().min(1).optional(),
+    // Defaults to `identify-lookup:<ENVIRONMENT>`, matching the api's default,
+    // and never the gateway's audience: a signature for one is refused by the
+    // other.
+    IDENTIFY_LOOKUP_AUDIENCE: z.string().min(1).optional(),
     /**
      * Path to a local City-schema `.mmdb` file (GeoLite2 or DB-IP). On our own
      * host no platform injects geo headers, so this is the only geo source

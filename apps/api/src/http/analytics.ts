@@ -36,6 +36,12 @@ import {
   parseCrawlerVerdicts,
   type CrawlerRequest,
 } from '../analytics/crawlers.ts'
+import {
+  parseProfileDays,
+  parseSearchBody,
+  trailingDays,
+  type ParsedSearchBody,
+} from '../analytics/visitor-profiles.ts'
 import { requireAnalyticsAccess, siteMembership, type ApiVariables } from './middleware.ts'
 
 /**
@@ -404,6 +410,36 @@ export function parseFunnel(
     })
   }
   return { scope: parsed.data.scope, steps: parsed.data.steps, windowMs: parsed.data.windowMs }
+}
+
+/**
+ * The visitor-search body, read without ever quoting it back: `user_id` is
+ * somebody's identifier, so a parse failure says what was wrong and not what
+ * was sent.
+ */
+export async function readSearchBody(request: Request): Promise<ParsedSearchBody> {
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    throw new ApiError('VALIDATION_FAILED', 'The body must be JSON', {
+      details: { issues: [{ path: '(root)', message: 'the body must be JSON' }] },
+    })
+  }
+  return parseSearchBody(body)
+}
+
+/** A parsed search body as the service takes it, its range ending `now`. */
+export function visitorSearchInput(body: ParsedSearchBody, now: Date) {
+  return {
+    ...trailingDays(body.days, now),
+    kind: body.kind,
+    ...(body.userId === undefined ? {} : { userId: body.userId }),
+    ...(body.visitor === undefined ? {} : { visitor: body.visitor }),
+    filters: parseFilters({ filters: body.filters }),
+    ...(body.cursor === undefined ? {} : { cursor: body.cursor }),
+    limit: body.limit,
+  }
 }
 
 /** The timezone parameter alone — the recent-visitor reads take no from/to. */
@@ -803,6 +839,40 @@ export function createAnalyticsRoutes(deps: {
         timezone,
         visitor: parseVisitorHash(query),
         includeRevenue: roleHasCapability(role, 'revenue:read'),
+      }),
+    )
+  })
+
+  // Visitor search and profiles: per-visitor reads over days rather than
+  // hours. Any member reads them, as every per-visitor read on the dashboard;
+  // the money on them is owner-only (ADR-0036 CP7) and absent for anyone else.
+  // A POST because the body can carry the site's own user id, and a body is
+  // not an access-log line the way a query string is.
+  app.post(`${base}/visitors/search`, async (c) => {
+    const { siteId, role } = c.get('membership')
+    return c.json(
+      await service.visitorSearch({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        ...visitorSearchInput(await readSearchBody(c.req.raw), new Date()),
+        includeRevenue: roleHasCapability(role, 'revenue:read'),
+      }),
+    )
+  })
+
+  app.get(`${base}/visitor-profile`, async (c) => {
+    const { siteId, role } = c.get('membership')
+    const query = c.req.query()
+    refuseFilters(query, 'A visitor profile')
+    const includeRevenue = roleHasCapability(role, 'revenue:read')
+    return c.json(
+      await service.visitorProfile({
+        siteId,
+        cacheEpoch: c.get('siteCacheEpoch'),
+        ...trailingDays(parseProfileDays(query['days']), new Date()),
+        visitor: parseVisitorHash(query),
+        includeRevenue,
+        includeMoneyRows: includeRevenue,
       }),
     )
   })

@@ -711,7 +711,7 @@ describe('the MCP tools are these routes', () => {
     expect(adHoc.body).toEqual(await adHocRoute.json())
   })
 
-  it('recent_visitors and visitor answer what the routes answer, in the site’s zone', async () => {
+  it('recent_visitors and visitor answer what their routes answer', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-07-23T15:00:00.000Z'))
     try {
@@ -724,19 +724,20 @@ describe('the MCP tools are these routes', () => {
       )
       expect(list.body).toEqual(await listRoute.json())
 
-      const trail = await callTool(buildApp(), 'visitor', {
+      // The `visitor` tool reads the profile since visitor search: the trail
+      // route stays for the dashboard's realtime board.
+      const profile = await callTool(buildApp(), 'visitor', {
         site_id: SITE,
         hash: 'v-1',
-        hours: '6',
-        timezone: 'UTC',
+        days: '6',
       })
-      expect(trail.isError).toBe(false)
-      const trailRoute = await get(
+      expect(profile.isError).toBe(false)
+      const profileRoute = await get(
         buildApp(),
-        '/v1/read/analytics/visitor?hash=v-1&hours=6&timezone=UTC',
+        '/v1/read/analytics/visitor-profile?hash=v-1&days=6',
         asToken(OAUTH_TOKEN),
       )
-      expect(trail.body).toEqual(await trailRoute.json())
+      expect(profile.body).toEqual(await profileRoute.json())
     } finally {
       vi.useRealTimers()
     }
