@@ -144,6 +144,7 @@ interface Recorded {
   readonly title: string
   readonly payload: Record<string, unknown>
   readonly isRevenue: boolean
+  readonly occurredAt?: Date
   readonly channels: readonly string[]
 }
 
