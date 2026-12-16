@@ -1237,6 +1237,11 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **The chart tooltip slides to the other side of the cursor.** Near the
+  chart's right edge it moves left of the cursor, and the switch re-created
+  the panel, so it blinked out and grew back in. The same panel now slides
+  across on the follow spring.
+
 - **A request its caller abandoned is not a server error.** Changing a
   filter stops the old reads, and the api answered each with a 503, logged
   `request_failed` with a stack and counted it in `http_errors`, so ordinary

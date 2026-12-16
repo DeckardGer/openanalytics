@@ -158,16 +158,6 @@ function TooltipBoxInner({
     animatedTop,
   ]);
 
-  const prevFlipRef = useRef(shouldFlipX);
-  const [flipKey, setFlipKey] = useState(0);
-
-  useEffect(() => {
-    if (prevFlipRef.current !== shouldFlipX) {
-      setFlipKey((k) => k + 1);
-      prevFlipRef.current = shouldFlipX;
-    }
-  }, [shouldFlipX]);
-
   const finalLeft = animate
     ? (leftOverride ?? animatedLeft)
     : staticPosition.left;
@@ -218,8 +208,11 @@ function TooltipBoxInner({
       <motion.div
         animate={{ scale: 1, opacity: 1, x: 0 }}
         className={panelClassName}
+        // The entrance plays once, when the tooltip first shows. Switching to
+        // the cursor's other side is the position spring sliding the same
+        // panel across: re-keying it there threw the panel away and drew it
+        // again from 85% and transparent, a blink in the middle of the chart.
         initial={{ scale: 0.85, opacity: 0, x: isFlipped ? 20 : -20 }}
-        key={flipKey}
         style={panelStyleResolved}
         transition={{ type: "spring", stiffness: 300, damping: 25 }}
       >
