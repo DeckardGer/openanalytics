@@ -1206,6 +1206,9 @@ Found in review of the release candidate, in features this release adds.
 
 #### Fixed
 
+- **An unsigned request to the collector's identify lookup logs one line.**
+  It was logged as `request_failed` with the error's stack; it is now a
+  warning, `identify_lookup_refused`, with its `code` and `reason`.
 - **The OpenAPI document says a webhook channel needs its secret.**
   `CreateAlertChannelRequest` marked only `kind` required, while the api
   refuses a webhook without `url` or `signing_secret`. It is now one schema

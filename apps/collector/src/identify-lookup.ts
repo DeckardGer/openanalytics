@@ -1,5 +1,5 @@
 import type { KeyObject } from 'node:crypto'
-import { ApiError } from '@openanalytics/contracts'
+import { ApiError, buildErrorEnvelope } from '@openanalytics/contracts'
 import {
   SIGNATURE_HEADERS,
   SIGNATURE_LIFETIME_CEILING_MS,
@@ -11,7 +11,7 @@ import {
 } from '@openanalytics/auth/service-signature'
 import { externalUserIdHash, type IdentityKey } from '@openanalytics/domain'
 import type { Logger, Metrics, ServiceMetadata } from '@openanalytics/observability'
-import { createServiceApp } from '@openanalytics/observability/hono'
+import { createServiceApp, type RequestContextVariables } from '@openanalytics/observability/hono'
 import { Hono } from 'hono'
 
 /**
@@ -255,8 +255,10 @@ async function readBoundedBody(request: Request): Promise<string> {
   }
 }
 
-export function createIdentifyLookupRoutes(options: IdentifyLookupOptions): Hono {
-  const app = new Hono()
+export function createIdentifyLookupRoutes(
+  options: IdentifyLookupOptions,
+): Hono<{ Variables: RequestContextVariables }> {
+  const app = new Hono<{ Variables: RequestContextVariables }>()
   const maxInFlight = options.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT
   let inFlight = 0
 
@@ -270,9 +272,31 @@ export function createIdentifyLookupRoutes(options: IdentifyLookupOptions): Hono
     }
     inFlight += 1
     try {
-      const signed = checkSignatureHeaders((name) => c.req.header(name), options)
-      const body = await readBoundedBody(c.req.raw)
-      verifySignedBody(signed, c.req.method, c.req.url, body, options)
+      let body: string
+      try {
+        const signed = checkSignatureHeaders((name) => c.req.header(name), options)
+        body = await readBoundedBody(c.req.raw)
+        verifySignedBody(signed, c.req.method, c.req.url, body, options)
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code !== 'UNAUTHENTICATED') throw error
+        // A refused signature is a caller's configuration, not a fault here:
+        // one warning with its reason, as the other signature checks log
+        // theirs, and not the generic failure line with the error's stack.
+        c.get('logger').warn('identify_lookup_refused', {
+          code: error.code,
+          reason: error.details['reason'],
+          retryable: false,
+        })
+        return c.json(
+          buildErrorEnvelope({
+            code: error.code,
+            message: error.expose ? error.message : 'Request failed',
+            requestId: c.get('requestId'),
+            details: error.details,
+          }),
+          401,
+        )
+      }
 
       const parsed = parseLookupBody(body)
       if (parsed === null) {
