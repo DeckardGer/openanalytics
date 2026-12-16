@@ -124,12 +124,29 @@ describe("channels and deliveries", () => {
       attempts: 1,
       error: null,
       recipients: null,
+      recipients_delivered: null,
       delivered_at: null,
     };
     expect(deliveryStatusText({ ...base, status: "delivered" })).toBe("Delivered");
+    // Email says what happened to it, in the three states it can be in: in the
+    // outbox, partly sent, and sent — "queued" is no longer called delivered.
+    const email = { ...base, channel_kind: "email" as const, recipients: 2 };
+    expect(deliveryStatusText({ ...email, status: "queued", recipients_delivered: 0 })).toBe(
+      "Queued for 2 people"
+    );
+    expect(deliveryStatusText({ ...email, status: "queued", recipients_delivered: 1 })).toBe(
+      "Queued for 2 people, sent to 1 so far"
+    );
+    expect(deliveryStatusText({ ...email, status: "delivered", recipients_delivered: 2 })).toBe(
+      "Sent to 2 people"
+    );
+    // One of the two was demoted before the relay took it.
+    expect(deliveryStatusText({ ...email, status: "delivered", recipients_delivered: 1 })).toBe(
+      "Sent to 1 of 2 people"
+    );
     expect(
-      deliveryStatusText({ ...base, channel_kind: "email", status: "delivered", recipients: 2 })
-    ).toBe("Queued for 2 people");
+      deliveryStatusText({ ...email, status: "suppressed", error: "no_recipients" })
+    ).toBe("Not sent: nobody opted in to email could receive it");
     expect(deliveryStatusText({ ...base, status: "pending", error: "rate_limited" })).toBe(
       "Retrying: Telegram asked us to slow down"
     );

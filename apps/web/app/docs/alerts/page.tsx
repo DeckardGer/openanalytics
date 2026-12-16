@@ -25,6 +25,7 @@ function verify(rawBody, header, secret, toleranceSeconds = 300) {
 
 const BODY = `{
   "id": "6f1c…",
+  "delivery_id": "0b7e…",
   "type": "sale",
   "occurred_at": "2026-12-16T12:00:04.000Z",
   "site": { "id": "3f2a…", "name": "Shop" },
@@ -87,17 +88,26 @@ export default function AlertsDocsPage() {
         />
         <DocNote>
           Revenue is owner-only. A new Telegram chat or webhook gets revenue
-          alerts only after an owner turns its Revenue switch on, and email
-          sends them to owners only. No alert ever contains anything about a
-          visitor.
+          alerts only after an owner turns its Revenue switch on, email sends
+          them to owners only, and only an owner can change the URL or secret
+          of a webhook that receives revenue. No alert ever contains anything
+          about a visitor.
         </DocNote>
       </DocSection>
 
       <DocSection title="Checking a webhook">
         <p>
           The body, and three headers: <code>X-OpenAnalytics-Event</code> (the
-          type), <code>X-OpenAnalytics-Delivery</code> (the same on every retry
-          — deduplicate on it) and <code>X-OpenAnalytics-Signature</code>.
+          type), <code>X-OpenAnalytics-Delivery</code> and{" "}
+          <code>X-OpenAnalytics-Signature</code>.
+        </p>
+        <p>
+          A delivery is retried when your endpoint is slow or answers 5xx, so
+          the same alert can arrive twice. Deduplicate on the body’s{" "}
+          <code>delivery_id</code>, after checking the signature: it is the
+          same on every attempt, and being in the body it is signed. The{" "}
+          <code>X-OpenAnalytics-Delivery</code> header repeats it but is not
+          signed, so do not key on the header.
         </p>
         <DocCode caption="body">{BODY}</DocCode>
         <p>
@@ -109,8 +119,8 @@ export default function AlertsDocsPage() {
         <DocCode caption="verify in Node">{VERIFY}</DocCode>
         <DocList
           items={[
-            "Answer 2xx to accept. 408, 429 and 5xx are retried after 30 s, 2 min, 10 min, 30 min and 2 h; anything else, including a redirect, fails the delivery.",
-            "A URL that resolves to a private or loopback address is refused, unless the operator allowed private networks.",
+            "Answer 2xx to accept, within ten seconds (DNS and connect included). 408, 429 and 5xx are retried after 30 s, 2 min, 10 min, 30 min and 2 h; anything else, including a redirect, fails the delivery.",
+            "A URL that resolves to a private, loopback or otherwise reserved address is refused, unless the operator allowed private networks.",
           ]}
         />
       </DocSection>
@@ -118,8 +128,9 @@ export default function AlertsDocsPage() {
       <DocSection title="History">
         <p>
           Settings → Alerts → History lists every alert for 90 days with each
-          channel’s result: delivered, retrying (and why), failed, or not sent
-          on purpose (the hourly limit, a paused channel, nobody opted in).
+          channel’s result: delivered, queued (email on its way to the mail
+          relay), retrying (and why), failed, or not sent on purpose (the
+          hourly limit, a paused channel, nobody opted in).
           Use “Send test” on a channel to check it end to end. The{" "}
           <code>alert_history</code> MCP tool reads the same list.
         </p>

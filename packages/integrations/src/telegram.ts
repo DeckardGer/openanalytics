@@ -174,6 +174,17 @@ function classify(status: number, body: Record<string, unknown> | null): Telegra
   return { ok: false, reason: 'unavailable', detail }
 }
 
+/**
+ * The bot's numeric id, which is the part of a token before the colon
+ * (`<bot id>:<secret>`). An identifier, not a credential: it is what a poll
+ * offset and a poller lease are keyed by, so replacing the bot starts both
+ * afresh. Null for something that is not shaped like a token.
+ */
+export function telegramBotIdFromToken(token: string): string | null {
+  const match = /^(\d{3,20}):/u.exec(token)
+  return match === null ? null : (match[1] as string)
+}
+
 export function createTelegramBotClient(config: TelegramBotClientConfig): TelegramBotClient {
   const fetchImpl = config.fetchImpl ?? fetch
   const base = (config.apiBase ?? API_BASE).replace(/\/+$/u, '')
@@ -184,29 +195,43 @@ export function createTelegramBotClient(config: TelegramBotClientConfig): Telegr
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<{ ok: true; result: unknown } | TelegramFailure> => {
-    const timeout = AbortSignal.timeout(timeoutMs)
+    // One controller per call, with a timer and a listener that are both
+    // taken down when the call ends. `AbortSignal.any([signal, timeout])` on a
+    // signal that lives as long as the poller leaves a dependent signal behind
+    // for every poll.
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const onAbort = () => controller.abort()
+    if (signal?.aborted) controller.abort()
+    signal?.addEventListener('abort', onAbort, { once: true })
     let response: Response
-    try {
-      response = await fetchImpl(`${base}/bot${config.token}/${method}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      })
-    } catch {
-      // A thrown fetch error can carry the request URL, and the URL carries the
-      // token, so nothing of it is kept.
-      return { ok: false, reason: 'unavailable', detail: 'telegram request failed' }
-    }
     let body: Record<string, unknown> | null = null
     try {
-      const text = await response.text()
-      if (text.length <= MAX_BODY_BYTES) {
-        const parsed = JSON.parse(text) as unknown
-        if (typeof parsed === 'object' && parsed !== null) body = parsed as Record<string, unknown>
+      try {
+        response = await fetchImpl(`${base}/bot${config.token}/${method}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        })
+      } catch {
+        // A thrown fetch error can carry the request URL, and the URL carries
+        // the token, so nothing of it is kept.
+        return { ok: false, reason: 'unavailable', detail: 'telegram request failed' }
       }
-    } catch {
-      body = null
+      try {
+        const text = await response.text()
+        if (text.length <= MAX_BODY_BYTES) {
+          const parsed = JSON.parse(text) as unknown
+          if (typeof parsed === 'object' && parsed !== null)
+            body = parsed as Record<string, unknown>
+        }
+      } catch {
+        body = null
+      }
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
     }
     if (response.ok && body !== null && body['ok'] === true) {
       return { ok: true, result: body['result'] }

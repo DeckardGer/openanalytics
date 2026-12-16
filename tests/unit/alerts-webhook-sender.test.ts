@@ -163,3 +163,86 @@ describe('webhook sender', () => {
     })
   })
 })
+
+describe('special-purpose addresses', () => {
+  it('refuses the documentation, benchmarking and translation ranges', () => {
+    for (const address of [
+      // RFC 5737 documentation, RFC 2544 benchmarking, the 6to4 relay anycast.
+      '192.0.2.1',
+      '198.51.100.7',
+      '203.0.113.9',
+      '198.18.0.1',
+      '192.88.99.1',
+      '255.255.255.255',
+      // RFC 3849 and RFC 9637 documentation, discard-only, ORCHID, SRv6 SIDs.
+      '2001:db8::1',
+      '3fff::1',
+      '100::1',
+      '2001:20::1',
+      '5f00::1',
+      // Tunnels that carry an IPv4 address the check would not otherwise see.
+      '2002:c0a8:101::1',
+      '2001::1',
+      // NAT64 of a loopback and of a private address.
+      '64:ff9b::7f00:1',
+      '64:ff9b::a00:1',
+      'fe80::1%eth0',
+      'not an address',
+    ]) {
+      expect(isBlockedWebhookAddress(address), address).toBe(true)
+    }
+  })
+
+  it('judges a translated address by the IPv4 address inside it', () => {
+    // NAT64 and IPv4-mapped forms of a public address are that address.
+    expect(isBlockedWebhookAddress('64:ff9b::5db8:d822')).toBe(false)
+    expect(isBlockedWebhookAddress('::ffff:93.184.216.34')).toBe(false)
+    expect(isBlockedWebhookAddress('2606:4700::1111')).toBe(false)
+  })
+})
+
+describe('the end-to-end deadline', () => {
+  const input = {
+    url: 'https://h.example.com/',
+    secret: SECRET,
+    body: '{}',
+    deliveryId: 'd',
+    event: 'test',
+  }
+
+  it('covers a DNS lookup that never answers', async () => {
+    const send = createAlertWebhookSender({
+      allowPrivateNetworks: false,
+      deadlineMs: 30,
+      resolve: () => new Promise(() => undefined),
+      request: async () => ({ kind: 'response', status: 200 }),
+    })
+    const started = Date.now()
+    expect(await send(input)).toMatchObject({ ok: false, reason: 'timeout', retryable: true })
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  it('covers a transport that never answers, and tells it to stop', async () => {
+    let aborted = false
+    let budget = 0
+    const send = createAlertWebhookSender({
+      allowPrivateNetworks: false,
+      deadlineMs: 40,
+      resolve: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        return [{ address: '93.184.216.34', family: 4 }]
+      },
+      request: (request) =>
+        new Promise(() => {
+          budget = request.timeoutMs
+          request.signal?.addEventListener('abort', () => {
+            aborted = true
+          })
+        }),
+    })
+    expect(await send(input)).toMatchObject({ ok: false, reason: 'timeout', retryable: true })
+    expect(aborted).toBe(true)
+    // What DNS spent is not given to the request again.
+    expect(budget).toBeLessThanOrEqual(30)
+  })
+})

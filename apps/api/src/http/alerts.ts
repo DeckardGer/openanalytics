@@ -18,6 +18,7 @@ import {
   isBlockedWebhookAddress,
   normalizeAlertWebhookUrl,
   type CredentialVault,
+  type TelegramBotResolution,
 } from '@openanalytics/integrations'
 import {
   createAlertChannel,
@@ -30,7 +31,6 @@ import {
   newId,
   readAlertChannel,
   readAlertTelegramLink,
-  readDeploymentSetting,
   readSiteMemberId,
   recordAlert,
   saveAlertRule,
@@ -50,14 +50,22 @@ import type { RateLimiter } from './rate-limit.ts'
  * Telegram connect flow, test sends and the history.
  *
  * **Owner or admin** on every route (`site:settings`): alerts are site
- * configuration. Two things inside are owner-only, because they are statements
- * about money (`revenue:read`): the `revenue` rule, and a channel's
- * `include_revenue`. A channel an admin adds gets no revenue until an owner
- * allows it, and the history lists revenue alerts to owners only.
+ * configuration. Three things inside are owner-only, because they are
+ * statements about money (`revenue:read`): the `revenue` rule, a channel's
+ * `include_revenue`, and **where a channel that carries revenue sends** — its
+ * URL and its signing secret. An owner allowed revenue on one destination;
+ * whoever could change the destination afterwards could send that owner's
+ * revenue anywhere, so an admin cannot, and the repository decides it against
+ * the row it has locked. A channel an admin adds gets no revenue until an
+ * owner allows it, and the history lists revenue alerts to owners only.
  *
- * **Session-only.** No `GRANT_WRITE_ALLOWLIST` row: which chat or URL this
- * install posts a site's numbers to is not something an OAuth client may read
- * or change. The read-only MCP tool reads the history through its own route.
+ * **Session-only, but for the history.** No `GRANT_WRITE_ALLOWLIST` row for
+ * rules, channels or the connect flow: which chat or URL this install posts a
+ * site's numbers to is not something an OAuth client may read or change. The
+ * history has a row (the `alert_history` MCP tool), and there a grant is held
+ * to both of its limits: revenue alerts are listed only to an **owner** whose
+ * grant carries **`revenue:read`**. The scope is a ceiling and the role is the
+ * authority; `analytics:read` alone does not read money.
  *
  * **A channel's secret goes in and never comes out.** A Telegram chat id is
  * captured by the worker and encrypted there; a webhook's URL and signing
@@ -84,6 +92,11 @@ export interface AlertsRoutesDeps {
   readonly allowPrivateNetworks: boolean
   /** Absent without a keyring: webhooks and Telegram are then not offered. */
   readonly vault?: CredentialVault
+  /**
+   * Which bot delivers this install's alerts: the stored one, else
+   * `ALERTS_TELEGRAM_BOT_TOKEN` (`createTelegramBotResolution`).
+   */
+  readonly telegramBot: () => Promise<TelegramBotResolution>
   /** Test sends and connect codes, keyed by caller. */
   readonly rateLimiter: RateLimiter
   /** DNS, injectable for tests. */
@@ -184,6 +197,7 @@ function historyJson(item: AlertHistoryItem) {
       attempts: delivery.attempts,
       error: delivery.lastError,
       recipients: delivery.recipients,
+      recipients_delivered: delivery.recipientsDelivered,
       delivered_at: isoOrNull(delivery.deliveredAt),
     })),
   }
@@ -215,20 +229,29 @@ export function createAlertRoutes(deps: AlertsRoutesDeps): Hono<Env> {
 
   const isOwner = (c: Context<Env>) => roleHasCapability(c.get('membership').role, 'revenue:read')
 
-  /** The bot, when the operator stored one and this build can decrypt. */
+  /**
+   * Whether this caller may be shown revenue alerts. An owner; and, when the
+   * request came with an OAuth grant rather than a session, only if the grant
+   * itself carries `revenue:read`. The route is reachable under
+   * `analytics:read`, which is the right scope for "did the traffic alert
+   * arrive" and the wrong one for a list of sales.
+   */
+  const mayReadRevenue = (c: Context<Env>): boolean => {
+    if (!isOwner(c)) return false
+    const grant = c.get('grant')
+    return grant === undefined || grant.scopes.includes('revenue:read')
+  }
+
+  /**
+   * The bot, when there is one this install can use. Without a keyring there
+   * is none whatever the token: a connected chat's id has nowhere to be stored.
+   * A stored token that cannot be decrypted is not a bot either, and
+   * `ALERTS_TELEGRAM_BOT_TOKEN` is deliberately not offered in its place.
+   */
   const telegramBot = async (): Promise<{ username: string } | null> => {
     if (deps.vault === undefined) return null
-    const row = await readDeploymentSetting(db, 'telegram')
-    const username = row?.settings['bot_username']
-    if (
-      row === null ||
-      row.encryptedSecret === null ||
-      typeof username !== 'string' ||
-      username === ''
-    ) {
-      return null
-    }
-    return { username }
+    const resolution = await deps.telegramBot()
+    return resolution.status === 'ready' ? { username: resolution.bot.username } : null
   }
 
   const memberId = async (c: Context<Env>): Promise<string> => {
@@ -436,6 +459,7 @@ export function createAlertRoutes(deps: AlertsRoutesDeps): Hono<Env> {
     const existing = await readAlertChannel(db, siteId, channelId)
     if (existing === null) throw new ApiError('NOT_FOUND', 'No such channel')
     const body = await readObject(c)
+    const owner = isOwner(c)
     if (body['enabled'] !== undefined && typeof body['enabled'] !== 'boolean') {
       validationFailed('enabled is true or false.', 'enabled')
     }
@@ -443,7 +467,7 @@ export function createAlertRoutes(deps: AlertsRoutesDeps): Hono<Env> {
       if (typeof body['include_revenue'] !== 'boolean') {
         validationFailed('include_revenue is true or false.', 'include_revenue')
       }
-      if (!isOwner(c))
+      if (!owner)
         throw new ApiError(
           'FORBIDDEN',
           'Only an owner can change whether a channel receives revenue',
@@ -461,36 +485,53 @@ export function createAlertRoutes(deps: AlertsRoutesDeps): Hono<Env> {
       if (label === '' || label.length > 128)
         validationFailed('A label is 1 to 128 characters.', 'label')
     }
-    let secret: { stored: string; keyVersion: string } | undefined
-    let detail: Record<string, unknown> | undefined
+
+    const ownerOnlyDestination = () =>
+      new ApiError(
+        'FORBIDDEN',
+        'This channel receives revenue, so only an owner can change where it sends. Remove it and add a new one, or ask an owner.',
+      )
+    // A new URL or signing secret. Validated here (the address check is a DNS
+    // lookup, which does not belong inside a transaction); merged with what is
+    // stored, and authorized, inside the repository against the locked row.
+    let destination: Parameters<typeof updateAlertChannel>[1]['destination']
     if (body['url'] !== undefined || body['signing_secret'] !== undefined) {
       if (existing.kind !== 'webhook')
         validationFailed('Only a webhook has a URL and a secret.', 'url')
       const vault = deps.vault
-      if (vault === undefined || existing.encryptedSecret === null) {
+      if (vault === undefined) {
         throw new ApiError(
           'NOT_FOUND',
           'This deployment cannot store a webhook secret (no credential keyring)',
         )
       }
+      // An early answer for the ordinary case. The repository asks again of
+      // the locked row, which is the answer that counts.
+      if (existing.includeRevenue && !owner) throw ownerOnlyDestination()
+      const newUrl = body['url'] === undefined ? undefined : await checkWebhookUrl(body['url'])
+      const newSecret =
+        body['signing_secret'] === undefined ? undefined : readSigningSecret(body['signing_secret'])
       const aad = alertChannelAad({ siteId, channelId })
-      const current = vault.decrypt(existing.encryptedSecret, aad)
-      const stored = current.ok
-        ? (JSON.parse(current.plaintext) as { url?: string; secret?: string })
-        : {}
-      const url = body['url'] === undefined ? stored.url : await checkWebhookUrl(body['url'])
-      const signing =
-        body['signing_secret'] === undefined
-          ? stored.secret
-          : readSigningSecret(body['signing_secret'])
-      if (url === undefined || signing === undefined) {
-        validationFailed(
-          'The stored webhook cannot be read; enter both the URL and the secret again.',
-          'url',
-        )
+      destination = (current) => {
+        let stored: { url?: unknown; secret?: unknown } = {}
+        if (current.encryptedSecret !== null) {
+          const opened = vault.decrypt(current.encryptedSecret, aad)
+          if (opened.ok) {
+            try {
+              stored = JSON.parse(opened.plaintext) as { url?: unknown; secret?: unknown }
+            } catch {
+              stored = {}
+            }
+          }
+        }
+        const url = newUrl ?? (typeof stored.url === 'string' ? stored.url : undefined)
+        const signing = newSecret ?? (typeof stored.secret === 'string' ? stored.secret : undefined)
+        if (url === undefined || signing === undefined) return null
+        return {
+          ...vault.encrypt(JSON.stringify({ url, secret: signing }), aad),
+          detail: { host: new URL(url).host },
+        }
       }
-      secret = vault.encrypt(JSON.stringify({ url, secret: signing }), aad)
-      detail = { host: new URL(url).host }
     }
     const updated = await updateAlertChannel(db, {
       siteId,
@@ -500,12 +541,28 @@ export function createAlertRoutes(deps: AlertsRoutesDeps): Hono<Env> {
         ? { includeRevenue: body['include_revenue'] }
         : {}),
       ...(label === undefined ? {} : { label }),
-      ...(secret === undefined ? {} : { secret }),
-      ...(detail === undefined ? {} : { detail }),
+      ...(destination === undefined ? {} : { destination }),
       actorUserId: c.get('user').id,
+      actorIsOwner: owner,
+      now: now(),
     })
-    if (updated === null) throw new ApiError('NOT_FOUND', 'No such channel')
-    return c.json(channelJson(updated))
+    if (!updated.ok) {
+      if (updated.reason === 'not_found') throw new ApiError('NOT_FOUND', 'No such channel')
+      if (updated.reason === 'owner_required') {
+        // An owner switched revenue on between this request's read and its
+        // write: the locked row said so.
+        c.get('logger')?.warn('alert_channel_destination_refused', {
+          site_id: siteId,
+          channel_kind: existing.kind,
+        })
+        throw ownerOnlyDestination()
+      }
+      validationFailed(
+        'The stored webhook cannot be read; enter both the URL and the secret again.',
+        'url',
+      )
+    }
+    return c.json(channelJson(updated.channel))
   })
 
   app.delete('/sites/:site_id/alerts/channels/:channel_id', async (c) => {
@@ -548,7 +605,7 @@ export function createAlertRoutes(deps: AlertsRoutesDeps): Hono<Env> {
     const { siteId } = c.get('membership')
     const bot = deps.enabled ? await telegramBot() : null
     if (bot === null) {
-      throw new ApiError('NOT_FOUND', 'This deployment has no Telegram bot configured')
+      throw new ApiError('NOT_FOUND', 'This deployment has no usable Telegram bot')
     }
     const body = await readObject(c, true)
     limit(c, 'alert-telegram-link')
@@ -625,7 +682,7 @@ export function createAlertRoutes(deps: AlertsRoutesDeps): Hono<Env> {
     const cursor = c.req.query('cursor')
     const items = await listAlertHistory(db, {
       siteId,
-      includeRevenue: isOwner(c),
+      includeRevenue: mayReadRevenue(c),
       limit: pageSize + 1,
       ...(cursor === undefined ? {} : { before: decodeCursor(cursor) }),
     })

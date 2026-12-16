@@ -230,7 +230,9 @@ export {
   type AlertsReader,
   type AlertsReaderOptions,
   type ChargeSource,
+  type EventWindow,
   type RankedRow,
+  type ReceivedEventCounts,
   type SiteActivity,
   type SummaryFigures,
 } from './alerts-reader.ts'

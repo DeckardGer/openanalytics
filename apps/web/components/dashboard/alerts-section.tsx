@@ -29,15 +29,16 @@ import {
 import {
   alerts,
   LIVE_API,
+  presentError,
   type AlertChannel,
   type AlertHistoryItem,
   type AlertHistoryPage,
   type AlertRule,
-  type AlertTelegramLink,
   type SiteAlerts,
   type SiteSummary,
 } from "@/lib/api";
 import { mockAlertHistory, mockSiteAlerts } from "@/lib/mock";
+import { createTelegramConnect } from "@/lib/telegram-connect";
 import { useAction } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
 
@@ -382,73 +383,64 @@ function TelegramConnect({
   siteId: string;
   onConnected: () => void;
 }) {
-  const [link, setLink] = React.useState<AlertTelegramLink | null>(null);
-  const [state, setState] = React.useState<"pending" | "connected" | "expired">("pending");
-
-  const start = useAction(async () => {
-    if (!LIVE_API) {
-      setLink({
-        id: "mock",
-        url: "https://t.me/openanalytics_alerts_bot?start=mock",
-        group_url: "https://t.me/openanalytics_alerts_bot?startgroup=mock",
-        bot_username: "openanalytics_alerts_bot",
-        expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
-      });
-      return;
-    }
-    setLink(await alerts.createTelegramLink(siteId, {}));
-  });
-
-  // Mint the code as soon as the block opens: the links are the whole step.
-  const { run } = start;
+  // One controller per open block. It, not an effect, owns the sequence:
+  // mint one link, poll it, stop. `start()` mints at most once however often
+  // the effect below runs (see `createTelegramConnect`).
+  const [connect] = React.useState(() =>
+    createTelegramConnect({
+      create: async () => {
+        if (!LIVE_API) {
+          return {
+            id: "mock",
+            url: "https://t.me/openanalytics_alerts_bot?start=mock",
+            group_url: "https://t.me/openanalytics_alerts_bot?startgroup=mock",
+            bot_username: "openanalytics_alerts_bot",
+            expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+          };
+        }
+        return await alerts.createTelegramLink(siteId, {});
+      },
+      // The mock has no worker to see `/start`: it stays pending until it expires.
+      poll: async (linkId) =>
+        LIVE_API ? await alerts.telegramLink(siteId, linkId) : { status: "pending" as const },
+      onConnected: () => undefined,
+    })
+  );
+  // The parent passes a new function on every render. The controller is
+  // handed the latest one; the connect flow does not restart because of it.
   React.useEffect(() => {
-    run();
-  }, [run]);
-
-  // Watch for the worker to see `/start <code>`.
+    connect.setOnConnected(onConnected);
+  }, [connect, onConnected]);
   React.useEffect(() => {
-    if (link === null || !LIVE_API || state !== "pending") return;
-    let cancelled = false;
-    const timer = setInterval(() => {
-      alerts.telegramLink(siteId, link.id).then(
-        (status) => {
-          if (cancelled) return;
-          if (status.status === "connected") {
-            setState("connected");
-            onConnected();
-          } else if (status.status === "expired") {
-            setState("expired");
-          }
-        },
-        () => undefined
-      );
-    }, 2500);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [link, siteId, state, onConnected]);
+    connect.start();
+    return () => connect.dispose();
+  }, [connect]);
+  const state = React.useSyncExternalStore(
+    connect.subscribe,
+    connect.getState,
+    connect.getState
+  );
 
-  if (start.error) {
+  if (state.phase === "error") {
+    const error = presentError(state.error);
     return (
-      <p className="text-xs text-destructive-foreground">
-        {start.error.title}. {start.error.body}
-      </p>
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <span className="text-destructive-foreground">
+          {error.title}. {error.body}
+        </span>
+        <Button onClick={() => connect.renew()} size="sm" variant="secondary">
+          Try again
+        </Button>
+      </div>
     );
   }
-  if (link === null) return <SkeletonBar className="h-20 w-full rounded-xl" />;
-  if (state === "expired") {
+  if (state.phase === "creating") return <SkeletonBar className="h-20 w-full rounded-xl" />;
+  const link = state.link;
+  if (state.phase === "expired") {
     return (
       <div className="flex items-center gap-3 text-sm">
         <span className="text-muted-foreground">That link expired.</span>
-        <Button
-          onClick={() => {
-            setState("pending");
-            start.run();
-          }}
-          size="sm"
-          variant="secondary"
-        >
+        <Button onClick={() => connect.renew()} size="sm" variant="secondary">
           New link
         </Button>
       </div>

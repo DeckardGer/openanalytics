@@ -2,17 +2,23 @@
 -- are delivered to (Telegram, email, a signed webhook), and the history of
 -- what was sent.
 --
--- Rollout note: additive, forward-only -- six new tables, and one widened CHECK
--- on `deployment_settings` so the operator can store a Telegram bot token
--- there. It applies to a live database with no backfill. Nothing is sent until
+-- Rollout note: additive, forward-only -- seven new tables, two indexes on the
+-- revenue tables the revenue rule scans, and one widened CHECK on
+-- `deployment_settings` so the operator can store a Telegram bot token there.
+-- It applies to a live database with no backfill. Nothing is sent until
 -- somebody adds a channel to a site: the worker evaluates only sites with at
--- least one enabled channel, and a rule row is written the first time it does.
+-- least one enabled channel, and the rule rows are written with the site's
+-- first channel. The two revenue indexes are built in the migration's
+-- transaction, which blocks writes to those tables for the length of the
+-- build; on an install with millions of charges, run the upgrade in a quiet
+-- hour.
 -- Migrations 0001-0055 are never edited (D-214).
 --
 -- Rollback (manual, only if the feature is abandoned -- there is no down
 -- runner):
 --   DROP TABLE alert_deliveries, alert_events, alert_telegram_links,
---     alert_email_recipients, alert_channels, alert_rules;
+--     alert_email_recipients, alert_channels, alert_rules, alert_telegram_bots;
+--   DROP INDEX revenue_objects_alert_scan_idx, revenue_subscriptions_alert_scan_idx;
 --   ALTER TABLE deployment_settings DROP CONSTRAINT deployment_settings_scope_check;
 --   ALTER TABLE deployment_settings ADD CONSTRAINT deployment_settings_scope_check
 --     CHECK (scope IN ('email', 'assistant'));
@@ -23,9 +29,9 @@
 -- relay, and to the webhook URLs a site configured. Never anything about a
 -- visitor -- no visitor id, customer id, email, IP or city.
 
--- One row per (site, kind), written by the worker with the kind's defaults the
--- first time it evaluates a site that has a channel, or by the API when an
--- owner or admin changes it.
+-- One row per (site, kind), written with the kind's defaults in the
+-- transaction that adds the site's first channel, or by the API when an owner
+-- or admin changes it. The evaluator never writes defaults on its tick.
 CREATE TABLE alert_rules (
   site_id      uuid NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
   kind         text NOT NULL,
@@ -37,22 +43,41 @@ CREATE TABLE alert_rules (
   -- The channels this rule goes to. NULL means every enabled channel of the
   -- site, which is what a new channel inherits; an empty array means none.
   channel_ids  uuid[],
-  -- The evaluator's own memory: open incidents, the goal cursor, the last
-  -- anomaly hour. Never written by the API.
+  -- The evaluator's own memory: open incidents, the keyset cursors over the
+  -- revenue facts, the goal window, the last anomaly hour. The API never
+  -- writes into it; it only empties it when a rule is switched back on.
   state        jsonb NOT NULL DEFAULT '{}'::jsonb,
-  -- Facts older than this are never announced, so turning a rule on (or
-  -- connecting a payment provider whose backfill imports a year of charges)
-  -- does not replay history into a chat. Reset when the rule is switched on.
+  -- Nothing that happened before this is ever announced, so turning a rule on
+  -- (or connecting a payment provider whose backfill imports a year of
+  -- charges) does not replay history into a chat. Reset, together with
+  -- `state`, when the rule is switched on and when a site with no enabled
+  -- channel gets one.
   armed_at     timestamptz NOT NULL DEFAULT now(),
   evaluated_at timestamptz,
+  -- Bumped by every change the API makes. The evaluator commits its alerts and
+  -- its new `state` only if the version it read is still the row's, so an
+  -- evaluation that raced a save writes nothing and runs again.
+  version      bigint NOT NULL DEFAULT 1,
+  -- When the evaluator next looks at this rule. Claiming a rule moves this
+  -- forward, which is the whole schedule: a rule with nothing to say costs one
+  -- claim and no further write.
+  next_evaluation_at timestamptz NOT NULL DEFAULT now(),
+  -- The fencing token of the latest claim. An evaluation commits only while
+  -- its token is still the row's, so a slow worker whose rule another worker
+  -- has since claimed cannot record the same incident a second time.
+  claim_token  uuid,
   created_at   timestamptz NOT NULL DEFAULT now(),
   updated_at   timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (site_id, kind),
   CONSTRAINT alert_rules_kind_check
     CHECK (kind IN ('revenue', 'tracking_stopped', 'traffic_anomaly', 'goal', 'summary')),
   CONSTRAINT alert_rules_settings_object_check CHECK (jsonb_typeof(settings) = 'object'),
-  CONSTRAINT alert_rules_state_object_check CHECK (jsonb_typeof(state) = 'object')
+  CONSTRAINT alert_rules_state_object_check CHECK (jsonb_typeof(state) = 'object'),
+  CONSTRAINT alert_rules_version_check CHECK (version >= 1)
 );
+
+-- The evaluator's claim: enabled rules that are due, oldest first.
+CREATE INDEX alert_rules_due_idx ON alert_rules (next_evaluation_at) WHERE enabled;
 
 CREATE TABLE alert_channels (
   id               uuid PRIMARY KEY,
@@ -76,6 +101,11 @@ CREATE TABLE alert_channels (
   last_delivered_at timestamptz,
   -- The category of the most recent failed delivery, cleared by a success.
   last_error       text,
+  -- Nothing is sent to the channel before this. Set at every Telegram send to
+  -- pace one chat (a group takes at most 20 messages a minute), and to the end
+  -- of a flood wait when Telegram answers 429, so every pending delivery of
+  -- the chat waits it out rather than each discovering it in turn.
+  cooldown_until   timestamptz,
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT alert_channels_kind_check CHECK (kind IN ('telegram', 'email', 'webhook')),
@@ -162,26 +192,40 @@ CREATE TABLE alert_deliveries (
   channel_id      uuid REFERENCES alert_channels (id) ON DELETE SET NULL,
   channel_kind    text NOT NULL,
   channel_label   text NOT NULL,
-  -- pending -> sending -> delivered | failed | suppressed. `sending` holds a
-  -- lease (`lease_expires_at`) so a worker that died mid-send is retried.
+  -- pending -> sending -> delivered | queued | failed | suppressed. `sending`
+  -- holds a lease (`lease_expires_at`) so a worker that died mid-send is
+  -- retried, and a claim token so only the worker that holds the claim can
+  -- settle it. `queued` is email only: the messages are in the outbox, and the
+  -- delivery becomes `delivered` when the transport has dealt with every one.
   status          text NOT NULL DEFAULT 'pending',
   attempts        integer NOT NULL DEFAULT 0,
   next_attempt_at timestamptz NOT NULL DEFAULT now(),
   lease_expires_at timestamptz,
+  -- Minted by each claim. Settling names it, so a worker whose lease lapsed
+  -- and whose delivery was claimed again cannot overwrite the newer result.
+  claim_token     uuid,
   -- A category (`rate_limited`, `chat_unavailable`, `blocked_address`, ...),
   -- never a provider's message.
   last_error      text,
-  -- Email only: the opted-in recipients it was queued for.
+  -- Email only: the opted-in recipients it was queued for, and what became of
+  -- each one at the transport, by membership id: `delivered`, `dropped` (no
+  -- longer a member, no longer opted in, or no longer allowed to see revenue)
+  -- or `failed`. Keyed, so a message the outbox handed out twice counts once.
   recipients      integer,
+  recipient_outcomes jsonb NOT NULL DEFAULT '{}'::jsonb,
   delivered_at    timestamptz,
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT alert_deliveries_alert_channel_key UNIQUE (alert_id, channel_id),
   CONSTRAINT alert_deliveries_kind_check CHECK (channel_kind IN ('telegram', 'email', 'webhook')),
   CONSTRAINT alert_deliveries_status_check
-    CHECK (status IN ('pending', 'sending', 'delivered', 'failed', 'suppressed')),
+    CHECK (status IN ('pending', 'sending', 'queued', 'delivered', 'failed', 'suppressed')),
   CONSTRAINT alert_deliveries_lease_check
     CHECK ((status = 'sending') = (lease_expires_at IS NOT NULL)),
+  CONSTRAINT alert_deliveries_claim_check
+    CHECK ((status = 'sending') = (claim_token IS NOT NULL)),
+  CONSTRAINT alert_deliveries_outcomes_object_check
+    CHECK (jsonb_typeof(recipient_outcomes) = 'object'),
   CONSTRAINT alert_deliveries_attempts_check CHECK (attempts >= 0)
 );
 
@@ -190,10 +234,47 @@ CREATE INDEX alert_deliveries_due_idx ON alert_deliveries (next_attempt_at)
 CREATE INDEX alert_deliveries_lease_idx ON alert_deliveries (lease_expires_at)
   WHERE status = 'sending';
 CREATE INDEX alert_deliveries_alert_idx ON alert_deliveries (alert_id);
--- The per-channel hourly rate limit counts recent deliveries of one channel.
+-- The per-channel hourly ceiling counts what one channel took in the last hour
+-- and what it has reserved: a delivery being sent, or email still queued.
 CREATE INDEX alert_deliveries_channel_recent_idx ON alert_deliveries (channel_id, delivered_at)
   WHERE status = 'delivered';
+CREATE INDEX alert_deliveries_channel_reserved_idx ON alert_deliveries (channel_id)
+  WHERE status IN ('sending', 'queued');
 CREATE INDEX alert_deliveries_site_idx ON alert_deliveries (site_id);
+
+-- One row per Telegram bot this install has polled, keyed by the bot's numeric
+-- id (the part of its token before the colon: an identifier, not a secret).
+-- Global, like `deployment_settings`: it belongs to no site.
+CREATE TABLE alert_telegram_bots (
+  bot_id            text PRIMARY KEY,
+  -- The next `getUpdates` offset: one past the last update that was *handled*.
+  -- Keyed by the bot, so replacing the bot never applies the old bot's offset
+  -- to the new one, and dropped by the poller after a week without updates,
+  -- because Telegram then restarts update ids at a random number and an old,
+  -- higher offset would acknowledge the new updates unread.
+  update_offset     bigint,
+  offset_updated_at timestamptz,
+  -- The elected poller. One consumer per bot is Telegram's rule (a second
+  -- `getUpdates` answers 409), so worker replicas take this lease in turn.
+  poller_id         text,
+  poller_lease_expires_at timestamptz,
+  -- A short bot-wide pause after any flood wait, shared by every worker.
+  cooldown_until    timestamptz,
+  updated_at        timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT alert_telegram_bots_id_check CHECK (bot_id ~ '^[0-9]{3,20}$'),
+  CONSTRAINT alert_telegram_bots_lease_check
+    CHECK ((poller_id IS NULL) = (poller_lease_expires_at IS NULL))
+);
+
+-- The revenue rule reads charges and subscription heads forward from a durable
+-- keyset cursor, `(first_seen_at, provider, object_id)` and `(updated_at,
+-- provider, subscription_id)`. These are those scans: without them each tick
+-- would sort every charge a site ever had.
+CREATE INDEX revenue_objects_alert_scan_idx
+  ON revenue_objects (site_id, first_seen_at, provider, object_id)
+  WHERE object_kind = 'charge';
+CREATE INDEX revenue_subscriptions_alert_scan_idx
+  ON revenue_subscriptions (site_id, updated_at, provider, subscription_id);
 
 -- The Telegram bot is the deployment's, configured by the operator from
 -- Account -> Deployment like the mail relay: the token through the vault, the

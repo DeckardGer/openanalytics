@@ -91,6 +91,14 @@ const serviceSchemas = {
       .enum(['true', 'false'])
       .default('false')
       .transform((value) => value === 'true'),
+    /**
+     * The alerts Telegram bot's token, for an install that does not store one
+     * in Account → Deployment (`DEPLOYMENT_SETTINGS=disabled`, or simply none
+     * stored). A stored token wins. The api holds it only to call `getMe` and
+     * learn the bot's username for the connect links; the worker sends with
+     * it. Set it on both services, to the same value.
+     */
+    ALERTS_TELEGRAM_BOT_TOKEN: secret.optional(),
     AUTH_SECRET: secret.optional(),
     /**
      * The source fingerprint for G-010's credential events (ADR-0051, D4).
@@ -582,6 +590,11 @@ const serviceSchemas = {
       .enum(['true', 'false'])
       .default('false')
       .transform((value) => value === 'true'),
+    /**
+     * See the api's copy. The worker checks it with `getMe` before using it,
+     * and never uses it in place of a stored token it cannot decrypt.
+     */
+    ALERTS_TELEGRAM_BOT_TOKEN: secret.optional(),
     /**
      * The dashboard's public origin, the api's `APP_BASE_URL`: alerts link to
      * the site's dashboard with it. Unset, alerts carry no link. A public URL,

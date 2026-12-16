@@ -27,8 +27,19 @@ export interface SiteActivity {
   readonly siteId: string
   /** The newest minute bucket holding any event, or null in the last 30 days. */
   readonly lastEventAt: Date | null
-  /** Events in the seven days before `now`. */
-  readonly eventsLastWeek: number
+}
+
+/** A half-open window `[from, to)`. */
+export interface EventWindow {
+  readonly from: Date
+  readonly to: Date
+}
+
+/** Goal events by name: the ones received in the window just closed, and the
+ * ones received in the windows before it (whatever arrived there late). */
+export interface ReceivedEventCounts {
+  readonly fresh: Map<string, number>
+  readonly earlier: Map<string, number>
 }
 
 export interface RankedRow {
@@ -48,6 +59,12 @@ export interface SummaryFigures {
 
 export interface AlertsReader {
   siteActivity(siteIds: readonly string[], now: Date): Promise<SiteActivity[]>
+  /**
+   * Events of every type in each window, in order, from the one-minute
+   * rollup: what a stretch of a site's past held, for judging whether a
+   * silence of the same shape is unusual.
+   */
+  eventsInWindows(siteId: string, windows: readonly EventWindow[]): Promise<number[]>
   /** Visitors in each one-hour window starting at `starts[i]`, in order. */
   hourlyVisitors(siteId: string, starts: readonly Date[]): Promise<number[]>
   topReferrer(siteId: string, from: Date, to: Date): Promise<string | null>
@@ -62,13 +79,17 @@ export interface AlertsReader {
     from: Date,
     to: Date,
   ): Promise<Map<string, number>>
-  /** Event counts by name among events *received* in `(after, upTo]`. */
-  eventsReceivedBetween(
+  /**
+   * Event counts by name among events *received* in `[from, upTo)` (`fresh`)
+   * and in `[earlierFrom, from)` (`earlier`), in one statement. The second is
+   * how the goal rule notices events that reached ClickHouse after their
+   * window had already been counted.
+   */
+  eventsReceived(
     siteId: string,
     names: readonly string[],
-    after: Date,
-    upTo: Date,
-  ): Promise<Map<string, number>>
+    input: { readonly earlierFrom: Date; readonly from: Date; readonly upTo: Date },
+  ): Promise<ReceivedEventCounts>
   /**
    * The last-touch source of each charge the attribution job has already
    * explained, by object id. A charge it has not reached yet is absent: the
@@ -115,10 +136,9 @@ export function createAlertsReader(options: AlertsReaderOptions): AlertsReader {
   return {
     async siteActivity(siteIds, now) {
       if (siteIds.length === 0) return []
-      const found = await rows<{ site_id: string; last_bucket: string; events_week: number }>(
+      const found = await rows<{ site_id: string; last_bucket: string }>(
         [
-          'SELECT site_id, max(bucket_start) AS last_bucket,',
-          "  sumIf(events, bucket_start >= toDateTime64({week_ago:String}, 3, 'UTC')) AS events_week",
+          'SELECT site_id, max(bucket_start) AS last_bucket',
           'FROM metrics_1m',
           'WHERE site_id IN {site_ids:Array(UUID)}',
           "  AND bucket_start >= toDateTime64({month_ago:String}, 3, 'UTC')",
@@ -127,7 +147,6 @@ export function createAlertsReader(options: AlertsReaderOptions): AlertsReader {
         ].join('\n'),
         {
           site_ids: siteIds,
-          week_ago: instant(new Date(now.getTime() - 7 * DAY_MS)),
           month_ago: instant(new Date(now.getTime() - 30 * DAY_MS)),
           now: instant(now),
         },
@@ -142,9 +161,40 @@ export function createAlertsReader(options: AlertsReaderOptions): AlertsReader {
           lastEventAt: row
             ? new Date(Date.parse(`${row.last_bucket.replace(' ', 'T')}Z`) + 60_000)
             : null,
-          eventsLastWeek: row ? Number(row.events_week) : 0,
         }
       })
+    },
+
+    async eventsInWindows(siteId, windows) {
+      if (windows.length === 0) return []
+      const params: Record<string, unknown> = { site_id: siteId }
+      const slots: string[] = []
+      const ranges: string[] = []
+      windows.forEach((window, index) => {
+        params[`f${String(index)}`] = instant(window.from)
+        params[`t${String(index)}`] = instant(window.to)
+        const cond = `(bucket_start >= toDateTime64({f${String(index)}:String}, 3, 'UTC') AND bucket_start < toDateTime64({t${String(index)}:String}, 3, 'UTC'))`
+        slots.push(`${cond}, ${String(index)}`)
+        ranges.push(cond)
+      })
+      // Windows of one site's history never overlap (they are a week apart),
+      // so a bucket belongs to at most one slot.
+      const found = await rows<{ slot: number; events: number }>(
+        [
+          `SELECT multiIf(${slots.join(', ')}, -1) AS slot, sum(events) AS events`,
+          'FROM metrics_1m',
+          'WHERE site_id = {site_id:UUID}',
+          `  AND (${ranges.join(' OR ')})`,
+          'GROUP BY slot',
+        ].join('\n'),
+        params,
+      )
+      const counts = windows.map(() => 0)
+      for (const row of found) {
+        const slot = Number(row.slot)
+        if (slot >= 0 && slot < counts.length) counts[slot] = Number(row.events)
+      }
+      return counts
     },
 
     async hourlyVisitors(siteId, starts) {
@@ -292,17 +342,20 @@ export function createAlertsReader(options: AlertsReaderOptions): AlertsReader {
       return counts
     },
 
-    async eventsReceivedBetween(siteId, names, after, upTo) {
-      const counts = new Map<string, number>()
-      if (names.length === 0) return counts
-      const found = await rows<{ name: string; events: number }>(
+    async eventsReceived(siteId, names, input) {
+      const fresh = new Map<string, number>()
+      const earlier = new Map<string, number>()
+      if (names.length === 0) return { fresh, earlier }
+      const found = await rows<{ name: string; fresh: number; earlier: number }>(
         [
-          'SELECT name, count() AS events',
+          'SELECT name,',
+          "  countIf(received_at >= toDateTime64({from:String}, 3, 'UTC')) AS fresh,",
+          "  countIf(received_at < toDateTime64({from:String}, 3, 'UTC')) AS earlier",
           'FROM events_raw',
           'WHERE site_id = {site_id:UUID}',
           '  AND name IN {names:Array(String)}',
-          "  AND received_at > toDateTime64({after:String}, 3, 'UTC')",
-          "  AND received_at <= toDateTime64({up_to:String}, 3, 'UTC')",
+          "  AND received_at >= toDateTime64({earlier_from:String}, 3, 'UTC')",
+          "  AND received_at < toDateTime64({up_to:String}, 3, 'UTC')",
           // The sort key is (site_id, occurred_at): bounding occurrence too
           // keeps the scan to the recent parts. A day of client clock skew is
           // more than the collector accepts (D-016).
@@ -312,13 +365,17 @@ export function createAlertsReader(options: AlertsReaderOptions): AlertsReader {
         {
           site_id: siteId,
           names,
-          after: instant(after),
-          up_to: instant(upTo),
-          occurred_floor: instant(new Date(after.getTime() - DAY_MS)),
+          earlier_from: instant(input.earlierFrom),
+          from: instant(input.from),
+          up_to: instant(input.upTo),
+          occurred_floor: instant(new Date(input.earlierFrom.getTime() - DAY_MS)),
         },
       )
-      for (const row of found) counts.set(row.name, Number(row.events))
-      return counts
+      for (const row of found) {
+        if (Number(row.fresh) > 0) fresh.set(row.name, Number(row.fresh))
+        if (Number(row.earlier) > 0) earlier.set(row.name, Number(row.earlier))
+      }
+      return { fresh, earlier }
     },
 
     async chargeSources(siteId, provider, objectIds) {

@@ -1,3 +1,4 @@
+import { ALERT_RULE_KINDS, alertRuleDefaults } from '@openanalytics/domain'
 import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import type { Database, Executor } from '../client.ts'
 import { newId } from '../ids.ts'
@@ -7,6 +8,7 @@ import {
   alertEmailRecipients,
   alertEvents,
   alertRules,
+  alertTelegramBots,
   alertTelegramLinks,
   type AlertChannelKindColumn,
   type AlertDeliveryStatusColumn,
@@ -40,35 +42,112 @@ export interface AlertRuleRecord {
   readonly state: Record<string, unknown>
   readonly armedAt: Date
   readonly evaluatedAt: Date | null
+  readonly version: number
+  readonly nextEvaluationAt: Date
   readonly updatedAt: Date
+}
+
+type AlertRuleRow = typeof alertRules.$inferSelect
+
+function ruleRecord(row: AlertRuleRow): AlertRuleRecord {
+  return {
+    siteId: row.siteId,
+    kind: row.kind,
+    enabled: row.enabled,
+    settings: row.settings,
+    channelIds: row.channelIds ?? null,
+    state: row.state,
+    armedAt: row.armedAt,
+    evaluatedAt: row.evaluatedAt,
+    version: row.version,
+    nextEvaluationAt: row.nextEvaluationAt,
+    updatedAt: row.updatedAt,
+  }
 }
 
 export async function listAlertRules(db: Executor, siteId: string): Promise<AlertRuleRecord[]> {
   const rows = await db.select().from(alertRules).where(eq(alertRules.siteId, siteId))
-  return rows.map((row) => ({ ...row, channelIds: row.channelIds ?? null }))
+  return rows.map(ruleRecord)
 }
 
 /**
- * Writes the rows a site is missing, with the defaults the caller computed, and
- * returns every rule. `ON CONFLICT DO NOTHING`, so a row somebody changed is
- * never overwritten by a default.
+ * A site gained an enabled channel. Writes the rule rows it is missing, with
+ * each kind's defaults, and — when the site had **no** enabled channel until
+ * now — re-arms every rule: nothing was being evaluated, so whatever happened
+ * in the meantime is not news, and the cursors and open incidents the rules
+ * remember are from before the gap.
+ *
+ * This is where defaults are written, once, in the transaction that adds the
+ * channel. The evaluator's tick never writes them.
  */
-export async function ensureAlertRules(
-  db: Executor,
-  siteId: string,
-  defaults: readonly {
-    readonly kind: AlertRuleKindColumn
-    readonly enabled: boolean
-    readonly settings: Record<string, unknown>
-  }[],
-): Promise<AlertRuleRecord[]> {
-  if (defaults.length > 0) {
-    await db
-      .insert(alertRules)
-      .values(defaults.map((rule) => ({ siteId, ...rule })))
-      .onConflictDoNothing()
+async function armAlertRulesForChannel(
+  tx: Executor,
+  input: { readonly siteId: string; readonly hadEnabledChannel: boolean; readonly now: Date },
+): Promise<void> {
+  await tx
+    .insert(alertRules)
+    .values(
+      ALERT_RULE_KINDS.map((kind) => {
+        const defaults = alertRuleDefaults(kind)
+        return {
+          siteId: input.siteId,
+          kind,
+          enabled: defaults.enabled,
+          settings: { ...defaults.settings },
+          armedAt: input.now,
+          nextEvaluationAt: input.now,
+        }
+      }),
+    )
+    .onConflictDoNothing()
+  if (input.hadEnabledChannel) return
+  await tx
+    .update(alertRules)
+    .set({
+      armedAt: input.now,
+      state: {},
+      nextEvaluationAt: input.now,
+      claimToken: null,
+      version: sql`${alertRules.version} + 1`,
+    })
+    .where(eq(alertRules.siteId, input.siteId))
+}
+
+async function siteHasEnabledChannel(tx: Executor, siteId: string): Promise<boolean> {
+  const rows = await tx
+    .select({ id: alertChannels.id })
+    .from(alertChannels)
+    .where(and(eq(alertChannels.siteId, siteId), eq(alertChannels.enabled, true)))
+    .limit(1)
+  return rows.length > 0
+}
+
+/**
+ * Writes default rules for any site that has a channel and no rules: one
+ * set-based statement, run when the worker starts. A site gets its rules with
+ * its first channel (`armAlertRulesForChannel`); this is the net under that,
+ * for rows somebody removed by hand. Returns how many rows it wrote.
+ */
+export async function backfillAlertRuleDefaults(db: Executor): Promise<number> {
+  let written = 0
+  for (const kind of ALERT_RULE_KINDS) {
+    const defaults = alertRuleDefaults(kind)
+    const result = rowsOf<{ site_id: string }>(
+      await db.execute(sql`
+        INSERT INTO ${alertRules} (site_id, kind, enabled, settings)
+        SELECT DISTINCT c.site_id, ${kind}::text, ${defaults.enabled}::boolean,
+               ${JSON.stringify(defaults.settings)}::jsonb
+          FROM ${alertChannels} c
+         WHERE NOT EXISTS (
+           SELECT 1 FROM ${alertRules} r WHERE r.site_id = c.site_id AND r.kind = ${kind}
+         )
+        ON CONFLICT DO NOTHING
+        RETURNING site_id
+      `),
+    )
+    written += result.length
   }
-  return await listAlertRules(db, siteId)
+  return written
 }
 
 export interface SaveAlertRuleInput {
@@ -82,8 +161,14 @@ export interface SaveAlertRuleInput {
 }
 
 /**
- * An owner or admin's change to one rule. Switching a rule on re-arms it, so
- * whatever happened while it was off is not announced now.
+ * An owner or admin's change to one rule.
+ *
+ * Every save bumps `version`, so an evaluation that read the rule before the
+ * save commits nothing. Switching a rule **on** also re-arms it: `armed_at`
+ * becomes now and `state` is emptied — the open incidents, the cursors and the
+ * "already sent" marks all belong to the rule's previous life, and keeping
+ * them is how a re-enabled rule used to announce a recovery from an outage it
+ * was never armed for.
  */
 export async function saveAlertRule(
   db: Database,
@@ -106,6 +191,7 @@ export async function saveAlertRule(
         settings: input.settings,
         channelIds: input.channelIds === null ? null : [...input.channelIds],
         armedAt: now,
+        nextEvaluationAt: now,
         updatedAt: now,
       })
       .onConflictDoUpdate({
@@ -115,7 +201,11 @@ export async function saveAlertRule(
           settings: input.settings,
           channelIds: input.channelIds === null ? null : [...input.channelIds],
           updatedAt: now,
-          ...(rearm ? { armedAt: now } : {}),
+          version: sql`${alertRules.version} + 1`,
+          // Looked at again at once: a changed threshold should not wait out
+          // whatever the previous settings scheduled.
+          nextEvaluationAt: now,
+          ...(rearm ? { armedAt: now, state: {}, claimToken: null } : {}),
         },
       })
       .returning()
@@ -126,24 +216,260 @@ export async function saveAlertRule(
       targetType: 'alert_rule',
       metadata: { kind: input.kind, enabled: input.enabled },
     })
-    const saved = row as typeof alertRules.$inferSelect
-    return { ...saved, channelIds: saved.channelIds ?? null }
+    return ruleRecord(row as AlertRuleRow)
   })
 }
 
-export async function saveAlertRuleState(
+export interface AlertEvaluationSite {
+  readonly id: string
+  readonly name: string
+  readonly slug: string
+  readonly reportingTimezone: string
+  readonly reportingCurrency: string
+  readonly firstEventAt: Date | null
+}
+
+export interface ClaimedAlertRule {
+  readonly site: AlertEvaluationSite
+  readonly rule: AlertRuleRecord
+  /** Names this claim; `commitAlertRuleEvaluation` refuses any other. */
+  readonly claimToken: string
+}
+
+/**
+ * Claims a bounded batch of due rules, oldest first, in one statement.
+ *
+ * Only enabled rules of active sites with at least one enabled channel: a site
+ * with no channel is never read, which is what "off until somebody sets it up"
+ * costs. `FOR UPDATE SKIP LOCKED`, so replicas take disjoint batches.
+ *
+ * The claim is both the schedule and the lease. It moves `next_evaluation_at`
+ * one interval on, so a rule with nothing to report needs no further write;
+ * and it mints a `claim_token`, so if this worker is still evaluating when the
+ * interval passes and another worker claims the rule, only the newer claim can
+ * commit. Two evaluations of one rule can overlap; two commits cannot.
+ */
+export async function claimDueAlertRules(
   db: Executor,
   input: {
-    readonly siteId: string
-    readonly kind: AlertRuleKindColumn
-    readonly state: Record<string, unknown>
-    readonly evaluatedAt: Date
+    readonly now: Date
+    readonly limit: number
+    readonly intervalMs: number
+    /** Restricts the claim to one site (tests, and a targeted run). */
+    readonly siteId?: string
   },
-): Promise<void> {
-  await db
-    .update(alertRules)
-    .set({ state: input.state, evaluatedAt: input.evaluatedAt })
-    .where(and(eq(alertRules.siteId, input.siteId), eq(alertRules.kind, input.kind)))
+): Promise<ClaimedAlertRule[]> {
+  const next = new Date(input.now.getTime() + input.intervalMs)
+  const siteFilter = input.siteId === undefined ? sql`` : sql`AND r.site_id = ${input.siteId}::uuid`
+  const rows = rowsOf<{
+    site_id: string
+    kind: AlertRuleKindColumn
+    enabled: boolean
+    settings: Record<string, unknown>
+    channel_ids: string[] | null
+    state: Record<string, unknown>
+    armed_at: Date | string
+    version: string | number
+    updated_at: Date | string
+    claim_token: string
+    name: string
+    slug: string
+    reporting_timezone: string
+    reporting_currency: string
+    first_event_at: Date | string | null
+  }>(
+    await db.execute(sql`
+      WITH due AS (
+        SELECT r.site_id, r.kind
+          FROM ${alertRules} r
+          JOIN ${sites} s ON s.id = r.site_id
+         WHERE r.enabled AND r.next_evaluation_at <= ${input.now}
+           AND s.status = 'active'
+           AND EXISTS (SELECT 1 FROM ${alertChannels} c WHERE c.site_id = r.site_id AND c.enabled)
+           ${siteFilter}
+         ORDER BY r.next_evaluation_at, r.site_id, r.kind
+         LIMIT ${input.limit}
+         FOR UPDATE OF r SKIP LOCKED
+      )
+      UPDATE ${alertRules} r
+         SET claim_token = gen_random_uuid(), next_evaluation_at = ${next},
+             evaluated_at = ${input.now}
+        FROM due, ${sites} s
+       WHERE r.site_id = due.site_id AND r.kind = due.kind AND s.id = r.site_id
+      RETURNING r.site_id, r.kind, r.enabled, r.settings, r.channel_ids, r.state, r.armed_at,
+                r.version, r.updated_at, r.claim_token,
+                s.name, s.slug, s.reporting_timezone, s.reporting_currency, s.first_event_at
+    `),
+  )
+  return rows.map((row) => ({
+    site: {
+      id: row.site_id,
+      name: row.name,
+      slug: row.slug,
+      reportingTimezone: row.reporting_timezone,
+      reportingCurrency: row.reporting_currency,
+      firstEventAt: row.first_event_at === null ? null : new Date(row.first_event_at),
+    },
+    rule: {
+      siteId: row.site_id,
+      kind: row.kind,
+      enabled: row.enabled,
+      settings: row.settings,
+      channelIds: row.channel_ids ?? null,
+      state: row.state,
+      armedAt: new Date(row.armed_at),
+      evaluatedAt: input.now,
+      version: Number(row.version),
+      nextEvaluationAt: next,
+      updatedAt: new Date(row.updated_at),
+    },
+    claimToken: row.claim_token,
+  }))
+}
+
+/** The channels one alert goes to: the rule's chosen ones (or every enabled
+ * channel when it chose none), and for a revenue event only those an owner
+ * allowed revenue on. Email decides per recipient, at the transport. */
+export function routeAlertChannels<
+  C extends {
+    readonly id: string
+    readonly kind: AlertChannelKindColumn
+    readonly includeRevenue: boolean
+  },
+>(channelIds: readonly string[] | null, enabled: readonly C[], isRevenue: boolean): C[] {
+  const chosen = channelIds === null ? enabled : enabled.filter((c) => channelIds.includes(c.id))
+  if (!isRevenue) return [...chosen]
+  return chosen.filter((channel) => channel.kind === 'email' || channel.includeRevenue)
+}
+
+export interface AlertCandidateInput {
+  readonly event: string
+  readonly dedupeKey: string
+  readonly title: string
+  readonly payload: Record<string, unknown>
+  readonly isRevenue: boolean
+  readonly occurredAt?: Date
+}
+
+export interface CommitAlertRuleEvaluationInput {
+  readonly siteId: string
+  readonly kind: AlertRuleKindColumn
+  readonly claimToken: string
+  /** The rule's `version` as the evaluation read it. */
+  readonly version: number
+  readonly now: Date
+  readonly alerts: readonly AlertCandidateInput[]
+  /** The rule's new memory; omitted leaves it as it is. */
+  readonly state?: Record<string, unknown>
+  /** Overrides the schedule the claim set (an hourly rule sleeps to its hour). */
+  readonly nextEvaluationAt?: Date
+}
+
+export type CommitAlertRuleEvaluationResult =
+  | { readonly committed: true; readonly recorded: number; readonly deliveries: number }
+  | { readonly committed: false; readonly reason: 'stale_claim' | 'rule_changed' }
+
+/**
+ * What one evaluation found, written **atomically**: the alerts, a pending
+ * delivery per routed channel, and the rule's new state (its cursors and open
+ * incidents) in one transaction, or none of it.
+ *
+ * It used to be two: alerts recorded, then the state saved. A crash between
+ * them left the alerts in the history and the cursor where it was, and the
+ * next tick announced the same facts under a dedupe key with a different
+ * window end. Here the cursor cannot advance without its alerts, nor the
+ * alerts land without the cursor.
+ *
+ * It commits only for the claim that is still the row's (`stale_claim`) and
+ * only if nobody changed the rule since it was read (`rule_changed`); either
+ * refusal writes nothing and the rule is simply evaluated again. Channels are
+ * read here, inside the transaction, so a channel paused or removed while the
+ * evaluation ran gets no delivery. `ON CONFLICT DO NOTHING` on the dedupe key
+ * stays as the last line: an incident already in the history records nothing.
+ */
+export async function commitAlertRuleEvaluation(
+  db: Database,
+  input: CommitAlertRuleEvaluationInput,
+): Promise<CommitAlertRuleEvaluationResult> {
+  return await db.transaction(async (tx): Promise<CommitAlertRuleEvaluationResult> => {
+    const [rule] = await tx
+      .select({
+        claimToken: alertRules.claimToken,
+        version: alertRules.version,
+        enabled: alertRules.enabled,
+        channelIds: alertRules.channelIds,
+      })
+      .from(alertRules)
+      .where(and(eq(alertRules.siteId, input.siteId), eq(alertRules.kind, input.kind)))
+      .for('update')
+    if (rule === undefined || rule.claimToken !== input.claimToken) {
+      return { committed: false, reason: 'stale_claim' }
+    }
+    if (rule.version !== input.version || !rule.enabled) {
+      return { committed: false, reason: 'rule_changed' }
+    }
+
+    let recorded = 0
+    let deliveries = 0
+    if (input.alerts.length > 0) {
+      const channels = await tx
+        .select({
+          id: alertChannels.id,
+          kind: alertChannels.kind,
+          label: alertChannels.label,
+          includeRevenue: alertChannels.includeRevenue,
+        })
+        .from(alertChannels)
+        .where(and(eq(alertChannels.siteId, input.siteId), eq(alertChannels.enabled, true)))
+        .orderBy(asc(alertChannels.createdAt), asc(alertChannels.id))
+      for (const alert of input.alerts) {
+        const id = newId()
+        const [inserted] = await tx
+          .insert(alertEvents)
+          .values({
+            id,
+            siteId: input.siteId,
+            event: alert.event,
+            dedupeKey: alert.dedupeKey.slice(0, 500),
+            title: alert.title.slice(0, 300),
+            payload: alert.payload,
+            isRevenue: alert.isRevenue,
+            occurredAt: alert.occurredAt ?? input.now,
+          })
+          .onConflictDoNothing()
+          .returning({ id: alertEvents.id })
+        if (inserted === undefined) continue
+        recorded += 1
+        const routed = routeAlertChannels(rule.channelIds ?? null, channels, alert.isRevenue)
+        if (routed.length === 0) continue
+        deliveries += routed.length
+        await tx.insert(alertDeliveries).values(
+          routed.map((channel) => ({
+            id: newId(),
+            alertId: id,
+            siteId: input.siteId,
+            channelId: channel.id,
+            channelKind: channel.kind,
+            channelLabel: channel.label,
+            nextAttemptAt: input.now,
+          })),
+        )
+      }
+    }
+
+    await tx
+      .update(alertRules)
+      .set({
+        // Single use: a second commit under the same claim is refused.
+        claimToken: null,
+        ...(input.state === undefined ? {} : { state: input.state }),
+        ...(input.nextEvaluationAt === undefined
+          ? {}
+          : { nextEvaluationAt: input.nextEvaluationAt }),
+      })
+      .where(and(eq(alertRules.siteId, input.siteId), eq(alertRules.kind, input.kind)))
+    return { committed: true, recorded, deliveries }
+  })
 }
 
 // --- Channels ----------------------------------------------------------------
@@ -160,6 +486,7 @@ export interface AlertChannelRecord {
   readonly detail: Record<string, unknown>
   readonly lastDeliveredAt: Date | null
   readonly lastError: string | null
+  readonly cooldownUntil: Date | null
   readonly createdAt: Date
   readonly updatedAt: Date
 }
@@ -208,6 +535,7 @@ export interface CreateAlertChannelInput {
   readonly encrypt?: (channelId: string) => { readonly stored: string; readonly keyVersion: string }
   readonly detail?: Record<string, unknown>
   readonly actorUserId: string | null
+  readonly now?: Date
 }
 
 export type CreateAlertChannelResult =
@@ -222,6 +550,7 @@ export async function createAlertChannel(
     if (!(await siteAcceptsChannels(tx, input.siteId))) {
       return { ok: false, conflict: 'site_unavailable' }
     }
+    const hadEnabledChannel = await siteHasEnabledChannel(tx, input.siteId)
     const id = newId()
     const secret = input.encrypt?.(id)
     const [row] = await tx
@@ -239,6 +568,11 @@ export async function createAlertChannel(
       .onConflictDoNothing()
       .returning()
     if (row === undefined) return { ok: false, conflict: 'email_exists' }
+    await armAlertRulesForChannel(tx, {
+      siteId: input.siteId,
+      hadEnabledChannel,
+      now: input.now ?? new Date(),
+    })
     await writeAudit(tx, {
       action: 'site.alerts.channel_added',
       actorType: input.actorUserId === null ? 'system' : 'user',
@@ -259,33 +593,90 @@ export interface UpdateAlertChannelInput {
   readonly enabled?: boolean
   readonly includeRevenue?: boolean
   readonly label?: string
-  readonly secret?: { readonly stored: string; readonly keyVersion: string }
-  readonly detail?: Record<string, unknown>
+  /**
+   * A change of where the channel sends, or of the secret it signs with.
+   * Called with the **locked** row, so the merge with what is stored (a new
+   * URL keeps the old secret, and the reverse) is made against the row the
+   * update will replace, not against a read taken before the transaction.
+   * Returns null when the stored secret cannot be read and the caller did not
+   * supply both halves.
+   */
+  readonly destination?: (current: AlertChannelRecord) => {
+    readonly stored: string
+    readonly keyVersion: string
+    readonly detail: Record<string, unknown>
+  } | null
   readonly actorUserId: string
+  /** Whether the actor may read revenue (`revenue:read`): an owner. */
+  readonly actorIsOwner: boolean
+  readonly now?: Date
 }
 
+export type UpdateAlertChannelResult =
+  | { readonly ok: true; readonly channel: AlertChannelRecord }
+  | {
+      readonly ok: false
+      readonly reason: 'not_found' | 'owner_required' | 'destination_unreadable'
+    }
+
+/**
+ * A change to one channel, decided against the row locked `FOR UPDATE`.
+ *
+ * **Where a revenue-enabled channel sends is an owner's decision.** An owner
+ * turned `include_revenue` on for one destination; whoever can change the URL
+ * or the signing secret afterwards can point that owner's revenue anywhere. So
+ * a destination change on a channel that carries revenue, like any change to
+ * `include_revenue` itself, needs an owner — and the check reads the locked
+ * row, so it cannot be raced by an owner switching revenue on between an
+ * admin's read and write. An admin who needs to move such a webhook removes it
+ * and adds a new one, which starts without revenue until an owner allows it.
+ */
 export async function updateAlertChannel(
   db: Database,
   input: UpdateAlertChannelInput,
-): Promise<AlertChannelRecord | null> {
-  return await db.transaction(async (tx) => {
+): Promise<UpdateAlertChannelResult> {
+  const now = input.now ?? new Date()
+  return await db.transaction(async (tx): Promise<UpdateAlertChannelResult> => {
+    const [current] = await tx
+      .select()
+      .from(alertChannels)
+      .where(and(eq(alertChannels.siteId, input.siteId), eq(alertChannels.id, input.channelId)))
+      .for('update')
+    if (current === undefined) return { ok: false, reason: 'not_found' }
+    if (input.includeRevenue !== undefined && !input.actorIsOwner) {
+      return { ok: false, reason: 'owner_required' }
+    }
+    if (input.destination !== undefined && current.includeRevenue && !input.actorIsOwner) {
+      return { ok: false, reason: 'owner_required' }
+    }
+    const destination = input.destination?.(current)
+    if (destination === null) return { ok: false, reason: 'destination_unreadable' }
+    const enabling = input.enabled === true && !current.enabled
+    const hadEnabledChannel = enabling ? await siteHasEnabledChannel(tx, input.siteId) : true
+
     const [row] = await tx
       .update(alertChannels)
       .set({
         ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
         ...(input.includeRevenue === undefined ? {} : { includeRevenue: input.includeRevenue }),
         ...(input.label === undefined ? {} : { label: input.label.slice(0, 128) }),
-        ...(input.secret === undefined
+        ...(destination === undefined
           ? {}
-          : { encryptedSecret: input.secret.stored, keyVersion: input.secret.keyVersion }),
-        ...(input.detail === undefined ? {} : { detail: input.detail }),
+          : {
+              encryptedSecret: destination.stored,
+              keyVersion: destination.keyVersion,
+              detail: destination.detail,
+            }),
         // A change is a fresh start for the error the card shows.
         lastError: null,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
-      .where(and(eq(alertChannels.siteId, input.siteId), eq(alertChannels.id, input.channelId)))
+      .where(eq(alertChannels.id, current.id))
       .returning()
-    if (row === undefined) return null
+    if (row === undefined) return { ok: false, reason: 'not_found' }
+    if (enabling) {
+      await armAlertRulesForChannel(tx, { siteId: input.siteId, hadEnabledChannel, now })
+    }
     await writeAudit(tx, {
       action: 'site.alerts.channel_updated',
       actorUserId: input.actorUserId,
@@ -296,10 +687,10 @@ export async function updateAlertChannel(
         kind: row.kind,
         ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
         ...(input.includeRevenue === undefined ? {} : { include_revenue: input.includeRevenue }),
-        secret_replaced: input.secret !== undefined,
+        secret_replaced: destination !== undefined,
       },
     })
-    return row
+    return { ok: true, channel: row }
   })
 }
 
@@ -321,13 +712,14 @@ export async function deleteAlertChannel(
         status: 'failed',
         lastError: 'channel_removed',
         leaseExpiresAt: null,
+        claimToken: null,
         updatedAt: new Date(),
       })
       .where(
         and(
           eq(alertDeliveries.siteId, input.siteId),
           sql`${alertDeliveries.channelId} IS NULL`,
-          inArray(alertDeliveries.status, ['pending', 'sending']),
+          inArray(alertDeliveries.status, ['pending', 'sending', 'queued']),
         ),
       )
     await writeAudit(tx, {
@@ -398,6 +790,41 @@ export async function listAlertEmailRecipients(
         inArray(siteMembers.role, ['owner', 'admin']),
       ),
     )
+}
+
+/**
+ * Whether one queued alert email may still go out, asked by the email drain
+ * the moment before it sends — and the address it goes to, read now.
+ *
+ * The delivery drain chose the recipients when it queued the mail; minutes can
+ * pass before the transport takes it, longer when a relay is down. In that
+ * time a member can be removed, demoted to viewer, opt out, or (for a message
+ * that carries revenue) stop being an owner; the channel can be paused or
+ * removed. Any of those and the answer is null: the queued mail is dropped.
+ */
+export async function authorizeAlertEmail(
+  db: Executor,
+  input: { readonly siteId: string; readonly memberId: string; readonly revenue: boolean },
+): Promise<string | null> {
+  const rows = rowsOf<{ email: string; role: SiteRole }>(
+    await db.execute(sql`
+      SELECT u.email, m.role
+        FROM ${alertEmailRecipients} r
+        JOIN ${siteMembers} m ON m.id = r.member_id AND m.site_id = r.site_id
+        JOIN ${users} u ON u.id = m.user_id
+       WHERE r.member_id = ${input.memberId}::uuid AND r.site_id = ${input.siteId}::uuid
+         AND m.role IN ('owner', 'admin')
+         AND EXISTS (
+           SELECT 1 FROM ${alertChannels} c
+            WHERE c.site_id = r.site_id AND c.kind = 'email' AND c.enabled
+         )
+       LIMIT 1
+    `),
+  )
+  const row = rows[0]
+  if (row === undefined) return null
+  if (input.revenue && row.role !== 'owner') return null
+  return row.email
 }
 
 /** Opted-in member ids, for the settings screen (no addresses). */
@@ -483,13 +910,22 @@ export type CompleteAlertTelegramLinkResult =
       readonly siteId: string
       readonly channelId: string
       readonly reused: boolean
+      /** The code was already used, by this same chat: nothing was written. */
+      readonly already: boolean
     }
   | { readonly ok: false; readonly reason: 'unknown_code' | 'site_unavailable' }
 
 /**
  * A `/start <code>` the worker saw: attach the chat to the code's site, once.
- * An expired or used code is `unknown_code`, and the chat hears nothing from
- * that (the caller decides what to answer).
+ * An expired code, or one used by a different chat, is `unknown_code` (the
+ * caller decides what to answer).
+ *
+ * **Seeing the same update again is not an error.** The poller acknowledges an
+ * update only after handling it, so a crash between this commit and the
+ * acknowledgement delivers the same `/start` a second time. A code already
+ * connected to the chat that is presenting it answers `ok` with `already`,
+ * having written nothing, and the chat gets its confirmation rather than "this
+ * link was already used".
  */
 export async function completeAlertTelegramLink(
   db: Database,
@@ -499,18 +935,24 @@ export async function completeAlertTelegramLink(
     const [link] = await tx
       .select()
       .from(alertTelegramLinks)
-      .where(
-        and(
-          eq(alertTelegramLinks.codeHash, input.codeHash),
-          eq(alertTelegramLinks.status, 'pending'),
-          sql`${alertTelegramLinks.expiresAt} > ${input.now}`,
-        ),
-      )
+      .where(eq(alertTelegramLinks.codeHash, input.codeHash))
       .for('update')
       .limit(1)
     if (link === undefined) return { ok: false, reason: 'unknown_code' }
+    if (link.status === 'connected') {
+      if (link.channelId === null) return { ok: false, reason: 'unknown_code' }
+      const connected = await tx
+        .select()
+        .from(alertChannels)
+        .where(and(eq(alertChannels.siteId, link.siteId), eq(alertChannels.id, link.channelId)))
+      return input.findExisting(connected) === link.channelId
+        ? { ok: true, siteId: link.siteId, channelId: link.channelId, reused: true, already: true }
+        : { ok: false, reason: 'unknown_code' }
+    }
+    if (link.expiresAt <= input.now) return { ok: false, reason: 'unknown_code' }
     if (!(await siteAcceptsChannels(tx, link.siteId)))
       return { ok: false, reason: 'site_unavailable' }
+    const hadEnabledChannel = await siteHasEnabledChannel(tx, link.siteId)
 
     const existing = await tx
       .select()
@@ -551,6 +993,7 @@ export async function completeAlertTelegramLink(
       .update(alertTelegramLinks)
       .set({ status: 'connected', channelId, completedAt: input.now })
       .where(eq(alertTelegramLinks.id, link.id))
+    await armAlertRulesForChannel(tx, { siteId: link.siteId, hadEnabledChannel, now: input.now })
     await writeAudit(tx, {
       action: 'site.alerts.channel_added',
       actorType: 'system',
@@ -560,7 +1003,7 @@ export async function completeAlertTelegramLink(
       targetId: channelId,
       metadata: { kind: 'telegram', reused: reuseId !== null, chat_type: input.chat.type },
     })
-    return { ok: true, siteId: link.siteId, channelId, reused: reuseId !== null }
+    return { ok: true, siteId: link.siteId, channelId, reused: reuseId !== null, already: false }
   })
 }
 
@@ -578,6 +1021,109 @@ export async function replaceAlertChannelSecret(
     .update(alertChannels)
     .set({ encryptedSecret: input.stored, keyVersion: input.keyVersion, updatedAt: new Date() })
     .where(eq(alertChannels.id, input.channelId))
+}
+
+// --- The Telegram bot's poll state ----------------------------------------------
+
+export interface TelegramPollerLease {
+  /** One past the last update handled, or null to start from Telegram's own. */
+  readonly offset: number | null
+  readonly offsetUpdatedAt: Date | null
+}
+
+/**
+ * Takes, or renews, the right to poll one bot.
+ *
+ * Telegram allows a bot one `getUpdates` consumer, so worker replicas must not
+ * all poll: a second caller gets 409 and, worse, two callers with different
+ * offsets acknowledge each other's updates. The lease is a row per bot, taken
+ * by whoever finds it free or lapsed and renewed before every poll. Null when
+ * another worker holds it.
+ */
+export async function acquireTelegramPollerLease(
+  db: Executor,
+  input: {
+    readonly botId: string
+    readonly pollerId: string
+    readonly now: Date
+    readonly leaseMs: number
+  },
+): Promise<TelegramPollerLease | null> {
+  const until = new Date(input.now.getTime() + input.leaseMs)
+  const rows = rowsOf<{ update_offset: string | number | null; offset_updated_at: Date | null }>(
+    await db.execute(sql`
+      INSERT INTO ${alertTelegramBots} AS b (bot_id, poller_id, poller_lease_expires_at, updated_at)
+      VALUES (${input.botId}, ${input.pollerId}, ${until}, ${input.now})
+      ON CONFLICT (bot_id) DO UPDATE
+         SET poller_id = EXCLUDED.poller_id,
+             poller_lease_expires_at = EXCLUDED.poller_lease_expires_at,
+             updated_at = EXCLUDED.updated_at
+       WHERE b.poller_id IS NULL OR b.poller_id = EXCLUDED.poller_id
+          OR b.poller_lease_expires_at <= ${input.now}
+      RETURNING b.update_offset, b.offset_updated_at
+    `),
+  )
+  const row = rows[0]
+  if (row === undefined) return null
+  return {
+    offset: row.update_offset === null ? null : Number(row.update_offset),
+    offsetUpdatedAt: row.offset_updated_at === null ? null : new Date(row.offset_updated_at),
+  }
+}
+
+/**
+ * Records that every update below `offset` has been handled (`null` forgets
+ * the offset). Fenced by the poller's id: a worker that lost the lease writes
+ * nothing and learns so from the `false`.
+ */
+export async function saveTelegramUpdateOffset(
+  db: Executor,
+  input: {
+    readonly botId: string
+    readonly pollerId: string
+    readonly offset: number | null
+    readonly now: Date
+  },
+): Promise<boolean> {
+  const rows = await db
+    .update(alertTelegramBots)
+    .set({
+      updateOffset: input.offset,
+      offsetUpdatedAt: input.offset === null ? null : input.now,
+      updatedAt: input.now,
+    })
+    .where(
+      and(eq(alertTelegramBots.botId, input.botId), eq(alertTelegramBots.pollerId, input.pollerId)),
+    )
+    .returning({ botId: alertTelegramBots.botId })
+  return rows.length > 0
+}
+
+export async function releaseTelegramPollerLease(
+  db: Executor,
+  input: { readonly botId: string; readonly pollerId: string },
+): Promise<void> {
+  await db
+    .update(alertTelegramBots)
+    .set({ pollerId: null, pollerLeaseExpiresAt: null })
+    .where(
+      and(eq(alertTelegramBots.botId, input.botId), eq(alertTelegramBots.pollerId, input.pollerId)),
+    )
+}
+
+/** A bot-wide pause, shared by every worker: no Telegram delivery is claimed
+ * before `until`. Only ever extended. */
+export async function setTelegramBotCooldown(
+  db: Executor,
+  input: { readonly botId: string; readonly until: Date; readonly now: Date },
+): Promise<void> {
+  await db.execute(sql`
+    INSERT INTO ${alertTelegramBots} AS b (bot_id, cooldown_until, updated_at)
+    VALUES (${input.botId}, ${input.until}, ${input.now})
+    ON CONFLICT (bot_id) DO UPDATE
+       SET cooldown_until = GREATEST(COALESCE(b.cooldown_until, EXCLUDED.cooldown_until),
+                                     EXCLUDED.cooldown_until)
+  `)
 }
 
 // --- Alerts and deliveries -------------------------------------------------------
@@ -633,6 +1179,7 @@ export async function recordAlert(
           channelId: channel.id,
           channelKind: channel.kind,
           channelLabel: channel.label,
+          ...(input.occurredAt ? { nextAttemptAt: input.occurredAt } : {}),
         })),
       )
     }
@@ -642,6 +1189,8 @@ export async function recordAlert(
 
 export interface ClaimedAlertDelivery {
   readonly id: string
+  /** Names this claim; `settleAlertDelivery` refuses any other. */
+  readonly claimToken: string
   readonly alertId: string
   readonly siteId: string
   readonly siteName: string
@@ -650,125 +1199,392 @@ export interface ClaimedAlertDelivery {
   readonly payload: Record<string, unknown>
   readonly occurredAt: Date
   readonly attempts: number
+  /** The channel as it is now, read under its row lock at claim time. */
   readonly channel: AlertChannelRecord | null
 }
 
-/**
- * Claims due deliveries with a lease, `FOR UPDATE SKIP LOCKED`, so two workers
- * never send the same one; a lease that lapsed (a worker died mid-send) is put
- * back first. At-least-once by construction, like the outbox.
- */
-export async function claimDueAlertDeliveries(
-  db: Database,
-  input: { readonly now: Date; readonly limit: number; readonly leaseMs: number },
-): Promise<ClaimedAlertDelivery[]> {
-  await db.execute(sql`
-    UPDATE ${alertDeliveries}
-       SET status = 'pending', lease_expires_at = NULL, updated_at = ${input.now}
-     WHERE status = 'sending' AND lease_expires_at < ${input.now}
-  `)
-  const leaseUntil = new Date(input.now.getTime() + input.leaseMs)
-  const claimed = rowsOf<{ id: string }>(
+/** Puts back deliveries whose lease lapsed (a worker died mid-send). Their
+ * claim token goes with the lease, so the dead worker's settle, should it
+ * ever arrive, matches nothing. */
+export async function reclaimExpiredAlertDeliveries(db: Executor, now: Date): Promise<number> {
+  const rows = rowsOf<{ id: string }>(
     await db.execute(sql`
-      UPDATE ${alertDeliveries} d
-         SET status = 'sending', lease_expires_at = ${leaseUntil}, attempts = d.attempts + 1,
-             updated_at = ${input.now}
-       WHERE d.id IN (
-         SELECT id FROM ${alertDeliveries}
-          WHERE status = 'pending' AND next_attempt_at <= ${input.now}
-          ORDER BY next_attempt_at, id
-          LIMIT ${input.limit}
-          FOR UPDATE SKIP LOCKED
-       )
-      RETURNING d.id
+      UPDATE ${alertDeliveries}
+         SET status = 'pending', lease_expires_at = NULL, claim_token = NULL, updated_at = ${now}
+       WHERE status = 'sending' AND lease_expires_at < ${now}
+      RETURNING id
     `),
   )
-  if (claimed.length === 0) return []
-  const rows = await db
-    .select({
-      delivery: alertDeliveries,
-      event: alertEvents,
-      channel: alertChannels,
-      site: { name: sites.name, slug: sites.slug },
-    })
-    .from(alertDeliveries)
-    .innerJoin(alertEvents, eq(alertEvents.id, alertDeliveries.alertId))
-    .innerJoin(sites, eq(sites.id, alertDeliveries.siteId))
-    .leftJoin(alertChannels, eq(alertChannels.id, alertDeliveries.channelId))
-    .where(
-      inArray(
-        alertDeliveries.id,
-        claimed.map((row) => row.id),
-      ),
-    )
-  return rows.map((row) => ({
-    id: row.delivery.id,
-    alertId: row.event.id,
-    siteId: row.delivery.siteId,
-    siteName: row.site.name,
-    siteSlug: row.site.slug,
-    event: row.event.event,
-    payload: row.event.payload,
-    occurredAt: row.event.occurredAt,
-    attempts: row.delivery.attempts,
-    channel: row.channel,
-  }))
+  return rows.length
+}
+
+export type ClaimAlertDeliveryResult =
+  | { readonly kind: 'claimed'; readonly delivery: ClaimedAlertDelivery }
+  /** The channel's hourly ceiling was already reserved in full. */
+  | {
+      readonly kind: 'suppressed'
+      readonly deliveryId: string
+      readonly channelKind: AlertChannelKindColumn
+      readonly error: 'rate_limited'
+    }
+  /** Another worker put the channel on cooldown first; look for the next one. */
+  | { readonly kind: 'skipped' }
+
+/**
+ * Claims **one** due delivery, the moment before it is sent.
+ *
+ * One at a time, because a lease has to outlast the send it covers and nothing
+ * else: twenty deliveries claimed together under one two-minute lease, sent in
+ * turn at up to fifteen seconds each, were still being sent after the lease on
+ * the last ones had lapsed and another worker had taken them.
+ *
+ * Everything that decides whether the send may happen is decided here, under
+ * the channel's row lock, in the same transaction that takes the claim:
+ *
+ * - **Capacity is reserved, not observed.** The hourly ceiling counts what the
+ *   channel was delivered in the last hour *plus what is being sent or queued
+ *   right now*. Two workers holding the lock in turn cannot both take the last
+ *   slot, which they could when each counted deliveries and then sent.
+ * - **Pacing.** A channel on cooldown is not claimed for, a Telegram claim
+ *   starts the chat's next cooldown, and no Telegram delivery is claimed while
+ *   the bot itself is cooling down after a flood wait.
+ * - **The channel is read now.** The row returned is the locked one, so a
+ *   channel paused, removed or stripped of revenue since the alert was
+ *   recorded is seen as it is, not as it was.
+ *
+ * A test send is exempt from the ceiling (and still paced).
+ */
+export async function claimNextAlertDelivery(
+  db: Database,
+  input: {
+    readonly now: Date
+    readonly leaseMs: number
+    readonly hourlyLimit: number
+    /** The gap after a send to a Telegram chat, by chat kind. */
+    readonly telegramPaceMs: { readonly private: number; readonly group: number }
+    /** Restricts the claim to one site (tests, and a targeted drain). */
+    readonly siteId?: string
+  },
+): Promise<ClaimAlertDeliveryResult | null> {
+  const { now } = input
+  const siteFilter = input.siteId === undefined ? sql`` : sql`AND d.site_id = ${input.siteId}::uuid`
+  return await db.transaction(async (tx): Promise<ClaimAlertDeliveryResult | null> => {
+    const picked = rowsOf<{
+      id: string
+      alert_id: string
+      site_id: string
+      channel_id: string | null
+      channel_kind: AlertChannelKindColumn
+    }>(
+      await tx.execute(sql`
+        SELECT d.id, d.alert_id, d.site_id, d.channel_id, d.channel_kind
+          FROM ${alertDeliveries} d
+          LEFT JOIN ${alertChannels} c ON c.id = d.channel_id
+         WHERE d.status = 'pending' AND d.next_attempt_at <= ${now}
+           AND (c.cooldown_until IS NULL OR c.cooldown_until <= ${now})
+           AND (d.channel_kind <> 'telegram' OR NOT EXISTS (
+                 SELECT 1 FROM ${alertTelegramBots} b WHERE b.cooldown_until > ${now}))
+           ${siteFilter}
+         ORDER BY d.next_attempt_at, d.id
+         LIMIT 1
+         FOR UPDATE OF d SKIP LOCKED
+      `),
+    )[0]
+    if (picked === undefined) return null
+
+    let channel: AlertChannelRecord | null = null
+    if (picked.channel_id !== null) {
+      const [locked] = await tx
+        .select()
+        .from(alertChannels)
+        .where(eq(alertChannels.id, picked.channel_id))
+        .for('update')
+      channel = locked ?? null
+      // Lost a race for this chat: the worker that held the lock just sent.
+      if (channel?.cooldownUntil && channel.cooldownUntil > now) return { kind: 'skipped' }
+    }
+
+    const [event] = await tx
+      .select()
+      .from(alertEvents)
+      .where(eq(alertEvents.id, picked.alert_id))
+      .limit(1)
+    const [site] = await tx
+      .select({ name: sites.name, slug: sites.slug })
+      .from(sites)
+      .where(eq(sites.id, picked.site_id))
+      .limit(1)
+    if (event === undefined || site === undefined) return null
+
+    if (channel !== null && event.event !== 'test') {
+      const since = new Date(now.getTime() - 3_600_000)
+      const used = rowsOf<{ n: string }>(
+        await tx.execute(sql`
+          SELECT count(*)::text AS n FROM ${alertDeliveries}
+           WHERE channel_id = ${channel.id}::uuid
+             AND (status IN ('sending', 'queued')
+                  OR (status = 'delivered' AND delivered_at >= ${since}))
+        `),
+      )
+      if (Number(used[0]?.n ?? 0) >= input.hourlyLimit) {
+        await tx
+          .update(alertDeliveries)
+          .set({ status: 'suppressed', lastError: 'rate_limited', updatedAt: now })
+          .where(eq(alertDeliveries.id, picked.id))
+        return {
+          kind: 'suppressed',
+          deliveryId: picked.id,
+          channelKind: picked.channel_kind,
+          error: 'rate_limited',
+        }
+      }
+    }
+
+    const claimToken = newId()
+    const [claimed] = await tx
+      .update(alertDeliveries)
+      .set({
+        status: 'sending',
+        claimToken,
+        leaseExpiresAt: new Date(now.getTime() + input.leaseMs),
+        attempts: sql`${alertDeliveries.attempts} + 1`,
+        updatedAt: now,
+      })
+      .where(eq(alertDeliveries.id, picked.id))
+      .returning({ attempts: alertDeliveries.attempts })
+    if (channel !== null && channel.kind === 'telegram') {
+      const pace =
+        channel.detail['chat_type'] === 'private'
+          ? input.telegramPaceMs.private
+          : input.telegramPaceMs.group
+      await tx
+        .update(alertChannels)
+        .set({ cooldownUntil: new Date(now.getTime() + pace) })
+        .where(eq(alertChannels.id, channel.id))
+    }
+    return {
+      kind: 'claimed',
+      delivery: {
+        id: picked.id,
+        claimToken,
+        alertId: event.id,
+        siteId: picked.site_id,
+        siteName: site.name,
+        siteSlug: site.slug,
+        event: event.event,
+        payload: event.payload,
+        occurredAt: event.occurredAt,
+        attempts: claimed?.attempts ?? 1,
+        channel,
+      },
+    }
+  })
 }
 
 export type AlertDeliveryResult =
-  | { readonly status: 'delivered'; readonly recipients?: number }
+  | { readonly status: 'delivered' }
+  /** Email: handed to the outbox for this many recipients, none sent yet. */
+  | { readonly status: 'queued'; readonly recipients: number }
   | { readonly status: 'retry'; readonly error: string; readonly nextAttemptAt: Date }
   | { readonly status: 'failed' | 'suppressed'; readonly error: string }
 
+/**
+ * Writes the outcome of one send, **for the claim that made it**.
+ *
+ * The update names the claim token and `status = 'sending'`. A worker whose
+ * lease lapsed mid-send, and whose delivery another worker has since claimed
+ * and delivered, matches no row: its late "failed, retry" can no longer
+ * overwrite the newer success, which settling by id alone allowed. `false`
+ * means exactly that — the claim was no longer ours and nothing was written,
+ * the channel's status line included.
+ *
+ * `channelCooldownUntil` carries a provider's flood wait onto the channel, so
+ * every other pending delivery of that chat waits it out too.
+ */
 export async function settleAlertDelivery(
   db: Database,
   input: {
     readonly deliveryId: string
+    readonly claimToken: string
     readonly channelId: string | null
     readonly now: Date
     readonly result: AlertDeliveryResult
+    readonly channelCooldownUntil?: Date
   },
-): Promise<void> {
+): Promise<boolean> {
   const { result, now } = input
-  await db.transaction(async (tx) => {
+  return await db.transaction(async (tx) => {
     const status: AlertDeliveryStatusColumn = result.status === 'retry' ? 'pending' : result.status
-    await tx
+    const settled = await tx
       .update(alertDeliveries)
       .set({
         status,
         leaseExpiresAt: null,
+        claimToken: null,
         updatedAt: now,
         ...(result.status === 'delivered'
-          ? { deliveredAt: now, lastError: null, recipients: result.recipients ?? null }
-          : { lastError: result.error }),
+          ? { deliveredAt: now, lastError: null }
+          : result.status === 'queued'
+            ? { lastError: null, recipients: result.recipients, recipientOutcomes: {} }
+            : { lastError: result.error }),
         ...(result.status === 'retry' ? { nextAttemptAt: result.nextAttemptAt } : {}),
       })
-      .where(eq(alertDeliveries.id, input.deliveryId))
-    if (input.channelId === null || result.status === 'suppressed') return
-    await tx
-      .update(alertChannels)
-      .set(
-        result.status === 'delivered'
-          ? { lastDeliveredAt: now, lastError: null }
-          : { lastError: result.error },
+      .where(
+        and(
+          eq(alertDeliveries.id, input.deliveryId),
+          eq(alertDeliveries.status, 'sending'),
+          eq(alertDeliveries.claimToken, input.claimToken),
+        ),
       )
-      .where(eq(alertChannels.id, input.channelId))
+      .returning({ id: alertDeliveries.id })
+    if (settled.length === 0) return false
+    if (input.channelId === null) return true
+    const cooldown =
+      input.channelCooldownUntil === undefined
+        ? {}
+        : {
+            cooldownUntil: sql`GREATEST(COALESCE(${alertChannels.cooldownUntil}, ${input.channelCooldownUntil}), ${input.channelCooldownUntil})`,
+          }
+    if (result.status === 'delivered') {
+      await tx
+        .update(alertChannels)
+        .set({ lastDeliveredAt: now, lastError: null, ...cooldown })
+        .where(eq(alertChannels.id, input.channelId))
+    } else if (result.status === 'retry' || result.status === 'failed') {
+      await tx
+        .update(alertChannels)
+        .set({ lastError: result.error, ...cooldown })
+        .where(eq(alertChannels.id, input.channelId))
+    }
+    return true
   })
 }
 
-/** Deliveries a channel received since `since`, for its hourly ceiling. */
-export async function countRecentChannelDeliveries(
-  db: Executor,
-  channelId: string,
-  since: Date,
-): Promise<number> {
-  const rows = rowsOf<{ n: string }>(
+/**
+ * What the email transport did with one recipient of a queued delivery.
+ *
+ * Keyed by membership, so a message the outbox handed out twice is counted
+ * once. When every recipient the delivery was queued for has an outcome the
+ * delivery leaves `queued`: `delivered` if anybody got it, `failed` if a
+ * transport failure was the reason nobody did, `suppressed` if every recipient
+ * had been dropped (left, demoted, opted out) by the time it was sent.
+ */
+export async function settleAlertEmailRecipient(
+  db: Database,
+  input: {
+    readonly deliveryId: string
+    readonly memberId: string
+    readonly outcome: 'delivered' | 'dropped' | 'failed'
+    readonly now: Date
+  },
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        status: alertDeliveries.status,
+        recipients: alertDeliveries.recipients,
+        outcomes: alertDeliveries.recipientOutcomes,
+        channelId: alertDeliveries.channelId,
+      })
+      .from(alertDeliveries)
+      .where(eq(alertDeliveries.id, input.deliveryId))
+      .for('update')
+    if (row === undefined || row.status !== 'queued') return
+    // A delivered message stays delivered if the outbox reports it again.
+    const previous = row.outcomes[input.memberId]
+    const outcomes = {
+      ...row.outcomes,
+      [input.memberId]: previous === 'delivered' ? previous : input.outcome,
+    }
+    const values = Object.values(outcomes)
+    const done = values.length >= (row.recipients ?? 0)
+    const delivered = values.filter((value) => value === 'delivered').length
+    const failed = values.some((value) => value === 'failed')
+    const status: AlertDeliveryStatusColumn = !done
+      ? 'queued'
+      : delivered > 0
+        ? 'delivered'
+        : failed
+          ? 'failed'
+          : 'suppressed'
+    await tx
+      .update(alertDeliveries)
+      .set({
+        recipientOutcomes: outcomes,
+        status,
+        updatedAt: input.now,
+        ...(status === 'delivered' ? { deliveredAt: input.now, lastError: null } : {}),
+        ...(status === 'failed' ? { lastError: 'email_failed' } : {}),
+        ...(status === 'suppressed' ? { lastError: 'no_recipients' } : {}),
+      })
+      .where(eq(alertDeliveries.id, input.deliveryId))
+    if (row.channelId === null || status === 'queued' || status === 'suppressed') return
+    await tx
+      .update(alertChannels)
+      .set(
+        status === 'delivered'
+          ? { lastDeliveredAt: input.now, lastError: null }
+          : { lastError: 'email_failed' },
+      )
+      .where(eq(alertChannels.id, row.channelId))
+  })
+}
+
+export interface AlertBacklog {
+  /** Deliveries waiting to be sent, and how long the oldest has been due. */
+  readonly pendingDeliveries: number
+  readonly oldestPendingSeconds: number
+  /** Of those, the ones on a second or later attempt. */
+  readonly retryingDeliveries: number
+  readonly sendingDeliveries: number
+  /** Email handed to the outbox and not yet settled by the transport. */
+  readonly queuedDeliveries: number
+  /** Enabled rules past their evaluation time, and how far the oldest is behind. */
+  readonly dueRules: number
+  readonly evaluationLagSeconds: number
+}
+
+/** The gauges the worker publishes each minute: two indexed counts. */
+export async function readAlertBacklog(db: Executor, now: Date): Promise<AlertBacklog> {
+  const [deliveries] = rowsOf<{
+    pending: string
+    oldest: string | null
+    retrying: string
+    sending: string
+    queued: string
+  }>(
     await db.execute(sql`
-      SELECT count(*)::text AS n FROM ${alertDeliveries}
-       WHERE channel_id = ${channelId}::uuid AND status = 'delivered' AND delivered_at >= ${since}
+      SELECT count(*) FILTER (WHERE status = 'pending' AND next_attempt_at <= ${now})::text AS pending,
+             extract(epoch FROM ${now}::timestamptz - min(next_attempt_at)
+               FILTER (WHERE status = 'pending' AND next_attempt_at <= ${now}))::text AS oldest,
+             count(*) FILTER (WHERE status = 'pending' AND attempts > 0)::text AS retrying,
+             count(*) FILTER (WHERE status = 'sending')::text AS sending,
+             count(*) FILTER (WHERE status = 'queued')::text AS queued
+        FROM ${alertDeliveries}
+       WHERE status IN ('pending', 'sending', 'queued')
     `),
   )
-  return Number(rows[0]?.n ?? 0)
+  const [rules] = rowsOf<{ due: string; oldest: string | null }>(
+    await db.execute(sql`
+      SELECT count(*)::text AS due,
+             extract(epoch FROM ${now}::timestamptz - min(r.next_evaluation_at))::text AS oldest
+        FROM ${alertRules} r
+        JOIN ${sites} s ON s.id = r.site_id AND s.status = 'active'
+       WHERE r.enabled AND r.next_evaluation_at <= ${now}
+         AND EXISTS (SELECT 1 FROM ${alertChannels} c WHERE c.site_id = r.site_id AND c.enabled)
+    `),
+  )
+  const seconds = (value: string | null | undefined): number =>
+    value === null || value === undefined ? 0 : Math.max(0, Math.round(Number(value)))
+  return {
+    pendingDeliveries: Number(deliveries?.pending ?? 0),
+    oldestPendingSeconds: seconds(deliveries?.oldest),
+    retryingDeliveries: Number(deliveries?.retrying ?? 0),
+    sendingDeliveries: Number(deliveries?.sending ?? 0),
+    queuedDeliveries: Number(deliveries?.queued ?? 0),
+    dueRules: Number(rules?.due ?? 0),
+    evaluationLagSeconds: seconds(rules?.oldest),
+  }
 }
 
 export interface AlertHistoryItem {
@@ -785,7 +1601,9 @@ export interface AlertHistoryItem {
     readonly status: AlertDeliveryStatusColumn
     readonly attempts: number
     readonly lastError: string | null
+    /** Email: how many it was queued for, and how many the transport sent. */
     readonly recipients: number | null
+    readonly recipientsDelivered: number | null
     readonly deliveredAt: Date | null
   }[]
 }
@@ -846,6 +1664,11 @@ export async function listAlertHistory(
         attempts: delivery.attempts,
         lastError: delivery.lastError,
         recipients: delivery.recipients,
+        recipientsDelivered:
+          delivery.recipients === null
+            ? null
+            : Object.values(delivery.recipientOutcomes).filter((value) => value === 'delivered')
+                .length,
         deliveredAt: delivery.deliveredAt,
       })),
   }))
@@ -863,50 +1686,32 @@ export async function pruneAlertHistory(
   await db
     .delete(alertTelegramLinks)
     .where(sql`${alertTelegramLinks.expiresAt} < ${new Date(input.now.getTime() - 86_400_000)}`)
+  // The poll state of a bot this install stopped using a month ago.
+  await db
+    .delete(alertTelegramBots)
+    .where(sql`${alertTelegramBots.updatedAt} < ${new Date(input.now.getTime() - 30 * 86_400_000)}`)
   return removed.length
 }
 
 // --- What the evaluator reads -----------------------------------------------------
 
-export interface AlertEvaluationSite {
+/**
+ * A position in a keyset scan: a timestamp, a provider and an id.
+ *
+ * The timestamp travels as **text**, exactly as Postgres printed it. A
+ * `timestamptz` holds microseconds and a JavaScript `Date` holds milliseconds;
+ * a cursor rounded through a `Date` sorts *before* the row it came from, and
+ * the scan reads that row again for ever.
+ */
+export interface AlertFactCursor {
+  readonly at: string
+  readonly provider: string
   readonly id: string
-  readonly name: string
-  readonly slug: string
-  readonly reportingTimezone: string
-  readonly reportingCurrency: string
-  readonly firstEventAt: Date | null
 }
 
-/**
- * Active sites with at least one enabled channel: the only sites the worker
- * evaluates. A site with no channel costs nothing at all, which is what "off
- * until somebody sets it up" means.
- */
-export async function listAlertEvaluationSites(db: Executor): Promise<AlertEvaluationSite[]> {
-  const rows = rowsOf<{
-    id: string
-    name: string
-    slug: string
-    reporting_timezone: string
-    reporting_currency: string
-    first_event_at: Date | string | null
-  }>(
-    await db.execute(sql`
-      SELECT s.id, s.name, s.slug, s.reporting_timezone, s.reporting_currency, s.first_event_at
-        FROM ${sites} s
-       WHERE s.status = 'active'
-         AND EXISTS (SELECT 1 FROM ${alertChannels} c WHERE c.site_id = s.id AND c.enabled)
-       ORDER BY s.id
-    `),
-  )
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    slug: row.slug,
-    reportingTimezone: row.reporting_timezone,
-    reportingCurrency: row.reporting_currency,
-    firstEventAt: row.first_event_at === null ? null : new Date(row.first_event_at),
-  }))
+/** The cursor that sits before every fact at or after `instant`. */
+export function alertFactCursorAt(instant: Date): AlertFactCursor {
+  return { at: instant.toISOString(), provider: '', id: '' }
 }
 
 export interface AlertChargeFact {
@@ -925,88 +1730,140 @@ export interface AlertChargeFact {
   readonly invoiceSubscriptionId: string
   readonly hasInvoice: boolean
   readonly firstSeenAt: Date
+  /** Where this fact sits in the scan. */
+  readonly cursor: AlertFactCursor
 }
 
+interface ChargeRow {
+  provider: string
+  object_id: string
+  status: string
+  currency: string
+  gross_minor: string | number
+  occurred_at: string
+  product_name: string | null
+  subscription_id: string | null
+  order_id: string | null
+  billing_reason: string | null
+  invoice_subscription_id: string | null
+  has_invoice: boolean
+  first_seen_at: Date | string
+  seen_text: string
+}
+
+const chargeFact = (row: ChargeRow): AlertChargeFact => ({
+  provider: row.provider,
+  objectId: row.object_id,
+  status: row.status,
+  currency: row.currency,
+  grossMinor: Number(row.gross_minor),
+  occurredAt: new Date(row.occurred_at),
+  productName: row.product_name ?? '',
+  subscriptionId: row.subscription_id ?? '',
+  orderId: row.order_id ?? '',
+  billingReason: row.billing_reason ?? '',
+  invoiceSubscriptionId: row.invoice_subscription_id ?? row.subscription_id ?? '',
+  hasInvoice: row.has_invoice,
+  firstSeenAt: new Date(row.first_seen_at),
+  cursor: { at: row.seen_text, provider: row.provider, id: row.object_id },
+})
+
+/** The columns of a charge fact, and the invoice hint joined the way the read
+ * side joins it — on the charge id, or on the order — so the purchase kind is
+ * the dashboard's. */
+const CHARGE_SELECT = sql`
+  SELECT o.provider, o.object_id,
+         o.normalized->>'status' AS status,
+         o.normalized->>'currency' AS currency,
+         (o.normalized->>'gross_minor')::bigint AS gross_minor,
+         o.normalized->>'occurred_at' AS occurred_at,
+         o.normalized->>'product_name' AS product_name,
+         o.normalized->>'subscription_id' AS subscription_id,
+         o.normalized->>'order_id' AS order_id,
+         inv.billing_reason, inv.subscription_id AS invoice_subscription_id,
+         inv.billing_reason IS NOT NULL AS has_invoice,
+         o.first_seen_at, o.first_seen_at::text AS seen_text
+    FROM revenue_objects o
+    LEFT JOIN LATERAL (
+      SELECT i.billing_reason, i.subscription_id
+        FROM revenue_invoices i
+       WHERE i.site_id = o.site_id AND i.provider = o.provider
+         AND (i.charge_id = o.object_id
+              OR (i.order_id <> '' AND i.order_id = o.normalized->>'order_id')
+              OR i.invoice_id = o.object_id)
+       ORDER BY i.occurred_at DESC
+       LIMIT 1
+    ) inv ON true
+`
+
 /**
- * Paid charges first seen inside `[since, seenBefore)` and occurring after
- * `occurredAfter`. The occurrence bound is what keeps a provider backfill (a
- * year of charges first seen today) out of a chat. The invoice hint is joined
- * the way the read side joins it — on the charge id, or on the order — so the
- * purchase kind is the dashboard's.
+ * The next page of paid charges after `after`, in `(first_seen_at, provider,
+ * object_id)` order, first seen before `seenBefore` and occurring at or after
+ * `occurredFrom`.
+ *
+ * A **keyset** page: the caller stores the last row's `cursor` and passes it
+ * back, so each fact is read once however many share a timestamp. The scan
+ * this replaces took the oldest hundred of a fixed window every tick; a
+ * hundred and one charges written under one timestamp left the last one
+ * unread for as long as the window held.
+ *
+ * The filters are in the statement, so a fact that will never be announced (a
+ * failed charge, a backfilled one from last year) takes no room in a page and
+ * the cursor moves past it. A page shorter than `limit` means the scan reached
+ * `seenBefore`.
  */
 export async function listAlertCharges(
   db: Executor,
   input: {
     readonly siteId: string
-    readonly since: Date
+    readonly after: AlertFactCursor
     readonly seenBefore: Date
-    readonly occurredAfter: Date
+    readonly occurredFrom: Date
     readonly limit: number
   },
 ): Promise<AlertChargeFact[]> {
-  const rows = rowsOf<{
-    provider: string
-    object_id: string
-    status: string
-    currency: string
-    gross_minor: string | number
-    occurred_at: string
-    product_name: string | null
-    subscription_id: string | null
-    order_id: string | null
-    billing_reason: string | null
-    invoice_subscription_id: string | null
-    has_invoice: boolean
-    first_seen_at: Date | string
-  }>(
+  const rows = rowsOf<ChargeRow>(
     await db.execute(sql`
-      SELECT o.provider, o.object_id,
-             o.normalized->>'status' AS status,
-             o.normalized->>'currency' AS currency,
-             (o.normalized->>'gross_minor')::bigint AS gross_minor,
-             o.normalized->>'occurred_at' AS occurred_at,
-             o.normalized->>'product_name' AS product_name,
-             o.normalized->>'subscription_id' AS subscription_id,
-             o.normalized->>'order_id' AS order_id,
-             inv.billing_reason, inv.subscription_id AS invoice_subscription_id,
-             inv.billing_reason IS NOT NULL AS has_invoice,
-             o.first_seen_at
-        FROM revenue_objects o
-        LEFT JOIN LATERAL (
-          SELECT i.billing_reason, i.subscription_id
-            FROM revenue_invoices i
-           WHERE i.site_id = o.site_id AND i.provider = o.provider
-             AND (i.charge_id = o.object_id
-                  OR (i.order_id <> '' AND i.order_id = o.normalized->>'order_id')
-                  OR i.invoice_id = o.object_id)
-           ORDER BY i.occurred_at DESC
-           LIMIT 1
-        ) inv ON true
+      ${CHARGE_SELECT}
        WHERE o.site_id = ${input.siteId}::uuid
          AND o.object_kind = 'charge'
-         AND o.first_seen_at >= ${input.since}
+         AND (o.first_seen_at, o.provider, o.object_id)
+             > (${input.after.at}::timestamptz, ${input.after.provider}, ${input.after.id})
          AND o.first_seen_at < ${input.seenBefore}
          AND (o.normalized->>'status') IN ('succeeded', 'paid')
-         AND (o.normalized->>'occurred_at')::timestamptz >= ${input.occurredAfter}
-       ORDER BY o.first_seen_at, o.object_id
+         AND (o.normalized->>'occurred_at')::timestamptz >= ${input.occurredFrom}
+       ORDER BY o.first_seen_at, o.provider, o.object_id
        LIMIT ${input.limit}
     `),
   )
-  return rows.map((row) => ({
-    provider: row.provider,
-    objectId: row.object_id,
-    status: row.status,
-    currency: row.currency,
-    grossMinor: Number(row.gross_minor),
-    occurredAt: new Date(row.occurred_at),
-    productName: row.product_name ?? '',
-    subscriptionId: row.subscription_id ?? '',
-    orderId: row.order_id ?? '',
-    billingReason: row.billing_reason ?? '',
-    invoiceSubscriptionId: row.invoice_subscription_id ?? row.subscription_id ?? '',
-    hasInvoice: row.has_invoice,
-    firstSeenAt: new Date(row.first_seen_at),
-  }))
+  return rows.map(chargeFact)
+}
+
+/** Charges by key, as they are now: the ones the evaluator read earlier and is
+ * holding until their invoice hint or their attribution arrives. A charge that
+ * is no longer paid is simply absent. */
+export async function listAlertChargesByKey(
+  db: Executor,
+  input: {
+    readonly siteId: string
+    readonly keys: readonly { readonly provider: string; readonly objectId: string }[]
+  },
+): Promise<AlertChargeFact[]> {
+  if (input.keys.length === 0) return []
+  const pairs = sql.join(
+    input.keys.map((key) => sql`(${key.provider}, ${key.objectId})`),
+    sql`, `,
+  )
+  const rows = rowsOf<ChargeRow>(
+    await db.execute(sql`
+      ${CHARGE_SELECT}
+       WHERE o.site_id = ${input.siteId}::uuid
+         AND o.object_kind = 'charge'
+         AND (o.provider, o.object_id) IN (${pairs})
+         AND (o.normalized->>'status') IN ('succeeded', 'paid')
+    `),
+  )
+  return rows.map(chargeFact)
 }
 
 export interface AlertSubscriptionFact {
@@ -1017,13 +1874,22 @@ export interface AlertSubscriptionFact {
   readonly updatedAt: Date
   /** The product name of the latest charge of this subscription, if any. */
   readonly productName: string
+  readonly cursor: AlertFactCursor
 }
 
-/** Subscription heads touched since `since`, with a product name borrowed from
- * their newest charge (a subscription head carries product ids only). */
+/** The next page of subscription heads after `after`, in `(updated_at,
+ * provider, subscription_id)` order, with a product name borrowed from their
+ * newest charge (a subscription head carries product ids only). A head that
+ * changes again moves forward in this order and is read again; the dedupe key
+ * of what it would announce is what keeps that to one alert. */
 export async function listAlertSubscriptions(
   db: Executor,
-  input: { readonly siteId: string; readonly since: Date; readonly limit: number },
+  input: {
+    readonly siteId: string
+    readonly after: AlertFactCursor
+    readonly updatedBefore: Date
+    readonly limit: number
+  },
 ): Promise<AlertSubscriptionFact[]> {
   const rows = rowsOf<{
     provider: string
@@ -1031,10 +1897,12 @@ export async function listAlertSubscriptions(
     normalized: Record<string, unknown>
     first_seen_at: Date | string
     updated_at: Date | string
+    updated_text: string
     product_name: string | null
   }>(
     await db.execute(sql`
       SELECT s.provider, s.subscription_id, s.normalized, s.first_seen_at, s.updated_at,
+             s.updated_at::text AS updated_text,
              (SELECT o.normalized->>'product_name'
                 FROM revenue_objects o
                WHERE o.site_id = s.site_id AND o.provider = s.provider
@@ -1042,8 +1910,11 @@ export async function listAlertSubscriptions(
                  AND o.normalized->>'subscription_id' = s.subscription_id
                ORDER BY o.first_seen_at DESC LIMIT 1) AS product_name
         FROM revenue_subscriptions s
-       WHERE s.site_id = ${input.siteId}::uuid AND s.updated_at >= ${input.since}
-       ORDER BY s.updated_at, s.subscription_id
+       WHERE s.site_id = ${input.siteId}::uuid
+         AND (s.updated_at, s.provider, s.subscription_id)
+             > (${input.after.at}::timestamptz, ${input.after.provider}, ${input.after.id})
+         AND s.updated_at < ${input.updatedBefore}
+       ORDER BY s.updated_at, s.provider, s.subscription_id
        LIMIT ${input.limit}
     `),
   )
@@ -1054,6 +1925,7 @@ export async function listAlertSubscriptions(
     firstSeenAt: new Date(row.first_seen_at),
     updatedAt: new Date(row.updated_at),
     productName: row.product_name ?? '',
+    cursor: { at: row.updated_text, provider: row.provider, id: row.subscription_id },
   }))
 }
 

@@ -185,19 +185,35 @@ export function deliveryErrorText(error: string | null): string {
     case "revenue_not_allowed":
       return "this channel does not receive revenue";
     case "no_recipients":
-      return "nobody has opted in to email";
+      return "nobody opted in to email could receive it";
+    case "email_failed":
+      return "the mail relay did not accept it";
     default:
       return error.replace(/_/g, " ");
   }
 }
 
+const people = (count: number): string => `${String(count)} ${count === 1 ? "person" : "people"}`;
+
 export function deliveryStatusText(delivery: AlertDelivery): string {
   switch (delivery.status) {
     case "delivered":
       if (delivery.channel_kind === "email" && delivery.recipients !== null) {
-        return `Queued for ${String(delivery.recipients)} ${delivery.recipients === 1 ? "person" : "people"}`;
+        const sent = delivery.recipients_delivered ?? delivery.recipients;
+        // Somebody left, was demoted or opted out between queueing and sending.
+        return sent < delivery.recipients
+          ? `Sent to ${String(sent)} of ${people(delivery.recipients)}`
+          : `Sent to ${people(sent)}`;
       }
       return "Delivered";
+    case "queued": {
+      // Email only: in the outbox, not yet with the mail relay.
+      const total = delivery.recipients ?? 0;
+      const sent = delivery.recipients_delivered ?? 0;
+      return sent > 0
+        ? `Queued for ${people(total)}, sent to ${String(sent)} so far`
+        : `Queued for ${people(total)}`;
+    }
     case "pending":
     case "sending":
       return delivery.error === null ? "Sending" : `Retrying: ${deliveryErrorText(delivery.error)}`;

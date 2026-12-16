@@ -133,7 +133,10 @@ export function DeploymentSection({ state }: { state: DeploymentState }) {
               stored={settings?.assistant?.stored ?? null}
             />
             <TelegramPanel
+              activeUsername={settings?.telegram?.active_bot_username ?? null}
+              environmentConfigured={settings?.telegram?.environment.configured ?? false}
               onSaved={state.reload}
+              status={settings?.telegram?.status ?? "not_configured"}
               stored={settings?.telegram?.stored ?? null}
             />
           </div>
@@ -537,9 +540,17 @@ function AssistantPanel({
  */
 function TelegramPanel({
   stored,
+  status,
+  environmentConfigured,
+  activeUsername,
   onSaved,
 }: {
   stored: Stored | null;
+  /** Which token the alerts are using, or why none (`GET /deployment/settings`). */
+  status: "ready" | "not_configured" | "stored_unreadable" | "environment_rejected";
+  /** Whether `ALERTS_TELEGRAM_BOT_TOKEN` is set on the api. */
+  environmentConfigured: boolean;
+  activeUsername: string | null;
   onSaved: () => void;
 }) {
   const [token, setToken] = React.useState("");
@@ -608,6 +619,12 @@ function TelegramPanel({
             value={token}
           />
         </Field>
+        <TelegramTokenSource
+          activeUsername={activeUsername}
+          environmentConfigured={environmentConfigured}
+          status={status}
+          stored={stored !== null}
+        />
         <div className="flex flex-wrap items-center gap-3">
           <SaveButton onClick={submit} size="sm" state={save.state}>
             Save bot
@@ -630,6 +647,67 @@ function TelegramPanel({
         </p>
       </div>
     </SettingsPanel>
+  );
+}
+
+/**
+ * Where the bot's token comes from right now: the one stored on this screen,
+ * or `ALERTS_TELEGRAM_BOT_TOKEN` in the environment. Said in words, because
+ * the two can both be set and only one is in use — and because the one state
+ * that stops every Telegram alert (a stored token this install can no longer
+ * decrypt) looks, without this line, exactly like a working bot.
+ */
+function TelegramTokenSource({
+  stored,
+  status,
+  environmentConfigured,
+  activeUsername,
+}: {
+  stored: boolean;
+  status: "ready" | "not_configured" | "stored_unreadable" | "environment_rejected";
+  environmentConfigured: boolean;
+  activeUsername: string | null;
+}) {
+  const env = <code className="font-mono">ALERTS_TELEGRAM_BOT_TOKEN</code>;
+  if (status === "stored_unreadable") {
+    return (
+      <p className="text-xs leading-5 text-destructive-foreground">
+        The stored token cannot be decrypted with this install’s keyring, so no
+        Telegram alert is being sent.{" "}
+        {environmentConfigured ? (
+          <>
+            {env} is set, and is deliberately not used in its place: it is a
+            different bot, and the chats were connected to the stored one.{" "}
+          </>
+        ) : null}
+        Paste the token again, or remove the stored one.
+      </p>
+    );
+  }
+  if (status === "environment_rejected") {
+    return (
+      <p className="text-xs leading-5 text-destructive-foreground">
+        Telegram did not accept the token in {env}. Check it with @BotFather, or
+        store a token here instead.
+      </p>
+    );
+  }
+  if (status === "not_configured") return null;
+  const name = activeUsername ? `@${activeUsername}` : "the bot";
+  return (
+    <p className="text-xs leading-5 text-muted-foreground">
+      {stored ? (
+        <>
+          In use: {name}, from the token stored here.
+          {environmentConfigured ? <> {env} is also set, and is ignored while one is stored.</> : null}
+        </>
+      ) : (
+        <>
+          In use: {name}, from {env} in the environment. A token stored here
+          would take its place.
+        </>
+      )}
+    </p>
   );
 }
 

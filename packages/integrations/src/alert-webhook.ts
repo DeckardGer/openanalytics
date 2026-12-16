@@ -3,7 +3,7 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { LookupFunction } from 'node:net'
-import { createIpRangeMatcher } from '@openanalytics/domain'
+import ipaddr from 'ipaddr.js'
 
 /**
  * Signed alert webhooks (Postgres migration 0056).
@@ -18,44 +18,65 @@ import { createIpRangeMatcher } from '@openanalytics/domain'
  * host resolves to is checked before a byte is sent, and the connection is made
  * to the address that was checked (the `lookup` hook below), so a DNS answer
  * that changes between the check and the connect cannot point the request
- * inward. Loopback, private, link-local, CGNAT (a tailnet's range), multicast
- * and their IPv4-mapped forms are refused, and so is plain `http`. An operator
- * whose receivers are on their own LAN sets
+ * inward. Only an address the IANA special-purpose registries leave as plain
+ * global unicast is allowed (`isBlockedWebhookAddress`), and plain `http` is
+ * refused. An operator whose receivers are on their own LAN sets
  * `ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`, which lifts both.
  *
  * Redirects are not followed: a 3xx is a refusal, since following one would
  * be a second, unchecked destination.
+ *
+ * **One deadline covers the whole delivery**: the DNS lookup, the connect, the
+ * request and the wait for the status line. A socket's idle timeout alone does
+ * not bound a lookup that never answers or a receiver that trickles bytes, and
+ * the drain sends one delivery at a time.
  */
 
-const REQUEST_TIMEOUT_MS = 10_000
+/** DNS + connect + request + response headers, end to end. */
+const DELIVERY_DEADLINE_MS = 10_000
 const MAX_URL_LENGTH = 2048
 
-/** Every range a webhook may not reach unless the operator allowed it. */
-const BLOCKED_RANGES = [
-  '0.0.0.0/8',
-  '10.0.0.0/8',
-  '100.64.0.0/10',
-  '127.0.0.0/8',
-  '169.254.0.0/16',
-  '172.16.0.0/12',
-  '192.0.0.0/24',
-  '192.168.0.0/16',
-  '198.18.0.0/15',
-  '224.0.0.0/4',
-  '240.0.0.0/4',
-  '::/128',
-  '::1/128',
-  'fc00::/7',
-  'fe80::/10',
-  'ff00::/8',
-]
+/**
+ * Special-purpose blocks newer than the classification the library ships:
+ * RFC 9637 documentation space and RFC 9602 SRv6 SIDs. Everything else comes
+ * from `ipaddr.js`, which tracks the IANA IPv4 and IPv6 Special-Purpose
+ * Address Registries; this list is only for the gap between a registry entry
+ * and a library release, and an entry is deleted once the library names it.
+ */
+const SUPPLEMENTARY_BLOCKED_V6 = ['3fff::/20', '5f00::/16'].map((cidr) => ipaddr.parseCIDR(cidr))
 
-const blocked = createIpRangeMatcher(BLOCKED_RANGES)
-
-/** Whether a resolved address is one a webhook must not reach. An address the
- * parser cannot read is blocked: an unknown is not a public host. */
+/**
+ * Whether a resolved address is one a webhook must not reach.
+ *
+ * An allowlist of one class rather than a blocklist of ranges: an address is
+ * allowed only when the classification calls it `unicast`, so loopback,
+ * private, link-local, CGNAT (a tailnet's range), multicast, broadcast, the
+ * documentation and benchmarking blocks, discard-only, ORCHID, 6to4 and Teredo
+ * are all refused without each having to be remembered here. An IPv4-mapped or
+ * NAT64 (`64:ff9b::/96`) address is judged by the IPv4 address inside it, which
+ * is the host the packet actually reaches. An address the parser cannot read
+ * is blocked: an unknown is not a public host.
+ */
 export function isBlockedWebhookAddress(address: string): boolean {
-  return blocked.matches(address) !== false
+  let parsed: ipaddr.IPv4 | ipaddr.IPv6
+  try {
+    parsed = ipaddr.parse(address)
+  } catch {
+    return true
+  }
+  if (parsed.kind() === 'ipv6') {
+    const v6 = parsed as ipaddr.IPv6
+    // A zone id names an interface of this machine: never a public receiver.
+    if (v6.zoneId !== undefined) return true
+    if (v6.isIPv4MappedAddress()) {
+      parsed = v6.toIPv4Address()
+    } else if (v6.range() === 'rfc6052') {
+      parsed = ipaddr.fromByteArray(v6.toByteArray().slice(12)) as ipaddr.IPv4
+    } else if (SUPPLEMENTARY_BLOCKED_V6.some((range) => v6.match(range))) {
+      return true
+    }
+  }
+  return parsed.range() !== 'unicast'
 }
 
 /**
@@ -97,7 +118,10 @@ export interface AlertWebhookRequest {
   readonly family: number
   readonly headers: Readonly<Record<string, string>>
   readonly body: string
+  /** What is left of the delivery's deadline when the request starts. */
   readonly timeoutMs: number
+  /** Aborted at the deadline: the transport must give the socket up. */
+  readonly signal?: AbortSignal
 }
 
 export type AlertWebhookTransportResult =
@@ -120,6 +144,8 @@ export interface AlertWebhookSenderConfig {
   readonly allowPrivateNetworks: boolean
   readonly version?: string
   readonly now?: () => Date
+  /** The whole delivery's deadline (DNS included); defaults to ten seconds. */
+  readonly deadlineMs?: number
   /** DNS, injectable for tests. */
   readonly resolve?: (hostname: string) => Promise<readonly { address: string; family: number }[]>
   /** The HTTP round trip, injectable for tests. */
@@ -175,15 +201,27 @@ function defaultRequest(request: AlertWebhookRequest): Promise<AlertWebhookTrans
         timeout: request.timeoutMs,
       },
       (res: IncomingMessage) => {
-        // The body is not read for anything; it is drained so the socket frees.
-        res.resume()
-        done({ kind: 'response', status: res.statusCode ?? 0 })
+        // The status line is all that is read. The body is destroyed, not
+        // drained: a receiver that streams one forever must not hold a socket.
+        const status = res.statusCode ?? 0
+        res.destroy()
+        done({ kind: 'response', status })
       },
     )
-    req.on('timeout', () => {
+    // The socket's `timeout` is an *idle* timeout; this timer is the absolute
+    // one, so a slow connect or a trickled response cannot outlive the budget.
+    const giveUp = () => {
       req.destroy()
       done({ kind: 'timeout' })
-    })
+    }
+    const timer = setTimeout(giveUp, request.timeoutMs)
+    request.signal?.addEventListener('abort', giveUp, { once: true })
+    const release = () => {
+      clearTimeout(timer)
+      request.signal?.removeEventListener('abort', giveUp)
+    }
+    req.on('close', release)
+    req.on('timeout', giveUp)
     req.on('error', () => done({ kind: 'network' }))
     req.end(request.body)
   })
@@ -194,6 +232,9 @@ export function createAlertWebhookSender(config: AlertWebhookSenderConfig): Aler
   const transport = config.request ?? defaultRequest
   const now = config.now ?? (() => new Date())
 
+  const deadlineMs = config.deadlineMs ?? DELIVERY_DEADLINE_MS
+  const TIMED_OUT = Symbol('deadline')
+
   return async (input) => {
     const normalized = normalizeAlertWebhookUrl(input.url, config.allowPrivateNetworks)
     if (normalized === null) {
@@ -202,72 +243,101 @@ export function createAlertWebhookSender(config: AlertWebhookSenderConfig): Aler
     const url = new URL(normalized)
     const hostname = url.hostname.replace(/^\[|\]$/gu, '')
 
-    let addresses: readonly { address: string; family: number }[]
-    try {
-      addresses = await resolve(hostname)
-    } catch {
-      return {
-        ok: false,
-        reason: 'unresolvable',
-        retryable: true,
-        detail: 'webhook host did not resolve',
-      }
-    }
-    if (addresses.length === 0) {
-      return {
-        ok: false,
-        reason: 'unresolvable',
-        retryable: true,
-        detail: 'webhook host did not resolve',
-      }
-    }
-    // Every answer, not only the first: a host with one public and one private
-    // address is one connect retry away from the private one.
-    if (!config.allowPrivateNetworks && addresses.some((a) => isBlockedWebhookAddress(a.address))) {
-      return {
-        ok: false,
-        reason: 'blocked_address',
-        retryable: false,
-        detail: 'webhook host resolves to a private or reserved address',
-      }
-    }
-    const target = addresses[0] as { address: string; family: number }
-
-    const timestamp = Math.floor(now().getTime() / 1000)
-    const result = await transport({
-      url,
-      address: target.address,
-      family: target.family,
-      body: input.body,
-      timeoutMs: REQUEST_TIMEOUT_MS,
-      headers: {
-        'content-type': 'application/json',
-        'user-agent': `OpenAnalytics-Alerts/${config.version ?? '0'} (+https://github.com/OpenLabs-so/openanalytics)`,
-        'x-openanalytics-event': input.event,
-        'x-openanalytics-delivery': input.deliveryId,
-        'x-openanalytics-signature': signAlertWebhook(input.secret, timestamp, input.body),
-      },
+    // One clock for the whole delivery. `Date.now()`, not `config.now`: that
+    // one stamps the signature and a test may freeze it.
+    const startedAt = Date.now()
+    const controller = new AbortController()
+    let deadlineTimer: NodeJS.Timeout | undefined
+    const deadline = new Promise<typeof TIMED_OUT>((resolveDeadline) => {
+      deadlineTimer = setTimeout(() => {
+        controller.abort()
+        resolveDeadline(TIMED_OUT)
+      }, deadlineMs)
     })
-    if (result.kind === 'timeout') {
-      return { ok: false, reason: 'timeout', retryable: true, detail: 'webhook timed out' }
+    const timedOut: AlertWebhookOutcome = {
+      ok: false,
+      reason: 'timeout',
+      retryable: true,
+      detail: 'webhook timed out',
     }
-    if (result.kind === 'network') {
+    try {
+      let addresses: readonly { address: string; family: number }[] | typeof TIMED_OUT
+      try {
+        addresses = await Promise.race([resolve(hostname), deadline])
+      } catch {
+        return {
+          ok: false,
+          reason: 'unresolvable',
+          retryable: true,
+          detail: 'webhook host did not resolve',
+        }
+      }
+      if (addresses === TIMED_OUT) return timedOut
+      if (addresses.length === 0) {
+        return {
+          ok: false,
+          reason: 'unresolvable',
+          retryable: true,
+          detail: 'webhook host did not resolve',
+        }
+      }
+      // Every answer, not only the first: a host with one public and one
+      // private address is one connect retry away from the private one.
+      if (
+        !config.allowPrivateNetworks &&
+        addresses.some((a) => isBlockedWebhookAddress(a.address))
+      ) {
+        return {
+          ok: false,
+          reason: 'blocked_address',
+          retryable: false,
+          detail: 'webhook host resolves to a private or reserved address',
+        }
+      }
+      const target = addresses[0] as { address: string; family: number }
+      const remaining = deadlineMs - (Date.now() - startedAt)
+      if (remaining <= 0) return timedOut
+
+      const timestamp = Math.floor(now().getTime() / 1000)
+      const result = await Promise.race([
+        transport({
+          url,
+          address: target.address,
+          family: target.family,
+          body: input.body,
+          timeoutMs: remaining,
+          signal: controller.signal,
+          headers: {
+            'content-type': 'application/json',
+            'user-agent': `OpenAnalytics-Alerts/${config.version ?? '0'} (+https://github.com/OpenLabs-so/openanalytics)`,
+            'x-openanalytics-event': input.event,
+            'x-openanalytics-delivery': input.deliveryId,
+            'x-openanalytics-signature': signAlertWebhook(input.secret, timestamp, input.body),
+          },
+        }),
+        deadline,
+      ])
+      if (result === TIMED_OUT || result.kind === 'timeout') return timedOut
+      if (result.kind === 'network') {
+        return {
+          ok: false,
+          reason: 'unavailable',
+          retryable: true,
+          detail: 'webhook connection failed',
+        }
+      }
+      const status = result.status
+      if (status >= 200 && status < 300) return { ok: true, status }
+      const retryable = status >= 500 || status === 408 || status === 429
       return {
         ok: false,
-        reason: 'unavailable',
-        retryable: true,
-        detail: 'webhook connection failed',
+        reason: retryable ? 'unavailable' : 'rejected',
+        retryable,
+        status,
+        detail: `webhook responded ${String(status)}`,
       }
-    }
-    const status = result.status
-    if (status >= 200 && status < 300) return { ok: true, status }
-    const retryable = status >= 500 || status === 408 || status === 429
-    return {
-      ok: false,
-      reason: retryable ? 'unavailable' : 'rejected',
-      retryable,
-      status,
-      detail: `webhook responded ${String(status)}`,
+    } finally {
+      clearTimeout(deadlineTimer)
     }
   }
 }

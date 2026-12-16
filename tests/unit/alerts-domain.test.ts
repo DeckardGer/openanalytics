@@ -3,7 +3,6 @@ import {
   alertDashboardLink,
   alertRuleDefaults,
   composeAlertMessage,
-  decideTrackingStopped,
   decideTrafficAnomaly,
   escapeTelegramHtml,
   formatMinorAmount,
@@ -127,53 +126,6 @@ describe('traffic anomaly', () => {
   })
 })
 
-describe('tracking stopped', () => {
-  const now = new Date('2026-12-16T12:00:00Z')
-
-  it('opens once the silence passes the threshold and the site normally has traffic', () => {
-    const decision = decideTrackingStopped({
-      now,
-      lastEventAt: new Date('2026-12-16T05:00:00Z'),
-      hours: 6,
-      eventsLastWeek: 7 * 24 * 10,
-    })
-    expect(decision).toBe('stopped')
-  })
-
-  it('does not call a quiet night on a tiny site an outage', () => {
-    expect(
-      decideTrackingStopped({
-        now,
-        lastEventAt: new Date('2026-12-16T05:00:00Z'),
-        hours: 6,
-        eventsLastWeek: 3,
-      }),
-    ).toBe('quiet')
-  })
-
-  it('is running inside the threshold', () => {
-    expect(
-      decideTrackingStopped({
-        now,
-        lastEventAt: new Date('2026-12-16T11:00:00Z'),
-        hours: 6,
-        eventsLastWeek: 1000,
-      }),
-    ).toBe('running')
-  })
-
-  it('treats a site silent for a month as abandoned, not as an incident', () => {
-    expect(
-      decideTrackingStopped({
-        now,
-        lastEventAt: new Date('2026-11-01T00:00:00Z'),
-        hours: 6,
-        eventsLastWeek: 0,
-      }),
-    ).toBe('quiet')
-  })
-})
-
 describe('local hours', () => {
   it('names the last complete local hour, also on a half-hour zone', () => {
     const now = new Date('2026-12-16T12:20:00Z')
@@ -210,6 +162,7 @@ describe('summary schedule', () => {
       from: new Date('2026-12-07T00:00:00Z'),
       to: new Date('2026-12-14T00:00:00Z'),
       previousFrom: new Date('2026-11-30T00:00:00Z'),
+      dueAt: new Date('2026-12-14T08:00:00Z'),
     })
   })
 
@@ -334,6 +287,7 @@ describe('rendering', () => {
   it('gives a webhook a stable machine shape with no rendering in it', () => {
     const body = webhookPayloadFor({
       alertId: 'a1',
+      deliveryId: 'd1',
       event: 'sale',
       occurredAt: new Date('2026-12-16T12:00:00Z'),
       message: sale,

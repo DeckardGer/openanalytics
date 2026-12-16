@@ -174,6 +174,8 @@ const HINTS = {
     "`false` stops alert evaluation, delivery and Telegram connecting on the worker, and hides the Alerts screens on the api. Set it on both. Only the literals 'true' and 'false' are accepted.",
   ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS:
     "`true` lets an alert webhook reach private, loopback and link-local addresses and use plain http — for receivers on your own LAN. Set it on the api and the worker. Only the literals 'true' and 'false' are accepted.",
+  ALERTS_TELEGRAM_BOT_TOKEN:
+    'The alerts bot’s token from @BotFather, for an install that does not store one in Account → Deployment. A stored token wins over it, and a stored token that cannot be decrypted is never replaced by it. Set it on the api and the worker.',
   CRAWLER_RANGE_REFRESH_ENABLED:
     "`false` stops the daily fetch of AI vendors' published address ranges; crawler hits are then recorded `unknown`. Only the literals 'true' and 'false' are accepted.",
   SMTP_PASS: 'Worker only — the api refuses to start if it is given this.',
@@ -433,11 +435,12 @@ const SECTIONS = [
     title: 'Alerts (optional)',
     blurb: [
       'Per-site alerts to Telegram, email and signed webhooks. On by default and',
-      'silent until a site adds a channel. Telegram needs a bot token, stored by the',
-      'operator in Account → Deployment (OA_CREDENTIAL_KEYRING required); email uses',
-      'the mail transport above. APP_BASE_URL on the worker gives alerts a link.',
+      'silent until a site adds a channel. Telegram needs a bot token: stored by the',
+      'operator in Account → Deployment, or ALERTS_TELEGRAM_BOT_TOKEN here (the stored',
+      'one wins; OA_CREDENTIAL_KEYRING is required either way). Email uses the mail',
+      'transport above. APP_BASE_URL on the worker gives alerts a link.',
     ],
-    keys: ['ALERTS_ENABLED', 'ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS'],
+    keys: ['ALERTS_ENABLED', 'ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS', 'ALERTS_TELEGRAM_BOT_TOKEN'],
   },
   {
     title: 'AI crawler verification (optional)',

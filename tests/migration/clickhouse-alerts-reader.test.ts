@@ -218,13 +218,25 @@ describeIfClickHouse('alerts reader over the rollups', () => {
     await client?.close()
   })
 
-  it('reports the last event and the week’s volume per site, including a site with none', async () => {
+  it('reports the last event per site, including a site with none', async () => {
     const empty = randomUUID()
     const rows = await reader.siteActivity([site, empty], new Date('2026-12-16T12:00:00Z'))
     expect(rows).toEqual([
-      { siteId: site, lastEventAt: new Date('2026-12-16T10:51:00Z'), eventsLastWeek: 8 },
-      { siteId: empty, lastEventAt: null, eventsLastWeek: 0 },
+      { siteId: site, lastEventAt: new Date('2026-12-16T10:51:00Z') },
+      { siteId: empty, lastEventAt: null },
     ])
+  })
+
+  it('counts the events of past windows, one count per window, in order', async () => {
+    const counts = await reader.eventsInWindows(site, [
+      { from: new Date('2026-12-16T10:00:00Z'), to: new Date('2026-12-16T11:00:00Z') },
+      { from: new Date('2026-12-09T10:00:00Z'), to: new Date('2026-12-09T11:00:00Z') },
+      { from: new Date('2026-12-02T10:00:00Z'), to: new Date('2026-12-02T11:00:00Z') },
+    ])
+    expect(counts.reduce((sum, n) => sum + n, 0)).toBe(8)
+    expect(counts[2]).toBe(0)
+    expect(counts[0]).toBeGreaterThan(counts[1] ?? 0)
+    expect(await reader.eventsInWindows(site, [])).toEqual([])
   })
 
   it('counts each hour’s distinct page-view visitors, for this site only', async () => {
@@ -278,13 +290,22 @@ describeIfClickHouse('alerts reader over the rollups', () => {
       new Date('2026-12-17T00:00:00Z'),
     )
     expect(Object.fromEntries(day)).toEqual({ signup: 3, 'oa:outbound_link': 1 })
-    const received = await reader.eventsReceivedBetween(
-      site,
-      ['signup'],
-      new Date('2026-12-16T10:00:00Z'),
-      new Date('2026-12-16T10:31:01Z'),
-    )
-    expect(Object.fromEntries(received)).toEqual({ signup: 2 })
+    // Half-open, on minute edges: what arrived in the window just closed, and
+    // what arrived in the stretch before it.
+    const received = await reader.eventsReceived(site, ['signup', 'never'], {
+      earlierFrom: new Date('2026-12-16T10:00:00Z'),
+      from: new Date('2026-12-16T10:31:00Z'),
+      upTo: new Date('2026-12-16T10:32:00Z'),
+    })
+    expect(Object.fromEntries(received.fresh)).toEqual({ signup: 1 })
+    expect(Object.fromEntries(received.earlier)).toEqual({ signup: 1 })
+    expect(received.fresh.has('never')).toBe(false)
+    const none = await reader.eventsReceived(site, ['signup'], {
+      earlierFrom: new Date('2026-12-16T10:32:00Z'),
+      from: new Date('2026-12-16T10:33:00Z'),
+      upTo: new Date('2026-12-16T10:34:00Z'),
+    })
+    expect(none.fresh.size + none.earlier.size).toBe(0)
   })
 
   it('names a charge’s last-touch source only when attribution found a journey', async () => {

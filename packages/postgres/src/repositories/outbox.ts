@@ -344,7 +344,7 @@ export async function markOutboxFailed(
   id: string,
   error: string,
   options: MarkOutboxFailedOptions = {},
-): Promise<void> {
+): Promise<{ readonly final: boolean }> {
   const maxAttempts = options.maxAttempts ?? 5
   const retryDelaySeconds = options.retryDelaySeconds ?? 60
   // Branched in TypeScript rather than parameterized into a `CASE WHEN $n`: the
@@ -356,11 +356,15 @@ export async function markOutboxFailed(
   const availableAt = options.terminal
     ? sql`available_at`
     : sql`now() + (${retryDelaySeconds} * interval '1 second')`
-  await db.execute(sql`
+  const result = await db.execute(sql`
     UPDATE ${outbox}
     SET status = ${status},
         available_at = ${availableAt},
         last_error = ${error}
     WHERE id = ${id}
+    RETURNING status
   `)
+  // `final`: no later attempt will be made (`failed` or `dead`).
+  const settled = (result as unknown as { rows: { status: string }[] }).rows[0]?.status
+  return { final: settled === 'failed' || settled === 'dead' }
 }

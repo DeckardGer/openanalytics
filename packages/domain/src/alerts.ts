@@ -303,7 +303,8 @@ export const TRAFFIC_ANOMALY_FACTORS: Readonly<
 > = {
   high: { spike: 1.5, drop: 0.6 },
   medium: { spike: 2, drop: 0.5 },
-  low: { spike: 3, drop: 0.33 },
+  // A third, as the settings screen says; `0.33` was not one.
+  low: { spike: 3, drop: 1 / 3 },
 }
 
 /** Weeks of baseline the anomaly rule reads, and how many must have data. */
@@ -334,7 +335,8 @@ export function decideTrafficAnomaly(input: {
   ) {
     return { kind: 'spike', median }
   }
-  if (input.settings.drops && median >= floor && input.current <= median * factors.drop) {
+  // The epsilon is for `1 / 3`: 300 × (1 / 3) is a hair under 100 in binary.
+  if (input.settings.drops && median >= floor && input.current <= median * factors.drop + 1e-9) {
     return { kind: 'drop', median }
   }
   return { kind: null, median }
@@ -346,28 +348,91 @@ export const TRACKING_ABANDONED_AFTER_DAYS = 14
 /** Events the silent window would normally have held before it counts. */
 export const TRACKING_EXPECTED_EVENTS_FLOOR = 5
 
+/** Comparable weeks the tracking rule reads for what a silence usually holds. */
+export const TRACKING_BASELINE_WEEKS = 4
+
 /**
- * Whether a site's tracking has stopped.
+ * What a site's silence is, before anything is known about what the site
+ * normally does:
  *
+ * - `unknown`: no event on record at all.
  * - `running`: an event arrived inside the threshold.
- * - `stopped`: nothing for `hours`, on a site whose last week says that window
- *   would normally have held at least a handful of events.
- * - `quiet`: silent, but that is ordinary for this site (a tiny site at night),
- *   or it has been silent so long it is abandoned rather than broken.
+ * - `abandoned`: silent so long it is not an incident any more.
+ * - `waiting`: silent for the threshold, but not *since the rule was armed*.
+ *   The clock of a rule starts when it is switched on: an outage already
+ *   running then is announced once it has lasted `hours` under the rule's own
+ *   watch, never the minute the switch is flipped.
+ * - `silent`: silent for the threshold under the rule. Whether that is an
+ *   outage or an ordinary quiet stretch is `trackingExpectedEvents`' question.
  */
-export function decideTrackingStopped(input: {
+export function decideTrackingSilence(input: {
   readonly now: Date
   readonly lastEventAt: Date | null
+  readonly armedAt: Date
   readonly hours: number
-  /** Events the site recorded in the seven days before `now`. */
-  readonly eventsLastWeek: number
-}): 'running' | 'stopped' | 'quiet' {
-  if (input.lastEventAt === null) return 'quiet'
-  const silentMs = input.now.getTime() - input.lastEventAt.getTime()
-  if (silentMs < input.hours * 3_600_000) return 'running'
-  if (silentMs > TRACKING_ABANDONED_AFTER_DAYS * 86_400_000) return 'quiet'
-  const expected = (input.eventsLastWeek / (7 * 24)) * input.hours
-  return expected >= TRACKING_EXPECTED_EVENTS_FLOOR ? 'stopped' : 'quiet'
+}): 'unknown' | 'running' | 'abandoned' | 'waiting' | 'silent' {
+  if (input.lastEventAt === null) return 'unknown'
+  const threshold = input.hours * 3_600_000
+  const now = input.now.getTime()
+  const last = input.lastEventAt.getTime()
+  if (now - last < threshold) return 'running'
+  if (now - last > TRACKING_ABANDONED_AFTER_DAYS * 86_400_000) return 'abandoned'
+  if (now - Math.max(last, input.armedAt.getTime()) < threshold) return 'waiting'
+  return 'silent'
+}
+
+export interface TrackingBaselineWindow {
+  readonly from: Date
+  readonly to: Date
+  /** What the window's count is multiplied by to stand for the silent stretch. */
+  readonly scale: number
+}
+
+/**
+ * The windows that say what a silence would normally have held.
+ *
+ * The same local stretch — the same weekday and hours on the site's calendar —
+ * in each of the previous weeks, **only weeks that ended before the silence
+ * began**. Two things follow from that. A long threshold can fire: the week
+ * that *is* the outage is never the baseline, which it was when the estimate
+ * came from the seven days ending now. And a site that is ordinarily silent at
+ * night or over a weekend is compared with its other nights and weekends, not
+ * with its weekday average.
+ *
+ * A site too young to have a comparable week falls back to the stretch of the
+ * same length just before the silence, scaled if the site is younger than that.
+ */
+export function trackingBaselineWindows(input: {
+  readonly now: Date
+  readonly lastEventAt: Date
+  readonly timezone: string
+  readonly firstEventAt: Date | null
+  readonly weeks?: number
+}): TrackingBaselineWindow[] {
+  const { now, lastEventAt, timezone, firstEventAt } = input
+  const weeks = input.weeks ?? TRACKING_BASELINE_WEEKS
+  const windows: TrackingBaselineWindow[] = []
+  if (firstEventAt === null) return windows
+  for (let k = 1; k <= 12 && windows.length < weeks; k += 1) {
+    const to = shiftLocalDays(now, timezone, -7 * k)
+    // Still inside the silence: this week is the outage, not a baseline.
+    if (to > lastEventAt) continue
+    const from = shiftLocalDays(lastEventAt, timezone, -7 * k)
+    if (from < firstEventAt) break
+    windows.push({ from, to, scale: 1 })
+  }
+  if (windows.length > 0) return windows
+  const length = now.getTime() - lastEventAt.getTime()
+  const from = new Date(Math.max(firstEventAt.getTime(), lastEventAt.getTime() - length))
+  const covered = lastEventAt.getTime() - from.getTime()
+  if (covered <= 0) return []
+  return [{ from, to: lastEventAt, scale: length / covered }]
+}
+
+/** Events a silence would normally have held: the median of the comparable
+ * windows' (scaled) counts. Compared with `TRACKING_EXPECTED_EVENTS_FLOOR`. */
+export function trackingExpectedEvents(counts: readonly number[]): number {
+  return medianOf(counts)
 }
 
 // --- Calendar ----------------------------------------------------------------
@@ -405,27 +470,94 @@ function zonedWallTime(
 }
 
 /**
- * The start of the last complete local hour before `now`.
+ * Every instant a wall-clock time names in `timezone`, earliest first: one on
+ * an ordinary day, none inside a spring-forward gap, two inside a fall-back
+ * repeat. The offsets tried are the ones in force a day before and a day after,
+ * which between them cover any single transition near the wall time.
+ */
+function wallTimeInstants(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timezone: string,
+): Date[] {
+  const target = Date.UTC(year, month - 1, day, hour, minute)
+  const wanted = new Date(target)
+  const offsets = new Set([
+    timezoneOffsetMinutes(new Date(target - 86_400_000), timezone),
+    timezoneOffsetMinutes(new Date(target + 86_400_000), timezone),
+  ])
+  const found: Date[] = []
+  for (const offset of offsets) {
+    const instant = new Date(target - offset * 60_000)
+    const [y, m, d, h, min] = localParts(instant, timezone)
+    if (
+      y === wanted.getUTCFullYear() &&
+      m === wanted.getUTCMonth() + 1 &&
+      d === wanted.getUTCDate() &&
+      h === wanted.getUTCHours() &&
+      min === wanted.getUTCMinutes()
+    ) {
+      found.push(instant)
+    }
+  }
+  return found.sort((a, b) => a.getTime() - b.getTime())
+}
+
+/**
+ * `instant`, moved by whole days on the zone's calendar: the same wall-clock
+ * time that many days away. Where that wall time does not exist (a
+ * spring-forward gap) the plain 24-hour shift stands in for it.
+ */
+function shiftLocalDays(instant: Date, timezone: string, days: number): Date {
+  const [year, month, day, hour, minute] = localParts(instant, timezone)
+  const [first] = wallTimeInstants(year, month, day + days, hour, minute, timezone)
+  if (first === undefined) return new Date(instant.getTime() + days * 86_400_000)
+  return new Date(first.getTime() + (((instant.getTime() % 60_000) + 60_000) % 60_000))
+}
+
+/** The start of the minute `instant` falls in. */
+export function floorToMinute(instant: Date): Date {
+  return new Date(Math.floor(instant.getTime() / 60_000) * 60_000)
+}
+
+/**
+ * The start of the last completed hour before `now`, on the zone's own hour
+ * edges.
  *
- * A local hour, not a UTC one: in a zone at UTC+05:30 the hour a person reads
- * as "16:00–17:00" starts at half past a UTC hour. Every offset in use is a
+ * **Derived from the instant, not from the wall clock.** The edge of the
+ * current local hour is `now` minus the minutes the local clock shows past the
+ * hour, and the completed hour is the sixty real minutes before that. Naming
+ * "local hour − 1" and converting it back is wrong on the two days a year the
+ * clock moves: after a fall-back it names the first of the two identical hours
+ * (two real hours ago), and after a spring-forward it names an hour that never
+ * happened. A local hour, still: in a zone at UTC+05:30 or +05:45 the edge sits
+ * at half past or a quarter past a UTC hour, and every offset in use is a
  * multiple of fifteen minutes, so the result is always a rollup bucket edge.
  */
 export function lastCompleteLocalHour(now: Date, timezone: string): Date {
-  const [year, month, day, hour] = localParts(now, timezone)
-  return zonedWallTime(year, month, day, hour - 1, 0, timezone)
+  const minute = localParts(now, timezone)[4]
+  const sinceEdge = minute * 60_000 + now.getUTCSeconds() * 1000 + now.getUTCMilliseconds()
+  return new Date(now.getTime() - sinceEdge - 3_600_000)
 }
 
 /**
  * The same local hour-of-week in each of the `weeks` previous weeks, most
  * recent first. Calendar arithmetic, so a DST change in between moves the UTC
  * instant and keeps the local hour.
+ *
+ * A week whose local hour was **skipped** (the spring-forward gap) has no
+ * comparable hour and is left out, so the result can be shorter than `weeks`;
+ * a week whose local hour happened **twice** contributes its first occurrence.
  */
 export function hourOfWeekBaselineStarts(hourStart: Date, timezone: string, weeks: number): Date[] {
   const [year, month, day, hour, minute] = localParts(hourStart, timezone)
   const starts: Date[] = []
   for (let k = 1; k <= weeks; k += 1) {
-    starts.push(zonedWallTime(year, month, day - 7 * k, hour, minute, timezone))
+    const [first] = wallTimeInstants(year, month, day - 7 * k, hour, minute, timezone)
+    if (first !== undefined) starts.push(first)
   }
   return starts
 }
@@ -437,6 +569,11 @@ export interface SummaryPeriod {
   readonly to: Date
   /** Start of the period before, which ends at `from`. */
   readonly previousFrom: Date
+  /**
+   * The instant this summary was due: the configured local hour of the day it
+   * goes out. A rule armed after it does not send this period late.
+   */
+  readonly dueAt: Date
 }
 
 /**
@@ -455,6 +592,10 @@ export function summaryPeriodDue(input: {
 }): SummaryPeriod | null {
   const { now, timezone } = input
   if (localHour(now, timezone) < input.hour) return null
+  const [year, month, day] = localParts(now, timezone)
+  const dueAt =
+    wallTimeInstants(year, month, day, input.hour, 0, timezone)[0] ??
+    zonedWallTime(year, month, day, input.hour, 0, timezone)
   if (input.cadence === 'weekly') {
     if (localWeekday(now, timezone) !== 1) return null
     const from = zonedWeekStart(now, timezone, { weeks: -1 })
@@ -463,6 +604,7 @@ export function summaryPeriodDue(input: {
       from,
       to: zonedWeekStart(now, timezone),
       previousFrom: zonedWeekStart(now, timezone, { weeks: -2 }),
+      dueAt,
     }
   }
   const from = zonedDayStart(now, timezone, { days: -1 })
@@ -471,6 +613,7 @@ export function summaryPeriodDue(input: {
     from,
     to: zonedDayStart(now, timezone),
     previousFrom: zonedDayStart(now, timezone, { days: -2 }),
+    dueAt,
   }
 }
 
@@ -481,6 +624,16 @@ export function summaryPeriodDue(input: {
  * point is the reader rather than the API: thirty alerts an hour is already a
  * channel nobody reads. */
 export const ALERT_CHANNEL_HOURLY_LIMIT = 30
+
+/**
+ * The gap left after a message to one Telegram chat before the next is sent
+ * there. Telegram's Bot FAQ: "avoid sending more than one message per second"
+ * in a single chat, and in a group "bots are not be able to send more than 20
+ * messages per minute" — three seconds apart. A chat whose type is unknown is
+ * paced as a group, the stricter of the two.
+ */
+export const TELEGRAM_PRIVATE_CHAT_PACE_MS = 1_000
+export const TELEGRAM_GROUP_CHAT_PACE_MS = 3_000
 
 /** Delivery attempts before a delivery is marked failed. */
 export const ALERT_DELIVERY_MAX_ATTEMPTS = 6
@@ -859,23 +1012,56 @@ function escapeAttribute(value: string): string {
 /** `sendMessage`'s text limit: "1-4096 characters after entities parsing". */
 export const TELEGRAM_MESSAGE_MAX = 4096
 
-/** An alert in Telegram HTML. Every string from a site or a payload is escaped. */
+const TELEGRAM_SITE_NAME_MAX = 128
+const TELEGRAM_TITLE_MAX = 512
+const TELEGRAM_LINK_TEXT = 'Open dashboard'
+
+/** `value` cut to `max` UTF-16 units (what Telegram counts), ending in an
+ * ellipsis, and never between the two halves of a surrogate pair. */
+function clipText(value: string, max: number): string {
+  if (value.length <= max) return value
+  let cut = value.slice(0, max - 1)
+  const last = cut.charCodeAt(cut.length - 1)
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1)
+  return `${cut}…`
+}
+
+/**
+ * What Telegram counts against the limit: the text left once the tags are
+ * parsed away and the entities decoded. For tests and for nothing else — the
+ * renderer below budgets the raw text and never has to measure its own output.
+ */
+export function telegramVisibleLength(html: string): number {
+  return html.replace(/<[^>]*>/gu, '').replace(/&(?:amp|lt|gt|quot);/gu, 'x').length
+}
+
+/**
+ * An alert in Telegram HTML. Every string from a site or a payload is escaped.
+ *
+ * The limit is on the text *after entity parsing*, so the budget is spent on
+ * the raw strings and the escaping happens last: `&` costs one character, not
+ * the five of `&amp;`. Whatever does not fit is dropped as whole lines from the
+ * end, and a name too long for its own line is clipped before it is escaped —
+ * the finished markup is never sliced, so no tag and no entity is ever cut.
+ */
 export function renderAlertTelegram(message: AlertMessage): string {
-  const head = `<b>${escapeTelegramHtml(message.siteName)}</b> · ${escapeTelegramHtml(message.title)}`
-  const body = message.lines.map(escapeTelegramHtml)
-  const tail =
-    message.link === null ? [] : [`<a href="${escapeAttribute(message.link)}">Open dashboard</a>`]
-  let text = [head, ...body, ...tail].join('\n')
-  if (text.length > TELEGRAM_MESSAGE_MAX) {
-    // Lines are dropped from the end of the body, never cut mid-entity, so the
-    // markup stays balanced.
-    const kept = [...body]
-    while (kept.length > 0 && [head, ...kept, ...tail].join('\n').length > TELEGRAM_MESSAGE_MAX) {
-      kept.pop()
-    }
-    text = [head, ...kept, ...tail].join('\n').slice(0, TELEGRAM_MESSAGE_MAX)
+  const name = clipText(message.siteName, TELEGRAM_SITE_NAME_MAX)
+  const title = clipText(message.title, TELEGRAM_TITLE_MAX)
+  const tailLength = message.link === null ? 0 : 1 + TELEGRAM_LINK_TEXT.length
+  let remaining = TELEGRAM_MESSAGE_MAX - (name.length + 3 + title.length) - tailLength
+  const kept: string[] = []
+  for (const line of message.lines) {
+    const cost = 1 + line.length
+    if (cost > remaining) break
+    kept.push(line)
+    remaining -= cost
   }
-  return text
+  const head = `<b>${escapeTelegramHtml(name)}</b> · ${escapeTelegramHtml(title)}`
+  const tail =
+    message.link === null
+      ? []
+      : [`<a href="${escapeAttribute(message.link)}">${TELEGRAM_LINK_TEXT}</a>`]
+  return [head, ...kept.map(escapeTelegramHtml), ...tail].join('\n')
 }
 
 /** An alert as plain text. */
@@ -919,9 +1105,14 @@ export function renderAlertEmail(message: AlertMessage): {
 
 /** The JSON body a webhook receives. `data` is the stored payload, filtered by
  * `alertPayloadForChannel`; `text` is the plain-text rendering for receivers
- * that only forward a string (a chat bridge). */
+ * that only forward a string (a chat bridge). `delivery_id` is what a receiver
+ * deduplicates on: it is the same on every retry of one delivery and, being in
+ * the body, it is covered by the signature (the `X-OpenAnalytics-Delivery`
+ * header repeats it and is not). */
 export function webhookPayloadFor(input: {
   readonly alertId: string
+  /** This delivery of it: stable across retries, and inside the signed body. */
+  readonly deliveryId: string
   readonly event: AlertEvent
   readonly occurredAt: Date
   readonly message: AlertMessage
@@ -929,6 +1120,7 @@ export function webhookPayloadFor(input: {
 }): Record<string, unknown> {
   return {
     id: input.alertId,
+    delivery_id: input.deliveryId,
     type: input.event,
     occurred_at: input.occurredAt.toISOString(),
     site: { id: input.message.siteId, name: input.message.siteName },

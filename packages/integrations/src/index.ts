@@ -202,6 +202,7 @@ export {
 
 export {
   EMAIL_OUTBOX_TOPIC,
+  alertEmailRefJson,
   buildBillingTransferOfferEmailPayload,
   buildDeploymentTestEmailPayload,
   buildFormNotificationEmailPayload,
@@ -212,6 +213,8 @@ export {
   parseEmailOutboxPayload,
   processEmailOutbox,
   toEmailMessage,
+  type AlertEmailHooks,
+  type AlertEmailRef,
   type DueOutboxRow,
   type EmailOutboxPayload,
   type EmailOutboxStore,
@@ -309,6 +312,7 @@ export {
  */
 export {
   createTelegramBotClient,
+  telegramBotIdFromToken,
   telegramChatLabel,
   type TelegramBotClient,
   type TelegramBotClientConfig,
@@ -317,6 +321,14 @@ export {
   type TelegramFailureReason,
   type TelegramUpdate,
 } from './telegram.ts'
+
+export {
+  createTelegramBotResolution,
+  type ResolvedTelegramBot,
+  type TelegramBotResolution,
+  type TelegramBotResolutionDeps,
+  type TelegramBotSource,
+} from './telegram-bot-source.ts'
 
 export {
   createAlertWebhookSender,

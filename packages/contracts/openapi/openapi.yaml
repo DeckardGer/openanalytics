@@ -561,6 +561,10 @@ paths:
         on every delivery, so a replaced token is used at once, with no
         restart.
 
+        A stored token takes precedence over `ALERTS_TELEGRAM_BOT_TOKEN` in the
+        environment, which exists for installs that do not use this screen.
+        `GET /v1/deployment/settings` says which one is in use.
+
         - `422 ALERT_CREDENTIAL_REJECTED`: Telegram refused the token.
         - `503 PROVIDER_UNAVAILABLE`: Telegram did not answer; nothing stored.
       requestBody:
@@ -7212,9 +7216,22 @@ paths:
       tags: [alerts]
       summary: Pause, rename or reconfigure a channel. Owner or admin.
       description: |
-        Every field is optional. `include_revenue` may be changed by an owner
-        only. A webhook's `url` and `signing_secret` may be replaced (each on
-        its own); they are never returned.
+        Every field is optional. A webhook's `url` and `signing_secret` may be
+        replaced (each on its own, the other half is kept); they are never
+        returned.
+
+        Two changes are an **owner's** only, and answer `403 FORBIDDEN` to an
+        admin:
+
+        - `include_revenue` itself;
+        - `url` or `signing_secret` **on a channel whose `include_revenue` is
+          true**. An owner allowed revenue on one destination, and whoever can
+          change the destination can send that revenue anywhere. The check is
+          made against the stored row at the moment of the write, so it cannot
+          be raced. An admin who needs to move such a webhook removes it and
+          adds a new one, which receives no revenue until an owner allows it.
+
+        Pausing, renaming and removing stay available to an admin.
       requestBody:
         required: true
         content:
@@ -7442,13 +7459,21 @@ paths:
       description: |
         Kept for 90 days. Revenue alerts are listed to owners only. A delivery's
         `error` is a category (`rate_limited`, `chat_unavailable`,
-        `blocked_address`, `webhook_500`, …), never a provider's message. An
-        email delivery's `recipients` is how many opted-in people it was queued
-        for.
+        `blocked_address`, `webhook_500`, …), never a provider's message.
+
+        An email delivery is `queued` once its messages are in the outbox and
+        `delivered` only when the mail transport has dealt with every one:
+        `recipients` is how many opted-in people it was queued for and
+        `recipients_delivered` how many it was sent to. The two differ when a
+        recipient was removed, demoted or opted out before the mail went — each
+        queued message is authorized again, and its address read, immediately
+        before it is sent.
 
         Readable with an OAuth grant carrying `analytics:read` (the
         `alert_history` MCP tool); the rest of the alerts surface is
-        session-only.
+        session-only. To a grant, revenue alerts are listed only when the
+        grant's user is an owner **and** the grant carries `revenue:read`;
+        otherwise they are left out of the list rather than refused.
       security:
         - sessionCookie: []
         - oauthAccessToken: ['analytics:read']
@@ -10496,12 +10521,46 @@ components:
         telegram:
           type: object
           additionalProperties: false
-          required: [stored]
-          description: The bot that delivers alerts to Telegram chats. Null `stored` means none.
+          required: [stored, environment, source, status, active_bot_username]
+          description: |
+            The bot that delivers alerts to Telegram chats, and where its token
+            comes from: the one stored here, else `ALERTS_TELEGRAM_BOT_TOKEN` in
+            the environment. The stored one wins. Never the token itself.
           properties:
             stored:
+              description: Null means no token is stored.
               oneOf:
                 - $ref: '#/components/schemas/DeploymentStoredSetting'
+                - type: 'null'
+            environment:
+              type: object
+              additionalProperties: false
+              required: [configured]
+              properties:
+                configured:
+                  type: boolean
+                  description: Whether `ALERTS_TELEGRAM_BOT_TOKEN` is set on the api.
+            source:
+              description: Which token the alerts are using now; null when neither is usable.
+              oneOf:
+                - type: string
+                  enum: [stored, environment]
+                - type: 'null'
+            status:
+              type: string
+              enum: [ready, not_configured, stored_unreadable, environment_rejected]
+              description: |
+                `stored_unreadable`: a token is stored and this build cannot
+                decrypt it. The environment's token is deliberately **not** used
+                in its place (it is a different bot, and the chats were
+                connected to the stored one), so no Telegram alert is sent until
+                the token is stored again or the stored one is removed.
+                `environment_rejected`: Telegram's `getMe` refused the
+                environment's token, or did not answer.
+            active_bot_username:
+              description: The username of the bot in use, without the `@`.
+              oneOf:
+                - type: string
                 - type: 'null'
         assistant:
           type: object
@@ -10876,6 +10935,7 @@ components:
           attempts,
           error,
           recipients,
+          recipients_delivered,
           delivered_at,
         ]
       properties:
@@ -10894,10 +10954,12 @@ components:
           type: string
         status:
           type: string
-          enum: [pending, sending, delivered, failed, suppressed]
+          enum: [pending, sending, queued, delivered, failed, suppressed]
           description: |
-            `suppressed`: deliberately not sent — the channel's hourly ceiling,
-            a paused channel, no opted-in recipient, or revenue the channel may
+            `queued`: email only — handed to the mail outbox and not yet sent to
+            every recipient. `suppressed`: deliberately not sent — the channel's
+            hourly ceiling, a paused channel, no opted-in recipient (or none
+            still allowed when the mail was sent), or revenue the channel may
             not receive.
         attempts:
           type: integer
@@ -10906,7 +10968,12 @@ components:
             - type: string
             - type: 'null'
         recipients:
-          description: Email only.
+          description: Email only. How many opted-in people it was queued for.
+          oneOf:
+            - type: integer
+            - type: 'null'
+        recipients_delivered:
+          description: Email only. How many of them the mail transport has sent it to.
           oneOf:
             - type: integer
             - type: 'null'

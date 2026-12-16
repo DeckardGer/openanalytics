@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  bigint,
   boolean,
   check,
   index,
@@ -23,7 +24,7 @@ export type AlertRuleKindColumn =
   'revenue' | 'tracking_stopped' | 'traffic_anomaly' | 'goal' | 'summary'
 export type AlertChannelKindColumn = 'telegram' | 'email' | 'webhook'
 export type AlertDeliveryStatusColumn =
-  'pending' | 'sending' | 'delivered' | 'failed' | 'suppressed'
+  'pending' | 'sending' | 'queued' | 'delivered' | 'failed' | 'suppressed'
 
 export const alertRules = pgTable(
   'alert_rules',
@@ -38,11 +39,18 @@ export const alertRules = pgTable(
     state: jsonb('state').$type<Record<string, unknown>>().notNull().default({}),
     armedAt: instant('armed_at').notNull().defaultNow(),
     evaluatedAt: instant('evaluated_at'),
+    version: bigint('version', { mode: 'number' }).notNull().default(1),
+    nextEvaluationAt: instant('next_evaluation_at').notNull().defaultNow(),
+    claimToken: uuid('claim_token'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     primaryKey({ columns: [t.siteId, t.kind] }),
+    index('alert_rules_due_idx')
+      .on(t.nextEvaluationAt)
+      .where(sql`enabled`),
+    check('alert_rules_version_check', sql`${t.version} >= 1`),
     check(
       'alert_rules_kind_check',
       sql`${t.kind} IN ('revenue', 'tracking_stopped', 'traffic_anomaly', 'goal', 'summary')`,
@@ -68,6 +76,7 @@ export const alertChannels = pgTable(
     detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
     lastDeliveredAt: instant('last_delivered_at'),
     lastError: text('last_error'),
+    cooldownUntil: instant('cooldown_until'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -171,8 +180,13 @@ export const alertDeliveries = pgTable(
     attempts: integer('attempts').notNull().default(0),
     nextAttemptAt: instant('next_attempt_at').notNull().defaultNow(),
     leaseExpiresAt: instant('lease_expires_at'),
+    claimToken: uuid('claim_token'),
     lastError: text('last_error'),
     recipients: integer('recipients'),
+    recipientOutcomes: jsonb('recipient_outcomes')
+      .$type<Record<string, 'delivered' | 'dropped' | 'failed'>>()
+      .notNull()
+      .default({}),
     deliveredAt: instant('delivered_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -189,16 +203,47 @@ export const alertDeliveries = pgTable(
     index('alert_deliveries_channel_recent_idx')
       .on(t.channelId, t.deliveredAt)
       .where(sql`status = 'delivered'`),
+    index('alert_deliveries_channel_reserved_idx')
+      .on(t.channelId)
+      .where(sql`status IN ('sending', 'queued')`),
     index('alert_deliveries_site_idx').on(t.siteId),
     check('alert_deliveries_kind_check', sql`${t.channelKind} IN ('telegram', 'email', 'webhook')`),
     check(
       'alert_deliveries_status_check',
-      sql`${t.status} IN ('pending', 'sending', 'delivered', 'failed', 'suppressed')`,
+      sql`${t.status} IN ('pending', 'sending', 'queued', 'delivered', 'failed', 'suppressed')`,
+    ),
+    check(
+      'alert_deliveries_claim_check',
+      sql`(${t.status} = 'sending') = (${t.claimToken} IS NOT NULL)`,
+    ),
+    check(
+      'alert_deliveries_outcomes_object_check',
+      sql`jsonb_typeof(${t.recipientOutcomes}) = 'object'`,
     ),
     check(
       'alert_deliveries_lease_check',
       sql`(${t.status} = 'sending') = (${t.leaseExpiresAt} IS NOT NULL)`,
     ),
     check('alert_deliveries_attempts_check', sql`${t.attempts} >= 0`),
+  ],
+)
+
+export const alertTelegramBots = pgTable(
+  'alert_telegram_bots',
+  {
+    botId: text('bot_id').primaryKey(),
+    updateOffset: bigint('update_offset', { mode: 'number' }),
+    offsetUpdatedAt: instant('offset_updated_at'),
+    pollerId: text('poller_id'),
+    pollerLeaseExpiresAt: instant('poller_lease_expires_at'),
+    cooldownUntil: instant('cooldown_until'),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('alert_telegram_bots_id_check', sql`${t.botId} ~ '^[0-9]{3,20}$'`),
+    check(
+      'alert_telegram_bots_lease_check',
+      sql`(${t.pollerId} IS NULL) = (${t.pollerLeaseExpiresAt} IS NULL)`,
+    ),
   ],
 )

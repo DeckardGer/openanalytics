@@ -742,6 +742,9 @@ if (env.DATABASE_URL) {
    * nothing without it. Telegram and webhook channels decrypt with the
    * keyring; email needs nothing new. ALERTS_ENABLED=false stops all three.
    * Sites with no channel are never evaluated, so the default costs nothing.
+   * The bot is the one stored in Account → Deployment, else
+   * ALERTS_TELEGRAM_BOT_TOKEN; every replica runs the poller loop and one of
+   * them, by a lease in Postgres, is the bot's poller.
    */
   const alertsReader =
     env.ALERTS_ENABLED &&
@@ -755,12 +758,19 @@ if (env.DATABASE_URL) {
           password: env.CLICKHOUSE_MAINTENANCE_PASSWORD,
         })
       : undefined
-  const telegramBot = createTelegramBotResolver({ db, vault: revenue?.vault, logger })
+  const telegramBot = createTelegramBotResolver({
+    db,
+    vault: revenue?.vault,
+    logger,
+    envToken: env.ALERTS_TELEGRAM_BOT_TOKEN,
+    readStored: env.DEPLOYMENT_SETTINGS === 'enabled',
+  })
   const alertsEvaluator = env.ALERTS_ENABLED
     ? startAlertsEvaluator({
         store: createAlertsEvaluatorStore(db),
         reader: alertsReader,
         logger,
+        metrics: serviceMetrics.metrics,
         appBaseUrl: env.APP_BASE_URL,
       })
     : null
@@ -774,6 +784,7 @@ if (env.DATABASE_URL) {
           version: env.SERVICE_VERSION,
         }),
         logger,
+        metrics: serviceMetrics.metrics,
         appBaseUrl: env.APP_BASE_URL,
       })
     : null

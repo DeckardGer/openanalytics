@@ -11,6 +11,7 @@ import {
   createTelegramBotClient,
   type CredentialVault,
   type TelegramBotClient,
+  type TelegramBotResolution,
 } from '@openanalytics/integrations'
 import {
   clearDeploymentSetting,
@@ -74,6 +75,12 @@ export interface DeploymentSettingsDeps {
   /** Absent when `OA_CREDENTIAL_KEYRING` is unset or unusable. */
   readonly vault?: CredentialVault
   readonly testEmailRateLimiter: RateLimiter
+  /**
+   * Which bot the alerts actually use, and where its token comes from: the
+   * stored one, else `ALERTS_TELEGRAM_BOT_TOKEN`. Shared with the alerts
+   * routes, so this screen and the site's Alerts screen cannot disagree.
+   */
+  readonly telegramBot?: () => Promise<TelegramBotResolution>
   /** Builds the Telegram client a bot token is checked with; injected by tests. */
   readonly telegramClient?: (token: string) => TelegramBotClient
 }
@@ -182,10 +189,11 @@ export function createDeploymentSettingsRoutes(deps: DeploymentSettingsDeps): Ho
     const reason = await closedReason(user.id)
     if (reason !== null) return c.json({ editable: false, reason })
 
-    const [email, assistant, telegram] = await Promise.all([
+    const [email, assistant, telegram, bot] = await Promise.all([
       readDeploymentSetting(db, 'email'),
       readDeploymentSetting(db, 'assistant'),
       readDeploymentSetting(db, 'telegram'),
+      deps.telegramBot?.(),
     ])
 
     return c.json({
@@ -202,7 +210,26 @@ export function createDeploymentSettingsRoutes(deps: DeploymentSettingsDeps): Ho
        * and the test send is what settles it end to end.
        */
       email: { stored: storedJson(email) },
-      telegram: { stored: storedJson(telegram) },
+      telegram: {
+        stored: storedJson(telegram),
+        /**
+         * The api holds `ALERTS_TELEGRAM_BOT_TOKEN` too (it needs the bot's
+         * username for the connect links), so the environment half is knowable
+         * here. Never the token: whether one is set, and nothing else.
+         */
+        environment: { configured: Boolean(env.ALERTS_TELEGRAM_BOT_TOKEN) },
+        /**
+         * Which of the two the alerts are using right now — `stored`,
+         * `environment`, or `null` for neither — and why not when it is not
+         * the obvious one. `stored_unreadable` is the state worth a banner: a
+         * token is stored, this build cannot decrypt it, and the environment's
+         * token is deliberately NOT used in its place, so no Telegram alert is
+         * going out until the token is stored again.
+         */
+        source: bot?.status === 'ready' ? bot.bot.source : null,
+        status: bot?.status ?? 'not_configured',
+        active_bot_username: bot?.status === 'ready' ? bot.bot.username : null,
+      },
       assistant: {
         // The api holds `OPENAI_API_KEY` itself (it is the only service that
         // may), so here the environment half is knowable and worth saying.
