@@ -47,11 +47,13 @@ vi.mock("@/lib/api", async () => {
     ApiError,
     LIVE_API: true,
     isUnauthenticated: () => false,
+    // Not retryable, so a failure shows at once: the subscriptions card asks
+    // a retryable one again by itself first (card-read-failures.test.ts).
     presentError: () => ({
-      kind: "unavailable",
+      kind: "unknown",
       title: "Revenue did not load.",
       body: "Try again in a moment.",
-      retryable: true,
+      retryable: false,
     }),
     revenue: {
       summary: call("summary"),

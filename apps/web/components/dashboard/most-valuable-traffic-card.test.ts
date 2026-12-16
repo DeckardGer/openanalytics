@@ -110,7 +110,12 @@ const summaryWith = (
 /** What a non-owner's summary read answers: 403, no `revenue:read`. */
 const forbidden: ApiResource<RevenueSummaryResponse> = {
   status: "error",
-  error: { title: "Forbidden", body: "Revenue is available to a site owner only" } as never,
+  error: {
+    kind: "forbidden",
+    title: "Forbidden",
+    body: "Revenue is available to a site owner only",
+    retryable: false,
+  } as never,
   retry: () => {},
 };
 

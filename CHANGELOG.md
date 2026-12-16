@@ -1305,6 +1305,12 @@ Found in review of the release candidate, in features this release adds.
   (967,958 rows read before on 200k events, 200,000 after, the same answer).
 - **A projected batch of subscriptions or invoices is marked in one
   statement** instead of up to 500.
+- **A failed read no longer makes a dashboard card disappear.** The
+  Subscriptions card and "Most valuable traffic" hid themselves on any failed
+  read, so a shed `503` looked like a site with no subscriptions or no
+  provider. They now keep their frame with the error and Try again; the
+  Subscriptions card asks a retryable failure again once by itself first. A
+  `403` or `404` still hides them.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 

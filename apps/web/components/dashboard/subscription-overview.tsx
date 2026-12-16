@@ -26,7 +26,9 @@ import { cn } from "@/lib/utils";
  *
  * **Hidden on a site that has never had a subscription.** A shop that only
  * sells one-off passes would otherwise get a card of zeros under its revenue.
- * Its renewal and new-charge split still lives in the transaction list.
+ * Its renewal and new-charge split still lives in the transaction list. That
+ * takes an answer to know, so a failed read shows the card and its error
+ * rather than guessing "none".
  */
 
 const MRR = "#296FF0";
@@ -45,17 +47,10 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
           ]),
     [siteId, range, rangePending]
   );
-  const resource = useApiResource(load);
+  // A shed read is asked again once before anyone sees it failed.
+  const resource = useApiResource(load, { autoRetry: true });
   const summary = resource.status === "ready" ? resource.data[0] : null;
   const series = resource.status === "ready" ? resource.data[1] : null;
-
-  // The card is hidden on a site that has never had a subscription, so a
-  // failed read can only be told apart from "nothing to show" on a site this
-  // card has already been drawn for. There it says the read failed; anywhere
-  // else it stays out of the way, as it always has.
-  const [subscriberSite, setSubscriberSite] = React.useState<string | null>(null);
-  const drawn = summary !== null && hasSubscriptions(summary.totals);
-  if (drawn && subscriberSite !== siteId) setSubscriberSite(siteId);
 
   const points = React.useMemo(
     () =>
@@ -66,8 +61,17 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
     [series]
   );
 
+  // A failed read keeps the card's frame and says so, with a way to ask
+  // again: a transient failure must never look like a site with no
+  // subscriptions. Only "not available here" (a 403 or a 404) stays out of
+  // the way, as there is no card for this reader to fail.
   if (resource.status === "error") {
-    if (subscriberSite !== siteId) return null;
+    if (
+      resource.error.kind === "forbidden" ||
+      resource.error.kind === "not_found"
+    ) {
+      return null;
+    }
     return (
       <SquircleSurface
         className="flex flex-col border border-border p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
