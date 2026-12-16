@@ -462,9 +462,10 @@ describeIfPostgres('revenue attribution state', () => {
       const pending = await readOldestUnprojectedRevenueChargeUpdate(db, siteId)
       expect(pending?.getTime()).toBe(rows[0]!.updated_at.getTime())
 
-      await pool.query(`UPDATE revenue_objects SET projected_version = version WHERE site_id = $1`, [
-        siteId,
-      ])
+      await pool.query(
+        `UPDATE revenue_objects SET projected_version = version WHERE site_id = $1`,
+        [siteId],
+      )
       expect(await readOldestUnprojectedRevenueChargeUpdate(db, siteId)).toBeNull()
     })
   })

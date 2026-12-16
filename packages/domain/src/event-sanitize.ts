@@ -189,7 +189,8 @@ export const OPAQUE_ID_PROPERTY_KEYS: readonly string[] = ['order_id']
 export const OPAQUE_ID_MAX_LENGTH = 128
 
 /** A whole UUID, optionally with the tracker's `oa_` checkout-reference prefix. */
-const OPAQUE_UUID_PATTERN = /^(?:oa_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const OPAQUE_UUID_PATTERN =
+  /^(?:oa_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Whether this property key carries an opaque provider id by convention. */
 export function isOpaqueIdPropertyKey(key: string): boolean {
