@@ -7,6 +7,7 @@ import {
   deleteSearchConsoleConnection,
   listDueSearchConsoleConnections,
   newId,
+  claimFinalizerSite,
   purgeAccountPostgres,
   purgeSitePostgres,
   readSearchConsoleConnection,
@@ -19,9 +20,20 @@ import {
   updateMemberRole,
   type Database,
 } from '@openanalytics/postgres'
+import type { SearchConsoleRowInsert, SearchConsoleStore } from '@openanalytics/clickhouse'
+import { searchConsoleCredentialAad } from '@openanalytics/domain'
+import {
+  createCredentialVault,
+  type GoogleSearchConsoleClient,
+  type SearchAnalyticsInput,
+} from '@openanalytics/integrations'
+import type { Metrics } from '@openanalytics/observability'
 import { createCapturedLogger } from '@openanalytics/testkit'
+import { randomBytes } from 'node:crypto'
 import { Client, type Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createSearchConsoleFence } from '../../apps/worker/src/search-console/fence.ts'
+import { syncSearchConsoleOnce } from '../../apps/worker/src/search-console/sync.ts'
 import { applyPostgresStreams } from '../support/postgres-streams.ts'
 
 /**
@@ -41,6 +53,9 @@ import { applyPostgresStreams } from '../support/postgres-streams.ts'
  *    authorized it, only they pick its property, and it goes -- token and all
  *    -- in the transaction that ends their ownership of the site, whichever
  *    way that happens.
+ * 10. A site deletion and the worker's sync: nothing is written for a site
+ *    whose deletion has started, and an insert and the purge exclude each
+ *    other through the site's lease.
  */
 
 const CONNECTION_STRING = process.env['TEST_POSTGRES_URL']
@@ -491,6 +506,208 @@ describeIfPostgres('google search console (migration 0053)', () => {
         })
       })
       expect((await readSearchConsoleConnection(db, siteId))?.authorizedByUserId).toBe(coOwner)
+    })
+  })
+
+  describe('a site deletion and the sync', () => {
+    const vault = createCredentialVault(
+      JSON.stringify({ active: 'k1', keys: { k1: randomBytes(32).toString('base64') } }),
+    )
+
+    /** The database's clock: Docker's can differ from this host's. */
+    const databaseNow = async (): Promise<Date> =>
+      (await pool.query<{ now: Date }>(`SELECT now() AS now`)).rows[0]!.now
+
+    /** A connected site, active and due, with a token this vault can read. */
+    const syncable = async (): Promise<string> => {
+      const siteId = await makeSite()
+      const encrypted = vault.encrypt('refresh-token', searchConsoleCredentialAad({ siteId }))
+      const saved = await saveSearchConsoleAuthorization(db, {
+        siteId,
+        encryptedRefreshToken: encrypted.stored,
+        keyVersion: encrypted.keyVersion,
+        keepProperty: { property: PROPERTY, permissionLevel: 'siteOwner' },
+        actorUserId: ownerId,
+      })
+      if (!saved.ok) throw new Error(`save refused: ${saved.conflict}`)
+      return siteId
+    }
+
+    /** Google with one row per dataset a day; `onQuery` runs before each answer. */
+    const google = (
+      onQuery: (input: SearchAnalyticsInput) => Promise<void>,
+    ): GoogleSearchConsoleClient => ({
+      exchangeCode: async () => {
+        throw new Error('not reached')
+      },
+      listProperties: async () => {
+        throw new Error('not reached')
+      },
+      revoke: async () => false,
+      refreshAccessToken: async () => ({ ok: true, accessToken: 'access-token' }),
+      query: async (input) => {
+        await onQuery(input)
+        const single = input.startDate === input.endDate
+        return {
+          ok: true,
+          rows: [
+            {
+              date: input.endDate,
+              query: single ? 'q' : '',
+              page: '',
+              country: '',
+              device: '',
+              clicks: 5,
+              impressions: 50,
+              position: 2.5,
+            },
+          ],
+          skipped: 0,
+          pages: 1,
+          capped: false,
+        }
+      },
+    })
+
+    const recordingStore = (beforeInsert?: (siteId: string) => Promise<void>) => {
+      const inserted: SearchConsoleRowInsert[] = []
+      const store: SearchConsoleStore = {
+        insertRows: async (rows) => {
+          if (rows.length === 0) return { token: null }
+          await beforeInsert?.(rows[0]!.site_id)
+          inserted.push(...rows)
+          return { token: 't' }
+        },
+        close: async () => {},
+      }
+      return { store, inserted }
+    }
+
+    const metrics = {
+      increment: () => {},
+      gauge: () => {},
+      observe: () => {},
+    } as unknown as Metrics
+
+    const run = async (
+      client: GoogleSearchConsoleClient,
+      store: SearchConsoleStore,
+      siteIds: readonly string[],
+    ) => {
+      const now = new Date((await databaseNow()).getTime() + 60_000)
+      // Only this test's sites: the schema is shared with the tests above,
+      // and their connections are due too.
+      await pool.query(
+        `UPDATE search_console_connections SET next_sync_at = 'infinity' WHERE NOT (site_id = ANY($1::uuid[]))`,
+        [siteIds],
+      )
+      return await syncSearchConsoleOnce({
+        db,
+        logger: createCapturedLogger().logger,
+        metrics,
+        client,
+        store,
+        fence: createSearchConsoleFence({ db, claimedBy: 'search-console:test', now: () => now }),
+        vault,
+        daysPerSync: 1,
+        leaseWaitMs: 0,
+        now: () => now,
+      })
+    }
+
+    it('writes nothing for a site deleted while the worker was busy with the one before it', async () => {
+      const first = await syncable()
+      const second = await syncable()
+      // Soonest first, then by id: whichever the worker reaches last is the
+      // one deleted while it is still reading the other from Google.
+      const [early, late] = [first, second].sort()
+      let deleted = false
+      const { store, inserted } = recordingStore()
+      const result = await run(
+        google(async (input) => {
+          if (deleted || input.startDate !== input.endDate) return
+          deleted = true
+          await startSiteDeletion(db, { siteId: late!, requestedByUserId: ownerId })
+        }),
+        store,
+        [early!, late!],
+      )
+      expect(deleted).toBe(true)
+      expect(result.sites).toBe(2)
+      expect([...new Set(inserted.map((row) => row.site_id))]).toEqual([early])
+    })
+
+    it('stops in the middle of a site whose deletion starts between two inserts', async () => {
+      const siteId = await syncable()
+      let started = false
+      const { store, inserted } = recordingStore()
+      await run(
+        google(async (input) => {
+          // The day's third dataset: two have been written by now.
+          if (input.startDate === input.endDate && input.dataset === 'page' && !started) {
+            started = true
+            await startSiteDeletion(db, { siteId, requestedByUserId: ownerId })
+          }
+        }),
+        store,
+        [siteId],
+      )
+      expect(started).toBe(true)
+      expect(inserted.map((row) => row.dataset)).toEqual(['totals', 'query'])
+    })
+
+    it('holds the site’s lease for the insert, so a purge cannot start under it', async () => {
+      const siteId = await syncable()
+      const during: (boolean | null)[] = []
+      const { store, inserted } = recordingStore(async () => {
+        // What a deletion's `finalizer_fence` phase does, and again before
+        // every purge phase: null means it waits.
+        const at = new Date((await databaseNow()).getTime() + 60_000)
+        const claim = await claimFinalizerSite(db, {
+          siteId,
+          claimedBy: 'deletion:job-1',
+          leaseTtlMs: 60_000,
+          now: at,
+        })
+        during.push(claim === null ? null : true)
+      })
+      await run(
+        google(async () => {}),
+        store,
+        [siteId],
+      )
+      expect(inserted.length).toBeGreaterThan(0)
+      expect(during.length).toBeGreaterThan(0)
+      expect(during.every((claim) => claim === null)).toBe(true)
+      // And released after it: the deletion's next poll takes the lease.
+      const after = await claimFinalizerSite(db, {
+        siteId,
+        claimedBy: 'deletion:job-1',
+        leaseTtlMs: 60_000,
+        now: new Date((await databaseNow()).getTime() + 60_000),
+      })
+      expect(after).not.toBeNull()
+    })
+
+    it('writes nothing while a deletion holds the lease, and leaves the site due', async () => {
+      const siteId = await syncable()
+      const at = new Date((await databaseNow()).getTime() + 60_000)
+      await claimFinalizerSite(db, {
+        siteId,
+        claimedBy: 'deletion:job-2',
+        leaseTtlMs: 600_000,
+        now: at,
+      })
+      const { store, inserted } = recordingStore()
+      const before = (await readSearchConsoleConnection(db, siteId))?.nextSyncAt
+      const result = await run(
+        google(async () => {}),
+        store,
+        [siteId],
+      )
+      expect(result).toEqual({ sites: 1, failed: 0, days: 0 })
+      expect(inserted).toEqual([])
+      expect((await readSearchConsoleConnection(db, siteId))?.nextSyncAt).toEqual(before)
     })
   })
 })

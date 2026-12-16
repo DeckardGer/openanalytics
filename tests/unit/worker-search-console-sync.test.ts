@@ -15,6 +15,7 @@ import {
 import { searchConsoleCredentialAad, type SearchConsoleError } from '@openanalytics/domain'
 import type { Metrics } from '@openanalytics/observability'
 import { createCapturedLogger } from '@openanalytics/testkit'
+import type { SearchConsoleFence } from '../../apps/worker/src/search-console/sync.ts'
 import { randomBytes } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -196,17 +197,47 @@ function google(
   return { impl, calls, refreshed }
 }
 
+/** What the fence and the store were asked, in order, across one test. */
+const timeline: string[] = []
+const fenceState = {
+  /** Sites whose lease somebody else holds. */
+  busy: new Set<string>(),
+  /** Sites being deleted, or whose connection is gone or replaced. */
+  gone: new Set<string>(),
+  holds: [] as { siteId: string; ttlMs: number }[],
+}
+const fence: SearchConsoleFence = {
+  hold: async (siteId, ttlMs) => {
+    fenceState.holds.push({ siteId, ttlMs })
+    const held = !fenceState.busy.has(siteId)
+    timeline.push(`${held ? 'hold' : 'refused'}:${siteId.slice(0, 1)}`)
+    return held
+  },
+  live: async (identity) => {
+    timeline.push(`live:${identity.siteId.slice(0, 1)}`)
+    return !fenceState.gone.has(identity.siteId)
+  },
+  release: async (siteId) => {
+    timeline.push(`release:${siteId.slice(0, 1)}`)
+  },
+}
+
 function recordingStore(fail: Error | null = null) {
   const inserts: SearchConsoleRowInsert[][] = []
+  const caps: number[] = []
   const store: SearchConsoleStore = {
-    insertRows: async (rows) => {
+    insertRows: async (rows, options) => {
       if (fail !== null) throw fail
-      if (rows.length > 0) inserts.push([...rows])
+      if (rows.length > 0) {
+        timeline.push(`insert:${rows[0]!.site_id.slice(0, 1)}`)
+        inserts.push([...rows])
+        if (options?.maxExecutionSeconds !== undefined) caps.push(options.maxExecutionSeconds)
+      }
       return { token: rows.length > 0 ? 't' : null }
     },
     close: async () => {},
   }
-  return { store, inserts }
+  return { store, inserts, caps }
 }
 
 function recordingMetrics() {
@@ -235,7 +266,10 @@ function deps(
       metrics,
       client,
       store,
+      fence,
       vault,
+      // The lease is asked for again at once in a test: nothing to wait out.
+      leaseWaitMs: 0,
       now: () => NOW,
       ...extra,
     },
@@ -257,6 +291,10 @@ beforeEach(() => {
   state.advances = []
   state.records = []
   state.superseded = false
+  timeline.length = 0
+  fenceState.busy.clear()
+  fenceState.gone.clear()
+  fenceState.holds = []
 })
 
 describe('a first sync', () => {
@@ -379,6 +417,104 @@ describe('a routine sync', () => {
       name: 'worker_search_console_sync',
       labels: { status: 'superseded' },
     })
+  })
+})
+
+describe('a site deletion', () => {
+  const A = '11111111-1111-4111-8111-111111111111'
+  const B = '22222222-2222-4222-8222-222222222222'
+
+  // The tick lists its connections once and works them one after another. A
+  // site deleted while the worker is busy with the one before it can have had
+  // its ClickHouse rows purged by the time the worker reaches it, and rows
+  // written then outlive the site: nothing deletes them again.
+  it('writes nothing for a site deleted while the worker was busy with the one before it', async () => {
+    state.due = [connection({ siteId: A }), connection({ siteId: B })]
+    const g = google({
+      query: (input) => {
+        // B's deletion starts, and finishes, while A is still being read.
+        if (input.startDate === input.endDate) fenceState.gone.add(B)
+        return null
+      },
+    })
+    const { store, inserts } = recordingStore()
+    const { deps: d, increments } = deps(g.impl, store, { daysPerSync: 1 })
+
+    const result = await syncSearchConsoleOnce(d)
+
+    expect(inserts.flat().map((row) => row.site_id)).toEqual([A])
+    expect(state.advances.map((advance) => advance.siteId)).toEqual([A])
+    // Nothing is recorded for B either: its connection row is gone.
+    expect(state.records.map((record) => record.siteId)).toEqual([A])
+    expect(result).toEqual({ sites: 2, failed: 0, days: 1 })
+    expect(increments).toContainEqual({
+      name: 'worker_search_console_sync',
+      labels: { status: 'superseded' },
+    })
+  })
+
+  it('asks whether the site is still live under its lease, immediately before every insert', async () => {
+    state.due = [connection({ siteId: A })]
+    const { store, inserts, caps } = recordingStore()
+    const { deps: d } = deps(google().impl, store, { daysPerSync: 1 })
+
+    await syncSearchConsoleOnce(d)
+
+    expect(inserts).toHaveLength(1)
+    // Each write is hold, live, (insert), release; the one dataset with rows:
+    const at = timeline.indexOf('insert:1')
+    expect(timeline.slice(at - 2, at + 2)).toEqual(['hold:1', 'live:1', 'insert:1', 'release:1'])
+    // No insert outside a lease, and no lease left held.
+    expect(timeline.filter((e) => e === 'hold:1')).toHaveLength(
+      timeline.filter((e) => e === 'release:1').length,
+    )
+    // The insert is capped at half the lease, so it cannot still be writing
+    // when a deletion takes a lease this sync no longer holds.
+    expect(fenceState.holds.every((hold) => hold.ttlMs === fenceState.holds[0]!.ttlMs)).toBe(true)
+    expect(caps[0]! * 1000 * 2).toBeLessThanOrEqual(fenceState.holds[0]!.ttlMs)
+  })
+
+  it('stops a site in the middle of a sync once its deletion starts', async () => {
+    state.due = [connection({ siteId: A })]
+    let days = 0
+    const g = google({
+      query: (input) => {
+        if (input.startDate === input.endDate && input.dataset === 'totals') {
+          days += 1
+          if (days === 2) fenceState.gone.add(A)
+        }
+        return null
+      },
+    })
+    const { store, inserts } = recordingStore()
+    const { deps: d } = deps(g.impl, store, { daysPerSync: 5 })
+
+    const result = await syncSearchConsoleOnce(d)
+
+    expect(inserts).toHaveLength(1)
+    expect(state.advances).toHaveLength(1)
+    expect(state.records).toEqual([])
+    expect(result).toEqual({ sites: 1, failed: 0, days: 1 })
+  })
+
+  it('leaves a site whose lease is held for the next tick, writing and recording nothing', async () => {
+    state.due = [connection({ siteId: A })]
+    fenceState.busy.add(A)
+    const { store, inserts } = recordingStore()
+    const { deps: d, increments } = deps(google().impl, store, { daysPerSync: 1 })
+
+    const result = await syncSearchConsoleOnce(d)
+
+    expect(inserts).toEqual([])
+    expect(state.advances).toEqual([])
+    // Not recorded: `next_sync_at` is untouched, so the next tick lists it again.
+    expect(state.records).toEqual([])
+    expect(result).toEqual({ sites: 1, failed: 0, days: 0 })
+    expect(increments).toContainEqual({
+      name: 'worker_search_console_sync',
+      labels: { status: 'deferred' },
+    })
+    expect(timeline).not.toContain('insert:1')
   })
 })
 

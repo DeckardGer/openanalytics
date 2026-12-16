@@ -343,6 +343,35 @@ function sameConnection(input: SearchConsoleSyncIdentity) {
 }
 
 /**
+ * Whether the connection a sync started from may still be written for: the
+ * same connection (not removed, reconnected or pointed at another property),
+ * still `active`, on a site that is still `active`.
+ *
+ * The worker asks this while holding the site's lease, immediately before each
+ * insert into ClickHouse. A site deletion's first transaction marks the site
+ * `deleting` and deletes the connection, so from that commit on this is false
+ * and the sync writes nothing more.
+ */
+export async function isSearchConsoleConnectionLive(
+  db: Executor,
+  input: SearchConsoleSyncIdentity,
+): Promise<boolean> {
+  const rows = await db
+    .select({ siteId: searchConsoleConnections.siteId })
+    .from(searchConsoleConnections)
+    .innerJoin(sites, eq(sites.id, searchConsoleConnections.siteId))
+    .where(
+      and(
+        sameConnection(input),
+        eq(searchConsoleConnections.status, 'active'),
+        eq(sites.status, 'active'),
+      ),
+    )
+    .limit(1)
+  return rows.length > 0
+}
+
+/**
  * Move the stored run after the worker wrote a day's rows: the run grows by
  * exactly the days that were read in full. False when the connection is no
  * longer the one the sync read; the worker then stops.

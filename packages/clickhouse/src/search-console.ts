@@ -38,9 +38,21 @@ export interface SearchConsoleStoreOptions {
   readonly requestTimeoutMs?: number
 }
 
+export interface SearchConsoleInsertOptions {
+  /**
+   * The server-side ceiling on the insert, in seconds. The worker writes under
+   * a lease a site deletion waits on, and sets this to half the lease: an
+   * insert that could outlive the lease could land after the purge.
+   */
+  readonly maxExecutionSeconds?: number
+}
+
 export interface SearchConsoleStore {
   /** One (dataset, day)'s rows, all at one generation. Empty writes nothing. */
-  insertRows(rows: readonly SearchConsoleRowInsert[]): Promise<{ readonly token: string | null }>
+  insertRows(
+    rows: readonly SearchConsoleRowInsert[],
+    options?: SearchConsoleInsertOptions,
+  ): Promise<{ readonly token: string | null }>
   close(): Promise<void>
 }
 
@@ -65,14 +77,18 @@ export function createSearchConsoleStore(options: SearchConsoleStoreOptions): Se
   })
 
   return {
-    async insertRows(rows) {
+    async insertRows(rows, insertOptions) {
       if (rows.length === 0) return { token: null }
       const token = searchConsoleInsertToken(rows)
+      const cap = insertOptions?.maxExecutionSeconds
       await client.insert({
         table: SEARCH_CONSOLE_ROWS_TABLE,
         values: rows as SearchConsoleRowInsert[],
         format: 'JSONEachRow',
-        clickhouse_settings: { insert_deduplication_token: token },
+        clickhouse_settings: {
+          insert_deduplication_token: token,
+          ...(cap === undefined ? {} : { max_execution_time: cap }),
+        },
       })
       return { token }
     },

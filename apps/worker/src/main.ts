@@ -51,6 +51,7 @@ import { startRevenueRenormalize } from './revenue/renormalize.ts'
 import { consumerNameFor, startIngest } from './ingest/index.ts'
 import { startMentionsPoller } from './mentions/poll.ts'
 import { startMetaAdsSync } from './ads/meta-sync.ts'
+import { createSearchConsoleFence } from './search-console/fence.ts'
 import { startSearchConsoleSync } from './search-console/sync.ts'
 import { createAlertsDeliveryStore, startAlertsDelivery } from './alerts/deliver.ts'
 import { createAlertsEvaluatorStore, startAlertsEvaluator } from './alerts/evaluate.ts'
@@ -724,6 +725,10 @@ if (env.DATABASE_URL) {
             version: env.SERVICE_VERSION,
           }),
           store: searchConsoleStore,
+          // The site lease a deletion takes before it purges. Its own holder
+          // name: the finalizer's would be handed, and then release, a lease
+          // the finalizer is still working under.
+          fence: createSearchConsoleFence({ db, claimedBy: `search-console:${consumerName}` }),
           vault: revenue.vault,
         })
       : null
