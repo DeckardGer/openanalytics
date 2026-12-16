@@ -640,6 +640,20 @@ describeIfClickHouse('revenue attribution and events-before-purchase operations'
       ['/discount', 1500],
       ['', 250],
     ])
+    // Bound to named values, as the Search Console landing pages ask: the
+    // value is returned whatever its rank (a top-1 would be the unattributed
+    // row), a value with no revenue is simply absent, and the unattributed
+    // row is not a value anybody named.
+    const named = await run('analytics.revenue_attribution_last_entry_page', {
+      site_id: site,
+      from: FROM,
+      to: TO,
+      limit: 2,
+      values: ['/discount', '/never-sold'],
+    })
+    expect(named.map((r) => [r['value'], Number(r['revenue_minor'])])).toEqual([
+      ['/discount', 1500],
+    ])
     const campaign = await run('analytics.revenue_attribution_first_utm_campaign', {
       site_id: site,
       from: FROM,

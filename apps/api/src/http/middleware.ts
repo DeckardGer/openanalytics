@@ -1,9 +1,15 @@
 import { ApiError } from '@openanalytics/contracts'
-import { authorizeCapability, type Auth, type Capability, type SiteRole } from '@openanalytics/auth'
+import {
+  authorizeCapability,
+  roleHasCapability,
+  type Auth,
+  type Capability,
+  type SiteRole,
+} from '@openanalytics/auth'
 import type { ImportPointer } from '@openanalytics/domain'
 import { getMembership, getSiteBasics, type Database } from '@openanalytics/postgres'
 import type { RequestContextVariables } from '@openanalytics/observability/hono'
-import type { MiddlewareHandler } from 'hono'
+import type { Context, MiddlewareHandler } from 'hono'
 
 /**
  * The server-side authorization chain (docs snapshot 02 §19): resolve the
@@ -35,10 +41,13 @@ export interface AuthedSession {
  * The OAuth client behind a grant-authenticated request (ADR-0048 D2), or
  * absent for a session.
  *
- * Set by `principalAuth` on the grant arm and read by nothing that authorizes
- * — authorization is `membership.role`, the same for a grant as for a session.
- * It exists so a token-authored write can name its client in the logs (D5),
- * and so a handler that wants to (the connected-apps surface) can tell the two
+ * Set by `principalAuth` on the grant arm. Authorization is
+ * `membership.role`, the same for a grant as for a session, with one thing
+ * the scopes here add on top: `servesRevenue` and
+ * `requireCapability('revenue:read')` read them, because a grant that does not
+ * carry `revenue:read` is shown no money whatever the role. It also exists so
+ * a token-authored write can name its client in the logs (D5), and so a
+ * handler that wants to (the connected-apps surface) can tell the two
  * principals apart.
  */
 export interface GrantContext {
@@ -161,7 +170,16 @@ export function siteMembership(db: Database): MiddlewareHandler<Env> {
   }
 }
 
-/** Requires the resolved membership to grant `capability`. */
+/**
+ * Requires the resolved membership to grant `capability`.
+ *
+ * `revenue:read` is also the name of an OAuth scope, and for that one
+ * capability the scope is checked here too: an application's grant that does
+ * not carry it is refused whatever the person's role. The allowlist already
+ * requires the scope on every row that mounts this guard; this is the second
+ * lock, so a row added later under `analytics:read` cannot open a revenue
+ * route by oversight.
+ */
 export function requireCapability(capability: Capability): MiddlewareHandler<Env> {
   return async (c, next) => {
     const membership = c.get('membership')
@@ -170,8 +188,43 @@ export function requireCapability(capability: Capability): MiddlewareHandler<Env
     } catch {
       throw new ApiError('FORBIDDEN', 'Insufficient capability for this operation')
     }
+    if (capability === 'revenue:read' && !grantCarriesRevenue(c.get('grant'))) {
+      throw new ApiError(
+        'FORBIDDEN',
+        "This application's authorization does not include the revenue:read scope",
+      )
+    }
     await next()
   }
+}
+
+/** A session has no scope ceiling; a grant must carry `revenue:read`. */
+function grantCarriesRevenue(grant: GrantContext | undefined): boolean {
+  return grant === undefined || grant.scopes.includes('revenue:read')
+}
+
+/**
+ * Whether this request is served revenue inside a read that is not itself a
+ * revenue route: a visitor's revenue marker, a funnel step's buyers, a landing
+ * page's revenue column, a sale in the alert history.
+ *
+ * Two conditions, and never one of them alone. The **role** is the authority:
+ * `revenue:read` is the owner-only capability (ADR-0036 CP7). The **scope** is
+ * the ceiling: when the request came with an OAuth grant rather than a
+ * session, the grant itself must carry `revenue:read` (ADR-0043 D4). A route
+ * an application reaches under `analytics:read` is the right door for the
+ * traffic and the wrong one for the money beside it, and an owner who
+ * consented to "read analytics" has not consented to "read revenue".
+ *
+ * Every handler on the business subtree that decides this calls here, so the
+ * rule cannot be half-applied by the next one. `/v1/read` has the same rule
+ * over its own principal (`servesVisitorRevenue` in `read-key.ts`).
+ */
+export function servesRevenue(c: Context<Env>): boolean {
+  return (
+    roleHasCapability(c.get('membership').role, 'revenue:read') &&
+    grantCarriesRevenue(c.get('grant'))
+  )
 }
 
 /**

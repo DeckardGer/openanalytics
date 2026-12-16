@@ -1,4 +1,8 @@
-import type { SearchConsoleRowInsert, SearchConsoleStore } from '@openanalytics/clickhouse'
+import type {
+  SearchConsoleDatasetWrite,
+  SearchConsoleRowInsert,
+  SearchConsoleStore,
+} from '@openanalytics/clickhouse'
 import {
   SEARCH_CONSOLE_BACKFILL_PACE_MINUTES,
   SEARCH_CONSOLE_DATASETS,
@@ -43,8 +47,10 @@ import { WORKER_METRICS } from '../ingest/metrics.ts'
  *    history back to Google's sixteen-month floor, at most fourteen days a
  *    sync;
  * 4. writes each (dataset, day) to ClickHouse in one insert at one
- *    generation, and moves the stored range in Postgres only once every
- *    dataset of a day is written.
+ *    generation, a read that returned no rows included (the store writes its
+ *    generation marker alone, which is what makes the day read as empty), and
+ *    moves the stored range in Postgres only once every dataset of a day is
+ *    written.
  *
  * The stored range is always one contiguous run of days, so a sync cut short
  * by a quota, an outage or a restart resumes where it stopped, and a day is
@@ -62,6 +68,29 @@ import { WORKER_METRICS } from '../ingest/metrics.ts'
  * | `unavailable`                  | in an hour                         | stops   |
  * | `invalid_response`, a store or | in an hour                         | goes on |
  * | database failure               |                                    |         |
+ * | the site's lease is held       | unchanged: the next tick           | goes on |
+ * | the site or connection is gone | never: nothing is recorded         | goes on |
+ *
+ * **A site deletion.** The tick lists its connections once and works them one
+ * after another, and a sync is minutes of Google requests, so a site can be
+ * deleted, and its ClickHouse rows purged, between the list and a write. The
+ * ingest pipeline's fence does not cover this writer (it is keyed by batch
+ * manifest), so every insert is fenced on its own, with the protocol the
+ * first-seen history fill uses (`SearchConsoleFence`):
+ *
+ * 1. take the site's lease, the one a deletion takes before it purges and
+ *    re-takes before every purge phase. Held by a finalizer run or a deletion:
+ *    wait briefly, then leave the site for the next tick
+ * 2. holding it, ask Postgres whether this connection is still live: the same
+ *    connection, on a site that is still `active`. A deletion's first
+ *    transaction makes that false, so nothing is written from then on
+ * 3. insert, capped on the server at well under half the lease, so the insert
+ *    cannot still be running when a lease this sync no longer holds is taken
+ * 4. release
+ *
+ * So an insert either finishes before the purge starts, and is purged, or is
+ * never issued. The lease is held for one insert, not for the sync: the
+ * session finalizer shares it and must not wait out a backfill.
  *
  * **Quotas.** A day is six requests (seven or eight for a site that fills a
  * second page of queries or pairs), so a sync is about a hundred, far under
@@ -82,6 +111,32 @@ const DEFAULT_TICK_MS = 5 * 60_000
 const DEFAULT_BATCH_SIZE = 5
 const HOUR_MS = 3_600_000
 const MINUTE_MS = 60_000
+/** How long one insert holds the site's lease. */
+const LEASE_MS = 120_000
+/**
+ * The server-side ceiling on one insert. Under half the lease, and under the
+ * store client's sixty-second request timeout, so the server gives up first.
+ */
+const INSERT_MAX_SECONDS = 50
+/** A finalizer run holds the lease for seconds: ask this many times, this far apart. */
+const LEASE_ATTEMPTS = 5
+const DEFAULT_LEASE_WAIT_MS = 1_000
+
+/**
+ * Who may be written to, and the lease that keeps a deletion out while it is.
+ * The worker builds it from Postgres (`fence.ts`); the module header has the
+ * protocol.
+ */
+export interface SearchConsoleFence {
+  /**
+   * Take the site's lease for `ttlMs` from now. False when somebody else holds
+   * it: a session finalizer run, or a site deletion.
+   */
+  hold(siteId: string, ttlMs: number): Promise<boolean>
+  /** Whether this connection is still the site's, active, on an active site. */
+  live(identity: SearchConsoleSyncIdentity): Promise<boolean>
+  release(siteId: string): Promise<void>
+}
 
 export interface SearchConsoleSyncDeps {
   readonly db: Database
@@ -89,6 +144,10 @@ export interface SearchConsoleSyncDeps {
   readonly metrics: Metrics
   readonly client: GoogleSearchConsoleClient
   readonly store: SearchConsoleStore
+  /** Required. There is no unfenced write. */
+  readonly fence: SearchConsoleFence
+  /** How long to wait between asks for a held lease. */
+  readonly leaseWaitMs?: number
   /** The credential keyring: the token is decrypted per sync, never cached. */
   readonly vault: CredentialVault
   readonly batchSize?: number
@@ -237,7 +296,48 @@ async function syncSite(
     }
   }
 
+  const isStopped = () => deps.stopped?.() === true || deps.signal?.aborted === true
+  const superseded = (): Outcome => {
+    deps.logger.info('search_console_sync_superseded', {
+      site_id: connection.siteId,
+      first_sync: firstSync,
+    })
+    return { status: 'superseded', error: null, days: written, stopTick: false }
+  }
+
+  /**
+   * One fenced insert. `gone` when the site or the connection no longer is
+   * what this sync started from; `busy` when the lease stayed held.
+   */
+  const write = async (read: SearchConsoleDatasetWrite): Promise<'written' | 'gone' | 'busy'> => {
+    let held = false
+    for (let attempt = 0; attempt < LEASE_ATTEMPTS && !held; attempt += 1) {
+      if (attempt > 0) {
+        if (isStopped()) break
+        const waitMs = deps.leaseWaitMs ?? DEFAULT_LEASE_WAIT_MS
+        if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
+      }
+      held = await deps.fence.hold(connection.siteId, LEASE_MS)
+    }
+    if (!held) return 'busy'
+    try {
+      if (!(await deps.fence.live(identity))) return 'gone'
+      try {
+        await deps.store.writeDataset(read, { maxExecutionSeconds: INSERT_MAX_SECONDS })
+      } catch (err) {
+        throw new StoreFailed(storeErrorCode(err))
+      }
+      return 'written'
+    } finally {
+      await deps.fence.release(connection.siteId)
+    }
+  }
+
   try {
+    // Before the token is decrypted or Google is asked anything: a site
+    // deleted since the tick listed it is not synced at all.
+    if (!(await deps.fence.live(identity))) return superseded()
+
     const decrypted = deps.vault.decrypt(
       connection.encryptedRefreshToken,
       searchConsoleCredentialAad({ siteId: connection.siteId }),
@@ -300,10 +400,14 @@ async function syncSite(
     const generation = at.getTime()
     const writtenAt = at.toISOString().replace('T', ' ').replace('Z', '')
 
-    /** Every dataset of one day, each in one insert; false when superseded. */
+    /** Every dataset of one day, each in one fenced insert. */
     const syncDay = async (
       day: string,
-    ): Promise<{ ok: true } | { ok: false; reason: SearchConsoleError; detail: string }> => {
+    ): Promise<
+      | { ok: true }
+      | { ok: false; reason: SearchConsoleError; detail: string }
+      | { ok: false; fenced: 'gone' | 'busy' }
+    > => {
       for (const dataset of SEARCH_CONSOLE_DATASETS) {
         const read = await deps.client.query(
           { accessToken, property, dataset, startDate: day, endDate: day },
@@ -325,11 +429,18 @@ async function syncSite(
           position: row.position,
           written_at: writtenAt,
         }))
-        try {
-          await deps.store.insertRows(rows)
-        } catch (err) {
-          throw new StoreFailed(storeErrorCode(err))
-        }
+        // Written even when Google returned nothing: the store records the
+        // read's generation, so an empty day replaces what was stored for it.
+        const wrote = await write({
+          siteId: connection.siteId,
+          property,
+          dataset,
+          date: day,
+          generation,
+          writtenAt,
+          rows,
+        })
+        if (wrote !== 'written') return { ok: false, fenced: wrote }
         if (rows.length > 0) {
           deps.metrics.increment(WORKER_METRICS.searchConsoleRows, { dataset }, rows.length)
         }
@@ -337,18 +448,24 @@ async function syncSite(
       return { ok: true }
     }
 
-    const superseded = (): Outcome => {
-      deps.logger.info('search_console_sync_superseded', {
+    /** A day that was not written because of the fence, not because of Google. */
+    const fenced = (reason: 'gone' | 'busy'): Outcome => {
+      if (reason === 'gone') return superseded()
+      // Nothing is recorded: `next_sync_at` is unchanged, so the next tick
+      // lists the site again, after the finalizer run that held the lease.
+      deps.logger.info('search_console_sync_deferred', {
         site_id: connection.siteId,
         first_sync: firstSync,
+        days: written,
+        retryable: true,
       })
-      return { status: 'superseded', error: null, days: written, stopTick: false }
+      return { status: 'deferred', error: null, days: written, stopTick: false }
     }
-    const isStopped = () => deps.stopped?.() === true || deps.signal?.aborted === true
 
     for (const day of plan.recent) {
       if (isStopped()) break
       const done = await syncDay(day)
+      if (!done.ok && 'fenced' in done) return fenced(done.fenced)
       if (!done.ok) return await fail(done.reason, done.detail, 'recent')
       syncedThrough = day
       cursor ??= day
@@ -364,6 +481,7 @@ async function syncSite(
     for (const day of plan.backfill) {
       if (isStopped()) break
       const done = await syncDay(day)
+      if (!done.ok && 'fenced' in done) return fenced(done.fenced)
       if (!done.ok) return await fail(done.reason, done.detail, 'backfill')
       syncedThrough ??= day
       cursor = day

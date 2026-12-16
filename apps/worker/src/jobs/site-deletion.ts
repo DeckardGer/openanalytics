@@ -314,6 +314,15 @@ function finalizerHolder(context: PhaseContext): string {
  * phase, and it needs no background timer that could outlive the job. What it
  * buys is that a phase which outran `WORKER_LEASE_TTL_MS` and lost the lease to
  * a real finalizer run cannot silently continue purging.
+ *
+ * The finalizer is not the only writer this lease keeps out. `fence_drain`
+ * waits only for the ingest pipeline's registered batches; the two workers
+ * that write a site's ClickHouse rows outside that pipeline take this same
+ * lease around each write and check the site's status while holding it: the
+ * first-seen history fill (`sessions/first-seen-fence.ts`) and the Google
+ * Search Console sync (`search-console/fence.ts`). A writer added later that
+ * does neither can insert after `clickhouse_purge` has verified the site
+ * empty, and nothing deletes those rows again.
  */
 async function finalizerFence(context: PhaseContext): Promise<PhaseOutcome> {
   const claim = await claimFinalizerSite(context.job.db, {

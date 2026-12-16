@@ -42,7 +42,12 @@ import {
   type Database,
 } from '@openanalytics/postgres'
 import { Hono, type Context } from 'hono'
-import { requireCapability, siteMembership, type ApiVariables } from './middleware.ts'
+import {
+  requireCapability,
+  servesRevenue,
+  siteMembership,
+  type ApiVariables,
+} from './middleware.ts'
 import type { RateLimiter } from './rate-limit.ts'
 
 /**
@@ -234,13 +239,9 @@ export function createAlertRoutes(deps: AlertsRoutesDeps): Hono<Env> {
    * request came with an OAuth grant rather than a session, only if the grant
    * itself carries `revenue:read`. The route is reachable under
    * `analytics:read`, which is the right scope for "did the traffic alert
-   * arrive" and the wrong one for a list of sales.
+   * arrive" and the wrong one for a list of sales. The rule is the shared one.
    */
-  const mayReadRevenue = (c: Context<Env>): boolean => {
-    if (!isOwner(c)) return false
-    const grant = c.get('grant')
-    return grant === undefined || grant.scopes.includes('revenue:read')
-  }
+  const mayReadRevenue = servesRevenue
 
   /**
    * The bot, when there is one this install can use. Without a keyring there

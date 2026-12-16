@@ -131,6 +131,7 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     ) => {
       world.saves.push(input)
       world.connection = stored({
+        authorizedByUserId: input.actorUserId,
         encryptedRefreshToken: input.encryptedRefreshToken,
         property: input.keepProperty?.property ?? null,
         permissionLevel: input.keepProperty?.permissionLevel ?? null,
@@ -306,6 +307,7 @@ function stored(
     ).stored,
     keyVersion: 'k1',
     status: 'active',
+    authorizedByUserId: OWNER,
     connectedAt: new Date('2026-12-10T10:00:00.000Z'),
     nextSyncAt: new Date('2026-12-15T16:00:00.000Z'),
     lastAttemptedAt: new Date('2026-12-15T10:00:00.000Z'),
@@ -404,9 +406,66 @@ describe('the connection', () => {
       history_from: '2025-08-15',
       history_complete: true,
       last_error: null,
+      authorized_by_you: true,
     })
     noSecret(body)
     expect(body).not.toContain('k1.')
+  })
+})
+
+describe('whose Google account it is', () => {
+  // The stored grant is one person's view of Google: every property their
+  // account can read, most of which have nothing to do with this site. Being
+  // an owner of the site is not consent from that person, so a second owner
+  // can see the connection and remove it, and cannot look through it.
+  it('shows another owner the status, and that the Google account is not theirs', async () => {
+    world.connection = stored()
+    const res = await send('GET', `${BASE}/connection`, CO_OWNER)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as Record<string, unknown>
+    expect(body).toMatchObject({ status: 'active', property: PROPERTY, authorized_by_you: false })
+    // Who it is stays out of the response: an id or an email here would be a
+    // member's identity in a payload that has never carried one.
+    expect(JSON.stringify(body)).not.toContain(OWNER)
+  })
+
+  it('refuses another owner the property list without asking Google anything', async () => {
+    world.connection = stored()
+    const res = await send('GET', `${BASE}/properties`, CO_OWNER)
+    expect(res.status).toBe(403)
+    expect((await errorOf(res)).code).toBe('FORBIDDEN')
+    expect(google.calls).toEqual([])
+  })
+
+  it('refuses another owner a different property, and stores nothing', async () => {
+    world.connection = stored()
+    const res = await send('PUT', `${BASE}/connection`, CO_OWNER, {
+      property: 'sc-domain:other.test',
+    })
+    expect(res.status).toBe(403)
+    expect(google.calls).toEqual([])
+    expect(world.selects).toEqual([])
+    expect(world.connection.property).toBe(PROPERTY)
+  })
+
+  it('lets another owner disconnect', async () => {
+    world.connection = stored()
+    expect((await send('DELETE', `${BASE}/connection`, CO_OWNER)).status).toBe(204)
+    expect(world.connection).toBeNull()
+  })
+
+  it('makes the connection the reconnecting owner’s, who can then pick', async () => {
+    world.connection = stored()
+    const state = await startFlow(CO_OWNER)
+    const back = await send(
+      'GET',
+      `${CALLBACK}?code=${GSC_AUTH_CODE}&state=${encodeURIComponent(state)}`,
+      CO_OWNER,
+    )
+    expect(back.status).toBe(302)
+    expect(world.saves.at(-1)?.actorUserId).toBe(CO_OWNER)
+    expect((await send('GET', `${BASE}/properties`, CO_OWNER)).status).toBe(200)
+    expect((await send('GET', `${BASE}/properties`, OWNER)).status).toBe(403)
   })
 })
 
@@ -681,6 +740,50 @@ describe('the report', () => {
   })
 })
 
+describe('one page’s queries, compared', () => {
+  // With a limit of N the previous period used to be read as its own top N,
+  // so a query that rose into this period's top N had no previous value and
+  // read as new.
+  it('reads the previous period for exactly the queries this period returned', async () => {
+    world.connection = stored()
+    gatewayRows['analytics.search_console_page_queries'] = [
+      { key: 'rising query', clicks: 9, impressions: 90, position_weight: 180 },
+    ]
+    const page = 'https://www.example.com/pricing'
+    const res = await send(
+      'GET',
+      `${BASE}/report?${RANGE}&compare=true&limit=1&page=${encodeURIComponent(page)}`,
+      VIEWER,
+    )
+    expect(res.status).toBe(200)
+    const calls = world.gatewayCalls.filter(
+      (c) => c.operation === 'analytics.search_console_page_queries',
+    )
+    expect(calls).toHaveLength(2)
+    const current = calls.find((c) => c.params['from_day'] === '2026-12-01')?.params
+    const previous = calls.find((c) => c.params['from_day'] === '2026-11-24')?.params
+    expect(current).toMatchObject({ page, limit: 1 })
+    expect(current?.['keys']).toBeUndefined()
+    expect(previous).toMatchObject({ page, keys: ['rising query'], limit: 1 })
+    expect(
+      ((await res.json()) as { rows: { previous: unknown }[] }).rows[0]?.previous,
+    ).not.toBeNull()
+  })
+
+  it('reads no previous rows when this period has none', async () => {
+    world.connection = stored()
+    const page = 'https://www.example.com/pricing'
+    await send(
+      'GET',
+      `${BASE}/report?${RANGE}&compare=true&page=${encodeURIComponent(page)}`,
+      VIEWER,
+    )
+    expect(
+      world.gatewayCalls.filter((c) => c.operation === 'analytics.search_console_page_queries'),
+    ).toHaveLength(1)
+  })
+})
+
 describe('the landing pages', () => {
   beforeEach(() => {
     world.connection = stored()
@@ -736,6 +839,24 @@ describe('the landing pages', () => {
         (c) => c.operation === 'analytics.revenue_attribution_visitors_entry_page',
       )?.params,
     ).toMatchObject({ values: ['/pricing'] })
+  })
+
+  // The revenue used to be read as the site's own top 500 entry pages, on its
+  // own, and joined afterwards: a page Google ranks that is not among them
+  // came out as zero revenue, whatever it had sold.
+  it('asks for the revenue of exactly the paths Google returned, not the site’s own top list', async () => {
+    await send('GET', `${BASE}/landing-pages?${RANGE}`, OWNER)
+    const revenue = world.gatewayCalls.find(
+      (c) => c.operation === 'analytics.revenue_attribution_last_entry_page',
+    )?.params
+    expect(revenue).toMatchObject({ values: ['/pricing'], limit: 1 })
+  })
+
+  it('asks for no revenue at all when Google returned no pages', async () => {
+    gatewayRows['analytics.search_console_page'] = []
+    const res = await send('GET', `${BASE}/landing-pages?${RANGE}`, OWNER)
+    expect(((await res.json()) as { rows: unknown[] }).rows).toEqual([])
+    expect(world.gatewayCalls.map((c) => c.operation)).toEqual(['analytics.search_console_page'])
   })
 
   it('withholds revenue from a viewer without asking the gateway for it', async () => {

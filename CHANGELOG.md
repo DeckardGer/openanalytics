@@ -819,9 +819,10 @@ Integrations, none on the server:
 ### Google Search Console
 
 **Upgrade notes.** Postgres migration 0053 adds one table
-(`search_console_connections`) and ClickHouse migration 0032 adds one
-(`search_console_rows`); neither changes anything that exists, and both apply
-with the usual `./upgrade.sh`. Search Console stays **off** until you set it up,
+(`search_console_connections`) and one row trigger on `site_members`, which
+does nothing until a connection exists, and ClickHouse migration 0032 adds one
+table (`search_console_rows`); neither changes a column or a row that exists,
+and both apply with the usual `./upgrade.sh`. Search Console stays **off** until you set it up,
 and nothing is sent to Google until an owner connects. To turn it on:
 
 1. In Google Cloud, enable the Google Search Console API, configure the OAuth
@@ -1102,6 +1103,19 @@ Found in review of the release candidate, in features this release adds.
 
 #### Changed
 
+- **A Google Search Console connection belongs to the owner who connected
+  it.** The stored grant can read every property that person's Google account
+  can read, so only they list the account's properties and pick or change the
+  site's; another owner sees the status (`authorized_by_you: false`) and can
+  disconnect, or connect their own Google account, which replaces the grant.
+  `GET .../search-console/properties` and `PUT .../search-console/connection`
+  answer `403` to an owner who did not connect. When the owner who connected
+  is removed, demoted, replaced by a successor or deletes their account, the
+  connection and its token are deleted in the same transaction and another
+  owner connects again to resume. The token is deleted here, not revoked at
+  Google. Postgres 0053 carries this (`authorized_by_user_id` and a trigger on
+  `site_members`); nothing to do by hand.
+
 - **Person-level revenue reads are never cached.** The revenue transaction
   list and a transaction's journey answer `Cache-Control: private, no-store`,
   as the visitor reads already did, and the MCP endpoint keeps that policy on
@@ -1117,6 +1131,37 @@ Found in review of the release candidate, in features this release adds.
 - **Site deletion targets: 86 → 87** (`alert_email_outbox`).
 
 #### Fixed
+
+- **An application reads revenue only when its authorization carries
+  `revenue:read`.** The Search Console landing pages on
+  `/v1/sites/{site_id}/marketing/search-console/landing-pages` open to an
+  OAuth grant under `analytics:read` and filled the revenue column from the
+  owner's role alone. Revenue beside an analytics read now needs the owner
+  role **and** the scope on every door (the dashboard routes a grant can
+  reach, `/v1/read` and the MCP tools); without the scope the column is `null`
+  with `revenue_available: false`.
+- **Google Search Console cannot write a deleted site's rows back.** A site
+  deleted while the worker was syncing another one could have its rows
+  purged before the worker reached it, and the rows written then stayed. The
+  sync now takes the site's lease around every insert, the one a deletion
+  holds while it purges, and asks first whether the site and connection are
+  still live; a sync in progress stops at the next insert.
+- **A page or event filter selects the visit it happened in.** A tab left
+  open and returned to after half an hour is two visits under one client
+  session id. A filter for a page viewed on the second visit selected the
+  first too, "did not view" excluded both, and a filtered report counted the
+  events of every visit that shared the id. Events are now tied to the visit
+  running when they happened, in every filtered report, funnel, the visitor
+  search and events before purchase.
+- **Search Console landing pages show the revenue of the pages Google
+  returned.** Revenue was read as the site's own top 500 entry pages and
+  joined afterwards, so a page outside that list showed `0` whatever it sold.
+- **Comparing one page's queries no longer shows a rising query as new.**
+  The previous period was read as its own top N; it is read for the queries
+  the current period returned, as the other Search Console reports are.
+- **A Search Console day that Google now returns nothing for reads as
+  empty.** A re-read with no rows wrote nothing, so the rows of the read
+  before it kept being reported.
 
 - **A trial's start is not a payment in lifetime value.** The zero-value
   order Polar writes when a trial starts was read as the customer's first

@@ -1406,6 +1406,7 @@ export function mockSearchConsoleConnection(): SearchConsoleConnectionState {
     history_from: new Date(Date.now() - 487 * 86_400_000).toISOString().slice(0, 10),
     history_complete: true,
     last_error: null,
+    authorized_by_you: true,
   };
   if (pick === "needs_property") {
     return { ...base, status: "needs_property", property: null, permission_level: null, synced_through: null, history_from: null, history_complete: false };

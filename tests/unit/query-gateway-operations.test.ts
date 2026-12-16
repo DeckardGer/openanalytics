@@ -670,7 +670,43 @@ describe('operation registry', () => {
     // And the events-side join column is the raw table's `session_id`, which IS
     // the hint: `session_facts_versions.session_id` is a different value (0013)
     // and joining on it returns nothing at all, silently.
-    expect(filtered.sql).toContain('(er.site_id, er.session_id) IN (')
+    expect(filtered.sql).toContain('own.session_hint = er.session_id')
+  })
+
+  it('ties an event to a session by its hint and its time, never by the hint alone', () => {
+    // One hint can sit under several canonical sessions: heartbeats keep the
+    // client hint alive while the page stays visible, and the sessionizer
+    // splits on thirty minutes without activity. A hint looked up in a set
+    // gave a selected session the events of every other session that shared
+    // its hint, and let a page viewed in one of them select all of them.
+    // `query-gateway-rich-filters.test.ts` proves the rule on data; this pins
+    // that no statement went back to the set.
+    const withFilters = [...QUERY_OPERATIONS.values()].filter((operation) =>
+      operation.sql.includes('{e1_on:UInt8}'),
+    )
+    expect(withFilters.length).toBeGreaterThan(50)
+    for (const operation of withFilters) {
+      expect(operation.sql, operation.id).not.toContain('er.session_id) IN (')
+      expect(operation.sql, operation.id).not.toContain('arrayExists(hint -> hint IN (')
+      // The owner of a matching event: an ASOF join on the session start.
+      expect(operation.sql, operation.id).toContain('ow.session_start <= me.occurred_at')
+    }
+    const filtered = findOperation('analytics.filtered_sources_hour')!
+    expect(filtered.sql).toContain('ASOF INNER JOIN (')
+    expect(filtered.sql).toContain('own.session_start <= er.occurred_at')
+    expect(filtered.sql).toContain('AND own.selected = 1')
+  })
+
+  it('keeps every statement under ClickHouse’s default query size', () => {
+    // `max_query_size` is 262144 bytes unless a deployment raised it, and a
+    // statement past it is refused by the parser. The filtered statements
+    // carry the whole filter block once per session selection and are the
+    // largest by far, so a slot or a selection added later shows up here
+    // first rather than as a syntax error on a customer's dashboard.
+    const largest = [...QUERY_OPERATIONS.values()]
+      .map((operation) => ({ id: operation.id, bytes: Buffer.byteLength(operation.sql) }))
+      .sort((a, b) => b.bytes - a.bytes)[0]!
+    expect(largest.bytes, largest.id).toBeLessThan(240_000)
   })
 
   it('bounds the recent-visitor reads to a day, a row cap and one identity rule', () => {

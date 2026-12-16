@@ -41,6 +41,7 @@ import {
   parseFunnelStep,
   REVENUE_SEGMENT_MIN_VISITORS,
   REVENUE_SEGMENT_PRIOR_K,
+  SEARCH_CONSOLE_GENERATION_DATASET,
   type RollupResolution,
 } from '@openanalytics/domain'
 import { z } from 'zod'
@@ -2003,19 +2004,15 @@ function defineFunnel(definition: {
     funnelStepConditions(),
     '      ) AS level',
     '    FROM events_raw AS er',
+    // Filtered: each event beside the canonical session that owns it and that
+    // session's verdict (`ownedEventJoin`), not a hint looked up in a set.
+    ...(filtered ? [ownedEventJoin('    ')] : []),
     FUNNEL_IDENTITY_MAP,
     '    WHERE er.site_id = {site_id:UUID}',
     "      AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
     "      AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "      AND er.type IN ('page_view', 'custom_event', 'conversion')",
-    ...(filtered
-      ? [
-          "      AND er.session_id != ''",
-          '      AND (er.site_id, er.session_id) IN (',
-          indentSql(FILTER_SESSION_SUBQUERY, '    '),
-          '      )',
-        ]
-      : []),
+    ...(filtered ? ["      AND er.session_id != ''", '      AND own.selected = 1'] : []),
     '    GROUP BY unit',
     '  ) AS units',
     // Attributed, converted charges of the range per resolved identity — the
@@ -2750,6 +2747,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     "  countIf(er.type IN ('custom_event', 'conversion')) AS events,",
     `  ${VISITOR_CONVERSIONS_EXPR} AS conversions`,
     'FROM events_raw AS er',
+    ...(filtered ? [ownedEventJoin('')] : []),
     'WHERE er.site_id = {site_id:UUID}',
     RAW_IN_RANGE,
     "  AND er.anonymous_id != ''",
@@ -2764,14 +2762,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     '  ))',
     // Filtered: only the events of the sessions the filter set selects, so the
     // counts are the filtered sessions' — the rule every filtered read keeps.
-    ...(filtered
-      ? [
-          "  AND er.session_id != ''",
-          '  AND (er.site_id, er.session_id) IN (',
-          FILTER_SESSION_SUBQUERY,
-          '  )',
-        ]
-      : []),
+    ...(filtered ? ["  AND er.session_id != ''", '  AND own.selected = 1'] : []),
     'GROUP BY visitor',
     "HAVING ({kind:String} != 'identified' OR user_id != '')",
     "  AND ({kind:String} != 'revenue' OR visitor IN (",
@@ -4113,6 +4104,12 @@ function defineRevenueAttribution(definition: {
         from: utcInstantSchema,
         to: utcInstantSchema,
         limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
+        // A caller that already has the values it wants money for (the Search
+        // Console landing pages: Google's paths) names them, and reads those
+        // rows whatever their rank. A top-N read joined afterwards reports a
+        // value outside the top N as having earned nothing. The unattributed
+        // row is not a value and is left out of a named read.
+        values: z.array(z.string().max(2048)).min(1).max(ATTRIBUTION_VISITOR_VALUES_MAX).optional(),
         ...(filtered ? { filters: filtersParamSchema } : {}),
       })
       .superRefine((value, ctx) =>
@@ -4151,6 +4148,7 @@ function defineRevenueAttribution(definition: {
       ') AS att ON att.object_id = cur.object_id',
       `WHERE ${ATTRIBUTION_CHARGE_ELIGIBLE.join('\n  AND ')}`,
       ...(filtered ? [`  AND cur.object_id IN (${revenueSelectedPaymentsSql()})`] : []),
+      "  AND ({use_values:UInt8} = 0 OR (att.visitor_id != '' AND att.dim_value IN {values:Array(String)}))",
       'GROUP BY value',
       'ORDER BY isNull(value) DESC, revenue_minor DESC, orders DESC, value ASC',
       'LIMIT {limit:UInt32}',
@@ -4161,6 +4159,8 @@ function defineRevenueAttribution(definition: {
       from: toClickHouseInstant(params.from),
       to: toClickHouseInstant(params.to),
       limit: params.limit,
+      use_values: params.values === undefined ? 0 : 1,
+      values: toClickHouseStringArray(params.values ?? []),
       ...(filtered ? bindRevenueFilters(params, false) : {}),
     }),
   })
@@ -4354,15 +4354,15 @@ function eventsBeforePurchaseSql(filtered: boolean): string {
     '      er.name AS event_name,',
     '      er.type AS event_type,',
     '      er.occurred_at AS occurred_at,',
+    // Whether the event's own canonical session is one the filter selected.
+    // An event with no owner (no hint, or before the selection's window, which
+    // only an out-of-range event can be) is in none.
     ...(filtered
-      ? [
-          "      toUInt8(er.session_id != '' AND (er.site_id, er.session_id) IN (",
-          indentSql(FILTER_SESSION_SUBQUERY, '      '),
-          '      )) AS in_selected,',
-        ]
+      ? ["      toUInt8(er.session_id != '' AND own.selected = 1) AS in_selected,"]
       : []),
     "      if(er.user_id != '', er.user_id, if(link.user_id != '', link.user_id, er.anonymous_id)) AS visitor_key",
     '    FROM events_raw AS er',
+    ...(filtered ? [ownedEventJoin('    ', false)] : []),
     '    LEFT JOIN (',
     '      SELECT l.anonymous_id AS anonymous_id, any(l.user_id) AS user_id',
     '      FROM events_raw AS l',
@@ -6215,25 +6215,74 @@ function sessionSlotConjuncts(alias: string, indent: string): string {
 }
 
 /**
+ * The canonical sessions that could own an event of the filter scan, one row
+ * per (session, hint): the latest live version of every session that began in
+ * `[ev_from - session cap, ev_to)`, with the hints it carried.
+ *
+ * A hint is not a session. The tracker's heartbeats keep the client hint alive
+ * for as long as the page stays visible, while the sessionizer splits on thirty
+ * minutes without meaningful activity (and at the session cap): a tab left
+ * open and come back to is two canonical sessions under one hint, three if it
+ * happens twice. So "which session does this event belong to" is answered by
+ * the hint AND the time: of the sessions that carried the event's hint, the
+ * one with the latest `session_start` at or before the event. That is an ASOF
+ * join on this relation, and it is the one definition both halves of a
+ * filtered read use: which sessions a clause selects (`eventSlotConjuncts`),
+ * and which events are a selected session's (`OWNED_EVENT_JOIN`).
+ *
+ * The upper bound is deliberately the NEXT session's start and not this
+ * session's `session_end`: a fact is recomputed on the finalizer's schedule,
+ * and an event that arrived since belongs to the session still running, as it
+ * always has. For a hint only one session carried, this is exactly the old
+ * rule: every event under the hint is that session's.
+ *
+ * `gate` is the slot's own `{eK_on:UInt8} = 1`, inside the scan, so an unused
+ * slot opens neither this table nor `events_raw`.
+ */
+function hintOwnersSql(gate: string, indent: string): string {
+  return [
+    `${indent}SELECT`,
+    `${indent}  c.session_id AS session_id,`,
+    `${indent}  c.session_start AS session_start,`,
+    `${indent}  arrayJoin(c.session_hints) AS hint`,
+    `${indent}FROM (`,
+    `${indent}  SELECT f.session_id AS session_id, f.session_start AS session_start,`,
+    `${indent}    f.session_hints AS session_hints, f.retracted AS retracted`,
+    `${indent}  FROM session_facts_versions AS f`,
+    `${indent}  WHERE f.site_id = {site_id:UUID}`,
+    `${indent}    AND ${gate}`,
+    `${indent}    AND f.session_start >= subtractHours(toDateTime64({ev_from:String}, 3, 'UTC'), ${String(SESSION_CAP_MS / MS_PER_HOUR)})`,
+    `${indent}    AND f.session_start <  toDateTime64({ev_to:String}, 3, 'UTC')`,
+    `${indent}  ORDER BY f.site_id, f.session_id, f.version DESC`,
+    `${indent}  LIMIT 1 BY f.site_id, f.session_id`,
+    `${indent}) AS c`,
+    `${indent}WHERE c.retracted = 0`,
+  ].join('\n')
+}
+
+/**
  * One conjunct per event slot, against the fact row aliased `alias`.
  *
  * `page`, `hostname` and `event` are facts about something that happened
- * INSIDE a session, so a slot is existential: it builds the set of session
- * hints that have a matching event in the window, and a session passes when
- * any of its hints is in that set (`is`, `contains`) or when none is
- * (`is_not`, `not_contains`) — "viewed at least once" and "never viewed".
+ * INSIDE a session, so a slot is existential: it builds the set of canonical
+ * sessions that own a matching event in the window, and a session passes when
+ * it is in that set (`is`, `contains`) or when it is not (`is_not`,
+ * `not_contains`) — "viewed at least once" and "never viewed".
  *
- * `arrayExists` over `session_hints` is what makes that per SESSION rather
- * than per tab: a session with two tabs has two hints, and a page viewed in
- * either was viewed by the session. A session with no hint at all has nothing
- * to look up, so it passes a negative clause and fails a positive one.
+ * The set is of canonical session ids, not of hints. A matching event is
+ * resolved to the session that owns it — its hint and its time, see
+ * `hintOwnersSql` — because one hint can sit under several sessions: matched
+ * by hint alone, a page viewed on the second visit of a tab selected the first
+ * visit too, and "never viewed" excluded both. It is still per SESSION rather
+ * than per tab: a session with two tabs carries two hints, the owner of an
+ * event under either is that session. A session with no hint at all owns no
+ * event, so it passes a negative clause and fails a positive one.
  *
- * The set is the hints that MATCH, for a negative clause too — "never viewed
- * /pricing" holds the sessions that did, which is the small side — and it is
- * a set rather than a join, so nothing is held per session.
+ * The set is the sessions that MATCH, for a negative clause too — "never viewed
+ * /pricing" holds the sessions that did, which is the small side.
  *
- * `{eK_on} = 1` sits inside the subquery's own WHERE as well as in front of
- * it: an unused slot's scan is constant-false and the events table is never
+ * `{eK_on} = 1` sits inside both scans' own WHERE as well as in front of the
+ * conjunct: an unused slot's scans are constant-false and neither table is
  * opened for it, which is what keeps a session-attribute filter from paying
  * for a pass it does not need.
  *
@@ -6252,19 +6301,25 @@ function eventSlotConjuncts(alias: string, indent: string): string {
       `JSONExtractString(fe.properties, ${key}), ` +
       `JSONExtractRaw(fe.properties, ${key})) = {${slot}_pv:String}))`
     lines.push(
-      `${indent}AND ({${slot}_on:UInt8} = 0 OR arrayExists(hint -> hint IN (`,
-      `${indent}  SELECT fe.session_id`,
-      `${indent}  FROM events_raw AS fe`,
-      `${indent}  WHERE fe.site_id = {site_id:UUID}`,
-      `${indent}    AND {${slot}_on:UInt8} = 1`,
-      `${indent}    AND fe.occurred_at >= toDateTime64({ev_from:String}, 3, 'UTC')`,
-      `${indent}    AND fe.occurred_at <  toDateTime64({ev_to:String}, 3, 'UTC')`,
-      `${indent}    AND fe.session_id != ''`,
-      `${indent}    AND multiIf(`,
-      `${indent}      {${slot}_dim:String} = 'page', fe.type = 'page_view' AND ${slotMatch(slot, 'fe.page_path')} = 1,`,
-      `${indent}      {${slot}_dim:String} = 'hostname', fe.type = 'page_view' AND ${slotMatch(slot, 'lower(domain(fe.page_url))')} = 1,`,
-      `${indent}      fe.type IN ('custom_event', 'conversion') AND ${slotMatch(slot, 'fe.name')} = 1 AND ${property})`,
-      `${indent}), ${alias}.session_hints) != {${slot}_neg:UInt8})`,
+      `${indent}AND ({${slot}_on:UInt8} = 0 OR (${alias}.session_id IN (`,
+      `${indent}  SELECT ow.session_id`,
+      `${indent}  FROM (`,
+      `${indent}    SELECT fe.session_id AS hint, fe.occurred_at AS occurred_at`,
+      `${indent}    FROM events_raw AS fe`,
+      `${indent}    WHERE fe.site_id = {site_id:UUID}`,
+      `${indent}      AND {${slot}_on:UInt8} = 1`,
+      `${indent}      AND fe.occurred_at >= toDateTime64({ev_from:String}, 3, 'UTC')`,
+      `${indent}      AND fe.occurred_at <  toDateTime64({ev_to:String}, 3, 'UTC')`,
+      `${indent}      AND fe.session_id != ''`,
+      `${indent}      AND multiIf(`,
+      `${indent}        {${slot}_dim:String} = 'page', fe.type = 'page_view' AND ${slotMatch(slot, 'fe.page_path')} = 1,`,
+      `${indent}        {${slot}_dim:String} = 'hostname', fe.type = 'page_view' AND ${slotMatch(slot, 'lower(domain(fe.page_url))')} = 1,`,
+      `${indent}        fe.type IN ('custom_event', 'conversion') AND ${slotMatch(slot, 'fe.name')} = 1 AND ${property})`,
+      `${indent}  ) AS me`,
+      `${indent}  ASOF INNER JOIN (`,
+      hintOwnersSql(`{${slot}_on:UInt8} = 1`, `${indent}    `),
+      `${indent}  ) AS ow ON ow.hint = me.hint AND ow.session_start <= me.occurred_at`,
+      `${indent})) != {${slot}_neg:UInt8})`,
     )
   }
   return lines.join('\n')
@@ -6769,31 +6824,60 @@ function filteredSessionsSql(
 const FILTERED_SESSIONS = filteredSessionsSql(true)
 
 /**
- * The `(site_id, session hint)` pairs of the selected sessions, to sit inside
- * an `IN (...)` on `events_raw`.
+ * Whose event is it: the join that puts, beside every row of `events_raw AS
+ * er`, the canonical session that owns it and whether the filter set selected
+ * that session (`own.selected`).
  *
  * `session_facts_versions.session_id` is the sessionizer's own hash of
  * (site, earliest event id) and is NOT what `events_raw` carries: the raw
- * table's `session_id` is the site-scoped HMAC of the client hint. Joining on
- * the same-named column returns nothing at all, silently.
+ * table's `session_id` is the site-scoped HMAC of the client hint. So an event
+ * is tied to a session through the hints the session carried, and, because one
+ * hint can sit under several canonical sessions (`hintOwnersSql` says how),
+ * through the time as well: the owner is the session carrying the event's hint
+ * with the latest `session_start` at or before the event. A plain
+ * `(site, hint) IN (the selected sessions' hints)` counted, for a selected
+ * session, the events of every other session that shared its hint.
  *
- * A session that carried no hint expands to no rows here, which is the honest
- * answer rather than an omission: it cannot be joined to its events at all,
- * and a row with an empty hint would match every hintless event on the site.
+ * The right side is therefore every live session of the window with its
+ * verdict, not only the selected ones: the owner has to be found before it can
+ * be asked whether it was selected, or an unselected session's events would
+ * fall to the selected one before it. One evaluation of the selection, as
+ * before.
+ *
+ * `ASOF INNER`: an event whose hint no session carries has no owner and is in
+ * no session, which is the honest answer rather than an omission — a
+ * server-side write with no hint, or a visit the finalizer has not written yet.
+ * `ASOF LEFT` (`inner` false) keeps those rows with `own.selected = 0`, for a
+ * statement that classifies every event rather than selecting some.
+ *
+ * Goes directly after `FROM events_raw AS er` (and after an `ARRAY JOIN` on
+ * it); the caller adds `own.selected = 1` to its WHERE.
  */
-const FILTER_SESSION_SUBQUERY = [
-  '  SELECT',
-  '    sel.site_id AS site_id,',
-  "    arrayJoin(arrayFilter(hint -> hint != '', sel.session_hints)) AS session_hint",
-  '  FROM (',
-  indentSql(filteredSessionsSql(false), '    '),
-  '  ) AS sel',
-].join('\n')
+function ownedEventJoin(indent: string, inner = true): string {
+  return [
+    `${indent}ASOF ${inner ? 'INNER' : 'LEFT'} JOIN (`,
+    `${indent}  SELECT`,
+    `${indent}    sel.site_id AS site_id,`,
+    `${indent}    sel.session_start AS session_start,`,
+    `${indent}    sel.selected AS selected,`,
+    `${indent}    arrayJoin(arrayFilter(hint -> hint != '', sel.session_hints)) AS session_hint`,
+    `${indent}  FROM (`,
+    indentSql(
+      filteredSessionsSql(false, ['session_start'], { keepUnselected: true }),
+      `${indent}    `,
+    ),
+    `${indent}  ) AS sel`,
+    `${indent}) AS own`,
+    `${indent}  ON own.site_id = er.site_id AND own.session_hint = er.session_id`,
+    `${indent}  AND own.session_start <= er.occurred_at`,
+  ].join('\n')
+}
 
-/** The events-side WHERE every filtered read shares. */
+/** The events-side FROM and WHERE every filtered read shares. */
 function filteredEventFilter(population: 'all' | 'page_views' | 'named'): string {
   return [
     'FROM events_raw AS er',
+    ownedEventJoin(''),
     'WHERE er.site_id = {site_id:UUID}',
     "  AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
     "  AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
@@ -6804,9 +6888,7 @@ function filteredEventFilter(population: 'all' | 'page_views' | 'named'): string
     ...(population === 'page_views' ? ["  AND er.type = 'page_view'"] : []),
     ...(population === 'named' ? ["  AND er.name != ''"] : []),
     "  AND er.session_id != ''",
-    '  AND (er.site_id, er.session_id) IN (',
-    FILTER_SESSION_SUBQUERY,
-    '  )',
+    '  AND own.selected = 1',
   ].join('\n')
 }
 
@@ -8814,7 +8896,9 @@ const outboundLinkOperations: readonly QueryOperation[] = [
 //   * per (dataset, day), only the rows of the highest generation count. A
 //     day re-read with fewer rows than before must not leave the missing ones
 //     counted, merged or not, so the generation filter is a subquery and
-//     never `FINAL`.
+//     never `FINAL`. A re-read with NO rows counts too: the worker writes a
+//     generation marker for every read, and the highest generation is taken
+//     over the markers and the rows together (`searchConsoleCurrentRows`).
 //
 // Position is Google's average per row. Summed across rows (days, or the URLs
 // of one page) it is weighted by impressions: `position_weight` is the sum of
@@ -8859,23 +8943,35 @@ function searchConsoleRangeShape<T extends z.ZodRawShape>(extra: T) {
     })
 }
 
-/** The current rows of one dataset in the range, as `r`. */
+/**
+ * The current rows of one dataset in the range, as `r`.
+ *
+ * A day's current generation is the highest among the dataset's rows **and its
+ * generation markers** (`SEARCH_CONSOLE_GENERATION_DATASET`, one per read of a
+ * dataset and day, `query` naming the dataset). A read that returned nothing
+ * left only a marker, at a generation no row carries, so that day selects no
+ * row at all, which is the answer Google gave. Taking the maximum from the rows
+ * alone kept reporting the rows of the read before it. Only rows of the
+ * dataset are selected; a marker is never one.
+ */
 function searchConsoleCurrentRows(dataset: string): string {
-  const scope = (alias: string) =>
+  const range = (alias: string) =>
     [
       `${alias}.site_id = {site_id:UUID}`,
       `${alias}.property = {property:String}`,
-      `${alias}.dataset = '${dataset}'`,
       `${alias}.date >= toDate({from_day:String})`,
       `${alias}.date <= toDate({to_day:String})`,
     ].join(' AND ')
   return [
     'FROM search_console_rows AS r',
-    `WHERE ${scope('r')}`,
+    `WHERE ${range('r')}`,
+    `  AND r.dataset = '${dataset}'`,
     '  AND (r.date, r.generation) IN (',
     '    SELECT g.date, max(g.generation)',
     '    FROM search_console_rows AS g',
-    `    WHERE ${scope('g')}`,
+    `    WHERE ${range('g')}`,
+    `      AND (g.dataset = '${dataset}'`,
+    `        OR (g.dataset = '${SEARCH_CONSOLE_GENERATION_DATASET}' AND g.query = '${dataset}'))`,
     '    GROUP BY g.date',
     '  )',
   ].join('\n')
@@ -8948,11 +9044,16 @@ function defineSearchConsoleReport(
 
 const searchConsolePageQueriesOperation = defineOperation({
   id: 'analytics.search_console_page_queries',
-  summary: 'Search Console top queries for one page URL, from the query-and-page read.',
+  summary:
+    'Search Console top queries for one page URL, from the query-and-page read; optionally only the named queries.',
   requiresSiteScope: true,
   params: searchConsoleRangeShape({
     page: z.string().min(1).max(2048),
     limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
+    // As on the top-N reports: the comparison read names the queries the
+    // current range returned, so the previous range is read for exactly
+    // those, not for its own top N.
+    keys: z.array(z.string().max(2048)).max(TOP_N_MAX).optional(),
   }),
   sql: [
     'SELECT',
@@ -8960,6 +9061,7 @@ const searchConsolePageQueriesOperation = defineOperation({
     SEARCH_CONSOLE_MEASURES,
     searchConsoleCurrentRows('query_page'),
     '  AND r.page = {page:String}',
+    '  AND ({use_keys:UInt8} = 0 OR r.query IN {keys:Array(String)})',
     'GROUP BY key',
     'ORDER BY clicks DESC, impressions DESC, key ASC',
     'LIMIT {limit:UInt32}',
@@ -8972,6 +9074,8 @@ const searchConsolePageQueriesOperation = defineOperation({
     to_day: params.to_day,
     page: params.page,
     limit: params.limit,
+    use_keys: params.keys === undefined ? 0 : 1,
+    keys: toClickHouseStringArray(params.keys ?? []),
   }),
 })
 

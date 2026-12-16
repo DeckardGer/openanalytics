@@ -530,6 +530,7 @@ export {
   advanceSearchConsoleRange,
   deleteSearchConsoleConnection,
   eraseSiteSearchConsoleConnection,
+  isSearchConsoleConnectionLive,
   listDueSearchConsoleConnections,
   readSearchConsoleConnection,
   recordSearchConsoleSync,

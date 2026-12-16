@@ -427,7 +427,12 @@ What the worker reads from the Search Analytics API, one dataset per read shape
 (per-day totals, queries, pages, query-and-page pairs, countries, devices),
 keyed by site, property and Pacific day. Each (dataset, day) is written in one
 insert at one generation, and every read takes only a day's highest
-generation, so a re-read with fewer rows leaves nothing stale counted. Every
+generation, so a re-read with fewer rows leaves nothing stale counted. A
+re-read with no rows counts too: each insert carries one marker row at its
+generation (`dataset = 'generation'`, `query` naming the dataset read), written
+alone when the read was empty, and a day's highest generation is taken over the
+markers and the rows together. The marker is an ordinary row of this table, so
+the migration is unchanged. Every
 read names the connection's current property, so a property switch or a
 disconnect hides the old rows without a delete; the site's deletion erases them
 (38 → 39 ClickHouse targets). `oa_ingest` needs INSERT and SELECT on it
