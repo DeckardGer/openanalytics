@@ -42,8 +42,10 @@ The hit appears in the dashboard's AI crawlers card within about a minute.
   `waitUntil`; nothing on the response path awaits it.
 - **It never breaks a page.** The promise never rejects. A collector that is
   down, slow or erroring is swallowed, behind a two-second timeout.
-- **It sends four things:** the path, the user agent, the status when you know
-  it, and the address the request came from.
+- **It sends four things:** the page's URL without its query string (host and
+  path), the user agent, the status when you know it, and the address the
+  request came from. The host is what lets your site's hostname exclusions
+  apply: an excluded staging host is not counted.
 - **It samples nothing by default.** Pass `sampleRate` (0 to 1) only if the
   volume is a cost to you.
 - **It skips ordinary browsers and static files** before sending anything. The
@@ -56,7 +58,7 @@ The hit appears in the dashboard's AI crawlers card within about a minute.
 
 | You send       | OpenAnalytics keeps                                                                             |
 | -------------- | ----------------------------------------------------------------------------------------------- |
-| The path       | The path, without its query string.                                                             |
+| The URL        | The path, without its query string. The host is checked against your exclusions, not stored.    |
 | The user agent | Which documented crawler it names (`gptbot`). The string itself is not stored.                  |
 | The address    | A verdict only: `verified`, `unverified` or `unknown`. The address is checked and then dropped. |
 | The status     | The status.                                                                                     |
@@ -83,7 +85,7 @@ Content-Type: application/json
     {
       "hit_id": "req-8f21c4",                 // optional; makes a retry safe
       "occurred_at": "2026-12-15T10:00:00Z",  // optional; default is now, at most 24h old
-      "path": "/pricing",                     // or "url": "https://example.com/pricing"
+      "url": "https://example.com/pricing",   // or "path": "/pricing" (no hostname exclusions then)
       "user_agent": "Mozilla/5.0 ... GPTBot/1.4 ...",
       "ip": "132.196.86.17",                  // optional; enables verification
       "status": 200                           // optional
@@ -94,7 +96,9 @@ Content-Type: application/json
 
 Up to 500 hits and 256 KiB per request. The answer is `202` with
 `{"accepted", "duplicate", "ignored"}`: `ignored` counts hits whose user agent
-names no documented crawler, or whose path or address your site excludes.
+names no documented crawler, or whose host, path or address your site
+excludes. Hostname exclusions need the host, so they apply only to a hit sent
+with `url`.
 `401` is a bad key, `429` and `503` carry `Retry-After` and are safe to retry
 with the same `hit_id`s.
 

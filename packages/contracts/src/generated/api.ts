@@ -15795,7 +15795,9 @@ export interface components {
         };
         /**
          * @description One request, as the site's server or edge saw it. One of `path` or `url`
-         *     is required; only the path is kept, without its query string.
+         *     is required; only the path is kept, without its query string. The
+         *     site's hostname exclusions need the host, so they apply only to a hit
+         *     sent with `url`; path and address exclusions apply to either.
          */
         CrawlerHit: {
             /** @description Makes a retry safe. Omitted, the hit is stored each time it is sent. */

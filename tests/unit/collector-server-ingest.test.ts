@@ -38,6 +38,7 @@ import type {
   RealtimeCache,
 } from '@openanalytics/redis'
 import { describe, expect, it } from 'vitest'
+import { crawlerHitFrom } from '../../docs/crawlers/openanalytics-crawlers.ts'
 
 /**
  * `POST /v1/server/events` and `POST /v1/server/crawler-hits`, against fakes.
@@ -1053,6 +1054,26 @@ describe('POST /v1/server/crawler-hits', () => {
       ],
     })
     expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, ignored: 2 })
+  })
+
+  it('applies a hostname exclusion to what the recommended sender builds', async () => {
+    // The drop-in sender is the documented way to report crawlers, so what
+    // it builds is what has to be excluded: a staging host the owner said
+    // not to count contributes no crawler traffic either.
+    const h = harness({
+      exclusions: { ...EMPTY_INGEST_EXCLUSIONS, hostnames: ['staging.example.com'] },
+    })
+    const fromHost = (host: string, hitId: string) => {
+      const built = crawlerHitFrom(
+        new Request(`https://${host}/pricing`, { headers: { 'user-agent': GPTBOT } }),
+      )
+      return { ...built, hit_id: hitId }
+    }
+    const response = await h.post('/v1/server/crawler-hits', {
+      hits: [fromHost('shop.example.com', 'live'), fromHost('staging.example.com', 'staging')],
+    })
+    expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, ignored: 1 })
+    expect(h.hits().map((stored) => stored.path)).toEqual(['/pricing'])
   })
 
   it('never makes a crawler hit a visitor event, a presence touch or a bot count', async () => {

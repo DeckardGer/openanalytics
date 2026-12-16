@@ -12,11 +12,13 @@
  *   `after`; nothing awaits it on the response path.
  * - **It never breaks a page.** The promise never rejects: a collector that is
  *   down, slow or answering errors is swallowed, with a hard timeout.
- * - **It sends four things** about an automated request: the path, the user
- *   agent, the response status when you know it, and the address the request
- *   came from. The address is how the collector checks a crawler is genuine
- *   (against the ranges its vendor publishes); it is used for that and
- *   dropped, never stored.
+ * - **It sends four things** about an automated request: the page's address
+ *   without its query string (host and path), the user agent, the response
+ *   status when you know it, and the address the request came from. The host
+ *   is how the site's hostname exclusions apply (a staging host you excluded
+ *   is not counted); only the path is kept. The request's address is how the
+ *   collector checks a crawler is genuine (against the ranges its vendor
+ *   publishes); it is used for that and dropped, never stored.
  * - **It samples nothing by default.** Every automated request is reported.
  *   The collector keeps only user agents it recognises as documented crawlers
  *   and discards the rest, so the pre-filter here is deliberately generous.
@@ -55,7 +57,12 @@ export interface CrawlerHitInfo {
 export interface CrawlerHitPayload {
   hit_id: string
   occurred_at: string
-  path: string
+  /**
+   * The page, as origin and path: no query string and no fragment. The host
+   * lets the collector apply the site's hostname exclusions; it keeps only
+   * the path.
+   */
+  url: string
   user_agent: string
   ip?: string
   status?: number
@@ -98,6 +105,9 @@ export function clientIpOf(request: Request): string | undefined {
   return first === undefined || first === '' ? undefined : first
 }
 
+/** The collector's bound on `url`. */
+const URL_MAX_LENGTH = 1024
+
 function newId(): string {
   try {
     return crypto.randomUUID()
@@ -118,12 +128,13 @@ export function crawlerHitFrom(
   const userAgent = request.headers.get('user-agent')
   if (!looksAutomated(userAgent)) return null
 
-  let path: string
+  let page: URL
   try {
-    path = new URL(request.url).pathname
+    page = new URL(request.url)
   } catch {
     return null
   }
+  const path = page.pathname
   if ((options.skipPath ?? isStaticPath)(path)) return null
 
   const rate = options.sampleRate ?? 1
@@ -134,7 +145,9 @@ export function crawlerHitFrom(
   return {
     hit_id: newId(),
     occurred_at: new Date().toISOString(),
-    path: path.slice(0, 1024),
+    // Origin and path only: the query string can carry tokens and is never
+    // kept, so it is never sent. Bounded to the contract's 1024 characters.
+    url: `${page.origin}${path.slice(0, Math.max(1, URL_MAX_LENGTH - page.origin.length))}`,
     user_agent: (userAgent as string).slice(0, 512),
     ...(ip === undefined ? {} : { ip }),
     ...(status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
