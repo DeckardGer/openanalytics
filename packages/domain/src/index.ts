@@ -350,6 +350,7 @@ export {
   externalUserIdHash,
   normalizeUserAgentClass,
   revenueCustomerHash,
+  revenueReferenceHash,
   userAgentClassKey,
   utcDatesInAcceptanceWindow,
   type AnonymousIdentity,

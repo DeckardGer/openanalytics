@@ -207,7 +207,8 @@ export interface Tracker {
   conversion(name: string, properties?: Record<string, unknown>): void
   /**
    * `oa.checkoutRef()` — a reference for a payment provider's checkout
-   * metadata (`oa_` + UUIDv7, one per page), recorded against this visitor as
+   * metadata (`oa_` + UUIDv7, one per page load: every call on a page returns
+   * the same value, so it is not single-use), recorded against this visitor as
    * an `oa:checkout` conversion so the payment links even if the buyer never
    * reaches the success page. Recorded only for a site with attributed revenue
    * on, once its configuration says so; the reference is returned either way.

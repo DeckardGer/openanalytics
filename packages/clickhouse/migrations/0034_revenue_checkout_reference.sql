@@ -9,8 +9,10 @@
 --
 -- What is stored: only a value of that exact shape. The adapter refuses any
 -- other metadata value, so a site's own user id or order number under the same
--- key never reaches this column. It names a checkout, not a person, and it is
--- random and single-use.
+-- key never reaches this column. It names a checkout, not a person. It is
+-- random, and it lives as long as the page that asked for it: one reference per
+-- page load, so two checkouts started from one page share it. It is not
+-- single-use and nothing may rely on it being.
 --
 -- Why a plain ADD COLUMN is safe: `revenue_events` is a ReplacingMergeTree
 -- over `version`, the default applies to every existing row (none had a
@@ -33,6 +35,13 @@ ALTER TABLE revenue_events
 -- attribution it ever had, on each pass. With the id on the attribution row
 -- the question is a filter on one column, and the skip index lets a part that
 -- holds none of the wanted subscriptions go unread.
+--
+-- A related contract, stated here because 0016's comment is now out of date:
+-- `revenue_events.client_reference_id` no longer holds the site's reference
+-- as it was sent. From this release the projection writes a site-scoped hash
+-- of it (`revenueReferenceHash`), which is all the fact needs (equality). A
+-- row projected before keeps what it had until its head is next projected.
+-- The raw reference stays in the Postgres head only.
 --
 -- '' on every row written before this: those rows are rewritten (with the id)
 -- by the history replay Postgres 0056 starts, oldest first, so an anchor is

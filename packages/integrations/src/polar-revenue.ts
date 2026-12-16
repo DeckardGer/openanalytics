@@ -303,9 +303,26 @@ function referenceId(flat: unknown, nested: unknown): string {
  *    order metadata, which is what a customer following Polar's own docs will
  *    already have set.
  *
- * Raw, never hashed and never an email: the api holds no
- * `ANONYMOUS_IDENTITY_SECRET` and the worker derives the hash at projection time
- * (D6 amendment).
+ * ## The contract of what is returned, exactly
+ *
+ * The value is the MERCHANT'S, and this function does not know what it is.
+ * `reference_id` in particular is a free-form key: a site that follows Polar's
+ * checkout-link docs may have put its own customer number, an order number or
+ * a campaign tag there, with no thought of analytics. So:
+ *
+ * - It is returned raw, and never an email (no key read here holds one by
+ *   Polar's contract, and nothing derives one). Raw because the api holds no
+ *   `ANONYMOUS_IDENTITY_SECRET` and cannot hash it (D6 amendment).
+ * - It is stored raw in exactly one place: the Postgres object head. The
+ *   worker reads it there and derives two hashes, the `identify()` join key
+ *   (`external_user_hash`) and a site-scoped equality hash
+ *   (`revenueReferenceHash`), and only those reach ClickHouse.
+ * - It matches a visitor ONLY if the site also called `oa.identify()` with
+ *   the same string. A reference that matches nothing is not an error and is
+ *   not kept anywhere beyond the head.
+ * - A value of the tracker's own shape (`oa_` + UUIDv7) is not a person and
+ *   is never returned here: see `checkoutReference`.
+ * - It is never logged, never in a metric label, never in a response.
  */
 function siteReference(object: Record<string, unknown>): string {
   const customer = asRecord(object['customer'])
@@ -330,6 +347,12 @@ function siteReference(object: Record<string, unknown>): string {
 /**
  * The shape of the reference `oa.checkoutRef()` mints: `oa_` and a lowercase
  * UUIDv7. Exact, so a site's own id under the same key is never taken for one.
+ *
+ * One per PAGE LOAD, not one per checkout: the tracker mints it on the first
+ * call and returns the same value until the page is left, so two checkouts
+ * started from one page carry the same reference. That is harmless for
+ * matching (both name the same visitor) and it means the reference is not
+ * single-use, so nothing here treats it as a one-time token.
  */
 const CHECKOUT_REFERENCE =
   /^oa_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/

@@ -292,6 +292,45 @@ export function revenueCustomerHash(input: {
 }
 
 /**
+ * Site-scoped HMAC of a checkout's client reference, for the analytics fact.
+ *
+ * The reference is whatever the site put on the checkout: Stripe's
+ * `client_reference_id`, a Polar customer's `external_id`, or the
+ * `reference_id` / `oa_external_id` metadata of a Polar order. It is the
+ * site's own id for a person, very often their customer number. Two things
+ * are done with it, and they need different things:
+ *
+ * - **Matching** hashes it with `externalUserIdHash` so it equals an
+ *   `identify()` user id. That value is `external_user_hash` on the fact.
+ * - **Keeping** it on the fact (`client_reference_id`) is only ever for
+ *   "these two payments carried the same reference". Equality needs no
+ *   plaintext, so the fact holds this hash instead: its own purpose tag, so
+ *   it is not a `user_id` and not the customer pseudonym, and site-scoped, so
+ *   one merchant's customer number is a different value on another site.
+ *
+ * The raw value stays in ONE place, the Postgres head
+ * (`revenue_objects.normalized.client_reference_id`, and the checkout hint),
+ * because the api that receives it holds no secret and the worker has to
+ * derive both hashes from something. It never reaches ClickHouse, a response,
+ * a log or a metric. '' for an empty reference.
+ */
+export function revenueReferenceHash(input: {
+  siteId: string
+  reference: string
+  key: IdentityKey
+}): string {
+  const reference = input.reference.trim()
+  if (reference === '') return ''
+  const material = [
+    String(IDENTITY_DERIVATION_VERSION),
+    'revenue_client_reference',
+    input.siteId,
+    reference,
+  ].join('\n')
+  return createHmac('sha256', input.key.secret).update(material).digest('hex')
+}
+
+/**
  * Site-scoped HMAC of the tracker's `client_session_id` hint (02 §10).
  *
  * The canonical analytics session is rebuilt server-side by the sessionizer; this

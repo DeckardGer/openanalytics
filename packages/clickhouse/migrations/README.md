@@ -453,9 +453,9 @@ The published crawler address ranges it is verified against live in Postgres
 
 ### 0034 — the checkout reference on the revenue fact
 
-| Version | Subject                                                    |
-| ------- | ---------------------------------------------------------- |
-| 0034    | `revenue_events.checkout_reference` (`ALTER … ADD COLUMN`) |
+| Version | Subject                                                                                                                                |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 0034    | `revenue_events.checkout_reference` and `revenue_attributions.subscription_id` with its skip index (`ALTER … ADD COLUMN`, `ADD INDEX`) |
 
 The `oa_`-prefixed reference `oa.checkoutRef()` hands the site, read back off
 the provider's checkout metadata, so the attribution job can join a payment to

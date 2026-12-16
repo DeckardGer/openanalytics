@@ -103,6 +103,9 @@ export interface RevenueEventRow {
   readonly parent_object_id: string
   readonly order_id: string
   readonly checkout_session_id: string
+  /** A site-scoped hash of the checkout's client reference
+   * (`revenueReferenceHash`), or ''. Never the reference as the site sent
+   * it: that is the merchant's own id for a person and stays in Postgres. */
   readonly client_reference_id: string
   /** The `oa_`-prefixed checkout reference from `oa.checkoutRef()` (0034), or ''. */
   readonly checkout_reference: string

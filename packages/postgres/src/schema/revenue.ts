@@ -272,7 +272,9 @@ export const revenueObjects = pgTable(
  * changes which journey a charge is attributed to. It cannot change what the
  * charge was worth.
  *
- * `client_reference_id` is stored raw — it is the site's own opaque user id, and
+ * `client_reference_id` is stored raw HERE and in the object head, and nowhere
+ * else (the ClickHouse fact holds a site-scoped hash of it, see
+ * `revenueReferenceHash`) — it is the site's own opaque user id, and
  * `revenue_objects.normalized` has held it raw since CP2. Its HMAC is computed
  * in the **worker** at projection time (the api holds no identity secret and
  * must keep holding none). An email is never stored here in any form.
