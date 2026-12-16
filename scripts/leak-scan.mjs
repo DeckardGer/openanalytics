@@ -38,15 +38,11 @@
  * ordinary case — a key pasted into a config while debugging — from being
  * merged.
  *
- * ## Why this repository's own CI does not run it
+ * ## Where it runs
  *
- * It is red here, on purpose and by three known hits: an `oa_pk_` site key in
- * `docs/frontend/frontend_tasks.md` and one in each of the two `scripts/m12-*`
- * proof drivers. All three are in files ADR-0061 § (c) excludes from the public
- * tree, and a publishable key is not a secret — but it is the shape that
- * reached an export once already, so the scan keeps flagging it and this
- * repository keeps not running the scan. Wiring it in here means cleaning those
- * three first; it is not a reason to loosen the pattern.
+ * `.github/workflows/leak-scan.yml`, on every push to `main` and every pull
+ * request. (Until 0.12 this section said the opposite, from the days three
+ * known hits kept it red; those are gone and the job is a gate.)
  *
  *   node scripts/leak-scan.mjs
  *
@@ -84,14 +80,31 @@ const PATTERNS = {
  * neither had ever matched a key this software minted, and a live tracking key
  * sat in an exported component with the gate green.
  *
+ * All three families: the public site key (`oa_pk_`), the secret read key
+ * (`oa_sk_`) and the secret server ingest key (`oa_ik_`) — the one a
+ * first-party proxy holds, and so the one most likely to be pasted into a
+ * site's config while debugging.
+ *
  * The allowlist is exact values, each read at its fixture. Extend it the same
  * way; never by loosening the pattern.
  */
-const OA_KEY = /\boa_(pk|sk)_[A-Za-z0-9_-]{16,}/g
+const OA_KEY = /\boa_(pk|sk|ik)_[A-Za-z0-9_-]{16,}/g
 const SYNTHETIC_OA_KEYS = new Set([
   'oa_pk_7f3a91c25be84d0fa1c6d2e5b8074391',
   'oa_sk_ZmFrZS10ZXN0LWtleQ',
   'oa_sk_this-key-was-never-issued-abcdefgh',
+  // What the nginx proxy snippet prints where the key goes.
+  'oa_ik_REPLACE_WITH_YOUR_PROXY_KEY',
+  // Test fixtures: server ingest and first-party proxy suites.
+  'oa_ik_c2VydmVyLWluZ2VzdA',
+  'oa_ik_live_test_key_000000000000',
+  'oa_ik_test_key_0000000000000000000000000000000000',
+  'oa_ik_proxykey_0000000000000000000000000000000000',
+  'oa_ik_othersite_000000000000000000000000000000000',
+  'oa_ik_not_a_real_key_000000000000000000000',
+  'oa_ik_wrong_0000000000000000000000000000',
+  'oa_ik_leaky_0000000000000000000000000000000',
+  'oa_ik_secret_for_tests_000000000000000000000',
 ])
 
 /**

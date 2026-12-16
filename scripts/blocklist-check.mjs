@@ -87,8 +87,11 @@ export const LISTS = [
 const PAGE = 'https://www.example.com/landing'
 const FOREIGN_PAGE = 'https://www.customer-shop.com/landing'
 const COLLECTOR_HOST = 'https://c.analytics.example.com'
-/** The shape of a real `tracking_write` key: the config fetch carries one. */
-const SAMPLE_TRACKING_KEY = 'oa_pk_0123456789abcdefghijABCDEFGHIJ01'
+/**
+ * The config fetch carries a `tracking_write` key. The leak scan's allowlisted
+ * fixture, so this file is not itself a finding.
+ */
+const SAMPLE_TRACKING_KEY = 'oa_pk_7f3a91c25be84d0fa1c6d2e5b8074391'
 
 /** Every request the tracker makes from one placement. */
 export function requestsFor(base, scriptPath, endpoints) {

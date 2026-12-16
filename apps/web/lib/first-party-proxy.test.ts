@@ -88,7 +88,7 @@ const visitorRequest = (path: string, init: RequestInit = {}) =>
       "x-real-ip": VISITOR,
       // A visitor trying to choose their own address and key.
       "x-oa-client-ip": "198.51.100.1",
-      "x-oa-proxy-key": "oa_ik_visitor_supplied",
+      "x-oa-proxy-key": "oa_ik_wrong_0000000000000000000000000000",
       "user-agent": "Mozilla/5.0 test",
       "sec-gpc": "1",
       ...(init.headers as Record<string, string> | undefined),
