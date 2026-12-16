@@ -134,11 +134,17 @@ export interface QueryOperation {
    * `visitor_type`. It is the one family that reads a second table and holds
    * sets the size of the window's visitors, so the gateway lets only a few of
    * them run at once (`QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY`).
+   *
+   * `heavy` is a read that aggregates `events_raw` per visitor over the whole
+   * range: the visitor search, the profile reads, the funnels and the filtered
+   * lifetime-value family. Most are never cached, and one holds a state per
+   * visitor of the range, so they have their own, smaller limit
+   * (`QUERY_HEAVY_MAX_CONCURRENCY`) instead of the door's.
    */
   admissionClass(parameters: Readonly<Record<string, QueryParameterValue>>): AdmissionClass | null
 }
 
-export type AdmissionClass = 'visitor_lookup'
+export type AdmissionClass = 'visitor_lookup' | 'heavy'
 
 function placeholdersOf(sql: string): Set<string> {
   return new Set(Array.from(sql.matchAll(PLACEHOLDER), (match) => match[1] as string))
@@ -2058,6 +2064,7 @@ function defineFunnel(definition: {
     summary: definition.summary,
     requiresSiteScope: true,
     allowRawEvents: true,
+    admission: 'heavy',
     params: filtered ? filteredFunnelParamsSchema() : funnelParamsSchema,
     sql,
     maxRows: 1,
@@ -2791,6 +2798,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
       : 'Visitors in a range, newest last-seen first, by id prefix, identify() hash or kind; keyset-paged.',
     requiresSiteScope: true,
     allowRawEvents: true,
+    admission: 'heavy',
     params,
     sql,
     maxRows: VISITOR_SEARCH_MAX_ROWS,
@@ -2830,22 +2838,6 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
 export const IDENTITY_CONTEXT_PREFIX = 'oa-identity-context:'
 
 /**
- * The identify() hashes the asked-for id signed in as in the range, optionally
- * only the one an identity context names. Used twice below.
- */
-const OWN_IDENTIFY_HASHES = [
-  'SELECT own.user_id FROM events_raw AS own',
-  'WHERE own.site_id = {site_id:UUID}',
-  "  AND own.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-  "  AND own.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-  "  AND own.type = 'identify'",
-  '  AND own.anonymous_id = {visitor:String}',
-  "  AND own.user_id != ''",
-  "  AND ({context:String} = ''",
-  `    OR lower(hex(SHA256(concat('${IDENTITY_CONTEXT_PREFIX}', own.user_id)))) = {context:String})`,
-].join('\n')
-
-/**
  * The profile's identity set: the anonymous ids paired, in the range, with an
  * identify() hash the asked-for id was paired with. One row per (id, hash);
  * an id that never identified returns nothing and the profile is that id alone.
@@ -2863,6 +2855,7 @@ const visitorIdentityOperation = defineOperation({
   summary: 'The anonymous ids linked to one visitor through identify() in a range.',
   requiresSiteScope: true,
   allowRawEvents: true,
+  admission: 'heavy',
   params: z
     .strictObject({
       site_id: z.uuid(),
@@ -2873,49 +2866,50 @@ const visitorIdentityOperation = defineOperation({
       context: z.union([z.literal(''), z.string().regex(/^[0-9a-f]{64}$/)]).default(''),
     })
     .superRefine(profileSpan),
+  // One pass over the range's identify rows, where this used to be five (two
+  // copies of "the hashes this id signed in as", the ids of those hashes
+  // twice, and the hashes of those ids). The pairs are grouped once; the two
+  // questions that used to be subqueries are asked of the grouped rows:
+  //
+  //   user_hashes  how many pairs the id has, which is its distinct hashes
+  //   own          whether the pair's hash is one the asked-for id signed in
+  //                as (and the one the identity context names, when given)
+  //
+  // What it holds instead of re-reading: one row per (id, hash) pair of the
+  // range, for the whole site, until the outer filter keeps the few that are
+  // this visitor's. Measured on 200k events: 968k rows read before, 200k now.
   sql: [
     'SELECT',
-    '  l.visitor AS visitor,',
-    '  l.user_id AS user_id,',
-    '  l.last_identified AS last_identified,',
-    '  h.user_hashes AS user_hashes',
+    '  p.visitor AS visitor,',
+    '  p.user_id AS user_id,',
+    '  p.last_identified AS last_identified,',
+    '  p.user_hashes AS user_hashes',
     'FROM (',
     '  SELECT',
-    '    ix.anonymous_id AS visitor,',
-    '    ix.user_id AS user_id,',
-    '    max(ix.occurred_at) AS last_identified',
-    '  FROM events_raw AS ix',
-    '  WHERE ix.site_id = {site_id:UUID}',
-    "    AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "    AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "    AND ix.type = 'identify'",
-    "    AND ix.user_id != ''",
-    "    AND ix.anonymous_id != ''",
-    '    AND ix.user_id IN (',
-    indentSql(OWN_IDENTIFY_HASHES, '      '),
-    '    )',
-    '  GROUP BY visitor, user_id',
-    ') AS l',
-    'INNER JOIN (',
-    '  SELECT hx.anonymous_id AS anonymous_id, uniqExact(hx.user_id) AS user_hashes',
-    '  FROM events_raw AS hx',
-    '  WHERE hx.site_id = {site_id:UUID}',
-    "    AND hx.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "    AND hx.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "    AND hx.type = 'identify'",
-    "    AND hx.user_id != ''",
-    '    AND hx.anonymous_id IN (',
-    '      SELECT lx.anonymous_id FROM events_raw AS lx',
-    '      WHERE lx.site_id = {site_id:UUID}',
-    "        AND lx.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "        AND lx.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "        AND lx.type = 'identify'",
-    '        AND lx.user_id IN (',
-    indentSql(OWN_IDENTIFY_HASHES, '          '),
-    '        )',
-    '    )',
-    '  GROUP BY anonymous_id',
-    ') AS h ON h.anonymous_id = l.visitor',
+    '    g.visitor AS visitor,',
+    '    g.user_id AS user_id,',
+    '    g.last_identified AS last_identified,',
+    '    count() OVER (PARTITION BY g.visitor) AS user_hashes,',
+    '    max(g.own) OVER (PARTITION BY g.user_id) AS own',
+    '  FROM (',
+    '    SELECT',
+    '      ix.anonymous_id AS visitor,',
+    '      ix.user_id AS user_id,',
+    '      max(ix.occurred_at) AS last_identified,',
+    '      toUInt8(ix.anonymous_id = {visitor:String}',
+    "        AND ({context:String} = ''",
+    `          OR lower(hex(SHA256(concat('${IDENTITY_CONTEXT_PREFIX}', ix.user_id)))) = {context:String})) AS own`,
+    '    FROM events_raw AS ix',
+    '    WHERE ix.site_id = {site_id:UUID}',
+    "      AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    "      AND ix.type = 'identify'",
+    "      AND ix.user_id != ''",
+    "      AND ix.anonymous_id != ''",
+    '    GROUP BY ix.anonymous_id, ix.user_id',
+    '  ) AS g',
+    ') AS p',
+    'WHERE p.own = 1',
     // The asked-for id first, so the cap can never drop it; then the newest links.
     'ORDER BY (visitor = {visitor:String}) DESC, last_identified DESC, visitor ASC, user_id ASC',
     // One past the cap, so the gateway can say the set was cut.
@@ -2943,6 +2937,7 @@ const visitorProfileSummaryOperation = defineOperation({
   summary: "One visitor's identity summary and first touch over a range.",
   requiresSiteScope: true,
   allowRawEvents: true,
+  admission: 'heavy',
   params: profileSetSchema,
   sql: [
     'SELECT',
@@ -2989,6 +2984,7 @@ const visitorTimelineOperation = defineOperation({
   summary: "One visitor's page views and events over a range, newest first.",
   requiresSiteScope: true,
   allowRawEvents: true,
+  admission: 'heavy',
   params: profileSetSchema,
   sql: [
     'SELECT',
@@ -5394,6 +5390,7 @@ function defineLifetimeValueSummary(filtered: boolean): QueryOperation {
       'Customers whose first payment is in a range: revenue to date, median, orders, lifetime, subscribers, MRR, and what was left out.',
     requiresSiteScope: true,
     allowRawEvents: filtered,
+    ...(filtered ? { admission: 'heavy' as const } : {}),
     params: filtered ? filteredLifetimeValueParams({}) : lifetimeValueRangeParams,
     sql: [
       'SELECT',
@@ -5500,6 +5497,7 @@ function defineLifetimeValueAcquisition(definition: {
     summary: `Customers whose first payment is in a range, and their revenue to date, per first-touch ${definition.slug}.`,
     requiresSiteScope: true,
     allowRawEvents: filtered,
+    ...(filtered ? { admission: 'heavy' as const } : {}),
     params: filtered
       ? filteredLifetimeValueParams({
           limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
@@ -5574,6 +5572,7 @@ function defineLifetimeValueTouchTuples(filtered: boolean): QueryOperation {
       'Customers whose first payment is in a range, and their revenue to date, per first-touch referrer x utm source x utm medium.',
     requiresSiteScope: true,
     allowRawEvents: filtered,
+    ...(filtered ? { admission: 'heavy' as const } : {}),
     params: filtered
       ? filteredLifetimeValueParams({
           limit: z.number().int().min(1).max(TOP_N_MAX).default(TOP_N_DEFAULT),
@@ -5632,6 +5631,7 @@ function defineLifetimeValueCohorts(filtered: boolean): QueryOperation {
       'Revenue per first-payment month and month since, in the site timezone, with the paying customers of each month.',
     requiresSiteScope: true,
     allowRawEvents: filtered,
+    ...(filtered ? { admission: 'heavy' as const } : {}),
     params: z
       .strictObject({
         site_id: z.uuid(),

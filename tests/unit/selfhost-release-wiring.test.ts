@@ -525,7 +525,8 @@ describe('the slim backend stage', () => {
  * environment for that service, set or mentioned in a comment.
  */
 describe('the optional settings 0.12.0 added', () => {
-  const FAMILIES = /^(ALERTS_|IDENTIFY_LOOKUP_|QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY$)/
+  const FAMILIES =
+    /^(ALERTS_|IDENTIFY_LOOKUP_|QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY$|QUERY_HEAVY_MAX_CONCURRENCY$)/
   const EXAMPLE: Record<string, string> = {
     api: 'api',
     worker: 'worker',
@@ -666,4 +667,74 @@ describe('the incomplete-publication warning in the release summary', () => {
     // run (or a matrix failure, already warned about), not a failure.
     expect(condition).toContain('needs.clickhouse-policy.result }}" = "failure"')
   })
+})
+
+/**
+ * What one dashboard read may take from ClickHouse.
+ *
+ * The `oa_read` profile used to carry an execution time and a result-row cap
+ * and nothing else, so a read inherited the server's defaults: no memory
+ * ceiling and a thread per core. On the one small host a self-hosted install
+ * is, a single visitor search was bounded only by the container, and what
+ * ended it was the kernel killing the server. The entrypoint renders the
+ * ceilings, every install gets them, and an operator can find the three knobs
+ * wherever they set ClickHouse's environment.
+ *
+ * `release.yml` boots the published image and reads the same four settings
+ * back from the server; this is the half that runs on every commit.
+ */
+describe('the read ceilings on the oa_read profile', () => {
+  const ENTRYPOINT = read('infra/selfhost/clickhouse/oa-entrypoint.sh')
+  const profile = /<profiles>[\s\S]*?<oa_read>([\s\S]*?)<\/oa_read>/.exec(ENTRYPOINT)?.[1] ?? ''
+  const KNOBS = [
+    'OA_CLICKHOUSE_READ_MAX_THREADS',
+    'OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE',
+    'OA_CLICKHOUSE_READ_SPILL_BYTES',
+  ]
+
+  it('renders a thread count, a memory ceiling and both spill thresholds', () => {
+    expect(profile).toContain('<max_threads>${OA_CLICKHOUSE_READ_MAX_THREADS}</max_threads>')
+    expect(profile).toContain(
+      '<max_memory_usage>${OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE}</max_memory_usage>',
+    )
+    for (const setting of [
+      'max_bytes_before_external_group_by',
+      'max_bytes_before_external_sort',
+    ]) {
+      expect(profile).toContain(`<${setting}>\${OA_CLICKHOUSE_READ_SPILL_BYTES}</${setting}>`)
+    }
+  })
+
+  it('defaults them for a small host, and refuses a value that is not a number', () => {
+    expect(ENTRYPOINT).toContain('"${OA_CLICKHOUSE_READ_MAX_THREADS:-2}"')
+    expect(ENTRYPOINT).toContain('"${OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE:-600000000}"')
+    expect(ENTRYPOINT).toContain('"${OA_CLICKHOUSE_READ_SPILL_BYTES:-250000000}"')
+    // The spill thresholds have to sit under the ceiling or nothing spills.
+    expect(250_000_000).toBeLessThan(600_000_000)
+    expect(ENTRYPOINT).toMatch(/\*\[!0-9\]\*\)/)
+  })
+
+  it('keeps an XML comment in the profile free of a double hyphen', () => {
+    // The server refuses a users.d file it cannot parse, and that took the
+    // hosted ClickHouse down once.
+    for (const comment of matchAll(profile, /<!--([\s\S]*?)-->/g)) {
+      expect(comment).not.toContain('--')
+    }
+  })
+
+  for (const knob of KNOBS) {
+    it(`names ${knob} in env/clickhouse.env.example and in both blueprints`, () => {
+      expect(read('infra/selfhost/env/clickhouse.env.example')).toContain(knob)
+      for (const file of [
+        'infra/selfhost/docker-compose.coolify.yml',
+        'infra/selfhost/dokploy/docker-compose.yml',
+      ]) {
+        const block =
+          /\n {2}clickhouse:\n([\s\S]*?)(?=\n {2}[a-z][a-z0-9-]*:\n|\n[a-z]+:\n|$)/.exec(
+            read(file),
+          )?.[1] ?? ''
+        expect(block, file).toContain(`${knob}:`)
+      }
+    })
+  }
 })

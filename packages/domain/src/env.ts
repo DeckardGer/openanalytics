@@ -706,6 +706,16 @@ const serviceSchemas = {
     // own timeout instead of being refused. An engineering value, measured on
     // a 1.5 GB ClickHouse, not a gate item.
     QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(1_024).default(2),
+    // And how many may be heavy reads at once: the visitor search, the profile
+    // reads, the funnels and the filtered lifetime-value family. Each
+    // aggregates the raw events of its whole range per visitor, and most are
+    // never cached, so behind the door limit alone sixteen of them could run
+    // together. A separate limiter from the one above: a profile does not
+    // queue behind a dashboard's new-vs-returning burst, and the two together
+    // are four reads of at most the oa_read profile's per-read memory ceiling
+    // (infra/selfhost/clickhouse/oa-entrypoint.sh). The rest wait inside the
+    // request's own timeout. An engineering value, not a gate item.
+    QUERY_HEAVY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(1_024).default(2),
     QUERY_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).optional(),
 
     // ClickHouse-side cost guards applied to every rollup read (plan Milestone 7

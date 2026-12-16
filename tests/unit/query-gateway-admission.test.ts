@@ -12,6 +12,7 @@ import type {
   ClickHouseReader,
 } from '../../apps/query-gateway/src/clickhouse.ts'
 import { createAdmission } from '../../apps/query-gateway/src/limits.ts'
+import { QUERY_OPERATIONS } from '../../apps/query-gateway/src/operations.ts'
 import { InMemoryNonceStore } from '../../apps/query-gateway/src/nonce-store.ts'
 
 /**
@@ -270,5 +271,92 @@ describe('the gateway admits visitor lookups a few at a time', () => {
     expect(((await b.json()) as { error: { code: string } }).error.code).toBe('SERVICE_UNAVAILABLE')
     expect(performance.now() - startedAt).toBeLessThan(1_000)
     expect(reader.running.length).toBeLessThanOrEqual(2)
+  })
+})
+
+/**
+ * The person-level reads and the funnels.
+ *
+ * A visitor search, a profile and a funnel aggregate `events_raw` over the
+ * whole range, per visitor, and most of them are never cached. Behind the door
+ * limit alone sixteen could run at once; on the single small host a self-hosted
+ * install is, that is sixteen times a read whose memory is the range's
+ * visitors. They have a class of their own and its own, smaller, limit.
+ */
+describe('the gateway admits heavy reads a few at a time', () => {
+  const HEAVY = [
+    'analytics.visitor_search',
+    'analytics.visitor_search_filtered',
+    'analytics.visitor_identity',
+    'analytics.visitor_profile',
+    'analytics.visitor_timeline',
+    'analytics.funnel_visitor',
+    'analytics.funnel_session',
+    'analytics.filtered_funnel_visitor',
+    'analytics.filtered_funnel_session',
+  ]
+
+  it('classes every person-level read, every funnel and every filtered lifetime-value read', () => {
+    const heavy = [...QUERY_OPERATIONS.values()]
+      .filter((operation) => operation.admissionClass({}) === 'heavy')
+      .map((operation) => operation.id)
+    const lifetime = [...QUERY_OPERATIONS.keys()].filter((id) =>
+      id.startsWith('analytics.filtered_lifetime_value_'),
+    )
+    expect(lifetime.length).toBeGreaterThan(0)
+    expect(new Set(heavy)).toEqual(new Set([...HEAVY, ...lifetime]))
+    // Whatever the filter set names: a filtered one that also asks for a
+    // visitor type is still one read, in this class.
+    for (const id of heavy) {
+      expect(QUERY_OPERATIONS.get(id)!.admissionClass({ vt_on: 1 }), id).toBe('heavy')
+    }
+  })
+
+  const search = (day: number) => ({
+    operation: 'analytics.visitor_search',
+    params: {
+      site_id: SITE,
+      from: `2026-07-${String(day).padStart(2, '0')}T00:00:00.000Z`,
+      to: `2026-07-${String(day + 7).padStart(2, '0')}T00:00:00.000Z`,
+    },
+  })
+
+  it('runs two at once by default and holds the third', async () => {
+    const { post, reader } = buildApp({})
+    const all = [post(search(1)), post(search(2)), post(search(3))]
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(reader.running).toHaveLength(2)
+    reader.releaseOne()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(reader.running).toHaveLength(3)
+    reader.releaseOne()
+    reader.releaseOne()
+    for (const response of await Promise.all(all)) expect(response.status).toBe(200)
+  })
+
+  it('has its own limit: a visitor lookup and an ordinary read go past a held one', async () => {
+    const { post, reader } = buildApp({
+      QUERY_HEAVY_MAX_CONCURRENCY: '1',
+      QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY: '1',
+    })
+    const first = post(search(1))
+    const second = post(search(2))
+    const lookup = post(split(1))
+    const other = post(filtered([{ dimension: 'country', operator: 'is', values: ['US'] }]))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    // One search runs, the other waits; the split and the plain read do not.
+    expect(reader.running).toHaveLength(3)
+    expect(reader.running.filter((query) => 'visitor_prefix' in query.parameters)).toHaveLength(1)
+
+    reader.releaseOne()
+    expect((await first).status).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(reader.running.filter((query) => 'visitor_prefix' in query.parameters)).toHaveLength(2)
+    reader.releaseOne()
+    reader.releaseOne()
+    reader.releaseOne()
+    for (const response of await Promise.all([second, lookup, other])) {
+      expect(response.status).toBe(200)
+    }
   })
 })

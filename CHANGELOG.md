@@ -32,7 +32,7 @@ take them.
 own in detail.**
 
 1. **Back up first** (`upgrade.sh` does), as for every migration.
-2. **Migrations run on the upgrade**, all additive: Postgres 0047–0060 and
+2. **Migrations run on the upgrade**, all additive: Postgres 0047–0063 and
    ClickHouse 0030–0035.
    - Postgres **0047–0055**: perierhq's, then this release's 0053 Search
      Console, 0054 server ingest and crawler ranges, 0055 visitor identity.
@@ -44,6 +44,10 @@ own in detail.**
      Each blocks writes (not reads) to that one table while it builds:
      seconds on most installs, a quiet hour on one with millions of charges.
    - Postgres **0060** adds the site-deletion vocabulary fence (milliseconds).
+   - Postgres **0061**, **0062** and **0063** each build one index for the
+     revenue alerts' lookups: two on `revenue_invoices` (a row per invoice;
+     milliseconds to seconds) and one on `revenue_objects`, which blocks
+     writes (not reads) to that table while it builds, as 0058 does.
    - ClickHouse **0030–0033**: perierhq's, then 0032 Search Console and 0033
      crawler hits.
    - ClickHouse **0034** (`revenue_events.checkout_reference`,
@@ -52,7 +56,8 @@ own in detail.**
      grant of their own; the recreate in step 3 is for 0030–0033's.
 3. **Recreate ClickHouse, do not restart it**, when upgrading from 0.11.1 or
    earlier, so its entrypoint renders the new grants (subscription lifecycle,
-   `search_console_rows`, `crawler_hits`). `upgrade.sh` and a platform
+   `search_console_rows`, `crawler_hits`) and the per-read ceilings of the
+   dashboard's user (see "Fixes before release"). `upgrade.sh` and a platform
    redeploy both recreate it.
 4. **Upgrade every service together**, as `upgrade.sh` does. If you roll by
    hand: the query gateway before or with the api, the collector before or
@@ -73,7 +78,10 @@ own in detail.**
      publish 8086, and have your own proxy, if any, refuse `/internal/*`.
    - Optional: `ALERTS_ENABLED`, `ALERTS_TELEGRAM_BOT_TOKEN`,
      `ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS` (api and worker);
-     `QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY` (gateway, default `2`);
+     `QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY` and
+     `QUERY_HEAVY_MAX_CONCURRENCY` (gateway, default `2` each);
+     `OA_CLICKHOUSE_READ_MAX_THREADS`, `OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE`
+     and `OA_CLICKHOUSE_READ_SPILL_BYTES` (ClickHouse; `2`, 600 MB, 250 MB);
      `IDENTIFY_LOOKUP_PORT`, `IDENTIFY_LOOKUP_HOSTNAME`,
      `IDENTIFY_LOOKUP_ALLOW_PUBLIC_URL`. Each service's example env and the
      Coolify and Dokploy blueprints list the ones that service reads.
@@ -1129,6 +1137,37 @@ Found in review of the release candidate, in features this release adds.
   predicate could still find which visitor matched a known order. A funnel
   saved before 0.12.0 with such a step answers 400 until edited.
 - **Site deletion targets: 86 → 87** (`alert_email_outbox`).
+- **A dashboard read has a ceiling in ClickHouse.** The `oa_read` profile
+  carried an execution time and a row cap and nothing else, so one read was
+  bounded only by the container. It now has 2 threads, 600 MB of memory, and
+  GROUP BY / ORDER BY state that moves to disk past 250 MB
+  (`OA_CLICKHOUSE_READ_MAX_THREADS`, `OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE`,
+  `OA_CLICKHOUSE_READ_SPILL_BYTES` on the ClickHouse container). A read that
+  needs more fails alone (`503` on that card, code 241 in ClickHouse's log)
+  instead of the kernel killing the server. Takes a container **recreate**,
+  which the upgrade is. Raise them on a host with more than 2 GB for
+  ClickHouse.
+- **Visitor search, profiles and funnels run two at a time.** They and
+  lifetime value under a filter aggregate the raw events of their whole
+  range, and ran behind the door limit alone (16). The gateway now gives them
+  their own limit, `QUERY_HEAVY_MAX_CONCURRENCY` (default `2`), and queues the
+  rest inside the request's timeout, as it does new-vs-returning reads.
+- **An idle worker asks Postgres less.** The alert delivery loop, the
+  Telegram connect poller and the subscription projection asked at a fixed
+  interval whether there was anything to do. They now wait longer after each
+  turn that found nothing. Measured over five minutes on a worker with one
+  site, one alert channel and nothing to do: 1,163 statements before, 891
+  after; the four loops this touches went from 330 to 59. What it costs: a
+  **Send test**, another worker's alert or a retry can wait up to 30 seconds
+  for an idle worker (an alert the worker itself records still goes at
+  once); connecting a Telegram chat starts within 15 seconds; the first
+  subscription movement after a quiet spell reaches the dashboard within two
+  minutes instead of thirty seconds.
+- **The revenue alert rule of a site with no payment provider reads
+  nothing.** It asks once every five minutes whether a provider has been
+  connected, where it read both fact tables every minute and wrote its state
+  every five. The first sale alert after connecting can be five minutes late;
+  nothing in between is skipped.
 
 #### Fixed
 
@@ -1223,6 +1262,22 @@ Found in review of the release candidate, in features this release adds.
   the old adapter; only a 0.12.0 backfill marks it done.
 - **Alerts' revenue indexes build outside the alerts migration**, so
   `sites` and `site_members` are no longer locked while they build.
+
+- **The revenue alerts' lookups use an index.** Every charge an alert rule
+  read was matched to its invoice by scanning every invoice of the site, and
+  every subscription found its product name by walking the site's charges.
+  Postgres 0061–0063 add the three indexes: on 5,000 invoices a page of 100
+  charges went from 44.6 ms and 499,900 discarded rows to 0.9 ms.
+- **The first-seen fill on upgrade no longer re-reads what it just wrote.**
+  It compared each month against every row the site already had, so a long
+  history was quadratic. A month the table holds nothing for is now written
+  straight from the session facts: a 400k-session site over eight months read
+  2.68M rows before and 0.91M after, for the same rows. Its statements also
+  keep to 600 MB and spill past 240 MB, instead of 1 GB.
+- **Opening a visitor profile reads the identify rows once, not five times**
+  (967,958 rows read before on 200k events, 200,000 after, the same answer).
+- **A projected batch of subscriptions or invoices is marked in one
+  statement** instead of up to 500.
 
 ## [0.11.1] - 2026-11-23 (perierhq fork)
 

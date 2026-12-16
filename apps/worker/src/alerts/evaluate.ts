@@ -148,6 +148,18 @@ const SOURCE_ENRICHMENT_DEADLINE_MS = 3 * MINUTE
  * walks more than a few minutes of facts it has already ruled out.
  */
 const CURSOR_IDLE_ADVANCE_MS = 5 * MINUTE
+/**
+ * How often a site with no payment provider is asked whether it has one now.
+ *
+ * The revenue rule is on by default, so every site with a channel has one,
+ * and most self-hosted sites have nothing connected. Such a rule has no
+ * charge and no subscription to find: it asks this one question and sleeps,
+ * where it used to read both fact tables every minute and write its cursors
+ * every five, for as long as the site existed. The first alert after a
+ * provider is connected is at most this late; nothing is missed, because no
+ * cursor moved while there was nothing to read.
+ */
+const REVENUE_UNCONNECTED_RECHECK_MS = 5 * MINUTE
 /** Facts read per kind per tick; a backlog drains a page a minute. */
 const FACT_LIMIT = 100
 /** Charges that may be held (awaiting a hint or a source) before the scan
@@ -518,6 +530,16 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
   const settings = parseAlertRuleSettings('revenue', ctx.rule.settings)
   const { site, now, rule } = ctx
   const state = rule.state
+  // No provider and nothing held from when there was one: nothing to read.
+  // A held charge keeps the rule reading until it is announced or dropped, so
+  // disconnecting a provider does not strand a sale that was waiting for its
+  // source.
+  if (readHeld(state['held']).length === 0 && !(await deps.store.hasRevenue(site.id))) {
+    return {
+      candidates: [],
+      nextEvaluationAt: new Date(now.getTime() + REVENUE_UNCONNECTED_RECHECK_MS),
+    }
+  }
   // The occurrence boundary: exactly the arming, never earlier.
   const occurredFrom = maxDate(rule.armedAt, new Date(now.getTime() - REVENUE_MAX_AGE_MS))
   const seenBefore = new Date(now.getTime() - REVENUE_SETTLE_MS)
@@ -1139,7 +1161,14 @@ export async function publishAlertBacklog(
 }
 
 export function startAlertsEvaluator(
-  deps: AlertsEvaluatorDeps & { readonly intervalMs?: number },
+  deps: AlertsEvaluatorDeps & {
+    readonly intervalMs?: number
+    /**
+     * Called after a tick that recorded at least one alert, so the delivery
+     * loop of this process looks at once instead of at its next idle turn.
+     */
+    readonly onRecorded?: () => void
+  },
 ): AlertsLoop {
   let running = false
   let stopped = false
@@ -1160,7 +1189,10 @@ export function startAlertsEvaluator(
       // Before the claim, so the gauges say how far behind this tick started.
       await publishAlertBacklog(deps, now)
       const result = await evaluateAlertsOnce(deps)
-      if (result.recorded > 0) deps.logger.info('alerts_evaluated', { ...result })
+      if (result.recorded > 0) {
+        deps.logger.info('alerts_evaluated', { ...result })
+        deps.onRecorded?.()
+      }
       if (now.getTime() - lastPrune > HOUR) {
         lastPrune = now.getTime()
         const pruned = await deps.store.prune({

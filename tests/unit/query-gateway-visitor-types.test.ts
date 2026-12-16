@@ -201,15 +201,29 @@ describe('admission', () => {
     )
   })
 
-  it('leaves every other read to the door limit', () => {
+  it('leaves every other read to the door limit, or to the heavy class it names itself', () => {
     const others = [...QUERY_OPERATIONS.values()].filter(
       (operation) =>
         !operation.sql.includes('{vt_on:UInt8}') && !operation.id.endsWith('visitor_types'),
     )
     expect(others.length).toBeGreaterThan(20)
-    for (const operation of others) {
-      expect(operation.admissionClass({}), operation.id).toBeNull()
-    }
+    // Never a visitor lookup. The person-level reads and the funnels have a
+    // class of their own (tests/unit/query-gateway-admission.test.ts names
+    // every member of it); everything else is the door limit alone.
+    const classes = new Map(others.map((operation) => [operation.id, operation.admissionClass({})]))
+    expect([...classes.values()]).not.toContain('visitor_lookup')
+    const heavy = [...classes].filter(([, admission]) => admission === 'heavy').map(([id]) => id)
+    expect(heavy.sort()).toEqual([
+      'analytics.funnel_session',
+      'analytics.funnel_visitor',
+      'analytics.visitor_identity',
+      'analytics.visitor_profile',
+      'analytics.visitor_search',
+      'analytics.visitor_timeline',
+    ])
+    expect([...classes.values()].filter((admission) => admission === null).length).toBe(
+      others.length - heavy.length,
+    )
   })
 })
 

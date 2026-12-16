@@ -72,6 +72,21 @@ import type { TelegramBot, TelegramBotResolver } from './telegram-bot.ts'
  */
 
 const IDLE_CHECK_MS = 5_000
+/**
+ * How long until the next look for a waiting code, by how many looks in a row
+ * found none: 5 s, 10 s, then 15 s. A code is typed into Telegram by a person
+ * who has just been shown it, and Telegram keeps the message until it is
+ * read, so the most this adds to connecting a chat is fifteen seconds before
+ * the poll that reads it begins. At a flat 5 s an install where nobody is
+ * connecting anything asked Postgres twelve times a minute.
+ */
+const IDLE_CHECK_STEPS_MS = [IDLE_CHECK_MS, IDLE_CHECK_MS * 2, IDLE_CHECK_MS * 3] as const
+/**
+ * How often a deployment with no usable bot is asked whether it has one now.
+ * The api refuses to create a link code without a bot, so until there is one
+ * there is no code to look for and the table is not read at all.
+ */
+const NO_BOT_CHECK_MS = IDLE_CHECK_MS * 6
 const LONG_POLL_SECONDS = 20
 const CONFLICT_BACKOFF_MS = 60_000
 /** Longer than one long poll and its client deadline; renewed before each poll. */
@@ -289,6 +304,10 @@ export function createTelegramPoller(deps: TelegramLinkDeps): TelegramPoller {
   /** The bot whose lease this process last took, to release when idle. */
   let leased: string | null = null
   const failures = new Map<number, number>()
+  /** Whether the last answer about the bot was that there is one. */
+  let botKnown = false
+  /** Looks in a row that found no code waiting. */
+  let idleTurns = 0
 
   const release = async (): Promise<void> => {
     if (leased === null) return
@@ -309,15 +328,29 @@ export function createTelegramPoller(deps: TelegramLinkDeps): TelegramPoller {
 
   const turn = async (signal?: AbortSignal): Promise<TelegramPollTurn> => {
     const now = clock()
+    if (!botKnown) {
+      // No bot the last time anyone looked: no code can be waiting, so only
+      // the bot is asked about (the environment, or one stored setting).
+      if ((await deps.telegram()) === null) {
+        await release()
+        return { waitMs: NO_BOT_CHECK_MS, outcome: 'no_bot', connected: 0 }
+      }
+      botKnown = true
+    }
     if (!(await deps.store.hasPending(now))) {
       // Nothing to connect: hold no request to Telegram and no lease.
       await release()
-      return { waitMs: IDLE_CHECK_MS, outcome: 'idle', connected: 0 }
+      const waitMs = IDLE_CHECK_STEPS_MS[Math.min(idleTurns, IDLE_CHECK_STEPS_MS.length - 1)]
+      idleTurns += 1
+      return { waitMs: waitMs ?? IDLE_CHECK_MS, outcome: 'idle', connected: 0 }
     }
+    idleTurns = 0
     const bot = await deps.telegram()
     if (bot === null) {
+      // The bot was removed while a code waited.
+      botKnown = false
       await release()
-      return { waitMs: IDLE_CHECK_MS * 6, outcome: 'no_bot', connected: 0 }
+      return { waitMs: NO_BOT_CHECK_MS, outcome: 'no_bot', connected: 0 }
     }
     if (leased !== null && leased !== bot.botId) await release()
     const lease = await deps.store.acquireLease({

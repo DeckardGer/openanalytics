@@ -546,47 +546,55 @@ export async function listUnprojectedRevenueInvoices(
     .limit(input.limit)
 }
 
-/** Mark projected heads, guarded so a concurrent bump stays due. */
-export async function markRevenueSubscriptionsProjected(
-  db: Executor,
-  input: { readonly marks: readonly { readonly id: string; readonly version: number }[] },
-): Promise<{ readonly marked: number }> {
-  let marked = 0
-  for (const mark of input.marks) {
-    const updated = await db
-      .update(revenueSubscriptions)
-      .set({ projectedVersion: mark.version })
-      .where(
-        and(
-          eq(revenueSubscriptions.id, mark.id),
-          lt(revenueSubscriptions.projectedVersion, mark.version),
-          sql`${revenueSubscriptions.version} >= ${mark.version}`,
-        ),
-      )
-      .returning({ id: revenueSubscriptions.id })
-    marked += updated.length
+type ProjectionMark = { readonly id: string; readonly version: number }
+
+/**
+ * The batch as one jsonb parameter, for `jsonb_to_recordset`. One mark per
+ * row: were an id ever named twice, the higher version is the one a row at a
+ * time would have ended on.
+ */
+function marksJson(marks: readonly ProjectionMark[]): string {
+  const byId = new Map<string, number>()
+  for (const mark of marks) {
+    byId.set(mark.id, Math.max(byId.get(mark.id) ?? 0, mark.version))
   }
-  return { marked }
+  return JSON.stringify([...byId].map(([id, version]) => ({ id, version })))
 }
 
+/**
+ * Mark projected heads, guarded so a concurrent bump stays due.
+ *
+ * One statement for the batch. The guards are evaluated per row, exactly as
+ * the one-UPDATE-per-mark loop this replaces did: a mark never moves
+ * `projected_version` backwards, and never past the version the row is at.
+ */
+export async function markRevenueSubscriptionsProjected(
+  db: Executor,
+  input: { readonly marks: readonly ProjectionMark[] },
+): Promise<{ readonly marked: number }> {
+  if (input.marks.length === 0) return { marked: 0 }
+  const result = await db.execute(sql`
+    UPDATE ${revenueSubscriptions} AS s
+       SET projected_version = m.version
+      FROM jsonb_to_recordset(${marksJson(input.marks)}::jsonb) AS m(id uuid, version bigint)
+     WHERE s.id = m.id AND s.projected_version < m.version AND s.version >= m.version
+    RETURNING s.id
+  `)
+  return { marked: result.rows.length }
+}
+
+/** As `markRevenueSubscriptionsProjected`, for invoice hints. */
 export async function markRevenueInvoicesProjected(
   db: Executor,
-  input: { readonly marks: readonly { readonly id: string; readonly version: number }[] },
+  input: { readonly marks: readonly ProjectionMark[] },
 ): Promise<{ readonly marked: number }> {
-  let marked = 0
-  for (const mark of input.marks) {
-    const updated = await db
-      .update(revenueInvoices)
-      .set({ projectedVersion: mark.version })
-      .where(
-        and(
-          eq(revenueInvoices.id, mark.id),
-          lt(revenueInvoices.projectedVersion, mark.version),
-          sql`${revenueInvoices.version} >= ${mark.version}`,
-        ),
-      )
-      .returning({ id: revenueInvoices.id })
-    marked += updated.length
-  }
-  return { marked }
+  if (input.marks.length === 0) return { marked: 0 }
+  const result = await db.execute(sql`
+    UPDATE ${revenueInvoices} AS i
+       SET projected_version = m.version
+      FROM jsonb_to_recordset(${marksJson(input.marks)}::jsonb) AS m(id uuid, version bigint)
+     WHERE i.id = m.id AND i.projected_version < m.version AND i.version >= m.version
+    RETURNING i.id
+  `)
+  return { marked: result.rows.length }
 }

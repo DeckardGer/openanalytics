@@ -132,6 +132,9 @@ export function createApp(deps: AppDeps) {
           visitor_lookup: createAdmission({
             maxConcurrent: deps.env.QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY,
           }),
+          heavy: createAdmission({
+            maxConcurrent: deps.env.QUERY_HEAVY_MAX_CONCURRENCY,
+          }),
         },
         ...(cache ? { cache } : {}),
       }),

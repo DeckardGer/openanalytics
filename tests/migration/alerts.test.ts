@@ -105,6 +105,16 @@ describeIfPostgres('alerts (migration 0057)', () => {
     return siteId
   }
 
+  /** A live payment-provider connection, as the revenue rule looks for one. */
+  const connectProvider = async (siteId: string): Promise<void> => {
+    await pool.query(
+      `INSERT INTO revenue_credentials
+         (id, site_id, provider, encrypted_api_key, key_version, api_key_last4, webhook_token, created_by_user_id)
+       VALUES ($1, $2, 'stripe', $3, 'k1', '4242', $4, $5)`,
+      [newId(), siteId, CIPHERTEXT, `whk_${newId()}`, ownerId],
+    )
+  }
+
   const addMember = async (siteId: string, role: 'admin' | 'viewer'): Promise<string> => {
     const userId = await makeUser()
     await pool.query(
@@ -840,6 +850,128 @@ describeIfPostgres('alerts (migration 0057)', () => {
     expect(await page((second[0] as (typeof second)[number]).cursor)).toEqual([])
   })
 
+  /**
+   * The revenue rule's two lookups, as Postgres plans them (0061 to 0063).
+   *
+   * Each charge on a page is joined to its invoice hint by charge id, by order
+   * or by invoice id, and each subscription borrows the product name of its
+   * newest charge. Neither had an index to do it with: a page of 100 charges
+   * over 5,000 invoices discarded 499,900 rows. The statements are the
+   * repository's own, planned rather than run, so an index whose predicate
+   * the statement does not imply, or an arm nothing covers, shows here.
+   */
+  it('finds a charge’s invoice and a subscription’s charge through an index', async () => {
+    const siteId = await makeSite()
+    // Enough rows that a scan of the table per row is plainly the worse plan.
+    await pool.query(
+      `INSERT INTO revenue_objects (id, site_id, provider, object_id, object_kind, snapshot_at, payload_hash, normalized, first_seen_at, updated_at)
+       SELECT gen_random_uuid(), $1, 'stripe', 'ch_plan_' || g, 'charge', now(), 'h',
+              jsonb_build_object('status', 'succeeded', 'currency', 'usd', 'gross_minor', 4900,
+                'occurred_at', (now() - make_interval(mins => g))::text, 'product_name', 'Pro',
+                'subscription_id', 'sub_plan_' || (g % 1000), 'order_id', 'pi_plan_' || g),
+              now() - make_interval(mins => g), now() - make_interval(mins => g)
+         FROM generate_series(1, 3000) g`,
+      [siteId],
+    )
+    await pool.query(
+      `INSERT INTO revenue_invoices (id, site_id, provider, invoice_id, subscription_id, billing_reason, order_id, charge_id, occurred_at)
+       SELECT gen_random_uuid(), $1, 'stripe', 'in_plan_' || g, 'sub_plan_' || (g % 1000), 'subscription_cycle',
+              CASE WHEN g % 3 = 0 THEN '' ELSE 'pi_plan_' || g END,
+              CASE WHEN g % 5 = 0 THEN '' ELSE 'ch_plan_' || g END,
+              now() - make_interval(mins => g)
+         FROM generate_series(1, 3000) g`,
+      [siteId],
+    )
+    await pool.query(
+      `INSERT INTO revenue_subscriptions (id, site_id, provider, subscription_id, snapshot_at, payload_hash, normalized, first_seen_at, updated_at)
+       SELECT gen_random_uuid(), $1, 'stripe', 'sub_plan_' || g, now(), 'h',
+              jsonb_build_object('status', 'active', 'currency', 'usd'),
+              now() - make_interval(mins => g), now() - make_interval(mins => g)
+         FROM generate_series(0, 999) g`,
+      [siteId],
+    )
+    await pool.query('ANALYZE revenue_objects')
+    await pool.query('ANALYZE revenue_invoices')
+    await pool.query('ANALYZE revenue_subscriptions')
+
+    /** The plan of whatever statement `read` sends, instead of its rows. */
+    const planOf = async (read: (executor: Database) => Promise<unknown>): Promise<string> => {
+      const lines: string[] = []
+      const dialect = (
+        db as unknown as {
+          dialect: { sqlToQuery(query: unknown): { sql: string; params: unknown[] } }
+        }
+      ).dialect
+      await read({
+        execute: async (query: unknown) => {
+          const { sql, params } = dialect.sqlToQuery(query)
+          const result = await pool.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params)
+          lines.push(...result.rows.map((row) => row['QUERY PLAN']))
+          return { rows: [] }
+        },
+      } as unknown as Database)
+      return lines.join('\n')
+    }
+
+    const now = new Date()
+    const charges = await planOf((executor) =>
+      listAlertCharges(executor, {
+        siteId,
+        after: alertFactCursorAt(new Date(now.getTime() - 30 * 86_400_000)),
+        seenBefore: now,
+        occurredFrom: new Date(now.getTime() - 30 * 86_400_000),
+        limit: 100,
+      }),
+    )
+    // All three arms of the lookup, and no pass over the invoices.
+    expect(charges).toContain('revenue_invoices_charge_idx')
+    expect(charges).toContain('revenue_invoices_order_idx')
+    expect(charges).toContain('revenue_invoices_site_invoice_key')
+    expect(charges).not.toMatch(/Seq Scan on revenue_invoices/)
+
+    const subscriptions = await planOf((executor) =>
+      listAlertSubscriptions(executor, {
+        siteId,
+        after: alertFactCursorAt(new Date(now.getTime() - 30 * 86_400_000)),
+        updatedBefore: now,
+        limit: 100,
+      }),
+    )
+    expect(subscriptions).toContain('revenue_objects_subscription_charge_idx')
+    expect(subscriptions).not.toMatch(/Seq Scan on revenue_objects/)
+
+    // And the answers are the ones the lookups had before: a charge whose
+    // invoice names it by charge id, one found by its order alone, and a
+    // subscription's product name from its newest charge.
+    const page = await listAlertCharges(db, {
+      siteId,
+      after: alertFactCursorAt(new Date(now.getTime() - 30 * 86_400_000)),
+      seenBefore: now,
+      occurredFrom: new Date(now.getTime() - 30 * 86_400_000),
+      limit: 3000,
+    })
+    const byId = new Map(page.map((fact) => [fact.objectId, fact]))
+    expect(byId.get('ch_plan_1')).toMatchObject({
+      hasInvoice: true,
+      invoiceSubscriptionId: 'sub_plan_1',
+    })
+    // g = 5: no charge id on the invoice, found by the order.
+    expect(byId.get('ch_plan_5')).toMatchObject({
+      hasInvoice: true,
+      invoiceSubscriptionId: 'sub_plan_5',
+    })
+    // g = 15: neither a charge id nor an order on the invoice. No hint.
+    expect(byId.get('ch_plan_15')).toMatchObject({ hasInvoice: false })
+    const heads = await listAlertSubscriptions(db, {
+      siteId,
+      after: alertFactCursorAt(new Date(now.getTime() - 30 * 86_400_000)),
+      updatedBefore: now,
+      limit: 5,
+    })
+    expect(heads.length).toBe(5)
+    for (const head of heads) expect(head.productName).toBe('Pro')
+  })
+
   it('reads subscription heads by the same kind of cursor', async () => {
     const siteId = await makeSite()
     const now = new Date()
@@ -1200,9 +1332,76 @@ describeIfPostgres('alerts (migration 0057)', () => {
     expect(backlog.evaluationLagSeconds).toBeGreaterThan(0)
   })
 
+  it('reads no revenue facts for a site with no provider, and starts when one is connected', async () => {
+    const siteId = await makeSite()
+    await webhookChannel(siteId, true)
+    const armed = (await listAlertRules(db, siteId)).find((r) => r.kind === 'revenue')?.armedAt
+    const base = (armed ?? new Date()).getTime()
+    await insertCharge(siteId, 'ch_before_connect', {
+      occurredAt: new Date(base + 30_000),
+      firstSeenAt: new Date(base + 60_000).toISOString(),
+    })
+    const reads = { charges: 0, subscriptions: 0 }
+    const tick = async (now: Date) => {
+      const real = createAlertsEvaluatorStore(db)
+      return await evaluateAlertsOnce({
+        store: {
+          ...real,
+          claim: (input) => claimDueAlertRules(db, { ...input, siteId }),
+          charges: async (input) => {
+            reads.charges += 1
+            return await real.charges(input)
+          },
+          subscriptions: async (input) => {
+            reads.subscriptions += 1
+            return await real.subscriptions(input)
+          },
+        },
+        reader: undefined,
+        logger: createCapturedLogger().logger,
+        appBaseUrl: undefined,
+        now: () => now,
+      })
+    }
+    const revenueRule = async () =>
+      (await listAlertRules(db, siteId)).find((r) => r.kind === 'revenue')
+    const sales = async () =>
+      Number(
+        (
+          await pool.query<{ n: string }>(
+            `SELECT count(*)::text AS n FROM alert_events WHERE site_id = $1 AND event = 'sale'`,
+            [siteId],
+          )
+        ).rows[0]?.n,
+      )
+
+    const first = new Date(base + 10 * 60_000)
+    await tick(first)
+    expect(reads).toEqual({ charges: 0, subscriptions: 0 })
+    expect(await sales()).toBe(0)
+    // No cursor written, and not due again for five minutes.
+    expect((await revenueRule())?.state).toEqual({})
+    const next = (
+      await pool.query<{ at: Date }>(
+        `SELECT next_evaluation_at AS at FROM alert_rules WHERE site_id = $1 AND kind = 'revenue'`,
+        [siteId],
+      )
+    ).rows[0]?.at
+    expect(next?.getTime()).toBe(first.getTime() + 5 * 60_000)
+
+    await connectProvider(siteId)
+    await tick(new Date(first.getTime() + 5 * 60_000))
+    expect(reads.charges).toBe(1)
+    // Nothing was skipped past while there was no provider.
+    expect(await sales()).toBe(1)
+  })
+
   it('drains 101 charges of one timestamp through the real evaluator, across a restart', async () => {
     const siteId = await makeSite()
     await webhookChannel(siteId, true)
+    // Charges come from a connected provider, and the rule of a site without
+    // one reads none.
+    await connectProvider(siteId)
     const armed = (await listAlertRules(db, siteId)).find((r) => r.kind === 'revenue')?.armedAt
     const base = (armed ?? new Date()).getTime()
     // One sync batch a minute after the rule was armed, one timestamp for all.

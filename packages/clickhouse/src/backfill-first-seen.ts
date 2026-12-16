@@ -60,8 +60,29 @@ import { readBackfillLedger, recordBackfill } from './backfill-ledger.ts'
  *
  * The facts are partitioned by the month of `session_start`, so a statement
  * reads one site's sessions of one month, and its memory is that month's
- * visitors rather than every visitor the site ever had (the aggregation spills
- * to disk past half the ceiling).
+ * visitors rather than every visitor the site ever had (the sort and the
+ * aggregation spill to disk well under the ceiling).
+ *
+ * ## A month the table holds nothing for is copied, not compared
+ *
+ * `visitor_first_seen` is ordered by identity, so "the rows of this month" is
+ * not a range of it: the comparison reads every row the site has, once per
+ * month. On the upgrade this fill exists for, that made it quadratic — each
+ * month re-read everything the months before it had just written (measured:
+ * 2.68M rows read to fill a 400k-session site over eight months).
+ *
+ * So the site's rows are counted per month once, under the lease, before
+ * anything is written. A month with no row has nothing to compare against and
+ * nothing that could be stale: every identity its facts carry is missing, and
+ * the fill writes them straight from the facts (`firstSeenBulkSelect`), the
+ * same rows the comparison would have produced. Only a month that already
+ * holds rows — a second run, a repair, or the sessions the view wrote since
+ * the migration — is compared.
+ *
+ * A row the view writes into such a month after the count changes nothing:
+ * the copy is last-writer-wins on the fact version like every other write
+ * here, and a row written by the view under the contract of 0035 is never the
+ * stale kind.
  *
  * ## The ledger
  *
@@ -207,6 +228,59 @@ export function firstSeenBySiteSelect(siteId: string): string {
   ].join('\n')
 }
 
+/**
+ * What a site and month with no row in the table are owed: one row per stable
+ * identity of the latest live version of every session — exactly the rows
+ * `firstSeenDiffSelect` calls missing when nothing is held. One pass over the
+ * month's facts, and the table is not read at all.
+ */
+export function firstSeenBulkSelect(siteId: string, window: FirstSeenWindow): string {
+  return [
+    `SELECT ${FIRST_SEEN_IDENTITY_HASHES} AS identity_hash, f.session_id AS session_id,`,
+    '       f.version AS version, f.session_start AS session_start',
+    '  FROM (',
+    indent(latestFacts(siteId, window), '    '),
+    '  ) AS f',
+    ` WHERE f.retracted = 0 AND ${FIRST_SEEN_WHERE}`,
+  ].join('\n')
+}
+
+/** How many rows `firstSeenBulkFillStatement` would write. */
+export function firstSeenBulkCount(siteId: string, window: FirstSeenWindow): string {
+  return [
+    'SELECT count() AS missing, 0 AS stale',
+    'FROM (',
+    indent(firstSeenBulkSelect(siteId, window), '  '),
+    ') AS b',
+  ].join('\n')
+}
+
+/** Write a month the table holds nothing for, straight from the facts. */
+export function firstSeenBulkFillStatement(siteId: string, window: FirstSeenWindow): string {
+  const { site } = bounds(siteId, window)
+  return [
+    `INSERT INTO ${VISITOR_FIRST_SEEN_TABLE}`,
+    '  (site_id, identity_hash, session_id, version, session_start, retracted)',
+    `SELECT ${site}, b.identity_hash, b.session_id, b.version, b.session_start, 0`,
+    'FROM (',
+    indent(firstSeenBulkSelect(siteId, window), '  '),
+    ') AS b',
+  ].join('\n')
+}
+
+/**
+ * The months of `session_start` the table holds any row for, for one site, as
+ * window starts. One pass over the site's rows, reading one column.
+ */
+export function firstSeenHeldMonths(siteId: string): string {
+  if (!UUID.test(siteId)) throw new RangeError('site id must be a UUID')
+  return [
+    "SELECT DISTINCT formatDateTime(toStartOfMonth(fsx.session_start), '%F 00:00:00.000') AS from",
+    `  FROM ${VISITOR_FIRST_SEEN_TABLE} AS fsx`,
+    ` WHERE fsx.site_id = toUUID('${siteId}')`,
+  ].join('\n')
+}
+
 const MISSING = 'g.wanted = 1 AND (g.held = 0 OR g.have_version < g.want_version)'
 const STALE = 'g.wanted = 0 AND g.held = 1 AND g.have_retracted = 0'
 
@@ -313,7 +387,11 @@ export interface BackfillFirstSeenOptions {
   readonly ifNeeded?: boolean
   /** Only these sites. Default: every site with a stored session fact. */
   readonly sites?: readonly string[]
-  /** Per-statement memory ceiling. Default 1 GB. */
+  /**
+   * Per-statement memory ceiling. Default 600 MB: the fill runs beside live
+   * reads and ingest on a host whose ClickHouse may have 2 GB in all. Sorts
+   * and aggregations spill to disk at four tenths of it.
+   */
   readonly maxMemoryBytes?: number
   /**
    * The most one statement may run, in seconds. Default 300. The lease is
@@ -364,7 +442,8 @@ export async function firstSeenFillRecorded(client: ClickHouseClient): Promise<b
 export async function backfillFirstSeen(
   options: BackfillFirstSeenOptions,
 ): Promise<BackfillFirstSeenResult> {
-  const maxMemory = options.maxMemoryBytes ?? 1_000_000_000
+  const maxMemory = options.maxMemoryBytes ?? 600_000_000
+  const spill = String(Math.floor(maxMemory * 0.4))
   const statementSeconds = options.statementSeconds ?? 300
   const client = createClient({
     url: options.url,
@@ -375,7 +454,9 @@ export async function backfillFirstSeen(
       async_insert: 0,
       wait_for_async_insert: 1,
       max_memory_usage: String(maxMemory),
-      max_bytes_before_external_group_by: String(Math.floor(maxMemory / 2)),
+      max_bytes_before_external_group_by: spill,
+      // Every statement sorts the month's fact versions to take the latest.
+      max_bytes_before_external_sort: spill,
       // This runs beside live reads on a small host.
       max_threads: 2,
       max_insert_threads: '1',
@@ -488,7 +569,34 @@ async function run(
             ).json<FirstSeenWindow>()
           : []
 
+      // Which months the table already holds rows for, read once and before
+      // anything is written. Every other month is copied instead of compared.
+      const held =
+        skip === null && windows.length > 0
+          ? new Set(
+              (
+                await (
+                  await client.query({
+                    query: firstSeenHeldMonths(siteId),
+                    format: 'JSONEachRow',
+                  })
+                ).json<{ from: string }>()
+              ).map((row) => row.from),
+            )
+          : new Set<string>()
+
       for (const window of windows) {
+        if (!held.has(window.from)) {
+          if (dryRun) {
+            siteRows += (await count(firstSeenBulkCount(siteId, window)))['missing'] ?? 0
+            continue
+          }
+          skip = await claim(siteId)
+          if (skip !== null) break
+          const result = await client.command({ query: firstSeenBulkFillStatement(siteId, window) })
+          siteRows += Number(result.summary?.written_rows ?? 0)
+          continue
+        }
         const off = await count(firstSeenDiffCount(siteId, window))
         const missing = off['missing'] ?? 0
         const stale = off['stale'] ?? 0

@@ -42,6 +42,42 @@ case "$OA_CLICKHOUSE_ALLOWED_NETWORK" in
     ;;
 esac
 
+# What one dashboard read may take from the server. Without these the oa_read
+# profile inherits ClickHouse's defaults: no per-query memory ceiling at all
+# and one thread per core, so a single person-level read (a visitor search, a
+# profile, a funnel) is bounded only by the container's memory, and the thing
+# that ends it is the kernel killing the server, ingest included.
+#
+#   OA_CLICKHOUSE_READ_MAX_THREADS        threads per read. Measured on the
+#       visitor search over 200k events: 175 MB at 4 threads, 89 MB at 2, the
+#       same latency.
+#   OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE   bytes per read. A read that needs
+#       more fails by itself with MEMORY_LIMIT_EXCEEDED (code 241) instead of
+#       taking the server with it.
+#   OA_CLICKHOUSE_READ_SPILL_BYTES        bytes of GROUP BY or ORDER BY state
+#       after which the read continues on disk instead of in memory.
+#
+# The defaults fit the 2 GB container the Coolify and Dokploy blueprints give
+# ClickHouse, with the gateway's own admission (two heavy reads at a time).
+# Raise them on a larger host; they are ceilings of the profile, and the
+# gateway never sends anything that would lift them.
+OA_CLICKHOUSE_READ_MAX_THREADS="${OA_CLICKHOUSE_READ_MAX_THREADS:-2}"
+OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE="${OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE:-600000000}"
+OA_CLICKHOUSE_READ_SPILL_BYTES="${OA_CLICKHOUSE_READ_SPILL_BYTES:-250000000}"
+
+for name in OA_CLICKHOUSE_READ_MAX_THREADS OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE OA_CLICKHOUSE_READ_SPILL_BYTES; do
+  case "${!name}" in
+    '' | *[!0-9]*)
+      echo "oa-entrypoint: ${name} must be a whole number (bytes, or a thread count); refusing to render a profile the server would fail to parse" >&2
+      exit 1
+      ;;
+  esac
+done
+if [ "$OA_CLICKHOUSE_READ_MAX_THREADS" -lt 1 ]; then
+  echo "oa-entrypoint: OA_CLICKHOUSE_READ_MAX_THREADS must be at least 1" >&2
+  exit 1
+fi
+
 sha() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 
 TARGET=/etc/clickhouse-server/users.d/openanalytics-roles.xml
@@ -224,6 +260,13 @@ cat >"$TARGET" <<XML
       <readonly>2</readonly>
       <max_execution_time>30</max_execution_time>
       <max_result_rows>1000000</max_result_rows>
+      <!-- The per-read ceilings described at the top of this script. Zero for
+           either byte value means "no limit", which is the stock behaviour
+           these exist to replace. -->
+      <max_threads>${OA_CLICKHOUSE_READ_MAX_THREADS}</max_threads>
+      <max_memory_usage>${OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE}</max_memory_usage>
+      <max_bytes_before_external_group_by>${OA_CLICKHOUSE_READ_SPILL_BYTES}</max_bytes_before_external_group_by>
+      <max_bytes_before_external_sort>${OA_CLICKHOUSE_READ_SPILL_BYTES}</max_bytes_before_external_sort>
     </oa_read>
   </profiles>
 </clickhouse>
