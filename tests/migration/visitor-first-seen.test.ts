@@ -7,6 +7,7 @@ import {
   createClickhouseMaintenance,
   firstSeenBySiteSelect,
   firstSeenFillRecorded,
+  firstSeenFillStatement,
   migrateClickHouse,
   readBackfillLedger,
   type FirstSeenFence,
@@ -1084,6 +1085,132 @@ describeIfClickHouse('new and returning visitors (ClickHouse 0035)', () => {
         await backfillFirstSeen({ ...fillOptions(), dryRun: true, sites: [site] }),
       ).toMatchObject({ rows: 0, retracted: 0 })
     })
+
+    /**
+     * The table is ordered by identity, so comparing one month reads every row
+     * the site has, and on an upgrade that was every month re-reading what the
+     * months before it had just written. A month the table holds nothing for
+     * is copied from the facts instead. What has to hold: the copy writes the
+     * rows the comparison would have written, to the row.
+     */
+    describe('a month the table holds nothing for', () => {
+      const everyRow = async () =>
+        await rows<Record<string, string>>(
+          `SELECT hex(identity_hash) AS identity, session_id, toString(version) AS version,
+                  toString(session_start) AS session_start, retracted
+             FROM visitor_first_seen
+            WHERE site_id = '${site}'
+            ORDER BY identity, session_id, version, retracted`,
+        )
+      const empty = async () => {
+        await client.command({
+          query: `ALTER TABLE visitor_first_seen DELETE WHERE site_id = '${site}'`,
+          clickhouse_settings: { mutations_sync: '2' },
+        })
+        expect(await everyRow()).toEqual([])
+      }
+      const months = async () =>
+        await rows<{ from: string; to: string }>(
+          `SELECT DISTINCT
+                  formatDateTime(toStartOfMonth(session_start), '%F 00:00:00.000') AS from,
+                  formatDateTime(addMonths(toStartOfMonth(session_start), 1), '%F 00:00:00.000') AS to
+             FROM session_facts_versions WHERE site_id = '${site}' ORDER BY from`,
+        )
+      /** The statements this run sent that wrote the table, newest last. */
+      const writes = async (since: string) => {
+        await client.command({ query: 'SYSTEM FLUSH LOGS' })
+        return (
+          await rows<{ query: string }>(
+            `SELECT query FROM system.query_log
+              WHERE type = 'QueryFinish' AND current_database = '${database}'
+                AND query_kind = 'Insert' AND query LIKE 'INSERT INTO visitor_first_seen%'
+                AND event_time_microseconds >= toDateTime64('${since}', 6, 'UTC')
+              ORDER BY event_time_microseconds`,
+          )
+        ).map((row) => row.query)
+      }
+      const serverNow = async () =>
+        (await rows<{ t: string }>(`SELECT toString(now64(6, 'UTC')) AS t`))[0]!.t
+
+      it('is copied from the facts, and holds the rows a comparison would have written', async () => {
+        // The comparison, month by month, into an empty table: what the fill
+        // did before, and still does for a month that holds rows.
+        await empty()
+        const windows = await months()
+        expect(windows.length).toBeGreaterThan(1)
+        for (const window of windows) {
+          await client.command({ query: firstSeenFillStatement(site, window) })
+        }
+        const compared = await everyRow()
+        expect(compared.length).toBeGreaterThan(0)
+
+        await empty()
+        const since = await serverNow()
+        const dry = await backfillFirstSeen({ ...fillOptions(), dryRun: true, sites: [site] })
+        expect(dry).toMatchObject({ rows: compared.length, retracted: 0 })
+        const filled = await backfillFirstSeen({ ...fillOptions(), sites: [site] })
+        expect(filled).toMatchObject({ rows: compared.length, retracted: 0, unreconciled: 0 })
+
+        expect(await everyRow()).toEqual(compared)
+        expect(await stored()).toEqual(firstSeenOf(written))
+
+        // And it was the copy that ran: no statement read the table it wrote.
+        const sent = await writes(since)
+        expect(sent).toHaveLength(windows.length)
+        for (const statement of sent) expect(statement).not.toContain('visitor_first_seen AS fsx')
+      })
+
+      it('is copied while a month that holds rows is still compared, and repaired', async () => {
+        const windows = await months()
+        const last = windows.at(-1)!
+        const before = await everyRow()
+        // Every month but the last is emptied; the last keeps its rows, loses
+        // one, and gains a stale one.
+        await client.command({
+          query: `ALTER TABLE visitor_first_seen DELETE
+                   WHERE site_id = '${site}'
+                     AND session_start < toDateTime64('${last.from}', 3, 'UTC')`,
+          clickhouse_settings: { mutations_sync: '2' },
+        })
+        const kept = await everyRow()
+        expect(kept.length).toBeGreaterThan(1)
+        expect(kept.length).toBeLessThan(before.length)
+        const lost = kept[0]!
+        await client.command({
+          query: `ALTER TABLE visitor_first_seen DELETE
+                   WHERE site_id = '${site}' AND session_id = '${lost['session_id']}'
+                     AND hex(identity_hash) = '${lost['identity']}'`,
+          clickhouse_settings: { mutations_sync: '2' },
+        })
+        await client.insert({
+          table: 'visitor_first_seen',
+          values: [
+            {
+              site_id: site,
+              identity_hash: 'stale-identity01',
+              session_id: kept[1]!['session_id'],
+              version: 0,
+              session_start: kept[1]!['session_start'],
+              retracted: 0,
+            },
+          ],
+          format: 'JSONEachRow',
+        })
+
+        const since = await serverNow()
+        const filled = await backfillFirstSeen({ ...fillOptions(), sites: [site] })
+        expect(filled).toMatchObject({ retracted: 1, unreconciled: 0 })
+        expect(filled.rows).toBe(before.length - kept.length + 1)
+        expect(await stored()).toEqual(firstSeenOf(written))
+
+        const sent = await writes(since)
+        const copies = sent.filter((statement) => !statement.includes('visitor_first_seen AS fsx'))
+        // One copy per emptied month; the held month went through the
+        // comparison, once to fill and once to retract.
+        expect(copies).toHaveLength(windows.length - 1)
+        expect(sent.length - copies.length).toBe(2)
+      })
+    })
   })
 
   describe('the fence', () => {
@@ -1183,9 +1310,11 @@ describeIfClickHouse('new and returning visitors (ClickHouse 0035)', () => {
         statementSeconds: 41,
       })
       expect(filled.rows).toBe(pairs(written))
-      // Once to open the site, then once per month that had something to
-      // write: June (the late `v_c2` session) and July.
-      expect(holds).toEqual([82_000, 82_000, 82_000])
+      // Once to open the site, then once per month it copies. The table is
+      // empty, so that is every month the site has a fact in: June (the late
+      // `v_c2` session), July, and a month whose only fact is a tombstone,
+      // which is copied to nothing rather than counted first.
+      expect(holds).toEqual([82_000, 82_000, 82_000, 82_000])
       // The lease is twice the statement cap, so a statement stopped by the
       // server at its cap ended while its lease was still held.
       await client.command({ query: 'SYSTEM FLUSH LOGS' })
@@ -1196,7 +1325,7 @@ describeIfClickHouse('new and returning visitors (ClickHouse 0035)', () => {
             AND query LIKE 'INSERT INTO visitor_first_seen%'
             AND Settings['max_execution_time'] = '41'`,
       )
-      expect(Number(capped?.statements)).toBe(2)
+      expect(Number(capped?.statements)).toBe(3)
 
       // Left whole for the deletion test below.
       await backfillFirstSeen(fillOptions())
