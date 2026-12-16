@@ -267,6 +267,8 @@ describe("the card's caveat", () => {
             left_out: 3,
             left_out_unit: "payments",
             adjustments_left_out: 0,
+            outside_reach: 0,
+            adjustments_outside_reach: 0,
           },
         },
       },

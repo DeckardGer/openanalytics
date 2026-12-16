@@ -2,7 +2,14 @@
 
 import { useParams } from "next/navigation";
 import * as React from "react";
-import { IntervalProvider } from "@/components/dashboard/interval-context";
+import {
+  FilteredRangePanel,
+  useAnalyticsFilters,
+} from "@/components/dashboard/filter-context";
+import {
+  IntervalProvider,
+  useAnalyticsInterval,
+} from "@/components/dashboard/interval-context";
 import { IntervalSelect } from "@/components/dashboard/interval-select";
 import { LifetimeValue } from "@/components/dashboard/lifetime-value";
 import { RevenueBySource } from "@/components/dashboard/revenue-by-source";
@@ -14,6 +21,60 @@ import { SquircleSurface } from "@/components/ui/squircle-card";
 import { useApiResource } from "@/hooks/use-api-resource";
 import { LIVE_API, resolveSiteSlugCached, sites, type SiteSummary } from "@/lib/api";
 import { mockSiteBySlug } from "@/lib/mock";
+import { revenueFilterTooWide } from "@/lib/revenue-filter";
+
+/**
+ * The page's cards. Inside the interval provider, because whether the
+ * filtered cards can be asked for at all depends on the range.
+ */
+function RevenueSections({ siteId }: { siteId: string }) {
+  const { range } = useAnalyticsInterval();
+  const { active } = useAnalyticsFilters();
+  // A filtered revenue read serves 92 days. Past that the filtered cards
+  // would each fail the same way, so the page says it once, with the two
+  // exits (a shorter range, or no filter), and keeps the card that does not
+  // depend on the filter.
+  if (revenueFilterTooWide(range, active)) {
+    return (
+      <>
+        <FilteredRangePanel />
+        <SubscriptionOverview siteId={siteId} />
+      </>
+    );
+  }
+  return (
+    <>
+      {/* The money, then every line behind it. */}
+      <RevenueOverview siteId={siteId} />
+
+      {/* MRR and churn; renders nothing for a site with no subscriptions.
+          Never filtered, and says so while a filter is on. */}
+      <SubscriptionOverview siteId={siteId} />
+
+      {/* Where the money came from, before the lines behind it. */}
+      <RevenueBySource siteId={siteId} />
+
+      {/* Which kinds of visitors convert, and what a visit is worth. */}
+      <RevenueSegments siteId={siteId} />
+
+      {/* What the customers this range acquired have paid since, and
+          which traffic brought the ones worth the most. */}
+      <LifetimeValue siteId={siteId} />
+
+      <SquircleSurface
+        className="flex flex-col border border-border p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+        render={<section />}
+      >
+        <p className="px-4 pb-1.5 pt-1 text-sm font-medium text-foreground/80">
+          Transactions
+        </p>
+        <SquircleSurface className="overflow-hidden rounded-[22px] border border-border bg-[#f6f6f6] px-4 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.06)] [--card-clip-radius:12px] sm:rounded-[44px] sm:[--card-clip-radius:17px]">
+          <RevenueTransactions siteId={siteId} />
+        </SquircleSurface>
+      </SquircleSurface>
+    </>
+  );
+}
 
 /**
  * Revenue — the transaction list and the journey behind any row (§25).
@@ -21,6 +82,16 @@ import { mockSiteBySlug } from "@/lib/mock";
  * It is its own route rather than a card on the overview because the list is
  * paginated and the journey is a dialog over it: both want the whole width,
  * and neither belongs in a 60-tall panel beside the traffic breakdowns.
+ *
+ * **It follows the dashboard's filters.** The chips set on the overview stay
+ * in force here and stay visible (the tab bar shows its filter tray on this
+ * route too), and every read on the page that can take them does: the
+ * totals and the chart, revenue by source, the segments, lifetime value and
+ * the transaction list are the payments of the visits the chips select, each
+ * saying what it could not cover. Two cards cannot be filtered, and each
+ * wears a "whole site" badge while a filter is on: Subscriptions (MRR is a
+ * running total since each subscription began) and the cohort grid (two
+ * years of months, where a filtered read serves 92 days).
  *
  * **Owner-only, gated on the role.** `revenue:read` refuses an admin with a
  * 403, so the page says so in words rather than letting four failed reads
@@ -65,35 +136,7 @@ export default function RevenuePage() {
             </SquircleSurface>
           </SquircleSurface>
         ) : (
-          <>
-            {/* The money, then every line behind it. */}
-            <RevenueOverview siteId={site.data.site_id} />
-
-            {/* MRR and churn; renders nothing for a site with no subscriptions. */}
-            <SubscriptionOverview siteId={site.data.site_id} />
-
-            {/* Where the money came from, before the lines behind it. */}
-            <RevenueBySource siteId={site.data.site_id} />
-
-            {/* Which kinds of visitors convert, and what a visit is worth. */}
-            <RevenueSegments siteId={site.data.site_id} />
-
-            {/* What the customers this range acquired have paid since, and
-                which traffic brought the ones worth the most. */}
-            <LifetimeValue siteId={site.data.site_id} />
-
-            <SquircleSurface
-              className="flex flex-col border border-border p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
-              render={<section />}
-            >
-              <p className="px-4 pb-1.5 pt-1 text-sm font-medium text-foreground/80">
-                Transactions
-              </p>
-              <SquircleSurface className="overflow-hidden rounded-[22px] border border-border bg-[#f6f6f6] px-4 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.06)] [--card-clip-radius:12px] sm:rounded-[44px] sm:[--card-clip-radius:17px]">
-                <RevenueTransactions siteId={site.data.site_id} />
-              </SquircleSurface>
-            </SquircleSurface>
-          </>
+          <RevenueSections siteId={site.data.site_id} />
         )}
       </div>
     </IntervalProvider>

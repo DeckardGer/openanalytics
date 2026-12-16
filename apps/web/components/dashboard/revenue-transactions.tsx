@@ -1,11 +1,15 @@
 "use client";
 
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import {
+  RevenueFilterNote,
+  RevenueReadError,
+} from "@/components/dashboard/revenue-filter-note";
 import { Cancel01Icon } from "hugeicons-react";
 import * as React from "react";
 import { CircleDashedIcon } from "@/components/icons/hugeicons";
 import { Badge } from "@/components/ui/badge";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
-import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import { Button } from "@/components/ui/button";
 import { SquircleSurface } from "@/components/ui/squircle-card";
 import {
@@ -17,6 +21,7 @@ import {
   type RevenueJourneyResponse,
   type RevenueTouch,
   type RevenueTransaction,
+  type RevenueFilterMeta,
 } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
 import { cn } from "@/lib/utils";
@@ -112,6 +117,12 @@ type Page = {
 
 export function RevenueTransactions({ siteId }: { siteId: string }) {
   const { range, rangePending } = useAnalyticsInterval();
+  // The dashboard's chips: the list is then the payments of the visits they
+  // select, and it says what that could not cover.
+  const { filtersParam } = useAnalyticsFilters();
+  const [filterMeta, setFilterMeta] = React.useState<RevenueFilterMeta | null>(
+    null
+  );
   const [page, setPage] = React.useState<Page>({
     cursor: null,
     hasMore: false,
@@ -144,7 +155,9 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
       try {
         const response = await revenue.transactions(siteId, range, {
           ...(cursor ? { cursor } : {}),
+          ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
         });
+        setFilterMeta(response.meta.revenue?.filter ?? null);
         setPage((current) => ({
           cursor: response.next_cursor,
           // `has_more` is exact: the server over-fetches by one row rather
@@ -173,7 +186,7 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
       }
       setBusy(false);
     },
-    [siteId, range]
+    [siteId, range, filtersParam]
   );
 
   /**
@@ -198,20 +211,24 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
 
   if (status === "error" && error) {
     return (
-      <ApiErrorPanel error={error} onRetry={() => void load(null)} />
+      <RevenueReadError error={error} onRetry={() => void load(null)} />
     );
   }
 
   if (status === "ready" && page.items.length === 0) {
     return (
-      <p className="px-1 py-8 text-center text-sm text-muted-foreground">
-        No transactions in this range.
-      </p>
+      <div className="flex flex-col items-center gap-1 px-1 py-8">
+        <p className="text-center text-sm text-muted-foreground">
+          No transactions in this range.
+        </p>
+        <RevenueFilterNote filter={filterMeta} />
+      </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-3">
+      <RevenueFilterNote className="pt-1" filter={filterMeta} />
       <ul className="flex flex-col divide-y divide-border">
         {page.items.map((row) => (
           <TransactionRow

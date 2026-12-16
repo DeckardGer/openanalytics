@@ -1,5 +1,6 @@
 "use client";
 
+import { UnfilteredBadge } from "@/components/dashboard/filter-context";
 import * as React from "react";
 import { Area, AreaChart } from "@/components/charts/area-chart";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
@@ -77,9 +78,16 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
       className="flex flex-col border border-border p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
       render={<section />}
     >
-      <p className="px-4 pb-1.5 pt-1 text-sm font-medium text-foreground/80">
-        Subscriptions
-      </p>
+      <div className="flex items-center gap-2 px-4 pb-1.5 pt-1">
+        <p className="text-sm font-medium text-foreground/80">Subscriptions</p>
+        {/* MRR is a running total over every subscription since it began,
+            and the server refuses a filter on it. While the screen is
+            filtered this is the one card on it that is not, and it says so. */}
+        <UnfilteredBadge
+          label="whole site"
+          why="Subscriptions are not filtered. MRR is a running total over every subscription since it began, so this card shows the whole site while the cards around it show the visits the filters select."
+        />
+      </div>
       <SquircleSurface className="overflow-hidden rounded-[22px] border border-border bg-[#f6f6f6] shadow-[0_1px_2px_rgba(0,0,0,0.06)] [--card-clip-radius:12px] sm:rounded-[44px] sm:[--card-clip-radius:17px]">
         <div className="grid grid-cols-1 items-center gap-4 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] sm:px-7 sm:py-5">
           <Figures renewalCharges={renewals?.charges ?? 0} totals={totals} />

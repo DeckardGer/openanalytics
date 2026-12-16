@@ -32,6 +32,7 @@ import * as React from "react";
 // `@hugeicons/core-free-icons` data package via our adapter, which wraps the
 // raw icon data into a component.
 import { ActivityCircleIcon } from "@/components/icons/hugeicons";
+import { showsFilterTray } from "@/lib/revenue-filter";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import {
   useMentionsAvailable,
@@ -934,14 +935,16 @@ export function TabBar() {
 
           <div className="w-fit" ref={measureRef}>
           {/* the filter tray storey, same contract as the transcript: the
-              storey fades, the measured springs grow. Overview only: the
-              filters describe that screen and no other, and only while no
+              storey fades, the measured springs grow. On the two screens
+              whose reads follow the filters, the overview and Revenue, so
+              a filter is never in force somewhere its chips are not shown;
+              and only while no
               face has taken the bar over, because a tray above the feedback sheet
               would be two unrelated storeys pretending to be one panel. */}
           <AnimatePresence initial={false}>
             {surface === "none" &&
             filters.active &&
-            (pathname === base || pathname.startsWith(`${base}?`)) ? (
+            showsFilterTray(pathname, base) ? (
               <motion.div
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0, transition: { duration: 0.1 } }}

@@ -1,5 +1,7 @@
 "use client";
 
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import { RevenueFilterNote } from "@/components/dashboard/revenue-filter-note";
 import { ArrowDown01Icon } from "hugeicons-react";
 import * as React from "react";
 import { AnalyticsCardBody } from "@/components/dashboard/analytics-card";
@@ -54,6 +56,7 @@ const TOUCHES: { id: RevenueAttributionTouch; label: string }[] = [
 
 export function RevenueBySource({ siteId }: { siteId: string }) {
   const { range, rangePending } = useAnalyticsInterval();
+  const { filtersParam } = useAnalyticsFilters();
   const [dimension, setDimension] =
     React.useState<RevenueAttributionDimension>("referrer_domain");
   const [touch, setTouch] = React.useState<RevenueAttributionTouch>("first");
@@ -64,8 +67,13 @@ export function RevenueBySource({ siteId }: { siteId: string }) {
       // fetch a placeholder range and replace it a moment later.
       rangePending
         ? new Promise<RevenueAttributionResponse>(() => {})
-        : revenue.attribution(siteId, range, { dimension, touch, signal }),
-    [siteId, range, rangePending, dimension, touch]
+        : revenue.attribution(siteId, range, {
+            dimension,
+            touch,
+            signal,
+            ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
+          }),
+    [siteId, range, rangePending, dimension, touch, filtersParam]
   );
   const resource = useApiResource(load);
   const current =
@@ -101,7 +109,13 @@ export function RevenueBySource({ siteId }: { siteId: string }) {
           resource={resource}
         >
           {(data) => (
-            <AttributionTable data={data} emptyLabel={current.empty} />
+            <>
+              <AttributionTable data={data} emptyLabel={current.empty} />
+              <RevenueFilterNote
+                className="px-1 pb-1 pt-2"
+                filter={data.meta.revenue?.filter}
+              />
+            </>
           )}
         </AnalyticsCardBody>
       </SquircleSurface>

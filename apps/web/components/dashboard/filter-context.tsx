@@ -316,7 +316,14 @@ export function FilterProvider({
  * whole site beside cards showing a slice of it, which is honest only if it
  * says so. `why` is the one-line reason, on hover.
  */
-export function UnfilteredBadge({ why }: { why: string }) {
+export function UnfilteredBadge({
+  why,
+  label = "not filtered",
+}: {
+  why: string;
+  /** What the mark reads. "whole site" where the card says what it IS. */
+  label?: string;
+}) {
   const { active } = useAnalyticsFilters();
   if (!active) return null;
   return (
@@ -324,7 +331,7 @@ export function UnfilteredBadge({ why }: { why: string }) {
       className="cursor-help whitespace-nowrap rounded-full bg-secondary px-1.5 py-0.5 text-[11px] font-normal leading-4 text-muted-foreground"
       title={why}
     >
-      not filtered
+      {label}
     </span>
   );
 }

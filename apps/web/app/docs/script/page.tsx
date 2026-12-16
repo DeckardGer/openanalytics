@@ -57,6 +57,10 @@ export default function ScriptOptionsPage() {
               <Code key="h">data-scroll-depth</Code>,
               "Record how far down each page visitors scroll, as the events oa:scroll_25, oa:scroll_50, oa:scroll_75 and oa:scroll_100, each once per pageview. Off by default.",
             ],
+            [
+              <Code key="i">data-auto-purchase=&quot;false&quot;</Code>,
+              "Stop the script from linking a payment by itself on a success page (the oa:purchase signal sent when the address carries a Polar checkout_id). For a site that links its payments another way. On by default, and only ever sent with Attributed revenue on.",
+            ],
           ]}
         />
         <DocNote>
@@ -113,10 +117,18 @@ export default function ScriptOptionsPage() {
         <p>
           For a site with Attributed revenue on, a page whose address carries
           a Polar <Code>checkout_id</Code> (a checkout&apos;s success page)
-          sends one <Code>oa:purchase</Code> conversion with that id, and{" "}
+          sends one <Code>oa:purchase</Code> signal with that id, and{" "}
           <Code>oa.checkoutRef()</Code> sends one <Code>oa:checkout</Code>{" "}
-          conversion with the reference it returns. That is how a payment is
+          signal with the reference it returns. That is how a payment is
           linked to its visit; see <DocLink slug="revenue">revenue</DocLink>.
+          Neither is a conversion you tracked: they are left out of the
+          events list and of every count of conversions, so a site that also
+          sends its own purchase event sees each sale once. A site that
+          redacts <Code>checkout_id</Code> (Settings, redacted query keys)
+          sends no <Code>oa:purchase</Code>, and{" "}
+          <Code>data-auto-purchase=&quot;false&quot;</Code> turns it off
+          outright. Whatever the setting, <Code>checkout_id</Code> is removed
+          from every page address and referrer the script records.
         </p>
         <p>
           Site-level behaviour (heartbeat cadence, redacted query keys,

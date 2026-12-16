@@ -1,5 +1,6 @@
 "use client";
 
+import { PAYING_VISITORS_SCOPE } from "@/lib/revenue-filter";
 import { CoinsDollarIcon, DollarCircleIcon } from "hugeicons-react";
 import { AnimatePresence } from "motion/react";
 import Link from "next/link";
@@ -244,6 +245,12 @@ export function RevenueCard() {
  * the same read (`recent-visitors`) the realtime board runs on, so a person
  * seen here is the same row there.
  *
+ * It is NOT a drill-down of the card above it: the card follows the
+ * overview's range and filter chips, and this list is the whole site over a
+ * fixed 24 hours. The subtitle says so in words (`PAYING_VISITORS_SCOPE`), so
+ * a filtered card never opens onto an unfiltered list that looks like its
+ * detail.
+ *
  * A list and nothing else, on purpose: rows do not open the journey modal
  * or anywhere else. The one modal answers "who paid recently"; the click
  * would start a second navigation inside a dialog, which is the pattern the
@@ -292,7 +299,7 @@ function PayingVisitorsModal({
   return (
     <SeeAllModal
       onClose={onClose}
-      subtitle="Visitors whose payments landed in the last 24 hours"
+      subtitle={`Visitors whose payments landed. ${PAYING_VISITORS_SCOPE}`}
       title="Paying visitors"
     >
       {failed ? (
