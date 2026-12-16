@@ -1165,11 +1165,19 @@ payment is never counted twice):
    `https://example.com/thanks?checkout_id={CHECKOUT_ID}` as the success URL
    of a checkout you create (`success_url`), or in a checkout link's settings
    in Polar. The `@polar-sh/nextjs` Checkout handler adds `checkout_id` by
-   default. The script then sends one `oa:purchase` conversion carrying that
-   id, and the order Polar creates carries the same id.
+   default. The script then sends one `oa:purchase` signal carrying that
+   id, and the order Polar creates carries the same id. It is a linking
+   signal, not a conversion you tracked: it is left out of the events list
+   and of conversion counts, so a site that also sends its own purchase event
+   sees each sale once. A site that redacts `checkout_id` (redacted query
+   keys) sends none, `data-auto-purchase="false"` on the script tag turns it
+   off, and `checkout_id` is removed from every page address and referrer
+   the script records, whatever the setting.
 2. **A checkout reference, for a buyer who never comes back.** In the browser,
    `window.oa.checkoutRef()` returns a reference (`oa_` and a random UUIDv7,
-   one per page; it names the checkout, not the person) and records it
+   one per page load, so two checkouts started from one page share it; it
+   names the checkout, not the person, and it is not a one-time token) and
+   records it
    against the visitor as an `oa:checkout` conversion. Put it in the
    checkout's metadata: `metadata: { oa_ref: ref }` on
    `POST https://api.polar.sh/v1/checkouts/`,
@@ -1181,8 +1189,25 @@ payment is never counted twice):
    under `reference_id` is left alone. The in-app Revenue docs page has the
    copy-paste versions.
 
+**What is kept of a reference.** A Polar `reference_id` (or a customer's
+`external_id`, or `oa_external_id`) that is not one of the script's own
+references is treated as your id for a person. It links a payment only when
+your site also called `oa.identify()` with the same string. It is stored as
+received in one place, the payment record in Postgres, because the service
+that receives it holds no secret to hash it with. The analytics store
+(ClickHouse) holds only site-scoped hashes of it, and it is never logged or
+returned. A payment recorded before this release keeps the raw value on its
+ClickHouse row until the payment is next projected.
+
+**Trials.** Polar writes a paid order of zero when a trial starts and bills
+the first real payment as a cycle when it ends. The trial's order is listed
+as a trial (not revenue, not a conversion) and the first paid cycle is the
+new purchase. The visit that started the trial is the one the subscription's
+payments are credited to.
+
 A subscription's renewals and plan changes need nothing of their own: each
-takes the attribution of the subscription's earliest linked payment and says
+takes the attribution of the subscription's earliest linked payment with a
+visit (failing that, its earliest linked payment) and says
 `matched_via: subscription`. A renewal also carries the checkout that started
 its subscription, which is what links the first payment after a trial. With
 Attributed revenue off the script sends neither conversion, and the matcher
