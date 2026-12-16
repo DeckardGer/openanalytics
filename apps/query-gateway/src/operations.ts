@@ -6215,9 +6215,56 @@ function sessionSlotConjuncts(alias: string, indent: string): string {
 }
 
 /**
- * The canonical sessions that could own an event of the filter scan, one row
- * per (session, hint): the latest live version of every session that began in
- * `[ev_from - session cap, ev_to)`, with the hints it carried.
+ * The key an event is joined to its session on: `sipHash128` of the hint.
+ *
+ * A hint is 64 characters, and the joins that resolve ownership hold one entry
+ * per (session, hint) in memory for the length of the read, in a hash table an
+ * ASOF join cannot spill to disk. Keyed on the string, that table was most of
+ * what a filtered read cost. The key is sixteen bytes instead, the way
+ * `visitorKeyExpr` and `visitor_first_seen` already key a visitor.
+ *
+ * Two hints of one site with the same 128-bit hash would be read as one hint.
+ * Both sides of every join here are one site's, so that takes a collision
+ * among one site's hints in one window: about n² / 2¹²⁹ for n hints, which at
+ * a hundred million hints is one in 10²². It is not a case the statements
+ * handle, and it is not one that will be observed.
+ */
+function hintKeyExpr(hint: string): string {
+  return `sipHash128(${hint})`
+}
+
+/**
+ * A canonical session id, hashed the same way and for the same reason: the set
+ * of sessions an event clause selects is held in memory three times (the
+ * join's right side, the grouping, and the `IN` set itself), and the id is as
+ * long as a hint. The same collision argument holds, among one site's
+ * sessions.
+ */
+function sessionKeyExpr(sessionId: string): string {
+  return `sipHash128(${sessionId})`
+}
+
+/** The slots' bits in the mask a matching event carries: slot K is bit K - 1. */
+function eventSlotBits(kind: 'positive' | 'negative'): string {
+  const terms: string[] = []
+  for (let k = 1; k <= EVENT_SLOT_COUNT; k += 1) {
+    const polarity = kind === 'positive' ? `(1 - {e${k}_neg:UInt8})` : `{e${k}_neg:UInt8}`
+    terms.push(`{e${k}_on:UInt8} * ${polarity} * ${String(2 ** (k - 1))}`)
+  }
+  return `toUInt8(${terms.join(' + ')})`
+}
+
+/**
+ * The event-scoped clauses, as one conjunct against the fact row aliased
+ * `alias`.
+ *
+ * `page`, `hostname` and `event` are facts about something that happened
+ * INSIDE a session, so a clause is existential: a session passes a positive
+ * one (`is`, `contains`) when it owns a matching event in the window, and a
+ * negative one (`is_not`, `not_contains`) when it owns none — "viewed at least
+ * once" and "never viewed".
+ *
+ * ## Whose event it is
  *
  * A hint is not a session. The tracker's heartbeats keep the client hint alive
  * for as long as the page stays visible, while the sessionizer splits on thirty
@@ -6226,72 +6273,82 @@ function sessionSlotConjuncts(alias: string, indent: string): string {
  * happens twice. So "which session does this event belong to" is answered by
  * the hint AND the time: of the sessions that carried the event's hint, the
  * one with the latest `session_start` at or before the event. That is an ASOF
- * join on this relation, and it is the one definition both halves of a
- * filtered read use: which sessions a clause selects (`eventSlotConjuncts`),
- * and which events are a selected session's (`OWNED_EVENT_JOIN`).
+ * join, and it is the one definition both halves of a filtered read use: which
+ * sessions a clause selects (here), and which events are a selected session's
+ * (`ownedEventJoin`). Matched by hint alone, a page viewed on the second visit
+ * of a tab selected the first visit too, and "never viewed" excluded both.
  *
  * The upper bound is deliberately the NEXT session's start and not this
  * session's `session_end`: a fact is recomputed on the finalizer's schedule,
  * and an event that arrived since belongs to the session still running, as it
- * always has. For a hint only one session carried, this is exactly the old
- * rule: every event under the hint is that session's.
+ * always has. For a hint only one session carried, every event under the hint
+ * is that session's.
  *
- * `gate` is the slot's own `{eK_on:UInt8} = 1`, inside the scan, so an unused
- * slot opens neither this table nor `events_raw`.
- */
-function hintOwnersSql(gate: string, indent: string): string {
-  return [
-    `${indent}SELECT`,
-    `${indent}  c.session_id AS session_id,`,
-    `${indent}  c.session_start AS session_start,`,
-    `${indent}  arrayJoin(c.session_hints) AS hint`,
-    `${indent}FROM (`,
-    `${indent}  SELECT f.session_id AS session_id, f.session_start AS session_start,`,
-    `${indent}    f.session_hints AS session_hints, f.retracted AS retracted`,
-    `${indent}  FROM session_facts_versions AS f`,
-    `${indent}  WHERE f.site_id = {site_id:UUID}`,
-    `${indent}    AND ${gate}`,
-    `${indent}    AND f.session_start >= subtractHours(toDateTime64({ev_from:String}, 3, 'UTC'), ${String(SESSION_CAP_MS / MS_PER_HOUR)})`,
-    `${indent}    AND f.session_start <  toDateTime64({ev_to:String}, 3, 'UTC')`,
-    `${indent}  ORDER BY f.site_id, f.session_id, f.version DESC`,
-    `${indent}  LIMIT 1 BY f.site_id, f.session_id`,
-    `${indent}) AS c`,
-    `${indent}WHERE c.retracted = 0`,
-  ].join('\n')
-}
-
-/**
- * One conjunct per event slot, against the fact row aliased `alias`.
+ * It is per SESSION rather than per tab: a session with two tabs carries two
+ * hints, and the owner of an event under either is that session. A session
+ * with no hint at all owns no event, so it passes a negative clause and fails
+ * a positive one.
  *
- * `page`, `hostname` and `event` are facts about something that happened
- * INSIDE a session, so a slot is existential: it builds the set of canonical
- * sessions that own a matching event in the window, and a session passes when
- * it is in that set (`is`, `contains`) or when it is not (`is_not`,
- * `not_contains`) — "viewed at least once" and "never viewed".
+ * ## One pass for every clause
  *
- * The set is of canonical session ids, not of hints. A matching event is
- * resolved to the session that owns it — its hint and its time, see
- * `hintOwnersSql` — because one hint can sit under several sessions: matched
- * by hint alone, a page viewed on the second visit of a tab selected the first
- * visit too, and "never viewed" excluded both. It is still per SESSION rather
- * than per tab: a session with two tabs carries two hints, the owner of an
- * event under either is that session. A session with no hint at all owns no
- * event, so it passes a negative clause and fails a positive one.
+ * There are `EVENT_SLOT_COUNT` slots and there is one scan. An event is tested
+ * against every slot at once and carries the result as a bit mask (slot K is
+ * bit K - 1); the events that match no slot are dropped; the rest are resolved
+ * to their owners in ONE join; and a session's mask is the OR of its events'.
+ * With `positive` the bits of the slots bound to `is` / `contains` and
+ * `negative` the bits of those bound to `is_not` / `not_contains`, a session
+ * passes when its mask has every positive bit and no negative one.
  *
- * The set is the sessions that MATCH, for a negative clause too — "never viewed
- * /pricing" holds the sessions that did, which is the small side.
+ * A session that owns no matching event has no row at all and a mask of zero,
+ * so what the subquery returns depends on whether any clause is positive:
  *
- * `{eK_on} = 1` sits inside both scans' own WHERE as well as in front of the
- * conjunct: an unused slot's scans are constant-false and neither table is
- * opened for it, which is what keeps a session-attribute filter from paying
- * for a pass it does not need.
+ *   - some are: the sessions that PASS. A session outside the set fails.
+ *   - none is: the sessions that own a matching event, every one of which
+ *     fails. A session outside the set passes.
+ *
+ * `!= toUInt8(positive = 0)` after the `IN` is that switch. With no event
+ * clause at all both masks are zero, the scans are constant-false (the gate
+ * below) and open neither table, the set is empty, and every session passes.
+ *
+ * It was one scan and one join PER SLOT, each join's right side every session
+ * of the window, and an ASOF join's right side is a hash table that cannot go
+ * to disk. Measured on 2.3M events and 550k sessions under the `oa_read`
+ * profile (two threads, 600 MB): one page clause on the overview was refused
+ * with MEMORY_LIMIT_EXCEEDED, and so was any read with two. Now the cost does
+ * not grow with the number of clauses.
+ *
+ * ## The right side holds only the hints that matter
+ *
+ * The owners are the latest live version of every session that began in
+ * `[ev_from - session cap, ev_to)`, one row per (session, hint) — and only for
+ * the hints a matching event was sent under (`any_hit`). That is exact, not an
+ * approximation: the join looks an event up among the sessions carrying ITS
+ * hint, and every session carrying a kept hint is kept, selected or not. A
+ * clause that matches nothing builds an empty table instead of the window's.
+ *
+ * ## Sorted, not hashed
+ *
+ * The subquery asks for `join_algorithm = 'full_sorting_merge'`, for itself
+ * alone: a `SETTINGS` clause inside a subquery does not reach the statement
+ * around it. Both sides here are three narrow columns, so sorting them is
+ * cheap, a sort can go to disk where a hash table cannot, and nothing of the
+ * join outlives it. A hash table built for an `IN` subquery is held until the
+ * statement ends, on top of everything the statement does afterwards: measured
+ * on the same data, a clause that matches every event took 590 MiB on the
+ * overview hashed (refused) and 390 MiB sorted, and an ordinary page clause
+ * 166 MiB against 137 MiB, in the same time.
+ *
+ * It is deliberately NOT asked for by `ownedEventJoin`, whose left side is
+ * `events_raw` with every column the report reads: sorting that is the most
+ * expensive thing a filtered read could do (measured: 144 MiB became 515 MiB).
  *
  * The scan reads `[from - session cap, to + session cap)`: a session counted
  * in the range can have begun a day before it and can run a day past it, and
  * the page that qualifies it may be on either side.
  */
 function eventSlotConjuncts(alias: string, indent: string): string {
-  const lines: string[] = []
+  const matches: string[] = []
+  const anyOn: string[] = []
   for (let k = 1; k <= EVENT_SLOT_COUNT; k += 1) {
     const slot = `e${k}`
     const key = `{${slot}_pk:String}`
@@ -6300,29 +6357,72 @@ function eventSlotConjuncts(alias: string, indent: string): string {
       `if(JSONType(fe.properties, ${key}) = 'String', ` +
       `JSONExtractString(fe.properties, ${key}), ` +
       `JSONExtractRaw(fe.properties, ${key})) = {${slot}_pv:String}))`
-    lines.push(
-      `${indent}AND ({${slot}_on:UInt8} = 0 OR (${alias}.session_id IN (`,
-      `${indent}  SELECT ow.session_id`,
-      `${indent}  FROM (`,
-      `${indent}    SELECT fe.session_id AS hint, fe.occurred_at AS occurred_at`,
-      `${indent}    FROM events_raw AS fe`,
-      `${indent}    WHERE fe.site_id = {site_id:UUID}`,
-      `${indent}      AND {${slot}_on:UInt8} = 1`,
-      `${indent}      AND fe.occurred_at >= toDateTime64({ev_from:String}, 3, 'UTC')`,
-      `${indent}      AND fe.occurred_at <  toDateTime64({ev_to:String}, 3, 'UTC')`,
-      `${indent}      AND fe.session_id != ''`,
-      `${indent}      AND multiIf(`,
+    anyOn.push(`{${slot}_on:UInt8} = 1`)
+    matches.push(
+      // The slot's own gate first: a parameter is a literal by the time the
+      // statement is planned, so an unused slot folds to 0 and costs nothing
+      // per row.
+      `${indent}      ${String(2 ** (k - 1))} * toUInt8({${slot}_on:UInt8} = 1 AND multiIf(`,
       `${indent}        {${slot}_dim:String} = 'page', fe.type = 'page_view' AND ${slotMatch(slot, 'fe.page_path')} = 1,`,
       `${indent}        {${slot}_dim:String} = 'hostname', fe.type = 'page_view' AND ${slotMatch(slot, 'lower(domain(fe.page_url))')} = 1,`,
-      `${indent}        fe.type IN ('custom_event', 'conversion') AND ${slotMatch(slot, 'fe.name')} = 1 AND ${property})`,
-      `${indent}  ) AS me`,
-      `${indent}  ASOF INNER JOIN (`,
-      hintOwnersSql(`{${slot}_on:UInt8} = 1`, `${indent}    `),
-      `${indent}  ) AS ow ON ow.hint = me.hint AND ow.session_start <= me.occurred_at`,
-      `${indent})) != {${slot}_neg:UInt8})`,
+      `${indent}        fe.type IN ('custom_event', 'conversion') AND ${slotMatch(slot, 'fe.name')} = 1 AND ${property}))${k < EVENT_SLOT_COUNT ? ' +' : ''}`,
     )
   }
-  return lines.join('\n')
+  // In both scans' own WHERE: with no event clause neither table is opened,
+  // which is what keeps a session-attribute filter from paying for a pass it
+  // does not need.
+  const gate = `(${anyOn.join(' OR ')})`
+  const positive = eventSlotBits('positive')
+  const negative = eventSlotBits('negative')
+  return [
+    `${indent}AND (${sessionKeyExpr(`${alias}.session_id`)} IN (`,
+    `${indent}  WITH any_hit AS (`,
+    `${indent}    SELECT`,
+    `${indent}      ${hintKeyExpr('fe.session_id')} AS hint_key,`,
+    `${indent}      fe.occurred_at AS occurred_at,`,
+    `${indent}      toUInt8(`,
+    ...matches,
+    `${indent}      ) AS mask`,
+    `${indent}    FROM events_raw AS fe`,
+    `${indent}    WHERE fe.site_id = {site_id:UUID}`,
+    `${indent}      AND ${gate}`,
+    `${indent}      AND fe.occurred_at >= toDateTime64({ev_from:String}, 3, 'UTC')`,
+    `${indent}      AND fe.occurred_at <  toDateTime64({ev_to:String}, 3, 'UTC')`,
+    `${indent}      AND fe.session_id != ''`,
+    `${indent}      AND mask != 0`,
+    `${indent}  )`,
+    `${indent}  SELECT ow.session_key`,
+    `${indent}  FROM any_hit AS me`,
+    `${indent}  ASOF INNER JOIN (`,
+    `${indent}    SELECT h.session_key AS session_key, h.session_start AS session_start, h.hint_key AS hint_key`,
+    `${indent}    FROM (`,
+    `${indent}      SELECT`,
+    `${indent}        ${sessionKeyExpr('c.session_id')} AS session_key,`,
+    `${indent}        c.session_start AS session_start,`,
+    `${indent}        ${hintKeyExpr('arrayJoin(c.session_hints)')} AS hint_key`,
+    `${indent}      FROM (`,
+    `${indent}        SELECT f.session_id AS session_id, f.session_start AS session_start,`,
+    `${indent}          f.session_hints AS session_hints, f.retracted AS retracted`,
+    `${indent}        FROM session_facts_versions AS f`,
+    `${indent}        WHERE f.site_id = {site_id:UUID}`,
+    `${indent}          AND ${gate}`,
+    `${indent}          AND f.session_start >= subtractHours(toDateTime64({ev_from:String}, 3, 'UTC'), ${String(SESSION_CAP_MS / MS_PER_HOUR)})`,
+    `${indent}          AND f.session_start <  toDateTime64({ev_to:String}, 3, 'UTC')`,
+    `${indent}        ORDER BY f.site_id, f.session_id, f.version DESC`,
+    `${indent}        LIMIT 1 BY f.site_id, f.session_id`,
+    `${indent}      ) AS c`,
+    `${indent}      WHERE c.retracted = 0`,
+    `${indent}    ) AS h`,
+    `${indent}    WHERE h.hint_key IN (SELECT ah.hint_key FROM any_hit AS ah)`,
+    `${indent}  ) AS ow ON ow.hint_key = me.hint_key AND ow.session_start <= me.occurred_at`,
+    `${indent}  GROUP BY ow.session_key`,
+    `${indent}  HAVING ${positive} = 0`,
+    `${indent}    OR (bitAnd(groupBitOr(me.mask), ${positive}) = ${positive}`,
+    `${indent}      AND bitAnd(groupBitOr(me.mask), ${negative}) = 0)`,
+    // This subquery's join only; see "Sorted, not hashed" above.
+    `${indent}  SETTINGS join_algorithm = 'full_sorting_merge'`,
+    `${indent}) != toUInt8(${positive} = 0))`,
+  ].join('\n')
 }
 
 // ---------------------------------------------------------------------------
@@ -6832,7 +6932,7 @@ const FILTERED_SESSIONS = filteredSessionsSql(true)
  * (site, earliest event id) and is NOT what `events_raw` carries: the raw
  * table's `session_id` is the site-scoped HMAC of the client hint. So an event
  * is tied to a session through the hints the session carried, and, because one
- * hint can sit under several canonical sessions (`hintOwnersSql` says how),
+ * hint can sit under several canonical sessions (`eventSlotConjuncts` says how),
  * through the time as well: the owner is the session carrying the event's hint
  * with the latest `session_start` at or before the event. A plain
  * `(site, hint) IN (the selected sessions' hints)` counted, for a selected
@@ -6844,11 +6944,30 @@ const FILTERED_SESSIONS = filteredSessionsSql(true)
  * fall to the selected one before it. One evaluation of the selection, as
  * before.
  *
+ * ## What the right side holds
+ *
+ * An ASOF join's right side is a hash table in memory that cannot spill, so
+ * what goes into it is the cost of every filtered read. Three things keep it
+ * small, and none of them changes an answer:
+ *
+ *   - the key is `hintKeyExpr`, sixteen bytes instead of the 64-character
+ *     hint;
+ *   - the site is not part of the key: both sides are already one site's by
+ *     their own WHERE;
+ *   - a hint that no SELECTED session carried is dropped (`any_selected`).
+ *     Whoever owns an event under such a hint was not selected, so the event
+ *     is out either way. A hint a selected session shares with unselected ones
+ *     keeps all of them: the owner is still found among every session that
+ *     carried it. So a narrow filter builds a table of what it selected and
+ *     not of the window.
+ *
  * `ASOF INNER`: an event whose hint no session carries has no owner and is in
  * no session, which is the honest answer rather than an omission — a
  * server-side write with no hint, or a visit the finalizer has not written yet.
  * `ASOF LEFT` (`inner` false) keeps those rows with `own.selected = 0`, for a
- * statement that classifies every event rather than selecting some.
+ * statement that classifies every event rather than selecting some; an event
+ * whose hint was dropped is one of those rows, with the same 0 its unselected
+ * owner would have given it.
  *
  * Goes directly after `FROM events_raw AS er` (and after an `ARRAY JOIN` on
  * it); the caller adds `own.selected = 1` to its WHERE.
@@ -6857,18 +6976,31 @@ function ownedEventJoin(indent: string, inner = true): string {
   return [
     `${indent}ASOF ${inner ? 'INNER' : 'LEFT'} JOIN (`,
     `${indent}  SELECT`,
-    `${indent}    sel.site_id AS site_id,`,
-    `${indent}    sel.session_start AS session_start,`,
-    `${indent}    sel.selected AS selected,`,
-    `${indent}    arrayJoin(arrayFilter(hint -> hint != '', sel.session_hints)) AS session_hint`,
+    `${indent}    contested.hint_key AS hint_key,`,
+    `${indent}    contested.session_start AS session_start,`,
+    `${indent}    contested.selected AS selected`,
     `${indent}  FROM (`,
+    `${indent}    SELECT`,
+    `${indent}      carried.hint_key AS hint_key,`,
+    `${indent}      carried.session_start AS session_start,`,
+    `${indent}      carried.selected AS selected,`,
+    `${indent}      max(carried.selected) OVER (PARTITION BY carried.hint_key) AS any_selected`,
+    `${indent}    FROM (`,
+    `${indent}      SELECT`,
+    `${indent}        sel.session_start AS session_start,`,
+    `${indent}        sel.selected AS selected,`,
+    `${indent}        ${hintKeyExpr("arrayJoin(arrayFilter(hint -> hint != '', sel.session_hints))")} AS hint_key`,
+    `${indent}      FROM (`,
     indentSql(
       filteredSessionsSql(false, ['session_start'], { keepUnselected: true }),
-      `${indent}    `,
+      `${indent}        `,
     ),
-    `${indent}  ) AS sel`,
+    `${indent}      ) AS sel`,
+    `${indent}    ) AS carried`,
+    `${indent}  ) AS contested`,
+    `${indent}  WHERE contested.any_selected = 1`,
     `${indent}) AS own`,
-    `${indent}  ON own.site_id = er.site_id AND own.session_hint = er.session_id`,
+    `${indent}  ON own.hint_key = ${hintKeyExpr('er.session_id')}`,
     `${indent}  AND own.session_start <= er.occurred_at`,
   ].join('\n')
 }

@@ -1156,6 +1156,29 @@ Found in review of the release candidate, in features this release adds.
   range, and ran behind the door limit alone (16). The gateway now gives them
   their own limit, `QUERY_HEAVY_MAX_CONCURRENCY` (default `2`), and queues the
   rest inside the request's timeout, as it does new-vs-returning reads.
+- **A filtered read holds one table of sessions, however many page and
+  event clauses it has.** Tying each event to the visit it happened in (see
+  Fixed, below) built a hash table of every session of the window per clause,
+  and one more for the report's own events, none of which can move to disk.
+  Under the `oa_read` ceiling (2 threads, 600 MB), on 2.36M events and 550,000
+  sessions over 90 days, one page clause was refused with code 241 on the
+  overview, the visitor search, a funnel and events before purchase, and two
+  clauses on every filtered read measured. All clauses now share one pass over
+  the events and one join, keyed on a 16-byte hash of the session id the
+  browser sent, and both joins hold only the sessions an answer can depend
+  on. The same reads: 139 MiB for one page clause on the overview, 181 MiB
+  for four, 207 MiB on the visitor search, 311 MiB for purchase population
+  with four; lifetime value with a page clause 2,036 ms to 355 ms. The answers
+  are the same rows. What it costs: a read with a single page or event clause
+  on a small site is up to 80 ms slower (332 ms against 258 ms for purchase
+  population on 257,000 events), because the events are scanned twice.
+  Still refused at that size: a visitor search under a clause that matches
+  nearly every event of a quarter (a hostname every page is on), which needs
+  about 770 MiB. Narrow the range, or raise
+  `OA_CLICKHOUSE_READ_MAX_MEMORY_USAGE`. No migration and nothing to do by
+  hand. `tests/migration/query-gateway-rich-filter-memory.test.ts` holds the
+  reads to a memory budget in CI and measures any other size
+  (`OA_BENCH_SESSIONS`).
 - **An idle worker asks Postgres less.** The alert delivery loop, the
   Telegram connect poller and the subscription projection asked at a fixed
   interval whether there was anything to do. They now wait longer after each

@@ -1926,6 +1926,11 @@ them from taking ClickHouse down on a small host:
   last two in bytes) and recreate the container: a restart keeps the old ones.
   Measured on a visitor search over 200k events: 175 MB at 4 threads, 89 MB at
   2, the same latency.
+  The read most likely to meet the ceiling is a visitor search under a page,
+  hostname or event filter that matches nearly every event of a long range:
+  measured on 2.36M events and 550,000 sessions over 90 days it needs about
+  770 MB, where the same search under an ordinary page filter takes 207 MB.
+  Narrow the range or raise the memory setting.
 
 **Deletion.** Profiles are read from the same event and revenue facts as every
 other report: deleting a site removes them with it, and a deleted site answers

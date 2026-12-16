@@ -471,18 +471,28 @@ describe('operation registry', () => {
   })
 
   it('reads events for a filter only behind a gate a session-attribute filter leaves closed', () => {
-    // Every filtered statement carries one events scan per event slot, and a
-    // filter set that uses none of them must not pay for any: `{eK_on}` is
-    // bound 0, the scan's own WHERE is constant-false, and ClickHouse never
-    // opens the table for it.
+    // Every filtered statement carries one events scan for all its event
+    // slots, and a filter set that uses none of them must not pay for it:
+    // every `{eK_on}` is bound 0, the WHERE of the scan and of the sessions it
+    // is joined to is constant-false, and ClickHouse opens neither table.
     const filtered = findOperation('analytics.filtered_page_sessions_hour')!
-    for (const slot of ['e1', 'e2', 'e3', 'e4']) {
-      expect(filtered.sql).toMatch(
-        new RegExp(
-          String.raw`FROM events_raw AS fe\s+WHERE fe\.site_id = \{site_id:UUID\}\s+AND \{${slot}_on:UInt8\} = 1`,
-        ),
-      )
-    }
+    const gate = String.raw`\(\{e1_on:UInt8\} = 1 OR \{e2_on:UInt8\} = 1 OR \{e3_on:UInt8\} = 1 OR \{e4_on:UInt8\} = 1\)`
+    expect(filtered.sql).toMatch(
+      new RegExp(
+        String.raw`FROM events_raw AS fe\s+WHERE fe\.site_id = \{site_id:UUID\}\s+AND ${gate}`,
+      ),
+    )
+    expect(filtered.sql).toMatch(
+      new RegExp(
+        String.raw`FROM session_facts_versions AS f\s+WHERE f\.site_id = \{site_id:UUID\}\s+AND ${gate}`,
+      ),
+    )
+    // One scan, however many slots: every slot is a term of one mask, not a
+    // scan and a join of its own.
+    const count = (needle: string) => filtered.sql.split(needle).length - 1
+    expect(count('WITH any_hit AS (')).toBeGreaterThan(0)
+    expect(count('FROM events_raw AS fe')).toBe(count('WITH any_hit AS ('))
+    expect(count("{e4_dim:String} = 'page'")).toBe(count('WITH any_hit AS ('))
     const bind = (filters: unknown) =>
       filtered.bindParams({ site_id: SITE, ...DAY_RANGE, limit: 10, filters })
     const attribute = bind([{ dimension: 'country', operator: 'is', values: ['US'] }])
@@ -670,7 +680,7 @@ describe('operation registry', () => {
     // And the events-side join column is the raw table's `session_id`, which IS
     // the hint: `session_facts_versions.session_id` is a different value (0013)
     // and joining on it returns nothing at all, silently.
-    expect(filtered.sql).toContain('own.session_hint = er.session_id')
+    expect(filtered.sql).toContain('ON own.hint_key = sipHash128(er.session_id)')
   })
 
   it('ties an event to a session by its hint and its time, never by the hint alone', () => {
@@ -690,6 +700,10 @@ describe('operation registry', () => {
       expect(operation.sql, operation.id).not.toContain('arrayExists(hint -> hint IN (')
       // The owner of a matching event: an ASOF join on the session start.
       expect(operation.sql, operation.id).toContain('ow.session_start <= me.occurred_at')
+      // In one pass for every event slot, whose join is the only sorted one.
+      expect(operation.sql.split('ow.session_start <= me.occurred_at').length).toBe(
+        operation.sql.split("SETTINGS join_algorithm = 'full_sorting_merge'").length,
+      )
     }
     const filtered = findOperation('analytics.filtered_sources_hour')!
     expect(filtered.sql).toContain('ASOF INNER JOIN (')
