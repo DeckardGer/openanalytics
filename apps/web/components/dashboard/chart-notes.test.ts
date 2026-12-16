@@ -286,8 +286,13 @@ describe("the note form, in a DOM", () => {
     })
     await click(dateButton(el))
     expect(document.querySelector('[data-slot="calendar"]')).not.toBeNull()
-    // The calendar opens on the note's own day, in its month.
+    // The calendar opens on the note's own day, in its month, with focus
+    // on it, so the arrow keys move from there.
     expect(document.querySelector("[data-selected] button")?.textContent?.trim()).toBe("10")
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(document.activeElement?.textContent?.trim()).toBe("10")
     await click(calendarDay(12))
     // Picking a day closes the calendar and keeps the time.
     expect(document.querySelector('[data-slot="calendar"]')).toBeNull()

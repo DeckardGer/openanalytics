@@ -57,7 +57,6 @@ export function DateField({
   className?: string;
 }) {
   const [open, setOpen] = React.useState(false);
-  const gridRef = React.useRef<HTMLDivElement>(null);
   const selected = dayToDate(value);
   const minDate = min ? dayToDate(min) : undefined;
   const maxDate = max ? dayToDate(max) : undefined;
@@ -94,18 +93,16 @@ export function DateField({
       </PopoverTrigger>
       <PopoverPopup
         align="start"
-        // Focus lands on the chosen day (or today), not the month's arrows,
-        // so the arrow keys move through days from the first press.
-        initialFocus={() =>
-          gridRef.current?.querySelector<HTMLElement>(
-            "[data-selected] button, [data-today] button, td[data-day] button:not([disabled])"
-          ) ?? true
-        }
+        // The calendar puts focus on the chosen day (or today) itself, not
+        // the month's arrows, so the arrow keys move through days from the
+        // first press; the popover leaves focus to it.
+        initialFocus={false}
         positionerClassName="z-[70]"
       >
-        <div ref={gridRef}>
+        <div>
           {open ? (
             <Calendar
+              autoFocus
               defaultMonth={selected ?? maxDate ?? todayDate}
               disabled={disabledDays}
               endMonth={maxDate}
