@@ -491,3 +491,63 @@ describe('checkout consent in the minified browser bundle', () => {
     expect(conversions()).toHaveLength(1)
   })
 })
+
+it.each(['navigation', 'stop'])(
+  'clears only pending scroll timers on %s in the minified bundle',
+  async (reset) => {
+    const completed = document.createElement('section')
+    completed.dataset['oaScroll'] = 'pricing_seen'
+    const pending = document.createElement('section')
+    pending.dataset['oaScroll'] = 'faq_seen'
+    pending.dataset['oaScrollDelay'] = '60000'
+    document.body.append(completed, pending)
+
+    let report!: (entries: IntersectionObserverEntry[]) => void
+    const entry = (target: Element, visible: boolean): IntersectionObserverEntry => ({
+      target,
+      isIntersecting: visible,
+      intersectionRatio: visible ? 1 : 0,
+      intersectionRect: new DOMRect(),
+      boundingClientRect: new DOMRect(),
+      rootBounds: null,
+      time: 0,
+    })
+    const unobserve = vi.fn()
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: typeof report) {
+          report = callback
+        }
+        observe = vi.fn()
+        unobserve = unobserve
+        disconnect = vi.fn()
+      },
+    )
+    try {
+      const tracker = bootBundle()
+      await settle()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const schedule = vi.spyOn(globalThis, 'setTimeout')
+      const cancel = vi.spyOn(globalThis, 'clearTimeout')
+      report([entry(pending, false)])
+      report([entry(completed, true), entry(pending, true)])
+      const delay = schedule.mock.results.at(-1)?.value
+      expect(delay).toBeDefined()
+      vi.advanceTimersByTime(0)
+      expect(unobserve).toHaveBeenCalledWith(completed)
+
+      if (reset === 'navigation') window.history.pushState(null, '', '/next')
+      else tracker.stop()
+      tracker.stop()
+      // In browsers clearTimeout(true) cancels timer 1, possibly the host's.
+      expect(cancel.mock.calls).toEqual([[delay]])
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+      completed.remove()
+      pending.remove()
+    }
+  },
+)

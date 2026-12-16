@@ -1140,6 +1140,8 @@ Found in review of the release candidate, in features this release adds.
 - **Checkout linking respects consent at the time of checkout.** Granting
   consent later cannot replay an earlier confirmation page or checkout
   reference. Withdrawing consent drops links still waiting for site settings.
+- **Completed scroll goals no longer cancel a site's own timer** when a
+  single-page app changes routes or the tracker stops.
 
 - **Deleting a site removes its alert emails** from the shared outbox,
   queued and sent, and an alert in flight when the deletion starts queues

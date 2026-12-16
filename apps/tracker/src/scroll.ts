@@ -60,7 +60,7 @@ export function createScroll(deps: ScrollDeps) {
    * `true` once it has fired. One map rather than a map and a set — and no
    * entry at all for an element that is not (or no longer) in view.
    */
-  let state = new Map<Element, unknown>()
+  const state = new Map<Element, ReturnType<typeof setTimeout> | true>()
   let depths: number[] = []
   let queued = false
   let observer: IntersectionObserver | undefined
@@ -107,8 +107,8 @@ export function createScroll(deps: ScrollDeps) {
             ),
           )
         }
-      } else {
-        clearTimeout(current as number)
+      } else if (current !== undefined) {
+        clearTimeout(current)
         state.delete(element)
       }
     }
@@ -130,7 +130,11 @@ export function createScroll(deps: ScrollDeps) {
     while ((depths[0] as number) <= reached) deps.emit('oa:scroll_' + depths.shift())
   }
 
-  const reset = (): void => state.forEach((timer) => clearTimeout(timer as number))
+  const reset = (): void => {
+    // Browsers would coerce a completed goal's `true` to the host's timer 1.
+    for (const timer of state.values()) if (timer !== true) clearTimeout(timer)
+    state.clear()
+  }
 
   return {
     start(): void {
@@ -159,7 +163,6 @@ export function createScroll(deps: ScrollDeps) {
     /** A new pageview: every goal and milestone may fire again. */
     onPageView(): void {
       reset()
-      state = new Map()
       depths = deps.scrollDepth ? [25, 50, 75, 100] : []
       // Disconnect and observe again, so an element already in view is
       // reported afresh for the new pageview.
