@@ -1195,6 +1195,13 @@ Found in review of the release candidate, in features this release adds.
   connected, where it read both fact tables every minute and wrote its state
   every five. The first sale alert after connecting can be five minutes late;
   nothing in between is skipped.
+- **The dashboard's dropdowns and date pickers are its own.** The eight native
+  selects (the filter builder, funnel window, alert sensitivity and summary
+  hour, reporting currency, widget surface and window, excluded countries)
+  are the house select, and Filter by and the country picker are searchable.
+  A chart note's time and an import's cutover day are picked in the app's
+  calendar, with a typed 24-hour time for the note. The values stored are
+  the same; nothing to do by hand.
 
 #### Fixed
 
