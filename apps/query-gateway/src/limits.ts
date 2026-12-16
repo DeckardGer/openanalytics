@@ -20,16 +20,39 @@ export interface ConcurrencyLimitOptions {
 }
 
 /**
+ * A request's hold on the door limit, which it can put down while it waits.
+ *
+ * A read queued behind its admission class is not running anything: it is a
+ * parked promise. Counting it against the door let one page's own burst of
+ * heavy reads fill the door with waiters and refuse the same page's ordinary
+ * cards, so the route puts the slot down while it waits and picks it up again
+ * when admitted. Picking it up is not checked against the limit — the class's
+ * own limit already admitted it — so the door can run over by at most the sum
+ * of the class limits, which are small by design.
+ */
+export interface DoorSlot {
+  leave(): void
+  rejoin(): void
+}
+
+export interface DoorVariables extends SignedRequestVariables {
+  doorSlot: DoorSlot
+}
+
+/**
  * Bounds in-flight queries.
  *
  * Shedding at the door rather than queueing: a request that waits behind a full
  * gateway has already lost its caller's timeout budget, and an unbounded wait
  * queue converts a ClickHouse slowdown into a gateway memory problem. The
  * refusal is a retryable 503 so the caller can back off (docs snapshot 02 §7.2).
+ *
+ * A request that its caller abandons gives its slot back as soon as its read
+ * stops, which the route arranges by aborting the read with the request.
  */
 export function concurrencyLimit(
   options: ConcurrencyLimitOptions,
-): MiddlewareHandler<{ Variables: SignedRequestVariables }> {
+): MiddlewareHandler<{ Variables: DoorVariables }> {
   let inFlight = 0
 
   return async (c, next) => {
@@ -41,10 +64,24 @@ export function concurrencyLimit(
     }
 
     inFlight += 1
+    let held = true
+    const slot: DoorSlot = {
+      leave() {
+        if (!held) return
+        held = false
+        inFlight -= 1
+      },
+      rejoin() {
+        if (held) return
+        held = true
+        inFlight += 1
+      },
+    }
+    c.set('doorSlot', slot)
     try {
       await next()
     } finally {
-      inFlight -= 1
+      slot.leave()
     }
   }
 }
@@ -52,6 +89,18 @@ export function concurrencyLimit(
 export interface AdmissionOptions {
   /** How many reads of the class may run at once. */
   readonly maxConcurrent: number
+  /**
+   * How many may wait. A waiter holds no door slot (`DoorSlot`), so this is
+   * what keeps the queue bounded; one past it is refused at once.
+   */
+  readonly maxWaiting?: number
+}
+
+export interface AdmissionRunOptions {
+  /** The caller's own signal: a waiter whose caller went away leaves the queue. */
+  readonly signal?: AbortSignal
+  /** Put down while waiting, picked up when admitted. */
+  readonly doorSlot?: DoorSlot
 }
 
 export interface Admission {
@@ -60,7 +109,11 @@ export interface Admission {
    * `work` is told how long it waited, so the caller can charge the wait to
    * the request's own deadline.
    */
-  run<T>(waitBudgetMs: number, work: (waitedMs: number) => Promise<T>): Promise<T>
+  run<T>(
+    waitBudgetMs: number,
+    work: (waitedMs: number) => Promise<T>,
+    options?: AdmissionRunOptions,
+  ): Promise<T>
   /** In flight and waiting, for a log line or a test. */
   readonly depth: () => { readonly running: number; readonly waiting: number }
 }
@@ -75,10 +128,12 @@ export interface Admission {
  * queued in arrival order instead.
  *
  * The queue cannot grow without bound, which is what the door limit's own
- * comment warns about: every waiter is already holding one of the door's
- * slots, so there are never more of them than `QUERY_MAX_CONCURRENCY`, and a
- * waiter that is not admitted inside its budget — the request's own timeout —
- * is refused with the same retryable 503.
+ * comment warns about: it holds at most `maxWaiting` (the gateway passes
+ * `QUERY_MAX_CONCURRENCY`), a waiter that is not admitted inside its budget —
+ * the request's own timeout — is refused with the same retryable 503, and a
+ * waiter whose caller has gone away leaves at once. A waiter does not hold a
+ * door slot while it waits (`DoorSlot`): a page's own burst of heavy reads
+ * would otherwise refuse the same page's ordinary cards.
  */
 export function createAdmission(options: AdmissionOptions): Admission {
   let running = 0
@@ -95,27 +150,46 @@ export function createAdmission(options: AdmissionOptions): Admission {
 
   return {
     depth: () => ({ running, waiting: waiting.length }),
-    async run<T>(waitBudgetMs: number, work: (waitedMs: number) => Promise<T>): Promise<T> {
+    async run<T>(
+      waitBudgetMs: number,
+      work: (waitedMs: number) => Promise<T>,
+      runOptions: AdmissionRunOptions = {},
+    ): Promise<T> {
       const startedAt = performance.now()
+      const { signal, doorSlot } = runOptions
+      if (signal?.aborted) throw abandoned()
       if (running < options.maxConcurrent) {
         running += 1
+      } else if (waiting.length >= (options.maxWaiting ?? Number.POSITIVE_INFINITY)) {
+        throw atCapacity()
       } else {
-        await new Promise<void>((resolve, reject) => {
-          const admit = (): void => {
-            clearTimeout(timer)
-            resolve()
-          }
-          const timer = setTimeout(() => {
-            const index = waiting.indexOf(admit)
-            if (index >= 0) waiting.splice(index, 1)
-            reject(
-              new ApiError('SERVICE_UNAVAILABLE', 'Gateway is at capacity', {
-                details: { max_concurrent: options.maxConcurrent, admission: true },
-              }),
-            )
-          }, waitBudgetMs)
-          waiting.push(admit)
-        })
+        doorSlot?.leave()
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const leave = (): void => {
+              clearTimeout(timer)
+              signal?.removeEventListener('abort', onAbort)
+              const index = waiting.indexOf(admit)
+              if (index >= 0) waiting.splice(index, 1)
+            }
+            const admit = (): void => {
+              leave()
+              resolve()
+            }
+            const onAbort = (): void => {
+              leave()
+              reject(abandoned())
+            }
+            const timer = setTimeout(() => {
+              leave()
+              reject(atCapacity())
+            }, waitBudgetMs)
+            signal?.addEventListener('abort', onAbort, { once: true })
+            waiting.push(admit)
+          })
+        } finally {
+          doorSlot?.rejoin()
+        }
       }
       try {
         return await work(performance.now() - startedAt)
@@ -124,6 +198,19 @@ export function createAdmission(options: AdmissionOptions): Admission {
       }
     },
   }
+
+  function atCapacity(): ApiError {
+    return new ApiError('SERVICE_UNAVAILABLE', 'Gateway is at capacity', {
+      details: { max_concurrent: options.maxConcurrent, admission: true },
+    })
+  }
+}
+
+/** The error a read whose caller went away settles with; nobody reads it. */
+export function abandoned(): Error {
+  const error = new Error('the caller went away')
+  error.name = 'AbortError'
+  return error
 }
 
 export interface RateLimitOptions {
@@ -175,10 +262,13 @@ export function rateLimit(
 export function withTimeout<T>(
   timeoutMs: number,
   run: (signal: AbortSignal) => Promise<T>,
+  /** The caller's own signal: a read nobody is waiting for stops with it. */
+  caller?: AbortSignal,
 ): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(new Error('query timeout')), timeoutMs)
-  return run(controller.signal).finally(() => {
+  const signal = caller ? AbortSignal.any([controller.signal, caller]) : controller.signal
+  return run(signal).finally(() => {
     clearTimeout(timer)
   })
 }

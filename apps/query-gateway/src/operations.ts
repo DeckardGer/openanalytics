@@ -6481,7 +6481,7 @@ function eventSlotConjuncts(alias: string, indent: string): string {
 // range. The memory is the sets: about 110 bytes a member for (1), because
 // that one is also what the key is searched with, and 400 MB for the whole
 // statement at 92 days. Which is why these reads have their own admission
-// class (`admissionClass`): a few at a time, not sixteen.
+// class (`admissionClass`): a few at a time, not as many as the door allows.
 //
 // ## Either identity
 //
