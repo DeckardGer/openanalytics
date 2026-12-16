@@ -1,6 +1,8 @@
 "use client";
 
 import { Cancel01Icon } from "hugeicons-react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import * as React from "react";
 import { CircleDashedIcon } from "@/components/icons/hugeicons";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +22,7 @@ import {
 } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
 import { cn } from "@/lib/utils";
+import { profileHref } from "@/lib/visitor-profile";
 
 /**
  * The transaction list, and one purchase's journey (frontend_tasks §25).
@@ -329,6 +332,8 @@ function JourneyDialog({
   range: AnalyticsRange;
   onClose: () => void;
 }) {
+  const params = useParams<{ site: string }>();
+  const slug = params.site ? decodeURIComponent(params.site) : "";
   const [data, setData] = React.useState<RevenueJourneyResponse | null>(null);
   const [failed, setFailed] = React.useState(false);
 
@@ -385,6 +390,16 @@ function JourneyDialog({
                 {KIND_COPY[transaction.object_kind]} ·{" "}
                 {new Date(transaction.occurred_at).toLocaleString()}
               </p>
+              {/* The buyer's profile, when the charge matched a visitor:
+                  every session and payment of theirs, not just this one. */}
+              {transaction.visitor ? (
+                <Link
+                  className="mt-1 inline-block text-xs font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+                  href={profileHref(slug, transaction.visitor)}
+                >
+                  Visitor profile
+                </Link>
+              ) : null}
             </div>
             <button
               aria-label="Close"

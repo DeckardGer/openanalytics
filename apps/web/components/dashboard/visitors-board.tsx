@@ -1,0 +1,417 @@
+"use client";
+
+import { CoinsDollarIcon, Search01Icon, UserCheck01Icon } from "hugeicons-react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import * as React from "react";
+import { anonName } from "@/components/dashboard/anon-identity";
+import { relativeTime } from "@/components/dashboard/data-state";
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import {
+  BrowserIcon,
+  DeviceGlyph,
+  FlagIcon,
+  MarkCircle,
+  OSIcon,
+} from "@/components/dashboard/tech-icons";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { SkeletonBar } from "@/components/ui/skeleton-reveal";
+import { UserAvatar } from "@/components/ui/user-avatar";
+import {
+  LIVE_API,
+  presentError,
+  resolveSiteSlugCached,
+  searchVisitors,
+  sites,
+  type ErrorPresentation,
+  type VisitorSearchKind,
+  type VisitorSearchRow,
+} from "@/lib/api";
+import { describeClause } from "@/lib/analytics-filters";
+import { formatMoney } from "@/lib/currencies";
+import { mockSiteBySlug } from "@/lib/mock";
+import { useApi } from "@/lib/use-api";
+import { cn } from "@/lib/utils";
+import {
+  MOCK_VISITOR_SEARCH,
+  profileHref,
+  searchBodyFor,
+  type SearchMode,
+} from "@/lib/visitor-profile";
+
+/**
+ * The Visitors screen: find one person, or browse who has been here.
+ *
+ * Any member may use it — per-visitor reads are a member's on the dashboard.
+ * The "With revenue" browse and the money pill on each row are an owner's,
+ * decided from the role (never by probing for the field), exactly as the
+ * Revenue card decides.
+ */
+
+const KINDS: { value: VisitorSearchKind; label: string; ownerOnly: boolean }[] = [
+  { value: "recent", label: "Everyone", ownerOnly: false },
+  { value: "identified", label: "Signed in", ownerOnly: false },
+  { value: "revenue", label: "With revenue", ownerOnly: true },
+];
+
+const DAY_CHOICES = [7, 30, 90] as const;
+
+type Page = {
+  readonly items: readonly VisitorSearchRow[];
+  readonly cursor: string | null;
+};
+
+const PILL =
+  "cursor-pointer rounded-full px-3 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring";
+
+export function VisitorsBoard() {
+  const params = useParams<{ site: string }>();
+  const slug = params.site ? decodeURIComponent(params.site) : "";
+  const site = useApi(
+    () => resolveSiteSlugCached(slug).then((found) => sites.get(found.site_id)),
+    () => mockSiteBySlug(slug),
+    slug
+  );
+  const siteId = site.data?.site_id ?? "";
+  const isOwner = site.data?.role === "owner";
+
+  const { active: filtered, clauses, filtersParam } = useAnalyticsFilters();
+  const [useFilters, setUseFilters] = React.useState(true);
+
+  const [mode, setMode] = React.useState<SearchMode>("user");
+  const [draft, setDraft] = React.useState("");
+  // What was submitted: typing does not search, Enter does — a user id is
+  // somebody's identifier, and half of one is not worth a request.
+  const [submitted, setSubmitted] = React.useState<{ mode: SearchMode; query: string }>({
+    mode: "user",
+    query: "",
+  });
+  const [kind, setKind] = React.useState<VisitorSearchKind>("recent");
+  const [days, setDays] = React.useState<number>(30);
+
+  const [pages, setPages] = React.useState<{ key: string; page: Page } | null>(null);
+  const [error, setError] = React.useState<{ key: string; error: ErrorPresentation } | null>(
+    null
+  );
+  const [busy, setBusy] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
+
+  const filters = filtered && useFilters ? filtersParam : undefined;
+  const key = JSON.stringify([siteId, submitted, kind, days, filters ?? "", attempt]);
+  const first = React.useMemo(
+    () =>
+      searchBodyFor({ mode: submitted.mode, query: submitted.query, kind, days, filters }),
+    [submitted, kind, days, filters]
+  );
+  // Derived, not stored: a query too short to search is a sentence, not a request.
+  const invalid = first.ok ? null : first.message;
+
+  // The first page, whenever what is asked changes. State is written only
+  // from the promise, so a stale answer (`cancelled`) never paints.
+  React.useEffect(() => {
+    if (siteId === "" || !first.ok) return;
+    let cancelled = false;
+    void Promise.resolve().then(async () => {
+      try {
+        const response = LIVE_API
+          ? await searchVisitors(siteId, first.body)
+          : MOCK_VISITOR_SEARCH;
+        if (cancelled) return;
+        setPages({ key, page: { items: response.items, cursor: response.next_cursor } });
+        setError(null);
+      } catch (raised) {
+        if (!cancelled) setError({ key, error: presentError(raised) });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [siteId, first, key]);
+
+  const loadMore = async (cursor: string) => {
+    const next = searchBodyFor({
+      mode: submitted.mode,
+      query: submitted.query,
+      kind,
+      days,
+      filters,
+      cursor,
+    });
+    if (!next.ok) return;
+    setBusy(true);
+    try {
+      const response = LIVE_API ? await searchVisitors(siteId, next.body) : MOCK_VISITOR_SEARCH;
+      setPages((previous) =>
+        previous?.key === key
+          ? {
+              key,
+              page: {
+                items: [...previous.page.items, ...response.items],
+                cursor: response.next_cursor,
+              },
+            }
+          : previous
+      );
+    } catch (raised) {
+      setError({ key, error: presentError(raised) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const page = pages?.key === key ? pages.page : null;
+  const failure = error?.key === key ? error.error : null;
+
+  if (site.phase === "error") {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 py-16 text-center">
+        <p className="text-sm font-medium">{site.error.title}</p>
+        <p className="text-sm text-muted-foreground">{site.error.body}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmitted({ mode, query: draft });
+        }}
+        role="search"
+      >
+        <div className="flex items-center gap-2 rounded-2xl border border-border bg-card px-3 py-1.5 focus-within:ring-2 focus-within:ring-ring">
+          <Search01Icon className="size-4 shrink-0 text-muted-foreground" />
+          <input
+            aria-label={mode === "user" ? "Your user ID" : "Visitor ID"}
+            autoComplete="off"
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder={
+              mode === "user"
+                ? "Your user ID, as passed to identify()"
+                : "A visitor ID, or its first 6 characters"
+            }
+            spellCheck={false}
+            type="search"
+            value={draft}
+          />
+          <div className="flex shrink-0 rounded-full bg-secondary p-0.5">
+            {(
+              [
+                ["user", "User ID"],
+                ["visitor", "Visitor ID"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                aria-pressed={mode === value}
+                className={cn(
+                  PILL,
+                  "px-2.5",
+                  mode === value
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+                key={value}
+                onClick={() => setMode(value)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="px-1 text-xs leading-5 text-muted-foreground">
+          {mode === "user"
+            ? "Searches the ID your site passes to identify(). It is hashed the way the collector stored it and never saved or logged."
+            : "Cookieless visitor IDs change at UTC midnight; cookie-mode IDs start with v_ and last across days."}
+          {invalid !== null ? (
+            <span className="ml-1 font-medium text-destructive">{invalid}</span>
+          ) : null}
+        </p>
+      </form>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex rounded-full bg-secondary p-0.5">
+          {KINDS.filter((choice) => !choice.ownerOnly || isOwner).map((choice) => (
+            <button
+              aria-pressed={kind === choice.value}
+              className={cn(
+                PILL,
+                kind === choice.value
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+              key={choice.value}
+              onClick={() => setKind(choice.value)}
+              type="button"
+            >
+              {choice.label}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex rounded-full bg-secondary p-0.5">
+          {DAY_CHOICES.map((choice) => (
+            <button
+              aria-pressed={days === choice}
+              className={cn(
+                PILL,
+                days === choice
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+              key={choice}
+              onClick={() => setDays(choice)}
+              type="button"
+            >
+              {choice}d
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {filtered ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-secondary/60 px-3 py-2 text-xs text-muted-foreground">
+          <span>
+            {useFilters
+              ? "Only visitors of the sessions your overview filters select:"
+              : "Your overview filters are not applied here:"}
+          </span>
+          <span className="font-medium text-foreground">
+            {clauses.map(describeClause).join(" · ")}
+          </span>
+          <button
+            className="ml-auto cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+            onClick={() => setUseFilters((value) => !value)}
+            type="button"
+          >
+            {useFilters ? "Show everyone" : "Apply filters"}
+          </button>
+        </div>
+      ) : null}
+
+      {failure !== null ? (
+        <div className="flex flex-col items-center gap-2 py-16 text-center">
+          <p className="text-sm font-medium">{failure.title}</p>
+          <p className="max-w-sm text-sm text-muted-foreground">{failure.body}</p>
+          {failure.retryable ? (
+            <Button onClick={() => setAttempt((n) => n + 1)} size="sm" variant="secondary">
+              Try again
+            </Button>
+          ) : null}
+        </div>
+      ) : page === null ? (
+        <div aria-busy="true" className="flex flex-col gap-1">
+          {Array.from({ length: 6 }, (_, index) => (
+            <div className="flex items-center gap-2.5 px-2.5 py-2" key={index}>
+              <SkeletonBar className="size-6 rounded-full" />
+              <SkeletonBar className="h-3.5 w-32" />
+              <SkeletonBar className="ml-auto h-3 w-16" />
+            </div>
+          ))}
+        </div>
+      ) : page.items.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 py-16 text-center">
+          <p className="text-sm font-medium">
+            {submitted.query.trim() !== "" ? "Nobody matched" : "No visitors in this range"}
+          </p>
+          <p className="max-w-sm text-sm leading-6 text-muted-foreground">
+            {submitted.mode === "user" && submitted.query.trim() !== ""
+              ? `No visitor signed in with that ID in the last ${days} days. IDs are matched exactly, as your site sent them.`
+              : "Widen the range or clear the filters."}
+          </p>
+        </div>
+      ) : (
+        <ul className="flex flex-col">
+          {page.items.map((row) => (
+            <VisitorRow
+              href={profileHref(slug, row.visitor)}
+              key={row.visitor}
+              row={row}
+              showRevenue={isOwner}
+            />
+          ))}
+        </ul>
+      )}
+
+      {page !== null && page.cursor !== null ? (
+        <Button
+          className="self-center"
+          disabled={busy}
+          onClick={() => void loadMore(page.cursor as string)}
+          size="sm"
+          variant="secondary"
+        >
+          {busy ? "Loading…" : "Load more"}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function VisitorRow({
+  row,
+  href,
+  showRevenue,
+}: {
+  row: VisitorSearchRow;
+  href: string;
+  showRevenue: boolean;
+}) {
+  return (
+    <li>
+      <Link
+        className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+        href={href}
+      >
+        <UserAvatar seed={row.visitor} size={24} />
+        <span className="min-w-0 shrink-0 text-sm font-medium">{anonName(row.visitor)}</span>
+        {row.identified ? (
+          <UserCheck01Icon
+            aria-label="Signed in"
+            className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+          />
+        ) : null}
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {row.pageviews} {row.pageviews === 1 ? "page" : "pages"} · {row.sessions}{" "}
+          {row.sessions === 1 ? "session" : "sessions"}
+          {row.conversions > 0
+            ? ` · ${row.conversions} ${row.conversions === 1 ? "goal" : "goals"}`
+            : ""}
+        </span>
+        {showRevenue && row.revenue ? (
+          <Badge
+            className="shrink-0 tabular-nums"
+            icon={<CoinsDollarIcon />}
+            size="sm"
+            variant="success"
+          >
+            {formatMoney(row.revenue.amount_minor, row.revenue.currency)}
+          </Badge>
+        ) : null}
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">
+          {relativeTime(row.last_seen)}
+        </span>
+        <span className="hidden items-center gap-1.5 sm:flex">
+          <MarkCircle className="size-6">
+            <FlagIcon className="size-4" code={row.country === "" ? "unknown" : row.country} />
+          </MarkCircle>
+          {row.browser !== "" ? (
+            <MarkCircle className="size-6">
+              <BrowserIcon className="size-4" family={row.browser} />
+            </MarkCircle>
+          ) : null}
+          <MarkCircle className="size-6">
+            {row.os !== "" ? (
+              <OSIcon className="size-4" family={row.os} />
+            ) : (
+              <DeviceGlyph className="size-4" deviceType={row.device_type || "unknown"} />
+            )}
+          </MarkCircle>
+        </span>
+      </Link>
+    </li>
+  );
+}

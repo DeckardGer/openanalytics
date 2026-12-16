@@ -22,6 +22,7 @@ import {
   Tag01Icon,
   Tap01Icon,
   Target01Icon,
+  UserSearch01Icon,
   UserStoryIcon
 } from "hugeicons-react";
 import { AnimatePresence, motion, useSpring } from "motion/react";
@@ -91,6 +92,8 @@ type Tab = {
 const TABS: Tab[] = [
   { segment: "", label: "Overview", icon: ActivityCircleIcon },
   { segment: "/realtime", label: "Realtime", icon: UserStoryIcon },
+  // Search and profiles: the people behind the realtime board, over days.
+  { segment: "/visitors", label: "Visitors", icon: UserSearch01Icon },
   { segment: "/funnels", label: "Funnels", icon: PipelineIcon },
   // Revenue is hidden, not deleted (2026-08-09): the page's fate is
   // undecided, so nothing navigates to it — the overview card's "See all"
