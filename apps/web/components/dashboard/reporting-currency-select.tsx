@@ -71,7 +71,12 @@ export function ReportingCurrencySelect({
           <SelectValue />
         </SelectTrigger>
       </div>
-      <SelectPopup>
+      {/* Fifty-odd codes: a dropdown of its own height under the trigger,
+          not a list over the whole screen. */}
+      <SelectPopup
+        alignItemWithTrigger={false}
+        className="max-h-[min(20rem,var(--available-height))]"
+      >
         {GROUPS.map((group) => (
           <SelectGroup key={group.heading}>
             <SelectGroupLabel>{group.heading}</SelectGroupLabel>

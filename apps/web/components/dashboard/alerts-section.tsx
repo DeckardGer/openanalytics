@@ -877,7 +877,10 @@ export function RuleEditor({
               </SelectTrigger>
               <span id={hourZoneId}>in the site’s reporting timezone</span>
             </div>
-            <SelectPopup>
+            <SelectPopup
+              alignItemWithTrigger={false}
+              className="max-h-[min(20rem,var(--available-height))]"
+            >
               {HOUR_ITEMS.map((item) => (
                 <SelectItem key={item.value} value={item.value}>
                   {item.label}

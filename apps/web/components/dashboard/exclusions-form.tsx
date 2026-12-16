@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown01Icon, Cancel01Icon } from "hugeicons-react";
+import { ArrowUpDownIcon, Cancel01Icon } from "hugeicons-react";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -369,9 +369,9 @@ function CountryPicker({
         <span className="flex-1 truncate text-muted-foreground">
           {full ? `${limit} of ${limit}` : "Add a country…"}
         </span>
-        <ArrowDown01Icon
+        <ArrowUpDownIcon
           aria-hidden="true"
-          className={cn(selectTriggerIconClassName, "text-muted-foreground")}
+          className={selectTriggerIconClassName}
         />
       </ComboboxTrigger>
       <ComboboxPopup aria-labelledby={`${id}-label`} className="w-72">

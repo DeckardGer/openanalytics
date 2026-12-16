@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown01Icon, Cancel01Icon, FilterIcon } from "hugeicons-react";
+import { ArrowUpDownIcon, Cancel01Icon, FilterIcon } from "hugeicons-react";
 import * as React from "react";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { Button } from "@/components/ui/button";
@@ -167,9 +167,9 @@ function DimensionPicker({
           className={cn(selectTriggerVariants(), "min-w-0", pickerTriggerClass)}
         >
           <span className="flex-1 truncate">{DIMENSION_LABEL[value]}</span>
-          <ArrowDown01Icon
+          <ArrowUpDownIcon
             aria-hidden="true"
-            className={cn(selectTriggerIconClassName, "text-muted-foreground/70")}
+            className={selectTriggerIconClassName}
           />
         </ComboboxTrigger>
       </div>
