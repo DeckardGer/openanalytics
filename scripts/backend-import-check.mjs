@@ -23,9 +23,12 @@ const ENTRY_POINTS = [
   'apps/query-gateway/dist/main.js',
   'apps/realtime/dist/main.js',
   'apps/worker/dist/main.js',
-  // migrate's entrypoint, in `docker-compose.coolify.yml`.
+  // migrate's entrypoint and its history fills, in every compose file and
+  // blueprint (`tests/unit/selfhost-release-wiring.test.ts` holds this list to
+  // them).
   'packages/postgres/dist/cli.js',
   'packages/clickhouse/dist/cli.js',
+  'apps/worker/dist/sessions/backfill-first-seen.js',
   'apps/worker/dist/revenue/seed-15m-reroll.js',
 ]
 

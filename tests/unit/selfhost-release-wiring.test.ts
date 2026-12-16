@@ -587,3 +587,54 @@ describe('the optional settings 0.12.0 added', () => {
     }
   }
 })
+
+describe('the entry points the blueprints run', () => {
+  // Every `node <file>.js` a compose file or a platform blueprint runs inside
+  // one of our images, plus each service's `APP_MAIN`. The slim image's
+  // import check walks from a fixed list, and a file missing from it is one
+  // whose imports nobody proves before the release ships.
+  const BLUEPRINTS = [
+    'infra/selfhost/docker-compose.yml',
+    'infra/selfhost/docker-compose.coolify.yml',
+    'infra/selfhost/dokploy/docker-compose.yml',
+  ]
+  const RUN = /\bnode\s+((?:apps|packages)\/[\w./-]+\/dist\/[\w./-]+\.js)\b/g
+  const run = new Set(BLUEPRINTS.flatMap((file) => matchAll(read(file), RUN)))
+  for (const app of ['api', 'collector', 'query-gateway', 'realtime', 'worker']) {
+    run.add(`apps/${app}/dist/main.js`)
+  }
+  const blueprintEntryPoints = [...run].sort()
+
+  const IMPORT_CHECK = read('scripts/backend-import-check.mjs')
+  const listed = IMPORT_CHECK.slice(
+    IMPORT_CHECK.indexOf('const ENTRY_POINTS = ['),
+    IMPORT_CHECK.indexOf(']', IMPORT_CHECK.indexOf('const ENTRY_POINTS = [')),
+  )
+
+  const presenceStart = RELEASE_WORKFLOW.indexOf('- name: Every entry point is there')
+  const presenceStep = RELEASE_WORKFLOW.slice(
+    presenceStart,
+    RELEASE_WORKFLOW.indexOf('- name:', presenceStart + 1),
+  )
+
+  it('include the CLIs and history fills, not only the services', () => {
+    expect(blueprintEntryPoints).toEqual(
+      expect.arrayContaining([
+        'packages/postgres/dist/cli.js',
+        'packages/clickhouse/dist/cli.js',
+        'apps/worker/dist/sessions/backfill-first-seen.js',
+        'apps/worker/dist/revenue/seed-15m-reroll.js',
+      ]),
+    )
+  })
+
+  for (const entry of blueprintEntryPoints) {
+    it(`walks ${entry} in the slim image's import check`, () => {
+      expect(listed).toContain(`'${entry}'`)
+    })
+
+    it(`checks ${entry} is in the published backend image`, () => {
+      expect(presenceStep.split(/\s+/)).toContain(entry)
+    })
+  }
+})

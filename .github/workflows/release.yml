@@ -391,12 +391,22 @@ jobs:
           IMAGE: ${{ env.IMAGE_REPO }}/backend:${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail
-          for app in api collector query-gateway realtime worker; do
-            docker run --rm --entrypoint test "$IMAGE" -s "apps/$app/dist/main.js"
+          # Every file a compose file or blueprint runs with `node`, listed out
+          # so the guard test can hold this to the blueprints and to
+          # `scripts/backend-import-check.mjs`.
+          for entry in \
+            apps/api/dist/main.js \
+            apps/collector/dist/main.js \
+            apps/query-gateway/dist/main.js \
+            apps/realtime/dist/main.js \
+            apps/worker/dist/main.js \
+            apps/worker/dist/sessions/backfill-first-seen.js \
+            apps/worker/dist/revenue/seed-15m-reroll.js \
+            packages/postgres/dist/cli.js \
+            packages/clickhouse/dist/cli.js \
+            apps/tracker/bundle/oa.js; do
+            docker run --rm --entrypoint test "$IMAGE" -s "$entry"
           done
-          docker run --rm --entrypoint test "$IMAGE" -s apps/tracker/bundle/oa.js
-          docker run --rm --entrypoint test "$IMAGE" -s packages/postgres/dist/cli.js
-          docker run --rm --entrypoint test "$IMAGE" -s packages/clickhouse/dist/cli.js
 
       - name: Push
         if: needs.check.outputs.push == 'true'
