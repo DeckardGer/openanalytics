@@ -86,10 +86,19 @@ export interface AlertsEvaluatorStore {
   listSites(): Promise<AlertEvaluationSite[]>
   ensureRules(
     siteId: string,
-    defaults: readonly { kind: AlertRuleKind; enabled: boolean; settings: Record<string, unknown> }[],
+    defaults: readonly {
+      kind: AlertRuleKind
+      enabled: boolean
+      settings: Record<string, unknown>
+    }[],
   ): Promise<AlertRuleRecord[]>
   listChannels(siteId: string): Promise<AlertChannelRecord[]>
-  saveState(siteId: string, kind: AlertRuleKind, state: Record<string, unknown>, at: Date): Promise<void>
+  saveState(
+    siteId: string,
+    kind: AlertRuleKind,
+    state: Record<string, unknown>,
+    at: Date,
+  ): Promise<void>
   record(input: RecordAlertInput): Promise<{ readonly alertId: string } | null>
   charges(input: {
     siteId: string
@@ -98,7 +107,11 @@ export interface AlertsEvaluatorStore {
     occurredAfter: Date
     limit: number
   }): Promise<AlertChargeFact[]>
-  subscriptions(input: { siteId: string; since: Date; limit: number }): Promise<AlertSubscriptionFact[]>
+  subscriptions(input: {
+    siteId: string
+    since: Date
+    limit: number
+  }): Promise<AlertSubscriptionFact[]>
   subscriptionsMoved(input: {
     siteId: string
     from: Date
@@ -154,7 +167,8 @@ interface RuleOutcome {
 
 const iso = (value: Date): string => value.toISOString()
 const maxDate = (...values: Date[]): Date => new Date(Math.max(...values.map((v) => v.getTime())))
-const str = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
+const str = (value: unknown): string | null =>
+  typeof value === 'string' && value !== '' ? value : null
 
 export interface EvaluateResult {
   readonly sites: number
@@ -288,8 +302,14 @@ async function evaluateRule(deps: AlertsEvaluatorDeps, ctx: RuleContext): Promis
 async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Promise<RuleOutcome> {
   const settings = parseAlertRuleSettings('revenue', ctx.rule.settings)
   const { site, now } = ctx
-  const occurredAfter = maxDate(new Date(ctx.rule.armedAt.getTime() - 10 * MINUTE), new Date(now.getTime() - REVENUE_MAX_AGE_MS))
-  const since = maxDate(new Date(ctx.rule.armedAt.getTime() - 10 * MINUTE), new Date(now.getTime() - REVENUE_SCAN_MS))
+  const occurredAfter = maxDate(
+    new Date(ctx.rule.armedAt.getTime() - 10 * MINUTE),
+    new Date(now.getTime() - REVENUE_MAX_AGE_MS),
+  )
+  const since = maxDate(
+    new Date(ctx.rule.armedAt.getTime() - 10 * MINUTE),
+    new Date(now.getTime() - REVENUE_SCAN_MS),
+  )
   const candidates: Candidate[] = []
 
   const charges = await deps.store.charges({
@@ -305,7 +325,10 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
       charge.subscriptionId === '' ||
       now.getTime() - charge.firstSeenAt.getTime() >= INVOICE_GRACE_MS,
   )
-  const sources = new Map<string, { referrerDomain: string; utmSource: string; utmMedium: string }>()
+  const sources = new Map<
+    string,
+    { referrerDomain: string; utmSource: string; utmMedium: string }
+  >()
   if (deps.reader && ready.length > 0) {
     const byProvider = new Map<string, string[]>()
     for (const charge of ready) {
@@ -319,7 +342,11 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
       } catch (err) {
         // The source is "if known"; an unreadable attribution is not a reason
         // to hold the sale back.
-        deps.logger.warn('alerts_charge_source_read_failed', { site_id: site.id, err, retryable: true })
+        deps.logger.warn('alerts_charge_source_read_failed', {
+          site_id: site.id,
+          err,
+          retryable: true,
+        })
       }
     }
   }
@@ -332,9 +359,7 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
     if (!revenueRuleAllows(settings, event)) continue
     if (charge.grossMinor < settings.min_amount_minor) continue
     const source = sources.get(`${charge.provider}:${charge.objectId}`)
-    const sourceName = source
-      ? str(source.referrerDomain) ?? str(source.utmSource)
-      : null
+    const sourceName = source ? (str(source.referrerDomain) ?? str(source.utmSource)) : null
     candidates.push({
       event,
       dedupeKey: `charge:${charge.provider}:${charge.objectId}`,
@@ -358,7 +383,11 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
   }
 
   if (settings.trials || settings.cancellations) {
-    const subscriptions = await deps.store.subscriptions({ siteId: site.id, since, limit: FACT_LIMIT })
+    const subscriptions = await deps.store.subscriptions({
+      siteId: site.id,
+      since,
+      limit: FACT_LIMIT,
+    })
     for (const sub of subscriptions) {
       const n = sub.normalized
       const items = (Array.isArray(n['items']) ? n['items'] : []) as RevenueSubscriptionItem[]
@@ -411,7 +440,9 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
 function evaluateTracking(ctx: RuleContext): RuleOutcome {
   if (ctx.activity === undefined) return { candidates: [] }
   const settings = parseAlertRuleSettings('tracking_stopped', ctx.rule.settings)
-  const open = str((ctx.rule.state['open'] as Record<string, unknown> | undefined)?.['last_event_at'])
+  const open = str(
+    (ctx.rule.state['open'] as Record<string, unknown> | undefined)?.['last_event_at'],
+  )
   const decision = decideTrackingStopped({
     now: ctx.now,
     lastEventAt: ctx.activity.lastEventAt,
@@ -462,7 +493,8 @@ async function evaluateTraffic(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
   const hourStart = lastCompleteLocalHour(new Date(ctx.now.getTime() - TRAFFIC_SETTLE_MS), tz)
   const state = ctx.rule.state
   if (state['last_hour'] === iso(hourStart)) return { candidates: [] }
-  if (hourStart < ctx.rule.armedAt) return { candidates: [], state: { ...state, last_hour: iso(hourStart) } }
+  if (hourStart < ctx.rule.armedAt)
+    return { candidates: [], state: { ...state, last_hour: iso(hourStart) } }
 
   const settings = parseAlertRuleSettings('traffic_anomaly', ctx.rule.settings)
   const baselineStarts = hourOfWeekBaselineStarts(hourStart, tz, TRAFFIC_BASELINE_WEEKS)
@@ -482,12 +514,15 @@ async function evaluateTraffic(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
     open_drop: decision.kind === 'drop',
   }
   if (decision.kind === null) return { candidates: [], state: next }
-  const wasOpen = decision.kind === 'spike' ? state['open_spike'] === true : state['open_drop'] === true
+  const wasOpen =
+    decision.kind === 'spike' ? state['open_spike'] === true : state['open_drop'] === true
   // The second hour of one spike is the same incident.
   if (wasOpen) return { candidates: [], state: next }
   const hourEnd = new Date(hourStart.getTime() + HOUR)
   const referrer =
-    decision.kind === 'spike' ? await deps.reader.topReferrer(ctx.site.id, hourStart, hourEnd) : null
+    decision.kind === 'spike'
+      ? await deps.reader.topReferrer(ctx.site.id, hourStart, hourEnd)
+      : null
   return {
     candidates: [
       {
@@ -516,7 +551,12 @@ async function evaluateGoal(deps: AlertsEvaluatorDeps, ctx: RuleContext): Promis
   if (settings.mode === 'daily_count') {
     const dayStart = zonedDayStart(now, site.reportingTimezone)
     const day = localDay(now, site.reportingTimezone)
-    const counts = await deps.reader.eventCounts(site.id, settings.events, dayStart, new Date(now.getTime() + MINUTE))
+    const counts = await deps.reader.eventCounts(
+      site.id,
+      settings.events,
+      dayStart,
+      new Date(now.getTime() + MINUTE),
+    )
     const candidates: Candidate[] = []
     for (const name of settings.events) {
       const count = counts.get(name) ?? 0
@@ -570,7 +610,12 @@ async function evaluateSummary(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
   const state = { ...ctx.rule.state }
   for (const cadence of ['daily', 'weekly'] as const) {
     if (!settings[cadence]) continue
-    const period = summaryPeriodDue({ now, timezone: site.reportingTimezone, cadence, hour: settings.hour })
+    const period = summaryPeriodDue({
+      now,
+      timezone: site.reportingTimezone,
+      cadence,
+      hour: settings.hour,
+    })
     if (period === null) continue
     const stateKey = `last_${cadence}`
     if (state[stateKey] === period.key) continue
@@ -634,7 +679,8 @@ async function mrrMovements(
     ) {
       entry.new_minor += mrr
     }
-    if (ended !== null && new Date(ended) >= from && new Date(ended) < to) entry.churned_minor += mrr
+    if (ended !== null && new Date(ended) >= from && new Date(ended) < to)
+      entry.churned_minor += mrr
     byCurrency.set(currency, entry)
   }
   return [...byCurrency.entries()]

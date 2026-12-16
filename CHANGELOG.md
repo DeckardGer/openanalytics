@@ -8,6 +8,58 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Added
+
+- **Alerts** (Settings → Alerts). Per-site alerts, each on or off with its own
+  options, delivered to the channels a site's owners and admins choose:
+  - **Sales and subscriptions** — a new sale, subscription or trial, or a
+    cancellation, with the amount, the plan and the source once attribution
+    knows it (renewals and plan changes off by default). Owner-only.
+  - **Tracking stopped** — no events for 6 hours (configurable) on a site that
+    normally has them, and a message when they resume.
+  - **Traffic spikes and drops** — an hour's visitors against the median of
+    the same local hour over the previous four weeks, with a sensitivity and a
+    minimum volume, and the spike's top referrer.
+  - **Goals** — chosen custom events, conversions or `oa:` events, as they
+    happen or once a day's count reaches a number (off until events are
+    picked).
+  - **Summaries** — weekly on Monday morning (daily optional) in the site's
+    reporting timezone: visitors and the change, top sources and pages,
+    revenue, new and churned MRR.
+- **Channels:** Telegram (a private chat or a group, connected with a one-time
+  `t.me` link), email (each owner or admin opts in for themselves) and a
+  signed webhook (`X-OpenAnalytics-Signature`, HMAC-SHA256). One incident sends
+  one alert; a channel takes at most 30 an hour; failed deliveries are retried
+  with backoff; every alert and each channel's delivery status is kept for 90
+  days and readable over MCP (`alert_history`). Revenue goes only to channels
+  an owner allowed and, by email, only to owners. No alert carries anything
+  about a visitor. Slack is still "coming soon".
+
+**Upgrade notes.** A minor release: it adds a migration and variables.
+
+1. **Migration.** Postgres 0056 runs on the upgrade: six new `alert_*` tables
+   and one widened CHECK on `deployment_settings`. Additive; nothing is
+   evaluated or sent until a site adds a channel.
+2. **Set `APP_BASE_URL` on the worker** (the same value as on the api) so
+   alerts link to the dashboard. The Coolify and Dokploy blueprints and
+   `env/worker.env.example` now do; an existing `worker.env` needs the line
+   added. Without it alerts carry no link.
+3. **Telegram (optional):** create a bot with @BotFather and paste its token in
+   Account → Deployment → Telegram alerts as the operator. Needs
+   `OA_CREDENTIAL_KEYRING` on the api and the worker, outbound HTTPS to
+   `api.telegram.org`, and a bot with no webhook set. See SELF-HOSTING.md →
+   Alerts.
+4. **Email** uses the mail transport you already have (stored relay,
+   `RESEND_API_KEY` or `SMTP_*`, and `EMAIL_FROM`).
+5. Tracking, traffic, goal and summary alerts read ClickHouse on the worker's
+   existing `CLICKHOUSE_MAINTENANCE_*` credential; no new grant. Without it,
+   only the revenue alerts run.
+6. Optional: `ALERTS_ENABLED=false` turns alerts off, and
+   `ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true` lets webhooks reach your LAN
+   (and plain `http`). Set either on the api **and** the worker.
+
 ## [0.12.0] - 2026-12-15
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream

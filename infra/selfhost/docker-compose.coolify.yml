@@ -684,6 +684,8 @@ services:
       CLICKHOUSE_INGEST_PASSWORD: ${SERVICE_PASSWORD_CHINGEST}
       CLICKHOUSE_MAINTENANCE_USER: oa_maintenance
       CLICKHOUSE_MAINTENANCE_PASSWORD: ${SERVICE_PASSWORD_CHMAINT}
+      # Alerts link to the dashboard with it (the api's APP_BASE_URL).
+      APP_BASE_URL: ${SERVICE_URL_WEB}
       ANONYMOUS_IDENTITY_SECRET: ${SERVICE_BASE64_64_ANONIDENTITY}
       ANONYMOUS_IDENTITY_KEY_VERSION: 1
       # A path rather than the value: no Coolify generator makes the 32 bytes

@@ -93,7 +93,10 @@ function chatIdOf(vault: CredentialVault, channel: AlertChannelRecord): string |
 /** Handles one batch of updates. Exported for the unit suite. */
 export async function handleTelegramUpdates(
   deps: TelegramLinkDeps,
-  bot: { readonly username: string; readonly sendMessage: (chatId: string, text: string) => Promise<void> },
+  bot: {
+    readonly username: string
+    readonly sendMessage: (chatId: string, text: string) => Promise<void>
+  },
   updates: readonly TelegramUpdate[],
 ): Promise<{ readonly connected: number }> {
   const now = deps.now?.() ?? new Date()
@@ -126,10 +129,16 @@ export async function handleTelegramUpdates(
       findExisting: (channels) =>
         channels.find((channel) => chatIdOf(deps.vault, channel) === chat.id)?.id ?? null,
       encrypt: (siteId, channelId) =>
-        deps.vault.encrypt(JSON.stringify({ chat_id: chat.id }), alertChannelAad({ siteId, channelId })),
+        deps.vault.encrypt(
+          JSON.stringify({ chat_id: chat.id }),
+          alertChannelAad({ siteId, channelId }),
+        ),
     })
     if (!result.ok) {
-      deps.logger.info('alert_telegram_link_refused', { reason: result.reason, chat_type: chat.type })
+      deps.logger.info('alert_telegram_link_refused', {
+        reason: result.reason,
+        chat_type: chat.type,
+      })
       await bot.sendMessage(
         chat.id,
         'This link has expired or was already used. Create a new one under Settings → Alerts.',
@@ -197,9 +206,14 @@ export function startTelegramLinkPoller(deps: TelegramLinkDeps): { stop(): Promi
             }
             await sleep(CONFLICT_BACKOFF_MS)
           } else {
-            deps.logger.warn('alert_telegram_poll_failed', { reason: outcome.reason, retryable: true })
+            deps.logger.warn('alert_telegram_poll_failed', {
+              reason: outcome.reason,
+              retryable: true,
+            })
             await sleep(
-              outcome.reason === 'rate_limited' ? (outcome.retryAfterSeconds ?? 30) * 1000 : IDLE_CHECK_MS * 2,
+              outcome.reason === 'rate_limited'
+                ? (outcome.retryAfterSeconds ?? 30) * 1000
+                : IDLE_CHECK_MS * 2,
             )
           }
           continue

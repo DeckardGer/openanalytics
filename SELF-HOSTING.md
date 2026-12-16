@@ -659,6 +659,7 @@ feature it has not enabled.
 | `OBJECT_STORAGE_*`                                                       | Data import and export are not mounted.                                                                                                                                                                                                                                                    |
 | `REALTIME_CACHE_REDIS_URL` on the gateway                                | Replay defence becomes per-process — correct only with a single gateway instance. It warns.                                                                                                                                                                                                |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_NOTIFY_CHAT_ID`                         | Notifications use the log transport.                                                                                                                                                                                                                                                       |
+| `ALERTS_ENABLED=false`, or no `CLICKHOUSE_MAINTENANCE_*` on the worker   | No alerts at all, or only the revenue alerts (tracking, traffic, goals and summaries read ClickHouse). Telegram also needs a bot stored in Account → Deployment; webhooks and Telegram need `OA_CREDENTIAL_KEYRING`.                                                                       |
 | `METRICS_REMOTE_WRITE_*`                                                 | No metrics pipeline; the structured-log metrics floor remains.                                                                                                                                                                                                                             |
 | `GOOGLE_SEARCH_CONSOLE_CLIENT_ID` / `_SECRET` (api and worker)           | Google Search Console is not offered: its routes answer 404, the dashboard draws nothing for it, and the worker does not sync. It also needs `OA_CREDENTIAL_KEYRING`.                                                                                                                      |
 
@@ -1306,6 +1307,137 @@ ClickHouse container starts, so it takes a container **recreate**
 Until then every sync logs `search_console_sync_store_failed` and counts
 `store_failed`, and nothing is lost: the stored range does not move. Check
 with `SHOW GRANTS FOR oa_ingest`.
+
+### Alerts
+
+Each site's owners and admins choose, under Settings → Alerts, which alerts
+the site sends and where. Nothing is sent, and nothing is evaluated, for a site
+with no channel. On by default; `ALERTS_ENABLED=false` on the worker (and the
+api, which only reports it) turns every alert off.
+
+| Alert                   | Default | What it says                                                                                                                                                                 |
+| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sales and subscriptions | on      | A new sale, a new subscription, a new trial, a cancellation (renewals and plan changes off by default): amount, plan, and the source once attribution knows it. Owners only. |
+| Tracking stopped        | on      | No events for 6 hours (1–168) on a site whose last week says that window normally has some; a second message when events come back.                                          |
+| Traffic spikes / drops  | on      | An hour's visitors against the median of the same local hour over the previous four weeks; sensitivity and a minimum volume; the top referrer of a spike.                    |
+| Goals                   | off     | Custom events, conversions or `oa:` events you name — as they happen (batched each minute) or once a day's count reaches a number.                                           |
+| Summaries               | weekly  | Monday 08:00 in the site's reporting timezone (daily optional): visitors and the change, top sources and pages, revenue, new and churned MRR.                                |
+
+How it behaves:
+
+- **One incident, one alert.** Every alert carries a key that names the
+  incident (the charge, the hour of a spike, the start of a silence, the week
+  of a summary), and the history refuses a second alert with the same key. A
+  spike that lasts three hours is one alert; tracking that stays stopped is
+  one alert, and its recovery another.
+- **Nothing from before a rule was on.** Switching a rule on, or connecting a
+  payment provider whose backfill imports a year of charges, announces
+  nothing that happened earlier. A charge must also have occurred in the last
+  48 hours.
+- **Per channel, at most 30 alerts an hour**; the rest are recorded as
+  suppressed. Failed deliveries are retried after 30 s, 2 min, 10 min, 30 min
+  and 2 h, then marked failed; Telegram's own flood-control wait is honoured.
+- **History** (every alert and each channel's delivery status) is in Settings
+  → Alerts for 90 days, and readable over MCP as `alert_history`.
+- **Revenue is owner-only.** Revenue alerts go to a Telegram chat or webhook
+  only once an owner turns that channel's Revenue switch on, and by email only
+  to owners. Admins see neither in the history.
+- **No visitor data, ever**: counts, amounts, page paths, referrer hosts,
+  product names and the site's name. Never a visitor id, customer id, email,
+  IP or city.
+
+What the evaluator reads: Postgres for revenue, and ClickHouse for the rest,
+on the existing **`CLICKHOUSE_MAINTENANCE_*`** credential (it already holds
+`SELECT ON analytics.*`; no new grant). Without that credential only the
+revenue alerts run, and the worker logs `alerts_clickhouse_rules_not_started`.
+Alerts link to the site's dashboard when the worker has **`APP_BASE_URL`**
+(the same value as the api's).
+
+#### Telegram
+
+One bot serves the whole install; each site connects its own chats to it.
+
+1. In Telegram, open **@BotFather**, send `/newbot`, choose a name and a
+   username ending in `bot`. Copy the token it answers with.
+2. Sign in as the operator (the account that claimed the install) and paste
+   it under **Account → Deployment → Telegram alerts**. The api checks it with
+   Telegram's `getMe` before storing it, encrypted with
+   `OA_CREDENTIAL_KEYRING`; it is never shown again. Needs the keyring on the
+   api and the worker, and `DEPLOYMENT_SETTINGS=enabled` (the default).
+3. On a site, Settings → Alerts → Telegram → **Connect** gives two links:
+   `https://t.me/<bot>?start=<code>` for a private chat and
+   `?startgroup=<code>` to add the bot to a group. Pressing Start sends the bot
+   `/start <code>`; the worker attaches that chat to the site and answers in
+   it. A code works once and for 15 minutes; only its hash is stored. The chat
+   id is stored encrypted and never returned by the API.
+
+The worker reads the bot's messages with long polling (`getUpdates`), and
+**only while a connect link is open** — an install that is not connecting a
+chat holds no connection to Telegram. That is why no public webhook endpoint
+is needed, and also why the bot **must not have a webhook set** or be polled
+by another program: Telegram then answers `409` and the worker logs
+`alert_telegram_poll_conflict`. A group that becomes a supergroup is followed
+automatically. The worker needs outbound HTTPS to `api.telegram.org`, and the
+api does once, when the token is saved.
+
+#### Email
+
+Email alerts go through the same transport as every other mail (the stored
+relay in Account → Deployment, or `RESEND_API_KEY`, or `SMTP_*` on the worker,
+with `EMAIL_FROM`). Each owner or admin opts in for themselves with **Email
+me**, and receives alerts at their account address; nobody can opt anyone
+else in. A member who leaves the site, or becomes a viewer, stops receiving.
+Without a transport the worker's log transport swallows them, as it does every
+other mail.
+
+#### Webhooks
+
+A webhook is an `https` URL and a signing secret the site chooses (the screen
+generates one; it is never shown again). Each alert is a `POST` with a JSON
+body:
+
+```json
+{
+  "id": "6f1c…",
+  "type": "traffic_spike",
+  "occurred_at": "2026-12-16T12:00:04.000Z",
+  "site": { "id": "3f2a…", "name": "Shop" },
+  "title": "Traffic spike: 412 visitors in an hour",
+  "text": "Shop · Traffic spike: 412 visitors in an hour\nUsually about 40 at this hour (+930%)\n…",
+  "url": "https://app.example.com/dashboard/shop",
+  "data": { "visitors": 412, "baseline": 40, "top_referrer": "news.ycombinator.com", "…": "…" }
+}
+```
+
+and the headers `X-OpenAnalytics-Event` (the `type`), `X-OpenAnalytics-Delivery`
+(stable across retries; deduplicate on it) and `X-OpenAnalytics-Signature:
+t=<unix seconds>,v1=<hex>`, where `v1` is HMAC-SHA256 over `"<t>.<raw body>"`
+with the secret. To verify:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
+function verify(rawBody, header, secret, toleranceSeconds = 300) {
+  const parts = Object.fromEntries(header.split(',').map((p) => p.split('=')))
+  const t = Number(parts.t)
+  if (!Number.isFinite(t) || Math.abs(Date.now() / 1000 - t) > toleranceSeconds) return false
+  const expected = createHmac('sha256', secret).update(`${parts.t}.${rawBody}`).digest('hex')
+  const given = Buffer.from(parts.v1 ?? '', 'hex')
+  return given.length === 32 && timingSafeEqual(given, Buffer.from(expected, 'hex'))
+}
+```
+
+Any 2xx is success; 408, 429 and 5xx are retried; any other answer, and a
+redirect (which is not followed), fails the delivery. **The worker runs inside
+your private network**, so a webhook URL whose host resolves to a loopback,
+private, link-local, CGNAT or multicast address is refused when it is saved
+and again before every send, and the connection is made to the address that
+was checked. If your receivers live on your own LAN (n8n, Home Assistant), set
+`ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true` on the api and the worker; that
+also allows plain `http`.
+
+Slack is not a channel yet; a Slack incoming webhook can sit behind a small
+bridge that reposts the `text` field.
 
 ### Server-side events and AI crawlers
 

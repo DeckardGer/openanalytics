@@ -149,6 +149,13 @@ export const DOC_SECTIONS: DocSection[] = [
           "Connect Stripe and see which pages, channels and campaigns actually earn.",
       },
       {
+        slug: "alerts",
+        title: "Alerts",
+        nav: "Alerts",
+        summary:
+          "Hear about a sale, a traffic spike or tracking that stopped in Telegram, by email or at a signed webhook.",
+      },
+      {
         slug: "import",
         title: "Importing history",
         nav: "Import",

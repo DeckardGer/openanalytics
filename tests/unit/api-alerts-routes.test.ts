@@ -26,7 +26,9 @@ const OWNER = 'u-owner'
 const ADMIN = 'u-admin'
 const VIEWER = 'u-viewer'
 const OPERATOR = OWNER
-const BOT_TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0'
+// Token-shaped for the api's check, and deliberately not Telegram's real
+// shape (`<8-10 digits>:AA…`), so the leak scan never mistakes it for one.
+const BOT_TOKEN = '1234567:test-bot-token-not-a-real-one-beef'
 const WEBHOOK_SECRET = 'whsec_super_secret_value_123456'
 const KEYRING = JSON.stringify({ active: 'k1', keys: { k1: randomBytes(32).toString('base64') } })
 const vault = createCredentialVault(KEYRING)
@@ -480,7 +482,7 @@ describe('alerts — Telegram', () => {
     expect(JSON.parse(text)).toMatchObject({
       bot_username: 'oa_alerts_bot',
       secret_set: true,
-      secret_last4: 'saw0',
+      secret_last4: 'beef',
     })
     expect(calls).toEqual([`https://api.telegram.org/bot${BOT_TOKEN}/getMe`])
     expect(JSON.stringify(captured.lines)).not.toContain(BOT_TOKEN)

@@ -129,7 +129,11 @@ function readSecret(
   }
 }
 
-async function send(deps: AlertsDeliveryDeps, delivery: ClaimedAlertDelivery, now: Date): Promise<SendResult> {
+async function send(
+  deps: AlertsDeliveryDeps,
+  delivery: ClaimedAlertDelivery,
+  now: Date,
+): Promise<SendResult> {
   const channel = delivery.channel
   if (channel === null) return { kind: 'failed', error: 'channel_removed' }
   if (!isAlertEvent(delivery.event)) return { kind: 'failed', error: 'invalid_alert' }
@@ -142,7 +146,10 @@ async function send(deps: AlertsDeliveryDeps, delivery: ClaimedAlertDelivery, no
     return { kind: 'suppressed', error: 'revenue_not_allowed' }
   }
   if (event !== 'test') {
-    const recent = await deps.store.recentDeliveries(channel.id, new Date(now.getTime() - 3_600_000))
+    const recent = await deps.store.recentDeliveries(
+      channel.id,
+      new Date(now.getTime() - 3_600_000),
+    )
     if (recent >= ALERT_CHANNEL_HOURLY_LIMIT) return { kind: 'suppressed', error: 'rate_limited' }
   }
   const site = { id: delivery.siteId, name: delivery.siteName, slug: delivery.siteSlug }
@@ -201,7 +208,8 @@ async function send(deps: AlertsDeliveryDeps, delivery: ClaimedAlertDelivery, no
       if (typeof secret === 'string') return { kind: 'retry', error: secret }
       const url = typeof secret['url'] === 'string' ? secret['url'] : null
       const signing = typeof secret['secret'] === 'string' ? secret['secret'] : null
-      if (url === null || signing === null) return { kind: 'failed', error: 'credential_undecryptable' }
+      if (url === null || signing === null)
+        return { kind: 'failed', error: 'credential_undecryptable' }
       const message = compose(channel.includeRevenue)
       const body = JSON.stringify(
         webhookPayloadFor({
@@ -221,7 +229,9 @@ async function send(deps: AlertsDeliveryDeps, delivery: ClaimedAlertDelivery, no
       })
       if (outcome.ok) return { kind: 'delivered' }
       const error =
-        outcome.status !== undefined ? `webhook_${String(outcome.status)}` : `webhook_${outcome.reason}`
+        outcome.status !== undefined
+          ? `webhook_${String(outcome.status)}`
+          : `webhook_${outcome.reason}`
       return outcome.retryable ? { kind: 'retry', error } : { kind: 'failed', error }
     }
     case 'email': {
@@ -248,7 +258,9 @@ async function send(deps: AlertsDeliveryDeps, delivery: ClaimedAlertDelivery, no
   }
 }
 
-export async function deliverAlertsOnce(deps: AlertsDeliveryDeps): Promise<{ claimed: number; delivered: number }> {
+export async function deliverAlertsOnce(
+  deps: AlertsDeliveryDeps,
+): Promise<{ claimed: number; delivered: number }> {
   const now = deps.now?.() ?? new Date()
   const claimed = await deps.store.claim(now)
   let delivered = 0
@@ -271,8 +283,17 @@ export async function deliverAlertsOnce(deps: AlertsDeliveryDeps): Promise<{ cla
       if (delivery.attempts >= ALERT_DELIVERY_MAX_ATTEMPTS) {
         settled = { status: 'failed', error: result.error }
       } else {
-        const wait = Math.max(result.afterMs ?? 0, result.afterMs === 0 ? 0 : alertRetryDelayMs(delivery.attempts))
-        settled = { status: 'retry', error: result.error, nextAttemptAt: new Date(now.getTime() + wait) }
+        // `afterMs: 0` is "retry now" (a followed supergroup migration);
+        // otherwise the schedule, or a longer wait the provider asked for.
+        const wait =
+          result.afterMs === 0
+            ? 0
+            : Math.max(result.afterMs ?? 0, alertRetryDelayMs(delivery.attempts))
+        settled = {
+          status: 'retry',
+          error: result.error,
+          nextAttemptAt: new Date(now.getTime() + wait),
+        }
       }
     } else {
       settled = { status: result.kind, error: result.error }
@@ -297,9 +318,9 @@ export async function deliverAlertsOnce(deps: AlertsDeliveryDeps): Promise<{ cla
   return { claimed: claimed.length, delivered }
 }
 
-export function startAlertsDelivery(
-  deps: AlertsDeliveryDeps & { readonly intervalMs?: number },
-): { stop(): Promise<void> } {
+export function startAlertsDelivery(deps: AlertsDeliveryDeps & { readonly intervalMs?: number }): {
+  stop(): Promise<void>
+} {
   let running = false
   let stopped = false
   const tick = async (): Promise<void> => {
