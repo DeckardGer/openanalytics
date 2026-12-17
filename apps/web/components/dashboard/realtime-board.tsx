@@ -1014,12 +1014,14 @@ export function RealtimeBoard() {
                     dashboard's one gliding highlight, in the grey the rows
                     lit up in on their own: white would not show on the
                     white page. */}
-                <HoverList
-                  className="[&>li>span]:rounded-[10px]"
-                  glideClassName="bg-accent/60"
-                >
-                  {online.map(renderRow)}
-                </HoverList>
+                {online.length > 0 ? (
+                  <HoverList
+                    className="[&>li>span]:rounded-[10px]"
+                    glideClassName="bg-accent/60"
+                  >
+                    {online.map(renderRow)}
+                  </HoverList>
+                ) : null}
                 {hiddenOnline > 0 ? (
                   // More people are here than the snapshot names individually
                   // (its `present` list is bounded at 50). No row can be drawn
@@ -1037,12 +1039,14 @@ export function RealtimeBoard() {
                     Earlier · last 24 hours
                   </p>
                 ) : null}
-                <HoverList
-                  className="[&>li>span]:rounded-[10px]"
-                  glideClassName="bg-accent/60"
-                >
-                  {earlier.map(renderRow)}
-                </HoverList>
+                {earlier.length > 0 ? (
+                  <HoverList
+                    className="[&>li>span]:rounded-[10px]"
+                    glideClassName="bg-accent/60"
+                  >
+                    {earlier.map(renderRow)}
+                  </HoverList>
+                ) : null}
               </div>
             )
           ) : null}
