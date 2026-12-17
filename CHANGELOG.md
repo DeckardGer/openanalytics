@@ -20,6 +20,9 @@ Releases before 0.6.0 have their notes on the
   redirect, `pagehide`, the tab hidden — is still recorded with its own URL
   straight away, with its title only if it had set one by then. Full page
   loads are unchanged.
+- A visitor profile's session shows "Signed in" once, at the session's first
+  `identify`, instead of once per page for a site that calls `oa.identify()` on
+  every page load. Only the timeline changed; the stored events did not.
 
 ## [0.13.1] - 2026-12-17
 

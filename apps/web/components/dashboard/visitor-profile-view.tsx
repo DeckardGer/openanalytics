@@ -41,6 +41,7 @@ import {
   identityContextFrom,
   profileHref,
   sessionSummary,
+  timelineEntries,
 } from "@/lib/visitor-profile";
 
 /**
@@ -407,7 +408,7 @@ function SessionCard({ session }: { session: VisitorProfileSession }) {
         <span>{sessionSummary(session)}</span>
       </p>
       <ol className="mt-2 flex flex-col">
-        {session.entries.map((entry) => (
+        {timelineEntries(session).map((entry) => (
           <TimelineRow entry={entry} key={entry.event_id} />
         ))}
       </ol>

@@ -88,6 +88,28 @@ export function sessionSummary(session: VisitorProfileSession): string {
   return parts.join(" · ");
 }
 
+/**
+ * A session's rows as the timeline shows them: every stored entry, except that
+ * a sign-in appears once, at the first `identify` of the session.
+ *
+ * A site that calls `identify()` on each full page load — the usual way to
+ * wire it — stores one identify event per page, and the response never says
+ * which user signed in, so every one of them reads the same "Signed in". The
+ * repeats say nothing the first did not. Presentation only: the events are
+ * stored, exported and counted as they arrived.
+ */
+export function timelineEntries(
+  session: VisitorProfileSession
+): VisitorProfileSession["entries"] {
+  let signedIn = false;
+  return session.entries.filter((entry) => {
+    if (entry.type !== "identify") return true;
+    if (signedIn) return false;
+    signedIn = true;
+    return true;
+  });
+}
+
 export function acquisitionLabel(
   acquisition: NonNullable<VisitorProfile["acquisition"]>
 ): string {
