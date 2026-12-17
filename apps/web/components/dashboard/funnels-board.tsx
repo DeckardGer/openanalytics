@@ -15,6 +15,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { FlowDialog } from "@/components/dashboard/flow-dialog";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -325,42 +326,50 @@ export function FunnelsBoard() {
           </div>
         ) : (
           <>
-            {rows.map((def) => (
-              <div key={def.id} className="group relative">
-                <button
-                  type="button"
-                  onClick={() => setOpen(def)}
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
-                      {def.name}
-                    </span>
-                    <span className="text-xs text-muted-foreground/70">
-                      {def.steps.length} steps · {windowLabel(def.window_ms)}{" "}
-                      window
-                      {def.scope === "session" ? " · per session" : ""}
-                    </span>
-                  </span>
-                  <ArrowRight01Icon
-                    className={cn(
-                      "size-4 text-muted-foreground/0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-muted-foreground/70",
-                      canManage && "mr-7"
-                    )}
-                  />
-                </button>
-                {canManage ? (
+            {/* the dashboard's one gliding highlight, in the grey the rows
+                lit up in on their own: white would not show on the white
+                page */}
+            <HoverList
+              className="[&>li>span]:rounded-[10px]"
+              glideClassName="bg-accent/60"
+            >
+              {rows.map((def) => (
+                <HoverRow key={def.id}>
                   <button
-                    aria-label={`Edit ${def.name}`}
-                    className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-muted-foreground/0 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring group-hover:text-muted-foreground"
-                    onClick={() => setEditing(def)}
                     type="button"
+                    onClick={() => setOpen(def)}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <PencilEdit02Icon className="size-4" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">
+                        {def.name}
+                      </span>
+                      <span className="text-xs text-muted-foreground/70">
+                        {def.steps.length} steps · {windowLabel(def.window_ms)}{" "}
+                        window
+                        {def.scope === "session" ? " · per session" : ""}
+                      </span>
+                    </span>
+                    <ArrowRight01Icon
+                      className={cn(
+                        "size-4 text-muted-foreground/0 transition-all duration-200 group-data-[hovered]:translate-x-0.5 group-data-[hovered]:text-muted-foreground/70",
+                        canManage && "mr-7"
+                      )}
+                    />
                   </button>
-                ) : null}
-              </div>
-            ))}
+                  {canManage ? (
+                    <button
+                      aria-label={`Edit ${def.name}`}
+                      className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-muted-foreground/0 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring group-data-[hovered]:text-muted-foreground"
+                      onClick={() => setEditing(def)}
+                      type="button"
+                    >
+                      <PencilEdit02Icon className="size-4" />
+                    </button>
+                  ) : null}
+                </HoverRow>
+              ))}
+            </HoverList>
             {canManage ? (
               <div className="mt-3 px-2.5">
                 <Button
