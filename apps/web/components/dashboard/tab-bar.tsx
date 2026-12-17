@@ -442,10 +442,16 @@ function FilterTray() {
  * label wide, so it always starts clear). Exit is a fixed distance instead: a
  * percentage of the *old* label falls short when the pill is growing toward a
  * longer one, and the old label's tail stays visible inside the wider mask —
- * the "stray letter" on the way to Overview. The constant just has to beat the
- * widest pill.
+ * the "stray letter" on the way to Overview. The constant has to beat the
+ * widest label the pill can show, in both directions: short of the old
+ * label's width its tail stays in view, short of the new pill's it slides
+ * into it. That label is `CHAT_KEY_HINT`, about 196px; at 130 the AI button's
+ * hint left "…n Settings" over "More", and "More" inside the hint's pill.
  */
-const LABEL_EXIT_PX = 130;
+export const LABEL_EXIT_PX = 240;
+
+/** The chat control's pill on an install with no model key: the widest label. */
+export const CHAT_KEY_HINT = "Add an OpenAI key in Settings";
 
 const labelVariants = {
   enter: (dir: number) => ({ x: `${dir * 110}%` }),
@@ -568,9 +574,7 @@ export function TabBar() {
    * it.
    */
   const tipLabel =
-    tip === CHAT_INDEX && !assistantReady
-      ? "Add an OpenAI key in Settings"
-      : TOOLTIP_LABELS[tip];
+    tip === CHAT_INDEX && !assistantReady ? CHAT_KEY_HINT : TOOLTIP_LABELS[tip];
 
   const [surface, setSurface] = React.useState<Surface>("none");
   const filters = useAnalyticsFilters();

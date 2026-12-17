@@ -1124,8 +1124,9 @@ Found in review of the release candidate, in features this release adds.
 - **A list's hover highlight is one element under every row.** It lived in
   the hovered row and glided there from the last one, so moving down painted
   it over the row being left; and once it stayed put it was left behind when
-  a row expanded. It now sits under all the rows and follows its row when the
-  list changes size.
+  a row expanded. It now sits under all the rows and follows its row when
+  rows above it open, close or move, including when one click closes the
+  open row above and opens another.
 - **Every list of rows lights up with the same gliding highlight.** The
   Custom events, Web vitals and Paying visitors "See all" lists, the pages
   under an expanded source or outbound link, and the Visitors, Realtime and
@@ -1258,6 +1259,12 @@ Found in review of the release candidate, in features this release adds.
   the notes.
 
 #### Fixed
+
+- **The tab bar's label no longer shows two names at once.** On an install
+  with no OpenAI key the AI button's label, "Add an OpenAI key in Settings",
+  is wider than the old label used to slide, so moving to More left
+  "…n Settings" over "More", and moving back left "More" inside it. The old
+  label now slides further than the widest one.
 
 - **The chart tooltip slides to the other side of the cursor.** Near the
   chart's right edge it moves left of the cursor, and the switch re-created
