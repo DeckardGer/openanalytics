@@ -8,6 +8,18 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- Settings › API keys no longer lets one click stop a site's tracking. The
+  site's tracking key is listed as "Tracking snippet key" instead of "Untitled
+  key", and while it is the site's only live tracking key it has no revoke
+  button and the API refuses to revoke it (`409 LAST_TRACKING_KEY`). To replace
+  it, create a new tracking key, update the snippet, then revoke the old one.
+  Every other revoke now asks first, and Installation shows the newest live
+  tracking key rather than whichever one the list returned first.
+
 ## [0.13.0] - 2026-12-17
 
 **Upgrade notes: none required.** No migrations. Two optional settings:

@@ -2505,6 +2505,11 @@ const PRESENTATIONS: Record<string, Omit<ErrorPresentation, "retryable">> = {
     title: "Already on the team",
     body: "That address already belongs to this site; there is nothing to send.",
   },
+  LAST_TRACKING_KEY: {
+    kind: "conflict",
+    title: "Your tracking snippet uses this key",
+    body: "It is the site's only live tracking key, so revoking it would stop all tracking. Create a new tracking key, put it in the snippet, then revoke this one.",
+  },
   ACCOUNT_DELETION_BLOCKED: {
     kind: "conflict",
     title: "Some sites still depend on this account",

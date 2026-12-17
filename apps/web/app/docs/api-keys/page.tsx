@@ -56,6 +56,16 @@ export default function ApiKeysDocsPage() {
         />
       </DocSection>
 
+      <DocSection title="Replacing the tracking key">
+        <DocList
+          items={[
+            "The tracking key in your snippet is listed as Tracking snippet key unless you named it.",
+            "A site's last live tracking key cannot be revoked, from Settings or the API (409 LAST_TRACKING_KEY): revoking it would stop all tracking at once.",
+            "To replace it, create a new tracking key, put it in the snippet on your site, then revoke the old one. Installation always shows the newest live key.",
+          ]}
+        />
+      </DocSection>
+
       <DocSection title="When not to use a key">
         <DocNote>
           Anything interactive or agent-shaped should use OAuth instead: the{" "}
