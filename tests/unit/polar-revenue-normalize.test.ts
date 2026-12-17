@@ -455,6 +455,38 @@ describe('verifyWebhook', () => {
     ).toEqual({ ok: true })
   })
 
+  it("accepts a delivery signed under the secret's decoded key, as Polar's own SDK does", () => {
+    // Polar's SDK (`@polar-sh/sdk` validateEvent) tries the literal UTF-8
+    // secret and then the base64-decoded remainder after `whsec_`. Real
+    // deliveries to a `whsec_` endpoint were rejected until both were tried.
+    const headers = signStandardWebhook({ payload: body, secret: SECRET, secretEncoding: 'base64' })
+    expect(
+      adapter.verifyWebhook({
+        rawBody: body,
+        signatureHeader: undefined,
+        headers,
+        signingSecret: SECRET,
+        now: at(headers),
+      }),
+    ).toEqual({ ok: true })
+  })
+
+  it('rejects a delivery signed with another credential secret under either key', () => {
+    const other = `whsec_${'x'.repeat(43)}`
+    for (const secretEncoding of ['raw', 'base64'] as const) {
+      const headers = signStandardWebhook({ payload: body, secret: other, secretEncoding })
+      expect(
+        adapter.verifyWebhook({
+          rawBody: body,
+          signatureHeader: undefined,
+          headers,
+          signingSecret: SECRET,
+          now: at(headers),
+        }),
+      ).toEqual({ ok: false, reason: 'no_matching_signature' })
+    }
+  })
+
   it('rejects a delivery signed with another credential secret', () => {
     // The blast-radius property D1 chose over one shared platform secret: one
     // site's leaked secret verifies nothing on another site's endpoint.
@@ -518,23 +550,6 @@ describe('verifyWebhook', () => {
         now: new Date(9_999_999_000),
       }),
     ).toEqual({ ok: false, reason: 'timestamp_out_of_tolerance' })
-  })
-
-  it('uses the RAW secret bytes, the deviation from the Standard Webhooks spec', () => {
-    // Verified against real sandbox deliveries on 2026-08-27: Polar HMACs under
-    // the literal `whsec_…` string, not the base64-decoded key the spec defines.
-    // A spec-faithful signature must therefore FAIL — if this test ever goes
-    // green both ways, the verifier has started accepting two different keys.
-    const spec = signStandardWebhook({ payload: body, secret: SECRET, secretEncoding: 'base64' })
-    expect(
-      adapter.verifyWebhook({
-        rawBody: body,
-        signatureHeader: undefined,
-        headers: spec,
-        signingSecret: SECRET,
-        now: at(spec),
-      }),
-    ).toEqual({ ok: false, reason: 'no_matching_signature' })
   })
 })
 

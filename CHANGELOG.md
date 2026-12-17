@@ -12,6 +12,12 @@ Releases before 0.6.0 have their notes on the
 
 ### Fixed
 
+- Polar webhooks signed under a `whsec_` secret's decoded key are accepted.
+  The verifier tried only the secret's literal bytes, so every delivery to such
+  an endpoint was refused with a 400 and payments arrived only through the
+  scheduled sync. It now tries both keys, as Polar's own SDK does. Nothing to
+  do: redeliver any failed deliveries from Polar's dashboard if you want them
+  sooner than the next sync.
 - A stored webhook signing secret can be replaced from Settings → Integrations
   (**Replace signing secret**) without disconnecting. Before, a wrong secret
   could only be corrected by reconnecting, which mints a new webhook address.
