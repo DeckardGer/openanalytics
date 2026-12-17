@@ -48,6 +48,12 @@ export const SESSION_INACTIVITY_MS = 1_800_000
 
 /** How long non-critical events wait to be batched with their neighbours. */
 export const BATCH_DELAY_MS = 1_000
+/**
+ * How long an SPA route-change pageview waits before it reads `document.title`.
+ * A router sets the title after it renders the new route, which is after the
+ * URL changed; long enough for that, short enough that realtime barely notices.
+ */
+export const ROUTE_SETTLE_MS = 500
 
 /** Minimum gap between two reported heatmap clicks. */
 export const INTERACTION_THROTTLE_MS = 250

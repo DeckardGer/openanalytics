@@ -57,6 +57,20 @@ that browsers holding the newer `oa.js` lose those batches for up to an hour.
 - `oa.identify()` takes an optional second argument, `{ email }`. The
   one-argument call is unchanged. The tracker is 27 bytes larger gzipped.
 
+### Fixed
+
+- **SPA pageviews carry their own page's title.** After an in-app navigation
+  the tracker recorded the new URL with the previous page's `document.title`,
+  because a router sets the title only after it renders the new route. A
+  route-change pageview now takes the URL and time at the route change and
+  reads the title 500 ms later. A page left sooner — the next navigation, a
+  redirect, `pagehide`, the tab hidden — is still recorded with its own URL
+  straight away, with its title only if it had set one by then. Full page
+  loads are unchanged.
+- A visitor profile's session shows "Signed in" once, at the session's first
+  `identify`, instead of once per page for a site that calls `oa.identify()` on
+  every page load. Only the timeline changed; the stored events did not.
+
 ## [0.13.1] - 2026-12-17
 
 **Upgrade notes:** no migrations. If your Polar webhook was created with API

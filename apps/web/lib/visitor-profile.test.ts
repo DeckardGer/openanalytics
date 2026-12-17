@@ -6,6 +6,7 @@ import {
   profileHref,
   searchBodyFor,
   sessionSummary,
+  timelineEntries,
 } from "@/lib/visitor-profile";
 
 describe("searchBodyFor", () => {
@@ -107,6 +108,42 @@ describe("sessionSummary", () => {
         entries: [{ type: "page_view" }] as never,
       })
     ).toBe("1 page");
+  });
+});
+
+describe("timelineEntries", () => {
+  const entry = (event_id: string, type: string, occurred_at: string) =>
+    ({ event_id, type, occurred_at, label: type === "identify" ? "Signed in" : event_id }) as never;
+  const session = (entries: never[]) => ({
+    session_id: "s",
+    started_at: "2026-07-23T14:00:00.000Z",
+    ended_at: "2026-07-23T14:12:30.000Z",
+    pageviews: 3,
+    entries,
+  });
+
+  it("shows a session's sign-in once, at the first identify, however often the site repeated it", () => {
+    // A site calls identify() on every full page load, so one visit stores
+    // several identify events that all read "Signed in".
+    const ids = timelineEntries(
+      session([
+        entry("p1", "page_view", "2026-07-23T14:00:00.000Z"),
+        entry("i1", "identify", "2026-07-23T14:00:01.000Z"),
+        entry("p2", "page_view", "2026-07-23T14:05:00.000Z"),
+        entry("i2", "identify", "2026-07-23T14:05:01.000Z"),
+        entry("c1", "custom_event", "2026-07-23T14:06:00.000Z"),
+        entry("i3", "identify", "2026-07-23T14:12:30.000Z"),
+      ])
+    ).map((row) => (row as { event_id: string }).event_id);
+    expect(ids).toEqual(["p1", "i1", "p2", "c1"]);
+  });
+
+  it("leaves a session without repeats as it is", () => {
+    const entries = [
+      entry("p1", "page_view", "2026-07-23T14:00:00.000Z"),
+      entry("i1", "identify", "2026-07-23T14:00:01.000Z"),
+    ];
+    expect(timelineEntries(session(entries))).toEqual(entries);
   });
 });
 

@@ -82,13 +82,18 @@ describe('pageviews', () => {
     const harness = createHarness()
     expect(harness.eventsOfType('page_view')).toHaveLength(1)
 
+    // The route-change pageview waits for the new route's title
+    // (spa-titles.test.ts), so each step lets that wait run out.
     window.history.pushState(null, '', '/features')
+    harness.runTimers()
     expect(harness.eventsOfType('page_view')).toHaveLength(2)
 
     window.history.replaceState(null, '', '/features/compare')
+    harness.runTimers()
     expect(harness.eventsOfType('page_view')).toHaveLength(3)
 
     window.dispatchEvent(new PopStateEvent('popstate'))
+    harness.runTimers()
     // popstate without a URL change is not a new pageview.
     expect(harness.eventsOfType('page_view')).toHaveLength(3)
     harness.stop()
@@ -99,6 +104,7 @@ describe('pageviews', () => {
     // session.
     const harness = createHarness()
     window.history.pushState(null, '', '/features')
+    harness.runTimers()
 
     const sessions = harness.eventsOfType('page_view').map((event) => event['client_session_id'])
     expect(new Set(sessions).size).toBe(1)
@@ -111,6 +117,7 @@ describe('pageviews', () => {
 
     harness.advance(31 * 60 * 1_000)
     window.history.pushState(null, '', '/later')
+    harness.runTimers()
 
     const second = harness.eventsOfType('page_view').at(-1)?.['client_session_id']
     expect(second).not.toBe(first)

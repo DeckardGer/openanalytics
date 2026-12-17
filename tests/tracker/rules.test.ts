@@ -378,6 +378,7 @@ describe('no-code rules in the browser', () => {
     expect(h.eventsOfType('custom_event')).toHaveLength(0)
 
     window.history.pushState(null, '', '/checkout/success')
+    h.runTimers()
     await settle()
     h.tracker.flush()
     await settle()
