@@ -97,6 +97,7 @@ export default tseslint.config(
       // `packages/*/src/cli.ts` does. Named individually rather than by a
       // wildcard, so a long-running module cannot acquire the exemption by
       // being moved next to one.
+      'apps/worker/src/imports/import-file.ts',
       'apps/worker/src/revenue/seed-15m-reroll.ts',
       'apps/worker/src/sessions/backfill-first-seen.ts',
       'packages/*/src/cli.ts',

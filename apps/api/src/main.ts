@@ -286,8 +286,8 @@ if (env.REALTIME_CACHE_REDIS_URL) {
 
 // Object storage (ADR-0032, D1). All five variables or none: a signature needs
 // the endpoint, the region, the bucket and the key pair, so there is no partial
-// configuration that could sign anything. Without them the `/imports` surface is
-// simply not mounted, rather than mounted and answering failures.
+// configuration that could sign anything. Browser uploads and exports need
+// the bucket. Run history, review and rollback also serve local imports.
 let objectStorage: ObjectStorage | undefined
 if (
   env.OBJECT_STORAGE_ENDPOINT &&

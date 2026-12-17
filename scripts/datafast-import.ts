@@ -313,9 +313,10 @@ export async function exportDataFast(options: Options): Promise<string> {
         appendFileSync(join(staging, filename(table)), day[table])
       }
     }
-    execFileSync('zip', ['-qX', 'datafast.zip', ...tables.map((r) => filename(r.table))], {
+    execFileSync('zip', ['-qXz', 'datafast.zip', ...tables.map((r) => filename(r.table))], {
       cwd: staging,
-      stdio: 'ignore',
+      input: 'OpenAnalytics-Timezone: ' + timezone + '\n',
+      stdio: ['pipe', 'ignore', 'ignore'],
       env: { PATH: process.env['PATH'] },
     })
     const target = join(directory, 'datafast-' + from + '-' + last + '.zip')

@@ -6,6 +6,7 @@ import {
   type ImportRunState,
 } from '@openanalytics/domain'
 import type { Database, Executor } from '../client.ts'
+import { enqueueJob } from './jobs.ts'
 import { newId } from '../ids.ts'
 import { importRuns, importUploads } from '../schema/imports.ts'
 import { sites, type SiteStatus } from '../schema/sites.ts'
@@ -147,12 +148,32 @@ function isLiveRunConflict(error: unknown): boolean {
   return false
 }
 
+interface FileImportInput {
+  readonly siteId: string
+  readonly provider: string
+  readonly localFile: { runId: string; timezone: string; cutover: string }
+}
+type FileImportResult =
+  Exclude<CreateImportRunResult, { ok: true }> | { ok: true; run: ImportRunRow }
+
+/** Operator lookup. A UUID-shaped slug colliding with another site's id is ambiguous. */
+export async function resolveImportSite(db: Executor, selector: string) {
+  const rows = await db
+    .select({ id: sites.id, slug: sites.slug, timezone: sites.reportingTimezone })
+    .from(sites)
+    .where(
+      sql`(${sites.slug} = ${selector} OR ${sites.id}::text = ${selector}) AND ${sites.status} NOT IN ('deleting','deleted')`,
+    )
+    .limit(2)
+  return rows.length === 1 ? rows[0] : undefined
+}
+
 /**
- * Create a run and its upload row, or report what refuses it.
+ * Create a run with its upload row or, for a private worker snapshot, its
+ * prepare job. Local files have no object to enumerate during site deletion.
  *
- * One transaction: a run with no upload row would be a run whose object key
- * nothing knows, which the deletion registry enumerates *from* (D9) — so the
- * pair has to commit together or not at all.
+ * Browser runs and their upload rows commit together because the deletion
+ * registry enumerates object keys from those rows (D9).
  *
  * **The site row is locked first, and the lock is the whole point.** It is the
  * same `SELECT … FOR UPDATE` that `startSiteDeletion` takes before it snapshots
@@ -171,11 +192,16 @@ function isLiveRunConflict(error: unknown): boolean {
  * `ON CONFLICT DO NOTHING`; that is unavailable here because the second
  * statement (the upload row) depends on the first having inserted.
  */
-export async function createImportRun(
+export function createImportRun(
   db: Database,
   input: CreateImportRunInput,
-): Promise<CreateImportRunResult> {
-  const runId = newId()
+): Promise<CreateImportRunResult>
+export function createImportRun(db: Database, input: FileImportInput): Promise<FileImportResult>
+export async function createImportRun(
+  db: Database,
+  input: CreateImportRunInput | FileImportInput,
+): Promise<CreateImportRunResult | FileImportResult> {
+  const runId = 'localFile' in input ? input.localFile.runId : newId()
 
   try {
     return await db.transaction(async (tx) => {
@@ -193,9 +219,26 @@ export async function createImportRun(
           id: runId,
           siteId: input.siteId,
           provider: input.provider,
-          state: 'uploading',
+          state: 'localFile' in input ? 'uploaded' : 'uploading',
         })
         .returning(runColumns)
+
+      if (!run) throw new Error('import run insert returned no row')
+      if ('localFile' in input) {
+        const queued = await enqueueJob(tx, {
+          type: IMPORT_PREPARE_JOB_TYPE,
+          subjectId: input.siteId,
+          idempotencyKey: `${IMPORT_PREPARE_JOB_TYPE}:${runId}`,
+          payload: {
+            import_run_id: runId,
+            local_file: true,
+            cutover: input.localFile.cutover,
+            timezone: input.localFile.timezone,
+          },
+        })
+        if (!queued.enqueued) throw new Error('previous prepare job still running')
+        return { ok: true, run: toRunRow(run) } as const
+      }
 
       const [upload] = await tx
         .insert(importUploads)
@@ -208,10 +251,7 @@ export async function createImportRun(
         })
         .returning()
 
-      // Neither can be undefined — both are unconditional inserts with
-      // RETURNING — but the types admit it and a non-null assertion would be a
-      // worse way to say so.
-      if (!run || !upload) throw new Error('import run insert returned no row')
+      if (!upload) throw new Error('import upload insert returned no row')
       return { ok: true, run: toRunRow(run), upload: toUploadRow(upload) } as const
     })
   } catch (error) {
@@ -245,8 +285,7 @@ export async function readImportRun(
 }
 
 /** A run's upload row — *the* row, since `import_uploads_run_key` admits one per
- * run (migration 0030). Null for a run whose upload row is gone, which only a
- * purge produces, since the pair is created in one transaction. */
+ * run (migration 0030). Null for server imports and purged uploads. */
 export async function readImportUpload(
   db: Executor,
   importRunId: string,
@@ -495,6 +534,7 @@ export async function clearStagingProgress(
 // --- Publish and rollback (ADR-0032, D3) --------------------------------------
 
 export interface SiteImportContext {
+  readonly reportingTimezone: string
   /** ADR-0027's install-verified signal; the cutover clamp's only input (D4). */
   readonly firstEventAt: Date | null
   /** The pointer. Null for a site showing no imported history. */
@@ -502,20 +542,21 @@ export interface SiteImportContext {
   readonly status: SiteStatus
 }
 
-/** The two site facts publish and rollback decide on, read together so a route
+/** The site facts publish and rollback decide on, read together so a route
  * does not make two round trips for one decision. */
 export async function readSiteImportContext(
   db: Executor,
   siteId: string,
 ): Promise<SiteImportContext | null> {
   const result = await db.execute(sql`
-    SELECT first_event_at, published_import_run_id, status
+    SELECT first_event_at, published_import_run_id, status, reporting_timezone
       FROM ${sites}
      WHERE id = ${siteId}::uuid
   `)
   const row = (
     result as unknown as {
       rows: {
+        reporting_timezone: string
         first_event_at: string | Date | null
         published_import_run_id: string | null
         status: SiteStatus
@@ -524,10 +565,35 @@ export async function readSiteImportContext(
   ).rows[0]
   if (!row) return null
   return {
+    reportingTimezone: row.reporting_timezone,
     firstEventAt: row.first_event_at === null ? null : new Date(row.first_event_at),
     publishedImportRunId: row.published_import_run_id,
     status: row.status,
   }
+}
+
+// Changing phase without the job would strand the site's one import slot.
+export async function queueImportPublish(
+  db: Database,
+  input: { siteId: string; importRunId: string; cutoverDate: string },
+) {
+  return db.transaction(async (tx) => {
+    const moved = await transitionImportRun(tx, {
+      importRunId: input.importRunId,
+      from: ['ready_for_review'],
+      to: 'publishing',
+      cutoverDate: input.cutoverDate,
+    })
+    if (!moved) return false
+    const queued = await enqueueJob(tx, {
+      type: IMPORT_PUBLISH_JOB_TYPE,
+      subjectId: input.siteId,
+      idempotencyKey: `${IMPORT_PUBLISH_JOB_TYPE}:${input.importRunId}`,
+      payload: { import_run_id: input.importRunId },
+    })
+    if (!queued.enqueued) throw new Error('previous publish job still running')
+    return true
+  })
 }
 
 export type PublishImportRunResult =
@@ -777,8 +843,7 @@ export async function rollbackImportRun(
 export interface CleanableImportRun {
   readonly importRunId: string
   readonly siteId: string
-  /** Null when the run has no upload row — a purge removed it, or the run
-   * predates the pairing. The staged ClickHouse rows are still cleaned. */
+  /** Null for server imports and purged uploads. ClickHouse cleanup still applies. */
   readonly objectKey: string | null
 }
 

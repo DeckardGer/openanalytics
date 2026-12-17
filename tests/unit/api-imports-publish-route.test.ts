@@ -1,6 +1,5 @@
 import type { Auth, SiteRole } from '@openanalytics/auth'
 import { loadServiceEnv } from '@openanalytics/domain'
-import type { ObjectStorage } from '@openanalytics/integrations'
 import { createServiceMetadata } from '@openanalytics/observability'
 import type { Database, ImportRunRow } from '@openanalytics/postgres'
 import type * as PostgresModule from '@openanalytics/postgres'
@@ -50,8 +49,7 @@ const world = {
 }
 
 const calls = {
-  transitions: [] as { to: string; cutoverDate?: string }[],
-  jobs: [] as { type: string; idempotencyKey: string }[],
+  publishes: [] as { siteId: string; importRunId: string; cutoverDate: string }[],
   rollbacks: [] as string[],
 }
 
@@ -93,15 +91,12 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     readSiteImportContext: async () => ({
       firstEventAt: world.firstEventAt,
       publishedImportRunId: null,
+      reportingTimezone: 'UTC',
       status: 'active' as const,
     }),
-    transitionImportRun: async (_db: unknown, input: { to: string; cutoverDate?: string }) => {
-      calls.transitions.push(input)
+    queueImportPublish: async (_db: unknown, input: (typeof calls.publishes)[number]) => {
+      calls.publishes.push(input)
       return world.transitionMoves
-    },
-    enqueueJob: async (_db: unknown, input: { type: string; idempotencyKey: string }) => {
-      calls.jobs.push(input)
-      return { enqueued: true, id: 'job-1' }
     },
     rollbackImportRun: async (_db: unknown, input: { importRunId: string }) => {
       calls.rollbacks.push(input.importRunId)
@@ -142,7 +137,6 @@ const app = createApp({
   env: loadServiceEnv('api', testEnv()),
   auth,
   db,
-  objectStorage: {} as unknown as ObjectStorage,
 })
 
 const call = (
@@ -177,8 +171,7 @@ beforeEach(() => {
   world.firstEventAt = null
   world.transitionMoves = true
   world.rollback = { ok: true, restoredRunId: PREVIOUS }
-  calls.transitions = []
-  calls.jobs = []
+  calls.publishes = []
   calls.rollbacks = []
 })
 
@@ -195,15 +188,15 @@ describe('POST .../imports/{run_id}/publish', () => {
     const res = await publish(OWNER)
 
     expect(res.status).toBe(202)
-    expect(calls.transitions).toMatchObject([{ to: 'publishing', cutoverDate: '2024-04-01' }])
-    expect(calls.jobs).toEqual([
-      {
-        type: 'import_publish',
-        subjectId: SITE,
-        idempotencyKey: `import_publish:${RUN}`,
-        payload: { import_run_id: RUN },
-      },
+    expect(calls.publishes).toMatchObject([
+      { siteId: SITE, importRunId: RUN, cutoverDate: '2024-04-01' },
     ])
+  })
+
+  it('rejects publication after the server import timezone changed', async () => {
+    world.storedRun = run({ summary: { ...run().summary, source_timezone: 'Australia/Perth' } })
+    expect((await publish(OWNER)).status).toBe(400)
+    expect(calls.publishes).toEqual([])
   })
 
   it('accepts a chosen cutover inside the clamp', async () => {
@@ -211,7 +204,9 @@ describe('POST .../imports/{run_id}/publish', () => {
     const res = await publish(OWNER, { cutover_date: '2024-05-11' })
 
     expect(res.status).toBe(202)
-    expect(calls.transitions).toMatchObject([{ to: 'publishing', cutoverDate: '2024-05-11' }])
+    expect(calls.publishes).toMatchObject([
+      { siteId: SITE, importRunId: RUN, cutoverDate: '2024-05-11' },
+    ])
   })
 
   it('refuses an EXPLICIT cutover past the day after the first live event', async () => {
@@ -222,7 +217,7 @@ describe('POST .../imports/{run_id}/publish', () => {
 
     expect(res.status).toBe(400)
     expect(await errorCode(res)).toBe('VALIDATION_FAILED')
-    expect(calls.transitions).toEqual([])
+    expect(calls.publishes).toEqual([])
   })
 
   it('clamps — never 400s — when the proposal itself is past the limit', async () => {
@@ -244,7 +239,9 @@ describe('POST .../imports/{run_id}/publish', () => {
     const res = await publish(OWNER)
 
     expect(res.status).toBe(202)
-    expect(calls.transitions).toMatchObject([{ to: 'publishing', cutoverDate: '2024-05-11' }])
+    expect(calls.publishes).toMatchObject([
+      { siteId: SITE, importRunId: RUN, cutoverDate: '2024-05-11' },
+    ])
   })
 
   it('applies no clamp at all to a site that has never had an event', async () => {
@@ -257,7 +254,7 @@ describe('POST .../imports/{run_id}/publish', () => {
   it('refuses a cutover that is not a calendar date', async () => {
     expect((await publish(OWNER, { cutover_date: '2024-02-31' })).status).toBe(400)
     expect((await publish(OWNER, { cutover_date: 'yesterday' })).status).toBe(400)
-    expect(calls.transitions).toEqual([])
+    expect(calls.publishes).toEqual([])
   })
 
   it('refuses to publish a run that staged nothing', async () => {
@@ -292,8 +289,7 @@ describe('POST .../imports/{run_id}/publish', () => {
     }
     // No second transition and no second job: the recovery for a lost response
     // must not re-run the operation.
-    expect(calls.transitions).toEqual([])
-    expect(calls.jobs).toEqual([])
+    expect(calls.publishes).toEqual([])
   })
 
   it('answers 409 when the run moved between the read and the write', async () => {
@@ -301,10 +297,7 @@ describe('POST .../imports/{run_id}/publish', () => {
     const res = await publish(OWNER)
 
     expect(res.status).toBe(409)
-    // The job is enqueued inside the transaction, so a refused transition
-    // enqueues nothing — a run that never reached `publishing` must not have a
-    // publish job waiting for it.
-    expect(calls.jobs).toEqual([])
+    expect(calls.publishes).toHaveLength(1)
   })
 
   it('404s for a run that does not belong to this site', async () => {

@@ -10531,9 +10531,11 @@ export interface paths {
          *     day at which imported history stops and live data begins: the dashboard
          *     reads imported numbers strictly *before* it and live numbers from it
          *     onwards, so the two can never overlap. Omit `cutover_date` to accept the
-         *     default the review summary proposes (`summary.proposed_cutover_date`),
-         *     which is the day after the last imported day, or the site's first live
-         *     day when that is earlier.
+         *     default the review summary proposes (`summary.proposed_cutover_date`).
+         *     Browser uploads propose the earlier of the first live day and the day
+         *     after the last imported day. Server imports propose the operator's
+         *     cutover and require the site's reporting timezone to still match
+         *     `summary.source_timezone`.
          *
          *     A supplied value may not be later than the day after this site's first
          *     live event — a later cutover would hide live data the site already has
@@ -16827,6 +16829,8 @@ export interface components {
              * @enum {string}
              */
             capability: "aggregate_only" | "event_level";
+            /** @description Whether browser uploads are configured on this deployment. Server imports work without them. */
+            upload_available?: boolean;
             /**
              * @description Whether this build can actually import from it. `false` means the
              *     adapter is planned, not that the request would half-work.
@@ -18606,6 +18610,15 @@ export interface components {
          *     value `POST .../publish` uses when the request omits one.
          */
         ImportRunSummary: {
+            /** @description Reporting timezone confirmed for a server import. */
+            source_timezone?: string;
+            /** @description Server import sums of daily metrics before the proposed cutover, keyed by YYYY-MM. */
+            monthly?: {
+                [key: string]: {
+                    visitors: number;
+                    pageviews: number;
+                };
+            };
             /**
              * @description Keyed by report (`metrics`, `pages`, `sources`, `geography`,
              *     `devices`, `browsers`, `os`, `custom_events`). A report the archive
@@ -31840,7 +31853,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The site's import runs. */
+            /** @description The site's import runs, including server imports on installations without object storage. */
             200: {
                 headers: {
                     [name: string]: unknown;

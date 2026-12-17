@@ -144,8 +144,7 @@ export interface RoutesDeps {
     readonly cache: RealtimeCache
   }
   /** Object storage. Present only when the whole `OBJECT_STORAGE_*` block is
-   * configured; the `/imports` surface is not mounted otherwise (the
-   * optional-until-used rule, exactly as analytics needs a gateway). */
+   * configured; browser uploads and exports require it. */
   readonly objectStorage?: ObjectStorage
   /**
    * Revenue credential wiring (ADR-0033, D3). Present only when
@@ -818,14 +817,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
   // reason as funnels: a definition is a Postgres write and needs no gateway.
   authed.route('/', createEventDefinitionRoutes({ db }))
 
-  // The import provider catalog (ADR-0032, D11). Unconditional, like the funnels
-  // surface and unlike the site-scoped import routes below: it is a static list
-  // that touches neither the bucket nor the database, and its entire purpose is
-  // to let the frontend replace its hardcoded provider list without a redeploy.
-  // Behind the bucket check it would 404 on a deployment mid-configuration, and
-  // the frontend cannot tell that from "this build is too old" — so it would keep
-  // rendering the mock list this endpoint exists to retire.
-  authed.route('/', createImportCatalogRoutes())
+  authed.route('/', createImportCatalogRoutes(!!deps.objectStorage))
 
   // The revenue provider catalog (ADR-0033, D1). Unconditional for exactly the
   // reason the import catalog is: it is a static list touching neither the
@@ -862,24 +854,17 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
     }),
   )
 
-  // The site-scoped import doors (ADR-0032). Mounted only with a bucket, the way
-  // the analytics surface mounts only with a gateway: every route here either
-  // mints a signed URL or reads the object one produced, so a mount without
-  // storage could offer nothing but failures.
-  if (deps.objectStorage) {
-    authed.route(
-      '/',
-      createImportRoutes({
-        db,
-        objectStorage: deps.objectStorage,
-        maxArchiveBytes: env.IMPORT_MAX_ARCHIVE_BYTES,
-      }),
-    )
+  // A server import still has history, review and rollback without a bucket.
+  authed.route(
+    '/',
+    createImportRoutes({
+      db,
+      objectStorage: deps.objectStorage,
+      maxArchiveBytes: env.IMPORT_MAX_ARCHIVE_BYTES,
+    }),
+  )
 
-    // The export door (ADR-0032, D8), behind the same bucket check and for the
-    // same reason: every route on it either creates work that writes to storage
-    // or mints a URL that reads from it, so a mount without storage could offer
-    // nothing but failures.
+  if (deps.objectStorage) {
     authed.route(
       '/',
       createExportRoutes({

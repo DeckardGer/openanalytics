@@ -598,8 +598,9 @@ deletions, and drop the assertion.
 
 ### Object storage
 
-Data import and export need an S3-compatible bucket. Any provider works;
-[RustFS](https://rustfs.com) ships here so you do not need one:
+[Server imports](#import-history-from-datafast) work without object storage.
+For browser uploads and data exports, use any S3-compatible bucket or start
+the bundled [RustFS](https://rustfs.com) service.
 
 ```sh
 docker compose --profile object-storage up -d
@@ -625,9 +626,9 @@ aws_cli s3api put-bucket-cors --bucket openanalytics --cors-configuration file:/
 Replace `app.example.com` with your dashboard's name. Then fill in the five
 `OBJECT_STORAGE_*` variables in **both** `env/api.env` and `env/worker.env` —
 the api mints signed URLs and the worker moves the bytes. The access key is
-`openanalytics` and the secret is `RUSTFS_SECRET_KEY` from `env/rustfs.env`. All
-five or none: a partial block is treated as "not configured" and the import
-surface is simply not mounted.
+`openanalytics` and the secret is `RUSTFS_SECRET_KEY` from `env/rustfs.env`. A
+partial block disables browser uploads and exports. Server imports, review
+and rollback remain available.
 
 **Upgrading from a release that shipped MinIO.** MinIO stopped publishing
 images, so the `minio` service is gone. Only installs that enabled the
@@ -640,13 +641,11 @@ nothing durable lived there.
 ### Import history from DataFast
 
 Run the exporter on your own machine. It reads the [DataFast Analytics
-API](https://datafa.st/docs/api/website/analytics) and writes a ZIP that the
-DataFast option in Settings accepts. Only the ZIP goes to your bucket. The
-worker stages eight daily CSVs using the same parser as Plausible. The site
-continues to show its current data until you publish.
+API](https://datafa.st/docs/api/website/analytics) and writes a ZIP of eight
+daily CSVs. You can stage the ZIP directly in the worker without object
+storage. The dashboard continues to show its current data until you publish.
 
-1. Configure [object storage](#object-storage) and its upload CORS rule.
-   Create the destination site and set its reporting timezone to the DataFast
+1. Create the destination site and set its reporting timezone to the DataFast
    website's timezone. Keep that timezone selected when comparing the two.
 2. Pick the **first calendar day to keep from OpenAnalytics**. Start the live
    tracker by that midnight and leave DataFast running while you check the
@@ -678,20 +677,90 @@ continues to show its current data until you publish.
    checkout and remove it after verification. The cache and ZIP contain
    analytics dimensions, including page paths and goal names.
 
-4. As a site owner or admin open **Settings → Import & Export → DataFast**.
-   Upload the resulting ZIP, wait for review, check the dates and counts,
-   then publish with the same cutover. The default is the earlier of the
-   first live event's UTC date and the day after the last imported day.
-   The latest allowed choice is one day after that first live UTC date when
-   one exists. Check this explicitly near midnight in other timezones.
-   An earlier cutover hides imported days from that date onward. A later
-   one can leave a gap. Only one import is published per site, so include
-   the entire history you want to keep in one archive. A new publication
-   replaces the previous one. Use rollback in Settings to undo a publication.
-5. Reload the site, choose **All time** and compare unfiltered daily points.
-   On import-aware reports, the gateway uses imported days strictly before
-   the cutover and live data from that midnight in the viewing timezone.
-   The live tracker can still show as waiting until it receives its first event.
+4. Copy just the ZIP to the Coolify server. Use the path printed by the
+   exporter and replace `USER@HOST` with your SSH destination.
+
+   ```sh
+   scp "$HOME/datafast-example/datafast-2026-01-01-2026-06-30.zip" USER@HOST:~/datafast.zip
+   ssh USER@HOST
+   ```
+
+5. On the server, find this installation's **worker**. Check the container
+   name and image if the host has multiple deployments. Use a version with
+   the command installed and a single running worker. The prepare job reads
+   a private snapshot in that container, so avoid redeploying until review.
+   The worker already has the Postgres and ClickHouse credentials.
+
+   ```sh
+   docker ps --filter label=com.docker.compose.service=worker --format '{{.Names}}  {{.Image}}'
+   WORKER='paste-worker-container-name'
+   SITE='example-org'
+   CLI=apps/worker/dist/imports/import-file.js
+   docker exec "$WORKER" node "$CLI" --help
+   ```
+
+6. Replace `SITE` with the destination slug or site ID. Copy the ZIP and
+   give the worker's `node` user access. Docker copies files as root and
+   the exporter restricts file access to the owner.
+
+   ```sh
+   IMPORT_DIR=$(docker exec "$WORKER" mktemp -d /tmp/datafast.XXXXXXXX)
+   docker cp "$HOME/datafast.zip" "$WORKER:$IMPORT_DIR/datafast.zip"
+   docker exec -u root "$WORKER" chown node:node "$IMPORT_DIR/datafast.zip"
+   docker exec "$WORKER" node "$CLI" --site "$SITE" --provider datafast \
+     --file "$IMPORT_DIR/datafast.zip" --cutover 2026-07-01
+   ```
+
+   The command checks the ZIP's timezone against the site. For an older
+   ZIP without a timezone, verify the DataFast website's timezone and add
+   e.g. `--timezone Europe/Amsterdam`. The default compressed size limit is
+   256 MiB. The cutover must follow the first staged day and be at most one
+   day after the last. Where live events exist, it can be at most one day
+   after the first event's UTC date. Check this near midnight in other zones.
+
+7. **Review before publishing.** The command waits for `ready_for_review`,
+   prints the run ID, staged dates and row counts by report, and stops.
+   Monthly visitors and pageviews sum daily counts strictly before the
+   cutover. Check these against the export. The run also appears under
+   **Settings → Import & Export**, where you can discard it to start over.
+   If disconnected, use the same run ID to resume review.
+
+   ```sh
+   RUN='paste-run-id'
+   docker exec "$WORKER" node "$CLI" --site "$SITE" --review "$RUN"
+   ```
+
+   Publishing **replaces all previously imported history** on this site.
+   Review names the current run if there is one. Include the entire history
+   you want to keep in one archive. Once satisfied, publish the reviewed run.
+
+   ```sh
+   docker exec "$WORKER" node "$CLI" --site "$SITE" --publish "$RUN"
+   ```
+
+8. Reload the dashboard and choose **All time**. Compare unfiltered daily
+   points. Import-aware reports use imported days strictly before the cutover
+   and live data from that midnight in the viewing timezone. The live tracker
+   can still show as waiting until it receives its first event. After checking,
+   remove the temporary copies.
+
+   ```sh
+   docker exec "$WORKER" rm "$IMPORT_DIR/datafast.zip"
+   docker exec "$WORKER" rmdir "$IMPORT_DIR"
+   rm "$HOME/datafast.zip"
+   ```
+
+   To undo the latest publication, use rollback in Settings or run
+   `docker exec "$WORKER" node "$CLI" --site "$SITE" --rollback "$RUN"`.
+   This restores the preceding import or returns to live data alone if
+   there was none. Only one previous generation is kept.
+
+**Browser upload with object storage.** If you have [object storage](#object-storage)
+and its upload CORS rule configured, you can skip the server commands. As a
+site owner or admin, open **Settings → Import & Export → DataFast**, upload
+the same ZIP, check the staged counts and publish with the same cutover. The
+browser proposes the earlier of the first live event's UTC date and the day
+after the last imported day. Check the **All time** dashboard as above.
 
 | DataFast measurement                       | Result in OpenAnalytics                                                                                                                                                                                                                                                              |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -733,7 +802,7 @@ feature it has not enabled.
 | `OPENAI_API_KEY` **and** no stored provider                                      | The AI assistant answers `503 not configured` — _before_ any question is charged — and the dashboard draws its chat button disabled.                                                                                                                                                       |
 | `OA_CREDENTIAL_KEYRING`                                                          | Revenue-connection routes that encrypt are not mounted (404); reading and disconnecting still work. Account → Deployment closes with `no_keyring`, because it would be storing secrets it cannot protect. The Meta Ads connect route is not mounted and the worker does not sync ad spend. |
 | `CREDENTIAL_SOURCE_SECRET`                                                       | No credential events are journalled at all. Reads are untouched.                                                                                                                                                                                                                           |
-| `OBJECT_STORAGE_*`                                                               | Data import and export are not mounted.                                                                                                                                                                                                                                                    |
+| `OBJECT_STORAGE_*`                                                               | Browser uploads and exports are disabled. Server imports, review and rollback remain available.                                                                                                                                                                                            |
 | `REALTIME_CACHE_REDIS_URL` on the gateway                                        | Replay defence becomes per-process — correct only with a single gateway instance. It warns.                                                                                                                                                                                                |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_NOTIFY_CHAT_ID`                                 | Notifications use the log transport.                                                                                                                                                                                                                                                       |
 | `ALERTS_ENABLED=false`, or no `CLICKHOUSE_MAINTENANCE_*` on the worker           | No alerts at all, or only the revenue alerts (tracking, traffic, goals and summaries read ClickHouse). Telegram also needs a bot (stored in Account → Deployment, or `ALERTS_TELEGRAM_BOT_TOKEN`); webhooks and Telegram need `OA_CREDENTIAL_KEYRING`.                                     |

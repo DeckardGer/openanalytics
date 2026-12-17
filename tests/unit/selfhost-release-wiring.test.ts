@@ -604,6 +604,7 @@ describe('the entry points the blueprints run', () => {
   for (const app of ['api', 'collector', 'query-gateway', 'realtime', 'worker']) {
     run.add(`apps/${app}/dist/main.js`)
   }
+  run.add('apps/worker/dist/imports/import-file.js')
   const blueprintEntryPoints = [...run].sort()
 
   const IMPORT_CHECK = read('scripts/backend-import-check.mjs')

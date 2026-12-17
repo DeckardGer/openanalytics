@@ -154,9 +154,7 @@ export interface AppDeps {
   }
   /**
    * Object storage (ADR-0032, D1). Present only when the whole
-   * `OBJECT_STORAGE_*` block is configured; the `/imports` surface is not
-   * mounted otherwise (the optional-until-used rule).
-   */
+   * `OBJECT_STORAGE_*` block is configured; browser uploads and exports require it. */
   readonly objectStorage?: ObjectStorage
   /**
    * Revenue credential wiring (ADR-0033, D3). Present only when

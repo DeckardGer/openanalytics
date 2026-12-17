@@ -1,3 +1,6 @@
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { ImportedInsertError } from '@openanalytics/clickhouse'
 import { createImportAdapterRegistry, umamiImportAdapter } from '@openanalytics/domain'
 import { ObjectStorageError, type ObjectStorage } from '@openanalytics/integrations'
@@ -749,4 +752,33 @@ describe('import_prepare — abandonment', () => {
       { to: 'failed', errorCode: 'prepare_abandoned', finished: true },
     ])
   })
+})
+
+it('prepares a private local snapshot without a bucket or upload and stops for review', async () => {
+  const directory = join(tmpdir(), 'oa-file-' + RUN)
+  await mkdir(directory, { mode: 0o700 })
+  try {
+    await writeFile(join(directory, 'archive.zip'), goodArchive())
+    world.upload = null
+    const { input } = context()
+    const result = await executeImportPrepare({
+      ...input,
+      job: {
+        ...input.job,
+        payload: { import_run_id: RUN, local_file: true, cutover: '2024-01-03', timezone: 'UTC' },
+      },
+      resources: { ...input.resources, objectStorage: undefined },
+    })
+    expect(result).toBe('succeeded')
+    expect(world.run?.state).toBe('ready_for_review')
+    expect(calls.summaries[0]).toMatchObject({
+      proposed_cutover_date: '2024-01-03',
+      warnings: expect.arrayContaining([{ code: 'rows_at_or_after_cutover', count: 1 }]),
+      total_rows: 5,
+      monthly: { '2024-01': { visitors: 21, pageviews: 61 } },
+    })
+    expect(calls.inserts).toHaveLength(2)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

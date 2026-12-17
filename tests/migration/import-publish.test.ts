@@ -2,6 +2,8 @@ import {
   claimImportRunForCleanup,
   createDatabase,
   createImportRun,
+  queueImportPublish,
+  readImportUpload,
   createPool,
   createSiteWithOwner,
   listCleanableImportRuns,
@@ -233,6 +235,41 @@ describeIfPostgres('import publish and rollback', () => {
 
       const run = await readImportRun(db, { siteId, importRunId: runId })
       expect(run?.stagingProgress).toEqual({ metrics: 4, pages: 1 })
+    })
+  })
+
+  it('queues local preparation without a bucket key and publishes only after review', async () => {
+    const siteId = await makeSite()
+    const runId = newId()
+    const created = await createImportRun(db, {
+      siteId,
+      provider: 'datafast',
+      localFile: { runId, cutover: '2025-02-01', timezone: 'UTC' },
+    })
+    expect(created).toMatchObject({ ok: true, run: { id: runId, state: 'uploaded' } })
+    expect(await readImportUpload(db, runId)).toBeNull()
+    const jobs = async () =>
+      (
+        await pool.query(
+          'SELECT type, payload, idempotency_key FROM jobs WHERE subject_id = $1 ORDER BY created_at',
+          [siteId],
+        )
+      ).rows
+    expect(await jobs()).toMatchObject([
+      { type: 'import_prepare', payload: { local_file: true, import_run_id: runId } },
+    ])
+    const input = { siteId, importRunId: runId, cutoverDate: '2025-02-01' }
+    expect(await queueImportPublish(db, input)).toBe(false)
+    await transitionImportRun(db, {
+      importRunId: runId,
+      from: ['uploaded'],
+      to: 'ready_for_review',
+    })
+    expect(await queueImportPublish(db, input)).toBe(true)
+    expect((await jobs())[1]).toMatchObject({
+      type: 'import_publish',
+      idempotency_key: 'import_publish:' + runId,
+      payload: { import_run_id: runId },
     })
   })
 

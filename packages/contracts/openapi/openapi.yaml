@@ -6531,7 +6531,7 @@ paths:
       summary: A site's import runs, newest first. Readable by every member.
       responses:
         '200':
-          description: The site's import runs.
+          description: The site's import runs, including server imports on installations without object storage.
           content:
             application/json:
               schema:
@@ -6741,9 +6741,11 @@ paths:
         day at which imported history stops and live data begins: the dashboard
         reads imported numbers strictly *before* it and live numbers from it
         onwards, so the two can never overlap. Omit `cutover_date` to accept the
-        default the review summary proposes (`summary.proposed_cutover_date`),
-        which is the day after the last imported day, or the site's first live
-        day when that is earlier.
+        default the review summary proposes (`summary.proposed_cutover_date`).
+        Browser uploads propose the earlier of the first live day and the day
+        after the last imported day. Server imports propose the operator's
+        cutover and require the site's reporting timezone to still match
+        `summary.source_timezone`.
 
         A supplied value may not be later than the day after this site's first
         live event — a later cutover would hide live data the site already has
@@ -15147,6 +15149,9 @@ components:
             sub-day resolution and their unique-visitor figures are the
             provider's own, which is why blended ranges report `accuracy` other
             than `exact`.
+        upload_available:
+          type: boolean
+          description: Whether browser uploads are configured on this deployment. Server imports work without them.
         available:
           type: boolean
           description: |
@@ -17964,6 +17969,20 @@ components:
         value `POST .../publish` uses when the request omits one.
       required: [reports, date_range, warnings, proposed_cutover_date, total_rows]
       properties:
+        source_timezone:
+          type: string
+          description: Reporting timezone confirmed for a server import.
+        monthly:
+          type: object
+          description: Server import sums of daily metrics before the proposed cutover, keyed by YYYY-MM.
+          additionalProperties:
+            type: object
+            required: [visitors, pageviews]
+            properties:
+              visitors:
+                type: integer
+              pageviews:
+                type: integer
         reports:
           type: object
           description: |

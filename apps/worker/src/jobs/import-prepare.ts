@@ -32,6 +32,7 @@ import {
   type ImportRunRow,
 } from '@openanalytics/postgres'
 import { openZipArchive, writeStreamToFile, type ArchiveEntry } from '../imports/archive.ts'
+import { coversCutover, localArchivePath, removeSnapshot } from '../imports/file-source.ts'
 import { cleanImportRun } from '../imports/cleanup.ts'
 import type { ImportPolicy } from './resources.ts'
 import type { JobExecutor, JobExecutorContext, JobOutcome, JobRegistration } from './runner.ts'
@@ -124,20 +125,26 @@ interface RunContext {
   readonly siteId: string
   readonly runId: string
   readonly maintenance: ImportedAggregatesMaintenance | undefined
-  /** Optional here and required in `PrepareContext`: the failure path can be
-   * reached before the bucket was resolved, and a cleanup that skips the object
-   * is still a cleanup. */
   readonly storage: ObjectStorage | undefined
 }
 
 interface PrepareContext extends RunContext {
   readonly policy: ImportPolicy
   readonly adapter: ImportAdapter
-  readonly storage: ObjectStorage
+  readonly source: { storage: ObjectStorage } | { cutover: string; timezone: string }
   readonly writer: ImportedAggregatesWriter
 }
 
 const executeImportPrepare: JobExecutor = async (context) => {
+  const outcome = await prepare(context)
+  const { import_run_id, local_file } = context.job.payload
+  if (outcome === 'succeeded' && local_file === true && typeof import_run_id === 'string') {
+    await removeSnapshot(import_run_id)
+  }
+  return outcome
+}
+
+const prepare: JobExecutor = async (context) => {
   const runId = context.job.payload['import_run_id']
   if (typeof runId !== 'string' || runId.length === 0) {
     // Nothing will ever add the field, so waiting cannot help. Loud, because it
@@ -178,7 +185,14 @@ const executeImportPrepare: JobExecutor = async (context) => {
   const policy = context.resources?.importPolicy
   const storage = context.resources?.objectStorage
   const writer = context.resources?.importedAggregatesWriter
-  if (!policy || !storage || !writer) {
+  const { local_file, cutover, timezone } = context.job.payload
+  const source =
+    local_file === true && typeof cutover === 'string' && typeof timezone === 'string'
+      ? { cutover, timezone }
+      : storage
+        ? { storage }
+        : undefined
+  if (!policy || !source || !writer) {
     context.logger.error('import_prepare_resources_missing', {
       site_id: siteId,
       import_run_id: runId,
@@ -199,23 +213,17 @@ const executeImportPrepare: JobExecutor = async (context) => {
     return await failRun(base, 'adapter_unavailable', { provider: run.provider })
   }
 
-  return await runPrepare({ ...base, policy, storage, writer, adapter }, run)
+  return await runPrepare({ ...base, policy, source, writer, adapter }, run)
 }
 
 async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<JobOutcome> {
   const { job } = context
 
-  const upload = await readImportUpload(job.db, context.runId)
-  if (!upload) {
-    return await failRun(context, 'upload_unverifiable', { reason: 'no upload row' })
-  }
-  if (upload.etag === null || upload.etag.length === 0) {
-    // CP1 pins whatever `head()` reported, including an empty string, and leaves
-    // the decision here — where the bytes are — rather than refusing at the api.
-    // An archive whose fingerprint the provider never supplied cannot be shown
-    // to be the archive that was checked, and importing it would make the pin
-    // theatre.
-    return await failRun(context, 'upload_unverifiable', { reason: 'no pinned etag' })
+  const upload = 'storage' in context.source ? await readImportUpload(job.db, context.runId) : null
+  if ('storage' in context.source && !upload?.etag) {
+    return await failRun(context, 'upload_unverifiable', {
+      reason: upload ? 'no pinned etag' : 'no upload row',
+    })
   }
 
   if (run.state === 'uploaded') {
@@ -228,25 +236,28 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
   }
   if (!(await job.updatePhase('validating'))) return lost(context, 'validating')
 
-  const directory = await mkdtemp(join(tmpdir(), 'oa-import-'))
-  const archivePath = join(directory, 'archive.zip')
-
+  const directory = 'storage' in context.source ? await mkdtemp(join(tmpdir(), 'oa-import-')) : null
   try {
-    // The download and the fingerprint check are one call, so there is no window
-    // between "this is the object we checked" and "these are the bytes we read"
-    // — which is precisely the window a client re-PUTting through a still-valid
-    // signed URL would use.
-    const stream = await context.storage.getStream({ key: upload.objectKey })
-    if (!etagMatches(stream.etag, upload.etag)) {
-      job.logger.warn('import_prepare_etag_mismatch', {
-        site_id: context.siteId,
-        import_run_id: context.runId,
-        retryable: false,
-      })
-      return await failRun(context, 'upload_changed', {})
+    let archivePath: string
+    if ('storage' in context.source && directory && upload?.etag) {
+      archivePath = join(directory, 'archive.zip')
+      // The download and the fingerprint check are one call, so there is no window
+      // between "this is the object we checked" and "these are the bytes we read"
+      // — which is precisely the window a client re-PUTting through a still-valid
+      // signed URL would use.
+      const stream = await context.source.storage.getStream({ key: upload.objectKey })
+      if (!etagMatches(stream.etag, upload.etag)) {
+        job.logger.warn('import_prepare_etag_mismatch', {
+          site_id: context.siteId,
+          import_run_id: context.runId,
+          retryable: false,
+        })
+        return await failRun(context, 'upload_changed', {})
+      }
+      await writeStreamToFile(stream.body, archivePath, context.policy.maxArchiveBytes)
+    } else {
+      archivePath = await localArchivePath(context.runId, context.policy.maxArchiveBytes)
     }
-    await writeStreamToFile(stream.body, archivePath, context.policy.maxArchiveBytes)
-
     const archive = await openZipArchive({
       path: archivePath,
       budgets: {
@@ -262,9 +273,8 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
     // Renewing here means staging starts with a full TTL rather than whatever
     // the transfer left, which matters most on the resume path: that pass does a
     // lot of parsing before its first *new* insert renews anything.
-    if (!(await job.extendLease())) return lost(context, 'processing')
-
     try {
+      if (!(await job.extendLease())) return lost(context, 'processing')
       const plan = planEntries(context.adapter, archive.entries)
 
       if (run.state !== 'processing') {
@@ -293,22 +303,41 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
       const site = await readSiteImportContext(job.db, context.siteId)
       const firstEventAt = site?.firstEventAt ?? null
 
+      const review =
+        'cutover' in context.source
+          ? {
+              cutover: context.source.cutover,
+              timezone: context.source.timezone,
+              monthly: {} as NonNullable<ImportRunSummary['monthly']>,
+            }
+          : undefined
       const staged = await stageReports(context, {
+        review,
         archive,
         plan,
         chunkBytes,
         progress: run.stagingProgress ?? {},
-        firstLiveDay: firstEventAt === null ? null : importDateOf(firstEventAt),
+        overlapFrom: review?.cutover ?? (firstEventAt === null ? null : importDateOf(firstEventAt)),
       })
       if (staged.lost) return lost(context, 'processing')
 
       const summary = buildSummary(staged, firstEventAt)
+      if (review && !coversCutover(summary.date_range, review.cutover)) {
+        return await failRun(context, 'cutover_out_of_range', {})
+      }
 
       const moved = await transitionImportRun(job.db, {
         importRunId: context.runId,
         from: ['processing'],
         to: 'ready_for_review',
-        summary: summary as unknown as Record<string, unknown>,
+        summary: {
+          ...summary,
+          ...(review && {
+            monthly: review.monthly,
+            proposed_cutover_date: review.cutover,
+            source_timezone: review.timezone,
+          }),
+        },
         errorCode: null,
       })
       if (!moved) return lostRace(context)
@@ -329,7 +358,7 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
   } finally {
     // The temp file is a copy of a customer's upload sitting on a shared host.
     // Removed on every path, including the ones that threw.
-    await rm(directory, { recursive: true, force: true })
+    if (directory) await rm(directory, { recursive: true, force: true })
   }
 }
 
@@ -344,7 +373,11 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
  */
 async function classifyFailure(context: PrepareContext, error: unknown): Promise<JobOutcome> {
   if (error instanceof ImportRunFailure) {
-    return await failRun(context, error.category, { ...error.detail, message: error.message })
+    return await failRun(
+      context,
+      error.category,
+      'storage' in context.source ? { ...error.detail, message: error.message } : {},
+    )
   }
   if (error instanceof ObjectStorageError) {
     if (error.reason === 'not_found') {
@@ -589,12 +622,14 @@ interface StagedResult {
 }
 
 interface StageInput {
+  readonly review:
+    { cutover: string; monthly: NonNullable<ImportRunSummary['monthly']> } | undefined
   readonly archive: { readLines(entry: ArchiveEntry): AsyncIterable<string> }
   readonly plan: EntryPlan
   readonly chunkBytes: number
   readonly progress: Record<string, number>
-  /** The UTC day of `first_event_at`, or null for a site with no live data. */
-  readonly firstLiveDay: string | null
+  /** Requested cutover, or the first live UTC day for browser uploads. */
+  readonly overlapFrom: string | null
 }
 
 /**
@@ -678,9 +713,16 @@ async function stageReports(context: PrepareContext, input: StageInput): Promise
         totalRows += 1
         if (minDate === null || row.date < minDate) minDate = row.date
         if (maxDate === null || row.date > maxDate) maxDate = row.date
-        if (input.firstLiveDay !== null && row.date >= input.firstLiveDay) overlapRows += 1
+        if (input.overlapFrom !== null && row.date >= input.overlapFrom) overlapRows += 1
 
         const stored = toStoredImportedRow(report, key, row)
+        if (input.review && report === 'metrics' && row.date < input.review.cutover) {
+          const metrics = stored as StoredImportedRow<'metrics'>
+          const month = row.date.slice(0, 7)
+          const totals = (input.review.monthly[month] ??= { visitors: 0, pageviews: 0 })
+          totals.visitors += metrics.visitors
+          totals.pageviews += metrics.pageviews
+        }
         buffer.push(stored)
         bufferBytes += estimateRowBytes(stored)
         if (bufferBytes >= input.chunkBytes && !(await flush())) {
@@ -815,6 +857,7 @@ export const IMPORT_PREPARE_REGISTRATION: JobRegistration = {
       errorCode: 'prepare_abandoned',
       finished: true,
     })
+    if (job.payload['local_file'] === true) await removeSnapshot(runId)
     await clearStagingProgress(context.db, { importRunId: runId })
 
     context.logger.error('import_prepare_abandoned', {

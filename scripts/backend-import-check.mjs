@@ -23,6 +23,7 @@ const ENTRY_POINTS = [
   'apps/query-gateway/dist/main.js',
   'apps/realtime/dist/main.js',
   'apps/worker/dist/main.js',
+  'apps/worker/dist/imports/import-file.js',
   // migrate's entrypoint and its history fills, in every compose file and
   // blueprint (`tests/unit/selfhost-release-wiring.test.ts` holds this list to
   // them).

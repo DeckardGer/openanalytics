@@ -196,6 +196,7 @@ export const IMPORT_FAILURE_CATEGORIES = [
   'upload_changed',
   'upload_unverifiable',
   'upload_expired',
+  'cutover_out_of_range',
   /** The prepare job exhausted `JOB_MAX_ATTEMPTS` and will not run again. Its
    * own category rather than a reused one, because the customer's next step
    * differs: re-uploading the same archive is reasonable here and pointless for

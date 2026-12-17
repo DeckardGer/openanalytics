@@ -53,12 +53,8 @@ import { cn } from "@/lib/utils";
  *
  * Three rules from the contract shape everything below.
  *
- * - **The catalog is the feature probe.** `GET /v1/imports/providers` is
- *   mounted unconditionally; the site-scoped routes exist only where object
- *   storage is configured and answer `404` where it is not. So a `404` here
- *   means "this deployment cannot import", never a wrong site id — and the
- *   provider list still renders, because "supported later" and "not offered by
- *   this deployment" are different sentences.
+ * - The catalog distinguishes browser upload support from an available
+ *   parser. Server imports can be reviewed and published on either deployment.
  * - **The list is the catalog's, not ours.** Local artwork and one line of
  *   copy are keyed by provider `id`; an id we have no artwork for renders with
  *   its `display_name` alone rather than disappearing. `available: false` rows
@@ -202,6 +198,7 @@ const FAILURE_COPY: Record<string, string> = {
   upload_unverifiable:
     "The upload could not be verified against what was declared.",
   upload_expired: "The upload window closed before the file arrived.",
+  cutover_out_of_range: "Choose a cutover after the first imported day and at most one day after the last.",
   prepare_abandoned: "Preparation was abandoned before it finished.",
 };
 
@@ -447,9 +444,8 @@ function ImportPanel({ site }: { site: SiteSummary }) {
   }, [siteId, pollId, patch]);
 
   const providers = catalog.status === "ready" ? catalog.items : [];
-  // The catalog is mounted everywhere; the site routes are not. A `404` on the
-  // list is this deployment saying it has no object storage.
-  const unsupported = runs.status === "unsupported";
+  const unsupported =
+    runs.status === "unsupported" || providers.some((p) => p.upload_available === false);
 
   // Two reads, one gate: the catalog and this site's runs land at their own
   // pace, and content that swapped twice would blur twice. An error counts as
@@ -565,15 +561,15 @@ function ProviderList({
     <>
       {unsupported ? (
         <p className="border-b border-border px-5 py-3 text-xs leading-5 text-muted-foreground">
-          This deployment has no object storage configured, so importing is off
-          here. The providers below are the ones this build supports.
+          Browser uploads require object storage. An operator can import a ZIP
+          on the server and review the run here.
         </p>
       ) : null}
 
       <ul className="divide-y divide-border">
         {providers.map((provider) => {
           const art = ARTWORK[provider.id];
-          const available = provider.available && !unsupported;
+          const available = provider.available;
           return (
             <li className="flex items-center gap-3 px-5 py-3" key={provider.id}>
               {art ? (
@@ -697,7 +693,7 @@ function ImportStartFlow({
       const code = errorCodeOf(raised);
       if (code === "NOT_FOUND") {
         setError(
-          "This deployment cannot import; it has no object storage configured."
+          "Browser uploads require object storage. An operator can import the ZIP on the server."
         );
       } else if (code === "IMPORT_IN_PROGRESS") {
         // A race: the catalog this modal opened over predates a run somebody
@@ -1164,6 +1160,10 @@ export function ReviewStep({
         await imports.publish(siteId, run.id, cutover || null, newIdempotencyKey())
       );
     } catch (raised: unknown) {
+      if (validationIssueFor(raised, "source_timezone")?.code === "mismatch") {
+        setError("The site's reporting timezone changed. Match it to the export before publishing.");
+        return;
+      }
       const issue = validationIssueFor(raised, "cutover_date");
       setError(
         issue?.code === "too_late"

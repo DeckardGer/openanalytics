@@ -12,6 +12,8 @@ Releases before 0.6.0 have their notes on the
 
 ### Added
 
+- [Import a ZIP in the worker](SELF-HOSTING.md#import-history-from-datafast)
+  without object storage. Review, publish and roll back from the command line or Settings.
 - [Import DataFast history](SELF-HOSTING.md#import-history-from-datafast) from a
   local export, choose the first live day and see published history in All time.
 

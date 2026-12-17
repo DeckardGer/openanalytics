@@ -80,6 +80,7 @@ it('exports one complete DST day, follows pagination and round-trips all reports
   })
   const reports: Record<string, unknown[]> = {}
   try {
+    expect(archive.comment).toBe('OpenAnalytics-Timezone: America/New_York')
     for (const entry of archive.entries) {
       const report = datafastImportAdapter.reportForEntry(entry.name)!
       const items: unknown[] = []

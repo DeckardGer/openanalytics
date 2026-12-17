@@ -309,12 +309,12 @@ describe('GET /v1/imports/providers', () => {
     expect(body.items.map((item) => item.id)).toContain('plausible')
   })
 
-  it('still gates the SITE-scoped surface on the bucket', async () => {
-    // The other half of the same rule: every route under `/sites/{id}/imports`
-    // either mints a signed URL or reads the object one produced, so a mount
-    // without a bucket could offer nothing but failures.
+  it('shows server imports without a bucket and keeps browser uploads disabled', async () => {
+    const catalog = await call('GET', '/v1/imports/providers', OWNER, undefined, bucketlessApp)
+    expect((await catalog.json()).items[0].upload_available).toBe(false)
     const list = await call('GET', `/v1/sites/${SITE}/imports`, OWNER, undefined, bucketlessApp)
-    expect(list.status).toBe(404)
+    expect(list.status).toBe(200)
+    expect((await list.json()).items[0].id).toBe(world.storedRun.id)
     const create = await call(
       'POST',
       `/v1/sites/${SITE}/imports`,

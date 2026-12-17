@@ -184,6 +184,8 @@ export {
   listSiteImportObjectKeys,
   pinUploadEtag,
   publishImportRun,
+  queueImportPublish,
+  resolveImportSite,
   readImportRun,
   readImportUpload,
   readSiteImportContext,

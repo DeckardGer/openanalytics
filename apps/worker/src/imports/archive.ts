@@ -155,6 +155,7 @@ export interface ArchiveEntry {
  * download exists to avoid.
  */
 export interface ZipArchive {
+  readonly comment: string
   readonly entries: readonly ArchiveEntry[]
   /** The entry's text, one line at a time, with every budget enforced as the
    * bytes inflate. */
@@ -414,6 +415,7 @@ export async function openZipArchive(input: OpenZipArchiveInput): Promise<ZipArc
     const totals: ArchiveTotals = { uncompressed: 0, counted: new Map() }
 
     return {
+      comment: record.toString('utf8', eocd.offset + EOCD_MIN_SIZE).trim(),
       entries,
       readLines(entry: ArchiveEntry): AsyncIterable<string> {
         return readEntryLines(input.path, handle, entry, budgets, totals)

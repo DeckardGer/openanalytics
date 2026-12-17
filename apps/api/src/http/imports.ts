@@ -16,6 +16,7 @@ import {
   enqueueJob,
   listImportRuns,
   pinUploadEtag,
+  queueImportPublish,
   readImportRun,
   readImportUpload,
   readJobStatusByIdempotencyKey,
@@ -251,10 +252,8 @@ async function readJson(c: {
 
 export interface ImportRoutesDeps {
   readonly db: Database
-  /** The bucket. Its presence is what mounts the **site-scoped** surface at all
-   * (`routes.ts`); the provider catalog is mounted regardless, being a static
-   * list that touches neither the bucket nor the database. */
-  readonly objectStorage: ObjectStorage
+  /** Required only for browser uploads. */
+  readonly objectStorage: ObjectStorage | undefined
   /** `IMPORT_MAX_ARCHIVE_BYTES`. The door admits nothing the parser is bound to
    * reject, and the signed URL binds exactly the size that was admitted. */
   readonly maxArchiveBytes: number
@@ -273,18 +272,17 @@ const ARCHIVE_CONTENT_TYPE = 'application/zip'
  * `available: false` entries are listed on purpose — "coming later" and "not a
  * thing we do" are different answers, and a list that only carried working
  * adapters could give only the second.
- *
- * **Mounted unconditionally**, unlike the site-scoped surface below. It is a
- * static list that touches neither the database nor the bucket, and D11's whole
- * purpose is convergence: the frontend's hardcoded provider list is replaced by
- * this endpoint *without a redeploy*. Hiding it behind `OBJECT_STORAGE_*` would
- * mean a deployment that has not finished its bucket configuration answers 404
- * here, and the frontend — unable to tell that from "this build is too old" —
- * falls back to the mock list this endpoint exists to retire.
  */
-export function createImportCatalogRoutes(): Hono<Env> {
+export function createImportCatalogRoutes(uploadAvailable: boolean): Hono<Env> {
   const app = new Hono<Env>()
-  app.get('/imports/providers', (c) => c.json({ items: IMPORT_PROVIDERS.map(providerJson) }))
+  app.get('/imports/providers', (c) =>
+    c.json({
+      items: IMPORT_PROVIDERS.map((provider) => ({
+        ...providerJson(provider),
+        upload_available: uploadAvailable,
+      })),
+    }),
+  )
   return app
 }
 
@@ -333,7 +331,7 @@ export function createImportRoutes(deps: ImportRoutesDeps): Hono<Env> {
       importRunId: c.req.param('run_id') as string,
     })
     if (!run) throw new ApiError('NOT_FOUND', 'No such import on this site')
-    if (run.state !== 'uploading') return c.json(await runJsonWithStatus(db, run))
+    if (!objectStorage || run.state !== 'uploading') return c.json(await runJsonWithStatus(db, run))
 
     const upload = await readImportUpload(db, run.id)
     if (!upload) return c.json(await runJsonWithStatus(db, run))
@@ -376,6 +374,7 @@ export function createImportRoutes(deps: ImportRoutesDeps): Hono<Env> {
     requireCapability('site:settings'),
     idempotent({ db, scope: 'imports.create' }),
     async (c) => {
+      if (!objectStorage) return c.notFound()
       const { siteId } = c.get('membership')
       const body = await readJson(c)
 
@@ -474,6 +473,7 @@ export function createImportRoutes(deps: ImportRoutesDeps): Hono<Env> {
    * later one, which is precisely the substitution the pin exists to catch.
    */
   app.post(`${base}/:run_id/complete`, requireCapability('site:settings'), async (c) => {
+    if (!objectStorage) return c.notFound()
     const { siteId } = c.get('membership')
     const runId = c.req.param('run_id') as string
 
@@ -597,7 +597,7 @@ export function createImportRoutes(deps: ImportRoutesDeps): Hono<Env> {
     }
 
     const upload = await readImportUpload(db, runId)
-    if (upload) {
+    if (upload && objectStorage) {
       // Deliberately *not* through `storageCall`: this is the one storage call
       // on the surface whose failure must not become the response. The discard
       // has already committed, the `imports/` lifecycle rule reaps the orphan,
@@ -673,6 +673,12 @@ export function createImportRoutes(deps: ImportRoutesDeps): Hono<Env> {
       }
 
       const body = await readOptionalJson(c)
+      const timezone = run.summary?.['source_timezone']
+      if (timezone !== undefined && timezone !== site.reportingTimezone) {
+        validationFailed('The site reporting timezone changed after the import was staged', [
+          { field: 'source_timezone', code: 'mismatch' },
+        ])
+      }
       const proposed = run.summary?.['proposed_cutover_date']
       const cutover = resolveCutoverDate({
         requested: body['cutover_date'],
@@ -696,25 +702,10 @@ export function createImportRoutes(deps: ImportRoutesDeps): Hono<Env> {
         )
       }
 
-      // One transaction: the cutover, the transition and the enqueue. Split, a
-      // crash between any two leaves a run in `publishing` — inside the live-run
-      // unique's predicate — with no job to publish it, and the site can start
-      // no other import ever again.
-      const moved = await db.transaction(async (tx) => {
-        const advanced = await transitionImportRun(tx, {
-          importRunId: runId,
-          from: ['ready_for_review'],
-          to: 'publishing',
-          cutoverDate: cutover.cutoverDate,
-        })
-        if (!advanced) return false
-        await enqueueJob(tx, {
-          type: IMPORT_PUBLISH_JOB_TYPE,
-          subjectId: siteId,
-          idempotencyKey: `${IMPORT_PUBLISH_JOB_TYPE}:${runId}`,
-          payload: { import_run_id: runId },
-        })
-        return true
+      const moved = await queueImportPublish(db, {
+        siteId,
+        importRunId: runId,
+        cutoverDate: cutover.cutoverDate,
       })
       if (!moved) {
         throw new ApiError('IMPORT_IN_PROGRESS', 'This import is no longer awaiting review', {
