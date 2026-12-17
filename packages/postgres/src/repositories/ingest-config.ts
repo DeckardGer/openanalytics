@@ -422,6 +422,15 @@ export async function upsertSiteIngestSettings(
   }
 
   return db.transaction(async (tx) => {
+    // `sites` first, then `site_ingest_settings`: the order every import swap
+    // and email erasure takes them in, so a save cannot deadlock against one.
+    const [site] = await tx
+      .update(sites)
+      .set({ configVersion: sql`${sites.configVersion} + 1`, updatedAt: new Date() })
+      .where(eq(sites.id, input.siteId))
+      .returning({ configVersion: sites.configVersion })
+    if (!site) throw new Error('site not found while bumping config_version')
+
     await tx
       .insert(siteIngestSettings)
       .values({ siteId: input.siteId, ...values })
@@ -429,13 +438,6 @@ export async function upsertSiteIngestSettings(
         target: siteIngestSettings.siteId,
         set: { ...values, updatedAt: new Date() },
       })
-
-    const [site] = await tx
-      .update(sites)
-      .set({ configVersion: sql`${sites.configVersion} + 1`, updatedAt: new Date() })
-      .where(eq(sites.id, input.siteId))
-      .returning({ configVersion: sites.configVersion })
-    if (!site) throw new Error('site not found while bumping config_version')
 
     return { configVersion: site.configVersion }
   })

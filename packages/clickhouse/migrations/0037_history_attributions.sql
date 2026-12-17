@@ -8,6 +8,13 @@ SETTINGS non_replicated_deduplication_window = 1000;
 
 ALTER TABLE history_attributions ADD COLUMN IF NOT EXISTS import_run_id UUID;
 
+-- The credit view finds a subscription's other charges by subscription_id,
+-- which is not in revenue_events' sorting key. Same index as 0034 gives
+-- revenue_attributions.
+ALTER TABLE revenue_events
+  ADD INDEX IF NOT EXISTS revenue_events_subscription_idx subscription_id
+  TYPE bloom_filter(0.01) GRANULARITY 4;
+
 -- Recheck the latest live decision on every read, including for anchors.
 -- The first direct match in (time,id) order owns subsequent unmatched
 -- payments. A later live match, a failed charge or a different generation
@@ -30,10 +37,16 @@ WITH candidates AS (
   WHERE site_id={site:UUID} AND provider='polar' AND subscription_id!=''
     AND object_id IN (SELECT object_id FROM candidates)
 ), charges AS (
+  -- Two reads, not one OR: each half can then use its own index (the
+  -- sorting key for object_id, the skip index for subscription_id).
   SELECT object_id, occurred_at, subscription_id FROM revenue_events FINAL
   WHERE site_id={site:UUID} AND provider='polar'
-    AND (object_id IN (SELECT object_id FROM candidates)
-      OR subscription_id IN (SELECT subscription_id FROM subscriptions))
+    AND object_id IN (SELECT object_id FROM candidates)
+    AND object_kind='charge' AND status NOT IN ('failed','canceled','cancelled')
+  UNION DISTINCT
+  SELECT object_id, occurred_at, subscription_id FROM revenue_events FINAL
+  WHERE site_id={site:UUID} AND provider='polar'
+    AND subscription_id IN (SELECT subscription_id FROM subscriptions)
     AND object_kind='charge' AND status NOT IN ('failed','canceled','cancelled')
 ), eligible AS (
   SELECT f.object_id AS id, f.occurred_at AS paid, f.subscription_id AS sub,

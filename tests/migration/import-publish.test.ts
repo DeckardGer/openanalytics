@@ -237,6 +237,38 @@ describeIfPostgres('import publish and rollback', () => {
     },
   )
 
+  it('saves site settings in the import lock order, sites before site_ingest_settings', async () => {
+    // An import swap holds `sites` and then asks for `site_ingest_settings`.
+    // A settings save taking them the other way round deadlocks against it.
+    const siteId = await makeSite()
+    await upsertSiteIngestSettings(db, { siteId, customerEmails: true })
+    const blocker = await pool.connect()
+    let save
+    try {
+      await blocker.query('BEGIN')
+      await blocker.query('SELECT 1 FROM sites WHERE id=$1 FOR UPDATE', [siteId])
+      save = upsertSiteIngestSettings(db, { siteId, customerEmails: false })
+      await expect
+        .poll(
+          async () =>
+            (
+              await blocker.query(
+                'SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))',
+              )
+            ).rowCount,
+        )
+        .toBeGreaterThan(0)
+      // The save should be waiting on `sites` before it touches the settings row.
+      await blocker.query('SELECT 1 FROM site_ingest_settings WHERE site_id=$1 FOR UPDATE NOWAIT', [
+        siteId,
+      ])
+    } finally {
+      await blocker.query('ROLLBACK')
+      blocker.release()
+      await save
+    }
+  })
+
   it('excludes cleared candidates from the review count', async () => {
     const { siteId, importRunId } = await stagedRun()
     expect(await countHistoryEmails(db, siteId, importRunId)).toBe(1)
