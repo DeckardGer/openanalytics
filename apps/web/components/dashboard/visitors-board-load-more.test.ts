@@ -144,3 +144,59 @@ describe("Visitors: Load more belongs to its selection", () => {
     expect(container.textContent).not.toContain("thirty-day load more failed");
   });
 });
+
+const visitor = (id: string) => ({
+  visitor: id,
+  id_kind: "anonymous",
+  identified: false,
+  country: "NL",
+  device_type: "desktop",
+  browser: "Chrome",
+  os: "macOS",
+  first_seen: "2026-12-01T10:00:00Z",
+  last_seen: "2026-12-16T10:00:00Z",
+  pageviews: 3,
+  sessions: 1,
+  events: 0,
+  conversions: 0,
+});
+
+/**
+ * The list's rows used to light up on their own, an instant grey per row,
+ * where the dashboard's other lists share one glide that slides between rows
+ * and fades. On the white page it is the same grey, gliding; each row is
+ * still the link to the visitor's profile, and a Load more's rows join the
+ * same list.
+ */
+describe("Visitors: the rows share one gliding highlight", () => {
+  it("draws one grey glide under the rows, and marks the row under the pointer", async () => {
+    await act(async () => {
+      root.render(createElement(VisitorsBoard));
+    });
+    await flush();
+    await act(async () => {
+      latest().resolve({ meta: {}, items: [visitor("a1"), visitor("b2")], next_cursor: "next" });
+    });
+    await flush();
+
+    const links = [...container.querySelectorAll<HTMLAnchorElement>("ul a[href]")];
+    expect(links).toHaveLength(2);
+    for (const link of links) expect(link.className).not.toContain("hover:bg-");
+    const list = links[0]!.closest("ul")!;
+    act(() => {
+      links[1]!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(links[1]!.closest("li")?.getAttribute("data-hovered")).toBe("true");
+    const glide = list.firstElementChild!;
+    expect(glide.hasAttribute("data-hover-glide")).toBe(true);
+    expect(glide.querySelector("span")?.className).toContain("bg-accent/60");
+
+    await click("Load more");
+    await act(async () => {
+      latest().resolve({ meta: {}, items: [visitor("c3")], next_cursor: null });
+    });
+    await flush();
+    expect(list.querySelectorAll(":scope > li[data-hover-glide]")).toHaveLength(1);
+    expect(list.querySelectorAll("a[href]")).toHaveLength(3);
+  });
+});

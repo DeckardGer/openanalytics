@@ -7,6 +7,7 @@ import * as React from "react";
 import { anonNames } from "@/components/dashboard/anon-identity";
 import { relativeTime } from "@/components/dashboard/data-state";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import {
   BrowserIcon,
   DeviceGlyph,
@@ -335,7 +336,12 @@ export function VisitorsBoard() {
           </p>
         </div>
       ) : (
-        <ul className="flex flex-col">
+        // The dashboard's one gliding highlight, in the grey these rows lit
+        // up in on their own: white would not show on the white page.
+        <HoverList
+          className="flex flex-col [&>li>span]:rounded-[10px]"
+          glideClassName="bg-accent/60"
+        >
           {page.items.map((row) => (
             <VisitorRow
               href={profileHref(slug, row.visitor, row.identity_context)}
@@ -345,7 +351,7 @@ export function VisitorsBoard() {
               showRevenue={isOwner}
             />
           ))}
-        </ul>
+        </HoverList>
       )}
 
       {page !== null && page.cursor !== null ? (
@@ -375,9 +381,9 @@ function VisitorRow({
   showRevenue: boolean;
 }) {
   return (
-    <li>
+    <HoverRow>
       <Link
-        className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         href={href}
       >
         <UserAvatar seed={row.visitor} size={24} />
@@ -426,6 +432,6 @@ function VisitorRow({
           </MarkCircle>
         </span>
       </Link>
-    </li>
+    </HoverRow>
   );
 }
