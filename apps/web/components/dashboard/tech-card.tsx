@@ -1,5 +1,6 @@
 "use client";
 
+import { familyLabel, titleCase } from "@/lib/tech-label";
 import { ArrowDown01Icon, SmartPhone01Icon } from "hugeicons-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
@@ -78,19 +79,7 @@ export const DEVICE_LABEL: Record<string, string> = {
 };
 
 /** The rollup stores lowercase tokens ("chrome", "samsung internet"). */
-export function titleCase(value: string): string {
-  return value
-    .split(" ")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
-}
-
-/** Families whose house spelling beats naive title-casing. */
-const FAMILY_LABEL: Record<string, string> = { ios: "iOS", macos: "macOS" };
-export function familyLabel(value: string): string {
-  if (value === "unknown") return "Other";
-  return FAMILY_LABEL[value] ?? titleCase(value);
-}
+export { familyLabel, titleCase };
 
 const SPRING = { type: "spring", stiffness: 550, damping: 38 } as const;
 

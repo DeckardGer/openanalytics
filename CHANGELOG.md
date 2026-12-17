@@ -8,6 +8,13 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- A visitor profile names browsers, operating systems and devices the way the
+  cards do ("macOS", "iOS"), not by title-casing the stored value ("Macos").
+
 ## [0.14.0] - 2026-12-17
 
 **Upgrade notes.** One Postgres migration (0064), applied by the upgrade as
