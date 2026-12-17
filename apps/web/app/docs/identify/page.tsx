@@ -50,6 +50,7 @@ export default function IdentifyPage() {
           items={[
             "With the setting off, the address is dropped the moment it arrives and nothing is shown. It is safe to ship the two-argument call before you turn the setting on.",
             "With it on, the address is stored in Postgres, in one table, next to the same hash the analytics store already holds. The events, the reports and ClickHouse never contain an address.",
+            "Turning it on reaches the collector within about half a minute; an identify sent before that is not captured, and the next one is.",
             "The ID in the first argument is still hashed and still must not be an email. The address goes in the second argument and nowhere else.",
             "The address is trimmed and lowercased. Anything that is not one address, or is longer than 254 characters, is ignored; the identify itself still counts.",
             "If you connected Polar or Stripe, the customer email the provider sends with an order, a checkout or a charge is stored too, and a backfill fills in customers you already had. When the provider's address and the one you pass to identify() differ for the same person, the identify() address is the one shown.",

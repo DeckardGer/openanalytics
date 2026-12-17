@@ -2182,6 +2182,10 @@ of the personal data outside the access rules above, so it is not offered.
 
 - Turning the setting off stops capture and display. It deletes nothing;
   turning it back on shows what was stored.
+- Turning it on reaches the collector when its settings cache next refreshes
+  (`INGEST_CONFIG_CACHE_TTL_SECONDS`, 30 by default): an `identify()` sent in
+  that window is not captured, and the person's next one is. Display follows
+  the setting at once.
 - **Delete stored emails**, on the same panel, deletes every address of the
   site (`DELETE /v1/sites/{site_id}/customer-emails`). Visitors, history and
   payments stay, under generated names. While the setting stays on, a person's
