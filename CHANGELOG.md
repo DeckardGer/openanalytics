@@ -8,7 +8,12 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.15.1] - 2026-12-17
+
+**Upgrade notes:** none required, no migrations. Optional: set
+`OA_INGEST_RESPECT_GPC=false` (Coolify) or `INGEST_RESPECT_GPC=false` to count
+Global Privacy Control visitors; read the note below before you do. Coming
+from 0.14.x, take 0.15.0's notes too.
 
 ### Added
 
