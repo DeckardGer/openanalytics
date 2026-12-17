@@ -8,6 +8,14 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Changed
+
+- The DataFast timeline export also keeps each fetched profile whole in its
+  private directory (`*.profile.json`, never in the ZIP), so a later import can
+  use fields this one does not without fetching every visitor again.
+
 ## [0.15.1] - 2026-12-17
 
 **Upgrade notes:** none required, no migrations. Optional: set

@@ -13,14 +13,14 @@ import {
   externalUserIdHash,
   zonedDateStart,
 } from '@openanalytics/domain'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import {
   snapshotFile,
   removeSnapshot,
   snapshotAliases,
 } from '../../apps/worker/src/imports/file-source.ts'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -491,6 +491,41 @@ it('marks the named goals in the archive it writes, from cache, without refetchi
       .map((line) => JSON.parse(line) as Record<string, unknown>)
     const signup = lines.find((line) => line['goal'] === 'signup')
     expect(signup).toMatchObject({ conversion: true })
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('keeps each fetched profile whole beside its cache, outside the archive', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const path = url.pathname.split('/').at(-1)
+    const result = (data: unknown, total = 1) =>
+      Response.json({ status: 'success', data, pagination: { total, offset: 0, hasMore: false } })
+    if (path === 'metadata') return result([{ domain: 'example.org', timezone: 'Australia/Perth' }])
+    if (path === 'goals') return result([{ goal: 'signup' }])
+    if (path === 'visitors') return result([{ visitorId }])
+    return result(profile)
+  })
+  try {
+    const zip = await exportHistory(
+      {
+        domain: 'example.org',
+        from: '2025-01-01',
+        cutover: '2025-01-02',
+        token: 'synthetic',
+        directory,
+      },
+      async () => {},
+    )
+    const digest = createHash('sha256').update(visitorId).digest('hex')
+    const kept = join(directory, digest + '.profile.json')
+    expect(JSON.parse(readFileSync(kept, 'utf8'))).toEqual(profile)
+    expect(statSync(kept).mode & 0o777).toBe(0o600)
+    expect(execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })).not.toContain(
+      'hidden@example.org',
+    )
   } finally {
     vi.unstubAllGlobals()
     rmSync(directory, { recursive: true, force: true })

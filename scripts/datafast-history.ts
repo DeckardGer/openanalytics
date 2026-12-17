@@ -285,6 +285,10 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
         if (p.visitorId !== id) throw new ExportError('Visitor mismatch')
         const row = timeline(p, a, start, end, domain)
         const tmp = join(temp, 'pending')
+        // The whole profile too, outside the archive: a later import can read
+        // fields this one does not, without fetching every visitor again.
+        writeFileSync(tmp, JSON.stringify(p), { mode: 0o600 })
+        renameSync(tmp, join(directory, digest(id) + '.profile.json'))
         writeFileSync(tmp, JSON.stringify(row), { mode: 0o600 })
         renameSync(tmp, cache)
       }

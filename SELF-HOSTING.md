@@ -704,7 +704,9 @@ between a profile's reported page count and its returned timeline stops
 the export with both counts. Check for provider truncation before retrying. Treat the directory
 and ZIP as sensitive. Discovery stores visitor IDs locally. The export
 contains paths, locations and external user IDs
-until the worker hashes them. Keep them private and delete them after review.
+until the worker hashes them. Each fetched profile is also kept whole in the
+directory (`*.profile.json`, never in the ZIP), including any email address
+and payment references DataFast holds. Keep them private and delete them after review.
 
 Continue with **steps 5–8 below** using the same site and cutover as above.
 The worker reads one `datafast-history.ndjson` ZIP member with a versioned
