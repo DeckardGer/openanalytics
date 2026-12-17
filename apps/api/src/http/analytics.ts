@@ -51,6 +51,7 @@ import {
   siteMembership,
   type ApiVariables,
 } from './middleware.ts'
+import { customerEmailsFor } from './customer-emails.ts'
 import type { RateLimiter } from './rate-limit.ts'
 
 /**
@@ -438,7 +439,10 @@ export function parseFunnel(
  * somebody's identifier, so a parse failure says what was wrong and not what
  * was sent.
  */
-export async function readSearchBody(request: Request): Promise<ParsedSearchBody> {
+export async function readSearchBody(
+  request: Request,
+  options: { readonly allowEmail?: boolean } = {},
+): Promise<ParsedSearchBody> {
   let body: unknown
   try {
     body = await request.json()
@@ -447,7 +451,7 @@ export async function readSearchBody(request: Request): Promise<ParsedSearchBody
       details: { issues: [{ path: '(root)', message: 'the body must be JSON' }] },
     })
   }
-  return parseSearchBody(body)
+  return parseSearchBody(body, options)
 }
 
 /**
@@ -477,6 +481,7 @@ export function visitorSearchInput(body: ParsedSearchBody, now: Date) {
     ...trailingDays(body.days, now),
     kind: body.kind,
     ...(body.userId === undefined ? {} : { userId: body.userId }),
+    ...(body.email === undefined ? {} : { email: body.email }),
     ...(body.visitor === undefined ? {} : { visitor: body.visitor }),
     filters: parseFilters({ filters: body.filters }),
     ...(body.cursor === undefined ? {} : { cursor: body.cursor }),
@@ -897,6 +902,8 @@ export function createAnalyticsRoutes(deps: {
         // ABSENT, never zero — `0` would be a claim about the business, and a
         // non-owner is not allowed to know it either way.
         includeRevenue: servesRevenue(c),
+        // Owner or admin of a site with customer emails on, in a session.
+        emails: await customerEmailsFor(c, db),
       }),
     )
   })
@@ -924,8 +931,9 @@ export function createAnalyticsRoutes(deps: {
   // Visitor search and profiles: per-visitor reads over days rather than
   // hours. Any member reads them, as every per-visitor read on the dashboard;
   // the money on them is owner-only (ADR-0036 CP7) and absent for anyone else.
-  // A POST because the body can carry the site's own user id, and a body is
-  // not an access-log line the way a query string is.
+  // A POST because the body can carry the site's own user id or a person's
+  // email address, and a body is not an access-log line the way a query
+  // string is.
   app.post(`${base}/visitors/search`, async (c) => {
     const { siteId } = c.get('membership')
     personLevelResponse(c)
@@ -941,8 +949,11 @@ export function createAnalyticsRoutes(deps: {
       await service.visitorSearch({
         siteId,
         cacheEpoch: c.get('siteCacheEpoch'),
-        ...visitorSearchInput(await readSearchBody(c.req.raw), new Date()),
+        // `email` is a field of this body on the dashboard only, and searching
+        // by it needs the directory below: without one it is a 403.
+        ...visitorSearchInput(await readSearchBody(c.req.raw, { allowEmail: true }), new Date()),
         includeRevenue: servesRevenue(c),
+        emails: await customerEmailsFor(c, db),
       }),
     )
   })
@@ -962,6 +973,7 @@ export function createAnalyticsRoutes(deps: {
         propertyAllowlists: await listEventPropertyAllowlists(db, siteId),
         includeRevenue,
         includeMoneyRows: includeRevenue,
+        emails: await customerEmailsFor(c, db),
       }),
     )
   })

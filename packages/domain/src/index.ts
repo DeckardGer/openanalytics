@@ -326,6 +326,21 @@ export {
 } from './ingest-admission.ts'
 
 export {
+  CUSTOMER_EMAIL_MAX_LENGTH,
+  CUSTOMER_EMAIL_SEARCH_MAX_LENGTH,
+  CUSTOMER_EMAIL_SEARCH_MIN_LENGTH,
+  IDENTITY_EMAIL_KINDS,
+  IDENTITY_EMAIL_SOURCES,
+  identityEmailReplaces,
+  identitySightingReplaces,
+  normalizeCustomerEmail,
+  normalizeCustomerEmailSearch,
+  type IdentityEmailKind,
+  type IdentityEmailSighting,
+  type IdentityEmailSource,
+} from './customer-email.ts'
+
+export {
   DEFAULT_TRACKER_SETTINGS,
   InvalidHeartbeatIntervalError,
   isValidHeartbeatIntervalSeconds,
@@ -525,6 +540,7 @@ export {
   DELETION_OBJECT_TARGETS,
   DELETION_POSTGRES_TARGETS,
   DELETION_REDIS_TARGETS,
+  DELETION_REDIS_TARGETS_SINCE,
   DELETION_STORES,
   deletionStore,
   deletionStores,
@@ -717,6 +733,7 @@ export {
   type RevenueAdapterRegistry,
   type RevenueCredentialVerification,
   type RevenueEventContext,
+  type RevenueCustomerContact,
   type RevenueEventNormalization,
   type RevenueFetchOutcome,
   type RevenueIgnoreReason,

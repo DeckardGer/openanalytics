@@ -18,6 +18,7 @@ import {
   applyRevenueObservation,
   applyRevenueSubscriptionObservation,
   markRevenueProviderEvent,
+  queueRevenueCustomerContacts,
   readRevenueSyncState,
   recordRevenueInvoiceHints,
   recordRevenueProviderEvent,
@@ -331,6 +332,30 @@ export async function syncRevenueResource(
         now: clock(),
       })
       counts.invoiceHints += pageHints.length
+    }
+
+    // The customers' email addresses the same rows carried
+    // (`packages/domain/src/customer-email.ts`), kept only for a site that
+    // turned customer emails on: the write checks the setting. This is what
+    // lets a site that turns it on later fill in its existing customers with
+    // a backfill. Never a reason to fail the walk, and the error is not
+    // logged: a driver error quotes its parameters.
+    const pageContacts = listed.page.customerContacts ?? []
+    if (pageContacts.length > 0) {
+      try {
+        await queueRevenueCustomerContacts(deps.db, {
+          siteId: target.siteId,
+          provider: target.provider,
+          contacts: pageContacts,
+          now: clock(),
+        })
+      } catch (error) {
+        deps.logger.warn('revenue_customer_email_not_kept', {
+          site_id: target.siteId,
+          provider: target.provider,
+          reason: error instanceof Error ? error.name : 'unknown_error',
+        })
+      }
     }
 
     for (const observation of listed.page.observations) {

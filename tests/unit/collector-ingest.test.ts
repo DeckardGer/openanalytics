@@ -30,6 +30,8 @@ import type {
   EnqueueInput,
   EventStreamQueue,
   ExcludedEnqueueInput,
+  IdentityEmailInbox,
+  PendingIdentityEmail,
   PresenceTouchInput,
   RealtimeCache,
   RecordTagSightingInput,
@@ -310,9 +312,34 @@ class FakeRealtime implements RealtimeCache {
   }
 }
 
+/** The identify() address hand-off, recording what the route gave it. */
+class FakeIdentifyInbox implements IdentityEmailInbox {
+  readonly pushed: PendingIdentityEmail[] = []
+  failWith: Error | null = null
+
+  async push(entry: PendingIdentityEmail): Promise<boolean> {
+    if (this.failWith) throw this.failWith
+    this.pushed.push(entry)
+    return true
+  }
+
+  async pendingSites(): Promise<string[]> {
+    return []
+  }
+
+  async take(): Promise<PendingIdentityEmail[]> {
+    return []
+  }
+
+  async dropSite(): Promise<number> {
+    return 0
+  }
+}
+
 interface Harness {
   readonly app: ReturnType<typeof createApp>
   readonly queue: FakeQueue
+  readonly identifyInbox: FakeIdentifyInbox
   readonly realtime: FakeRealtime
   readonly metrics: ReturnType<typeof createRecordingMetrics>
   /** Every log line the app wrote, serialised, for "never logged" assertions. */
@@ -343,6 +370,7 @@ function harness(
   } = {},
 ): Harness {
   const queue = new FakeQueue()
+  const identifyInbox = new FakeIdentifyInbox()
   const realtime = new FakeRealtime()
   const metrics = createRecordingMetrics()
   const config = options.config ?? siteConfig()
@@ -367,6 +395,7 @@ function harness(
       invalidate: () => undefined,
     },
     queue,
+    identifyInbox,
     realtime,
     policy: POLICY,
     identityKey: { keyVersion: 1, secret: 'identity-secret-for-tests-0000' },
@@ -393,6 +422,7 @@ function harness(
   return {
     app,
     queue,
+    identifyInbox,
     realtime,
     metrics,
     logs,
@@ -1416,7 +1446,9 @@ describe('POST /v1/realtime/heartbeat', () => {
 describe('the collector reaches nothing it must not', () => {
   it('is wired with a queue, a realtime cache and a config store — and nothing else', () => {
     // Docs snapshot 02 §7.1: no ClickHouse insert, no Postgres usage hot row, no
-    // email, no provider API. This asserts it structurally: a route can only call
+    // email sent, no provider API. (`identifyInbox` hands an identify() address
+    // to the worker for a site that asked for it; it sends nothing.) This
+    // asserts it structurally: a route can only call
     // what CollectorDeps exposes, so the absence is checkable rather than merely
     // intended.
     const h = harness()
@@ -1425,6 +1457,7 @@ describe('the collector reaches nothing it must not', () => {
     const deps: (keyof CollectorDeps)[] = [
       'configStore',
       'queue',
+      'identifyInbox',
       'realtime',
       'policy',
       'identityKey',
@@ -1995,4 +2028,107 @@ it('isolates session hints across grants, revocations and token changes', async 
   expect(first).toBe(second)
   expect(first).not.toBe(daily)
   expect(first).not.toBe(other)
+})
+
+/**
+ * Customer emails (`packages/domain/src/customer-email.ts`). The address an
+ * `identify` carries is kept only for a site that turned the setting on, goes
+ * to the worker beside the event stream and never inside it, and is in no log.
+ */
+describe('identify() email', () => {
+  const EMAILS_ON: SiteTrackerSettings = { ...DEFAULT_TRACKER_SETTINGS, customerEmails: true }
+  const identify = (overrides: Record<string, unknown> = {}) =>
+    pageView({ type: 'identify', external_user_id: 'u_1', ...overrides })
+
+  it('hands a normalized address to the worker, keyed by the identify() hash', async () => {
+    const h = harness({ settings: EMAILS_ON })
+    const response = await h.post(
+      '/v1/events',
+      batchOf([identify({ email: '  Ada@Example.COM ' })]),
+    )
+    expect(response.status).toBe(202)
+
+    const payload = persistedEventSchema.parse(JSON.parse(h.queue.enqueued[0]!.payload))
+    expect(h.identifyInbox.pushed).toEqual([
+      { siteId: 'site-1', userHash: payload.user_id, email: 'ada@example.com', seenAt: NOW },
+    ])
+  })
+
+  it('keeps the address out of the event stream and out of every log', async () => {
+    const h = harness({ settings: EMAILS_ON })
+    await h.post('/v1/events', batchOf([identify({ email: 'ada@example.com' })]))
+
+    expect(h.queue.enqueued).toHaveLength(1)
+    for (const input of h.queue.enqueued) {
+      expect(JSON.stringify(input).toLowerCase()).not.toContain('ada@example.com')
+      expect(JSON.stringify(input)).not.toContain('"email"')
+    }
+    expect(h.logs.join('\n').toLowerCase()).not.toContain('ada@example.com')
+    expect(JSON.stringify(h.realtime.touches).toLowerCase()).not.toContain('ada@example.com')
+  })
+
+  it('drops the address when the site has customer emails off, and still takes the identify', async () => {
+    const h = harness()
+    const response = await h.post('/v1/events', batchOf([identify({ email: 'ada@example.com' })]))
+
+    expect(response.status).toBe(202)
+    expect(h.queue.enqueued).toHaveLength(1)
+    expect(h.identifyInbox.pushed).toEqual([])
+    expect(JSON.stringify(h.queue.enqueued)).not.toContain('ada@example.com')
+  })
+
+  it('drops what is not an address without refusing the batch', async () => {
+    const h = harness({ settings: EMAILS_ON })
+    const response = await h.post(
+      '/v1/events',
+      batchOf([
+        pageView(),
+        identify({ email: 'not an address' }),
+        identify({ external_user_id: 'u_2', email: '' }),
+        identify({ external_user_id: 'u_3' }),
+      ]),
+    )
+
+    expect(response.status).toBe(202)
+    expect(h.queue.enqueued).toHaveLength(4)
+    expect(h.identifyInbox.pushed).toEqual([])
+  })
+
+  it('refuses an address longer than one can be, as it refuses any oversized field', async () => {
+    const h = harness({ settings: EMAILS_ON })
+    const response = await h.post(
+      '/v1/events',
+      batchOf([identify({ email: `${'a'.repeat(250)}@example.com` })]),
+    )
+    expect(response.status).toBe(400)
+    expect(await response.text()).not.toContain('@example.com')
+  })
+
+  it('does not hand over a retried identify twice', async () => {
+    const h = harness({ settings: EMAILS_ON })
+    const batch = batchOf([identify({ email: 'ada@example.com' })])
+    await h.post('/v1/events', batch)
+    await h.post('/v1/events', batch)
+    expect(h.identifyInbox.pushed).toHaveLength(1)
+  })
+
+  it('accepts the event when the hand-off fails, and counts it', async () => {
+    const h = harness({ settings: EMAILS_ON })
+    h.identifyInbox.failWith = new Error('valkey down: ada@example.com')
+    const response = await h.post('/v1/events', batchOf([identify({ email: 'ada@example.com' })]))
+
+    expect(response.status).toBe(202)
+    expect(h.metrics.countOf('collector_identify_email_dropped')).toBe(1)
+    expect(h.logs.join('\n')).not.toContain('ada@example.com')
+  })
+
+  it('does not hand over an address from an excluded event', async () => {
+    const h = harness({
+      settings: EMAILS_ON,
+      exclusions: { ...EMPTY_INGEST_EXCLUSIONS, paths: ['/pricing'] },
+    })
+    await h.post('/v1/events', batchOf([identify({ email: 'ada@example.com' })]))
+    expect(h.queue.enqueued).toHaveLength(0)
+    expect(h.identifyInbox.pushed).toEqual([])
+  })
 })

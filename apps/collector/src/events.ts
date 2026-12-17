@@ -15,6 +15,7 @@ import {
   clientSessionHash,
   deriveVisitorContext,
   externalUserIdHash,
+  normalizeCustomerEmail,
   refSourceOf,
   resolveEventTime,
   resolveReferrer,
@@ -367,6 +368,41 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
     // increment costs a limit check, not an event.
     if (deps.cloud && window !== null && newlyBillable > 0) {
       await deps.cloud.recordUsage({ config, window, newlyBillable, acceptedAt })
+    }
+
+    // Customer emails (`packages/domain/src/customer-email.ts`). The address an
+    // `identify` carries is kept only for a site that turned the setting on,
+    // and it goes to the worker beside the stream: `buildPersistedEvent` has no
+    // field that could hold it. Newly enqueued events only, so a retry and an
+    // excluded event hand over nothing. Its own failure boundary, like realtime
+    // below: a lost address comes back with the person's next identify(), and
+    // a lost event would not.
+    if (settings.customerEmails && deps.identifyInbox) {
+      for (const [index, event] of batch.events.entries()) {
+        if (event.type !== 'identify' || event.email === undefined) continue
+        const userHash = envelopes[index]?.user_id
+        if (result.results[index]?.enqueued !== true || !userHash) continue
+        const email = normalizeCustomerEmail(event.email)
+        if (email === null) continue
+        try {
+          const queued = await deps.identifyInbox.push({
+            siteId: config.siteId,
+            userHash,
+            email,
+            seenAt: acceptedAt,
+          })
+          deps.metrics.increment(
+            queued ? COLLECTOR_METRICS.identifyEmailQueued : COLLECTOR_METRICS.identifyEmailDropped,
+            { site_id: config.siteId },
+          )
+        } catch {
+          // The error is not logged: a store client's message can quote the
+          // command it failed on, and this command carries an address.
+          deps.metrics.increment(COLLECTOR_METRICS.identifyEmailDropped, {
+            site_id: config.siteId,
+          })
+        }
+      }
     }
 
     // Realtime lives in its own failure boundary (§7.2): the historical event is

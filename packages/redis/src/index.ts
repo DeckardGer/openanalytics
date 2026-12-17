@@ -82,12 +82,23 @@ export {
 } from './realtime.ts'
 
 export {
+  IDENTITY_EMAIL_INBOX_MAX_PER_SITE,
+  createIdentityEmailInbox,
+  decodeIdentityEmailValue,
+  encodeIdentityEmailValue,
+  type IdentityEmailInbox,
+  type PendingIdentityEmail,
+} from './identity-email-inbox.ts'
+
+export {
   BOT_COUNTER_PREFIX,
   DAILY_BILLABLE_PREFIX,
   DAILY_CEILING_PREFIX,
   DAY_IN_SECONDS,
   DEDUP_KEY_PREFIX,
   EXCLUDED_RECORD_KEY_PREFIX,
+  IDENTITY_EMAIL_INBOX_PREFIX,
+  IDENTITY_EMAIL_INBOX_SITES_KEY,
   EVENT_STREAM_DLQ_KEY,
   EVENT_STREAM_GROUP,
   EVENT_STREAM_KEY,
@@ -108,6 +119,7 @@ export {
   VISITOR_PAGES_PREFIX,
   VISITOR_PRESENCE_PREFIX,
   botCounterKey,
+  identityEmailInboxKey,
   dailyBillableKey,
   dailyCeilingKey,
   daysToSeconds,

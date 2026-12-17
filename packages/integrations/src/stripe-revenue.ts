@@ -17,6 +17,7 @@ import {
   type RevenueIgnoreReason,
   type RevenueListOptions,
   type RevenueListOutcome,
+  type RevenueCustomerContact,
   type RevenueMatchHint,
   type RevenueNormalizeOutcome,
   type RevenueNormalizedObject,
@@ -147,8 +148,9 @@ const CONSUMED_EVENTS: Readonly<Record<string, RevenueObjectKind | null>> = {
    * amounts. A hint must not be able to touch money, and in its own table it
    * cannot.
    *
-   * The customer email is still not read, in any form: D-102 forbids storing it
-   * and the api cannot hash it. See `resolveRevenueExternalUserId`.
+   * The hint carries no email address. The session's `customer_details.email`
+   * is read by `customerContact`, into its own list, and kept only for a site
+   * that turned customer emails on.
    */
   'checkout.session.completed': null,
   /**
@@ -501,10 +503,46 @@ const NORMALIZERS: Readonly<
  * payment method that settles later) is exactly the case whose charge arrives
  * afterwards and would otherwise have nothing to join to.
  *
- * `customer_details.email` is deliberately not read. D-102 forbids storing it,
- * the api cannot hash it, and a field read here would be a field one refactor
- * away from a column.
+ * The hint carries no email address. `customer_details.email` is read by
+ * `customerContact`, into its own list, and kept only for a site that turned
+ * customer emails on.
  */
+/**
+ * The customer's email address, beside the customer it belongs to
+ * (`RevenueCustomerContact`).
+ *
+ * Two shapes carry one: a completed Checkout Session
+ * (`customer_details.email`, with the `client_reference_id` the site passed)
+ * and a charge (`billing_details.email`, else `receipt_email`). Null without
+ * both an address and a `cus_…` id. A guest checkout has no customer, and
+ * with no customer there is nothing in the analytics store to file the
+ * address under.
+ *
+ * In flight only: this is the one function in the file that reads an address,
+ * and what it returns goes into `customerContacts` and no other output.
+ */
+function customerContact(
+  object: Record<string, unknown>,
+  eventAt: Date | null,
+): RevenueCustomerContact | null {
+  const customerId = referenceId(object['customer'])
+  if (customerId === '') return null
+  const details = asRecord(object['customer_details']) ?? asRecord(object['billing_details'])
+  const email = (details ? asString(details['email']) : null) ?? asString(object['receipt_email'])
+  if (email === null || email === '') return null
+  return {
+    customerId,
+    // Only a Checkout Session has a `client_reference_id`; on a charge this is ''.
+    externalId: asString(object['client_reference_id']) ?? '',
+    email,
+    // The object's own `created`, on a webhook as on a listed page: the
+    // address on a charge is the one typed for that payment, so a refund
+    // event today for last year's charge is still last year's address. The
+    // event's time only for an object that somehow carries none.
+    observedAt: unixToDate(object['created']) ?? eventAt,
+  }
+}
+
 function normalizeCheckoutHint(
   object: Record<string, unknown>,
   eventAt: Date,
@@ -1072,7 +1110,16 @@ export function createStripeRevenueAdapter(
           const session = asRecord(asRecord(event['data'])?.['object'])
           const hint = session === null ? null : normalizeCheckoutHint(session, eventAt)
           if (hint) {
-            return { ok: true, event: { ...base, observations: [], hints: [hint] } }
+            const contact = session === null ? null : customerContact(session, eventAt)
+            return {
+              ok: true,
+              event: {
+                ...base,
+                observations: [],
+                hints: [hint],
+                ...(contact === null ? {} : { customerContacts: [contact] }),
+              },
+            }
           }
           return ignored(base, 'no_observations')
         }
@@ -1084,6 +1131,8 @@ export function createStripeRevenueAdapter(
 
       const observation = NORMALIZERS[kind](object)
       if (!observation) return ignored(base, 'unsupported_object_shape')
+      // A charge names its payer; a refund and a dispute do not.
+      const contact = kind === 'charge' ? customerContact(object, eventAt) : null
 
       return {
         ok: true,
@@ -1095,6 +1144,7 @@ export function createStripeRevenueAdapter(
           // to one charge carry the same snapshot time and collapse into a
           // permanent equal-timestamp tie.
           observations: [{ ...observation, snapshotAt: eventAt }],
+          ...(contact === null ? {} : { customerContacts: [contact] }),
         },
       }
     },
@@ -1164,6 +1214,7 @@ export function createStripeRevenueAdapter(
 
       const kind = REVENUE_SYNC_RESOURCE_KINDS[resource]
       const observations: RevenueObservation[] = []
+      const contacts = new Map<string, RevenueCustomerContact>()
       let lastId: string | null = null
       for (const row of data) {
         const object = asRecord(row)
@@ -1179,6 +1230,21 @@ export function createStripeRevenueAdapter(
         // that is the property that makes a backfill row structurally unable to
         // outrank a newer webhook for the same object.
         if (observation) observations.push(observation)
+        if (observation && kind === 'charge') {
+          // One per customer, the newest charge's. Stripe lists newest first,
+          // but the charge's own time decides and not its place on the page,
+          // and the same time decides again against the pages before and
+          // after this one (`RevenueCustomerContact.observedAt`).
+          const contact = customerContact(object, null)
+          const held = contact ? contacts.get(contact.customerId) : undefined
+          if (
+            contact &&
+            (held === undefined ||
+              (contact.observedAt?.getTime() ?? 0) > (held.observedAt?.getTime() ?? 0))
+          ) {
+            contacts.set(contact.customerId, contact)
+          }
+        }
       }
 
       const hasMore = result.body['has_more'] === true
@@ -1186,6 +1252,7 @@ export function createStripeRevenueAdapter(
         ok: true,
         page: {
           observations,
+          ...(contacts.size === 0 ? {} : { customerContacts: [...contacts.values()] }),
           // Null at the end of the walk rather than the last id, so a caller
           // that stores it verbatim records "finished" rather than a position it
           // would resume from and re-read.

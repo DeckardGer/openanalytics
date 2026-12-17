@@ -51,6 +51,17 @@ describe("the public share board's bundle", () => {
     expect(modules.has("lib/source-rows.ts")).toBe(true)
   })
 
+  it("carries nothing that shows or manages a customer's email address", () => {
+    // A share page has no session and no role; the public API it reads never
+    // returns an address. This pins the other half: no code that renders or
+    // searches one is even shipped to it.
+    expect(modules.has("lib/customer-emails.ts")).toBe(false)
+    expect(modules.has("components/dashboard/customer-emails-panel.tsx")).toBe(false)
+    expect(modules.has("components/dashboard/visitors-board.tsx")).toBe(false)
+    expect(modules.has("components/dashboard/visitor-profile-view.tsx")).toBe(false)
+    expect(modules.has("components/dashboard/revenue-transactions.tsx")).toBe(false)
+  })
+
   it("carries no row revenue code", () => {
     expect(modules.has("components/dashboard/row-revenue.tsx")).toBe(false)
     expect(modules.has("lib/row-revenue.ts")).toBe(false)

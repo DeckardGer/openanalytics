@@ -70,6 +70,9 @@ const store = {
   heads: new Map<string, { snapshotAt: Date; payloadHash: string; version: number }>(),
   ledger: new Map<string, { id: string; status: string }>(),
   credentialUpdates: [] as Record<string, unknown>[],
+  /** What the walk handed `queueRevenueCustomerContacts`, and whether it throws. */
+  contacts: [] as Record<string, unknown>[],
+  contactsFail: null as Error | null,
   due: [] as DueRevenueCredential[],
   credential: null as RevenueCredentialRow | null,
 }
@@ -84,6 +87,11 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
   const { decideRevenueObject } = await import('@openanalytics/domain')
   return {
     ...actual,
+    queueRevenueCustomerContacts: async (_db: unknown, input: Record<string, unknown>) => {
+      if (store.contactsFail) throw store.contactsFail
+      store.contacts.push(input)
+      return (input['contacts'] as unknown[]).length
+    },
     readRevenueSyncState: async (
       _db: unknown,
       input: { credentialId: string; resource: RevenueSyncResource },
@@ -234,6 +242,8 @@ beforeEach(() => {
   store.heads.clear()
   store.ledger.clear()
   store.credentialUpdates.length = 0
+  store.contacts.length = 0
+  store.contactsFail = null
   store.due = []
   store.credential = null
   resetRevenueBackoffs()
@@ -386,6 +396,69 @@ describe('syncRevenueResource — resume', () => {
     expect(outcome.counts.cursorsReset).toBe(1)
     expect(served).toBe(2)
     expect(store.heads.size).toBe(1)
+  })
+})
+
+describe('syncRevenueResource — the customers’ email addresses', () => {
+  // With the provider's own time for it, which the store orders addresses by
+  // and which has to arrive there untouched.
+  const CONTACT = {
+    customerId: 'cus_test_1',
+    externalId: 'u_1',
+    email: 'buyer@example.com',
+    observedAt: new Date('2026-07-01T09:00:00.000Z'),
+  }
+
+  function contactAdapter() {
+    return fakeRevenueAdapter({
+      listObjects: async (_key, resource): Promise<RevenueListOutcome> => {
+        await Promise.resolve()
+        return {
+          ok: true,
+          page: {
+            observations: resource === 'charges' ? [observation('ch_1', 0)] : [],
+            ...(resource === 'charges' ? { customerContacts: [CONTACT] } : {}),
+            nextCursor: null,
+            hasMore: false,
+          },
+        }
+      },
+    })
+  }
+
+  const input = () => ({
+    target: target(),
+    adapter: contactAdapter(),
+    mode: 'backfill' as const,
+    windowStart: WINDOW_START,
+    windowEnd: WINDOW_END,
+    pageSize: 2,
+    maxPages: 2,
+  })
+
+  it('hands a page’s contacts to the store, which keeps them for a site that asked', async () => {
+    const result = await syncRevenueResource(syncDeps(), 'charges', input())
+    expect(result.ok && result.completed).toBe(true)
+    expect(store.contacts).toHaveLength(1)
+    expect(store.contacts[0]).toMatchObject({
+      siteId: SITE,
+      provider: 'stripe',
+      contacts: [CONTACT],
+    })
+  })
+
+  it('finishes the walk when a contact cannot be kept, and logs no address', async () => {
+    store.contactsFail = new Error('insert failed: buyer@example.com')
+    const captured = createCapturedLogger()
+    const result = await syncRevenueResource(
+      { db, logger: captured.logger, metrics: NOOP_METRICS },
+      'charges',
+      input(),
+    )
+    expect(result.ok && result.completed).toBe(true)
+    expect(result.counts.applied).toBe(1)
+    expect(captured.find('revenue_customer_email_not_kept')).toHaveLength(1)
+    expect(JSON.stringify(captured.lines)).not.toContain('buyer@example.com')
   })
 })
 

@@ -57,8 +57,10 @@ const describeIfPostgres = CONNECTION_STRING ? describe : describe.skip
 const PACE = { private: 0, group: 0 }
 
 /** Targets a worker of the last release before the vocabulary was versioned
- * (v0.11.1) has never heard of. */
+ * (v0.11.1) has never heard of. The last two Postgres names and the Redis one
+ * arrived with vocabulary 3 (customer emails, Postgres 0064). */
 const UNKNOWN_TO_OLD_WORKER = {
+  redis: ['identity_email_inbox'],
   clickhouse: ['search_console_rows', 'crawler_hits', 'crawler_hits_15m', 'visitor_first_seen'],
   postgres: [
     'search_console_connections',
@@ -69,6 +71,8 @@ const UNKNOWN_TO_OLD_WORKER = {
     'alert_events',
     'alert_deliveries',
     'alert_email_outbox',
+    'identity_emails',
+    'revenue_customer_email_inbox',
   ],
 }
 
@@ -340,6 +344,8 @@ describeIfPostgres('site deletion fences', () => {
       zrange: async () => await Promise.resolve([] as string[]),
       xdel: async () => await Promise.resolve(0),
       del: async () => await Promise.resolve(0),
+      hlen: async () => await Promise.resolve(0),
+      srem: async () => await Promise.resolve(0),
     })
 
     const runWorker = async (requestId: string, siteId: string, phase: string | null) => {
@@ -419,7 +425,7 @@ describeIfPostgres('site deletion fences', () => {
       const started = await startSiteDeletion(db, { siteId, requestedByUserId: ownerId })
       await dropUnknownTargets(started.deletionRequestId)
       expect(await targetRows(started.deletionRequestId)).toHaveLength(
-        SITE_DELETION_TARGETS.length - 12,
+        SITE_DELETION_TARGETS.length - Object.values(UNKNOWN_TO_OLD_WORKER).flat().length,
       )
 
       const first = await reconcileSiteDeletionTargets(db, {
@@ -455,11 +461,14 @@ describeIfPostgres('site deletion fences', () => {
       })
       const reopened = result.reset.map((target) => `${target.store}:${target.target}`).sort()
       // Every Postgres target (a purge by a build that did not say which
-      // vocabulary it ran proves nothing about a table it may not know), and
-      // the ClickHouse targets settled as retired that are not retired.
+      // vocabulary it ran proves nothing about a table it may not know), the
+      // ClickHouse targets settled as retired that are not retired, and the
+      // Redis target that worker has no purge for: it completed it having
+      // deleted nothing.
       expect(reopened).toEqual(
         [
           ...UNKNOWN_TO_OLD_WORKER.clickhouse.map((target) => `clickhouse:${target}`),
+          ...UNKNOWN_TO_OLD_WORKER.redis.map((target) => `redis:${target}`),
           ...SITE_DELETION_TARGETS.filter((target) => target.store === 'postgres').map(
             (target) => `postgres:${target.target}`,
           ),

@@ -6,6 +6,7 @@ import {
   ExclusionsForm,
   ExclusionsViewerNotice,
 } from "@/components/dashboard/exclusions-form";
+import { CustomerEmailsPanel } from "@/components/dashboard/customer-emails-panel";
 import { VisitorIdentityChoice } from "@/components/dashboard/visitor-identity";
 import { SettingsPanel } from "@/components/dashboard/settings-panel";
 import {
@@ -117,6 +118,14 @@ function IngestEditor({
     setConfirmed(next);
   });
 
+  const emails = useAction(async (customer_emails: boolean) => {
+    if (!settings) return;
+    const next = LIVE_API
+      ? await ingestSettings.update(siteId, { customer_emails })
+      : { ...settings, customer_emails };
+    setConfirmed(next);
+  });
+
   const write = useAction(async (exclusions: ExclusionLists) => {
     if (!settings) return;
     const next = LIVE_API
@@ -126,7 +135,7 @@ function IngestEditor({
   });
 
   const ready = revealed && resource.status !== "loading";
-  const busy = write.busy || identity.busy || tracking.busy;
+  const busy = write.busy || identity.busy || tracking.busy || emails.busy;
   return (
     <>
       <SettingsPanel title="Visitor identity">
@@ -164,6 +173,15 @@ function IngestEditor({
           ) : null}
         </SkeletonReveal>
       </SettingsPanel>
+      {/* Owner or admin only, like everything in this editor: the parent
+          renders it for nobody else. */}
+      <CustomerEmailsPanel
+        busy={busy}
+        enabled={ready && settings ? settings.customer_emails : null}
+        error={emails.error}
+        onToggle={emails.run}
+        siteId={siteId}
+      />
       <SettingsPanel title="Exclusions">
         <SkeletonReveal ready={ready} skeleton={<ExclusionsSkeleton />}>
           {resource.status === "error" ? (

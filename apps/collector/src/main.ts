@@ -4,6 +4,7 @@ import { createServiceMetrics } from '@openanalytics/observability'
 import { createDatabase, createPool } from '@openanalytics/postgres'
 import {
   createEventStreamQueue,
+  createIdentityEmailInbox,
   createQueueClient,
   createRealtimeCache,
   createRealtimeCacheClient,
@@ -156,6 +157,7 @@ const ingest: CollectorDeps | undefined =
     ? {
         configStore,
         queue: createEventStreamQueue({ client: queueClient, policy: env }),
+        identifyInbox: createIdentityEmailInbox({ client: queueClient }),
         realtime: realtimeCache,
         policy: env,
         identityKey: {

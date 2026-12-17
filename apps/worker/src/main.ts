@@ -32,10 +32,15 @@ import {
 } from '@openanalytics/integrations'
 import { createServiceMetrics } from '@openanalytics/observability'
 import { createDatabase, createPool, filterFinalizableSites } from '@openanalytics/postgres'
-import { createQueueClient, createRealtimeCache } from '@openanalytics/redis'
+import {
+  createIdentityEmailInbox,
+  createQueueClient,
+  createRealtimeCache,
+} from '@openanalytics/redis'
 import { bootstrapService } from './bootstrap.ts'
 import { createApp } from './app.ts'
 import { startBackupWatch } from './backup-watch.ts'
+import { startCustomerEmailDrain } from './customer-email-drain.ts'
 import { startEmailDrain } from './email-drain.ts'
 import { workerDrains, type WorkerDrain } from './cloud-extension.ts'
 import { startJobRunner } from './jobs/runner.ts'
@@ -186,6 +191,27 @@ if (env.DATABASE_URL) {
         logger.warn('deletion_queue_socket_error', { err: error, retryable: true }),
     })
   }
+
+  // Customer emails (`customer-email-drain.ts`): files the addresses the
+  // collector and the api left waiting, for sites that turned the setting on.
+  // The queue connection is the deletion one, for the reason given above for
+  // not using the consumer's: short commands only, and no third socket.
+  // Without the queue instance the identify() half does not run, and without
+  // the identity secret the provider half waits; neither stops the other.
+  const customerEmailDrain = startCustomerEmailDrain({
+    db,
+    inbox: deletionQueueClient
+      ? createIdentityEmailInbox({ client: deletionQueueClient })
+      : undefined,
+    identityKey: env.ANONYMOUS_IDENTITY_SECRET
+      ? {
+          secret: env.ANONYMOUS_IDENTITY_SECRET,
+          keyVersion: env.ANONYMOUS_IDENTITY_KEY_VERSION,
+        }
+      : undefined,
+    logger,
+    metrics: serviceMetrics.metrics,
+  })
 
   const clickhouseMaintenance =
     env.CLICKHOUSE_URL && env.CLICKHOUSE_MAINTENANCE_USER && env.CLICKHOUSE_MAINTENANCE_PASSWORD
@@ -876,6 +902,7 @@ if (env.DATABASE_URL) {
     for (const registered of registeredDrains) await registered.stop()
     await outbox.stop()
     await revocationDrain?.stop()
+    await customerEmailDrain.stop()
     // Independent of every job above; it only reads settings and writes
     // mention rows, so it stops wherever it is, before the pool closes.
     await mentionsPoller?.stop()

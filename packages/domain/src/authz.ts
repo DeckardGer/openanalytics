@@ -30,6 +30,7 @@ export const CAPABILITIES = [
   'revenue:read',
   'export:raw',
   'site:delete',
+  'customer_emails:read',
 ] as const
 export type Capability = (typeof CAPABILITIES)[number]
 
@@ -48,6 +49,18 @@ export type Capability = (typeof CAPABILITIES)[number]
  * deliberately not in the owner-only set, because that set is defined by
  * irreversibility and by personal data, and a settings change is neither. Viewer
  * stays read-only.
+ *
+ * `customer_emails:read` — seeing the email addresses a site that turned
+ * "Show customer emails" on keeps for its identified visitors and customers
+ * (`customer-email.ts`) — is granted to owner and admin, and it is the one
+ * capability here that is about personal data and is not owner-only. The
+ * reasoning: the people who may turn the setting on and delete what it
+ * stored (`site:settings`) are the people it is for, and an admin who could
+ * switch on a store of addresses they were then not allowed to look at would
+ * be a strange kind of protection. A viewer never holds it. It is a ceiling,
+ * not a grant: the site's setting has to be on as well, and the request has
+ * to be a dashboard session (no API key, OAuth grant, assistant or public
+ * share is ever served an address, whatever role stands behind it).
  */
 const ROLE_CAPABILITIES: Readonly<Record<SiteRole, readonly Capability[]>> = {
   owner: [
@@ -57,8 +70,9 @@ const ROLE_CAPABILITIES: Readonly<Record<SiteRole, readonly Capability[]>> = {
     'revenue:read',
     'export:raw',
     'site:delete',
+    'customer_emails:read',
   ],
-  admin: ['team:manage', 'credentials:manage', 'site:settings'],
+  admin: ['team:manage', 'credentials:manage', 'site:settings', 'customer_emails:read'],
   viewer: [],
 }
 

@@ -31,6 +31,7 @@ import {
   siteMembership,
   type ApiVariables,
 } from './middleware.ts'
+import { customerEmailsFor } from './customer-emails.ts'
 
 /**
  * The revenue read surface (ADR-0033, D7). Milestone 12 Checkpoint 5.
@@ -347,6 +348,9 @@ export function createRevenueAnalyticsRoutes(deps: {
         ...range,
         cursor: parseCursor(query),
         limit: parseLimit(query),
+        // The buyer's address, for the owner of a site with customer emails
+        // on, in a session. `revenue:read` already made this owner-only.
+        emails: await customerEmailsFor(c, db),
       }),
     )
   })

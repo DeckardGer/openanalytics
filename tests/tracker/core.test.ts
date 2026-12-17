@@ -152,6 +152,29 @@ describe('public API', () => {
     harness.stop()
   })
 
+  it('sends an email with identify only when the site passes one', () => {
+    const harness = createHarness()
+
+    harness.tracker.identify('u_1')
+    harness.tracker.identify('u_1', { email: 'a@example.com' })
+    // Not a string, or longer than an address can be: the id is still sent,
+    // and the batch is never refused over the optional half.
+    harness.tracker.identify('u_2', { email: 42 as unknown as string })
+    harness.tracker.identify('u_3', { email: `${'a'.repeat(250)}@example.com` })
+    harness.runTimers()
+
+    const sent = harness.eventsOfType('identify')
+    expect(sent.map((event) => event['external_user_id'])).toEqual(['u_1', 'u_1', 'u_2', 'u_3'])
+    expect(sent.map((event) => event['email'])).toEqual([
+      undefined,
+      'a@example.com',
+      undefined,
+      undefined,
+    ])
+    expect('email' in sent[0]!).toBe(false)
+    harness.stop()
+  })
+
   it('batches non-critical events into one request', () => {
     const harness = createHarness()
     const before = harness.batches().length

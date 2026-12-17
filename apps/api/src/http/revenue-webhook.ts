@@ -15,6 +15,7 @@ import {
   applyRevenueSubscriptionObservation,
   markRevenueProviderEvent,
   noteDisabledRevenueDelivery,
+  queueRevenueCustomerContacts,
   readRevenueCredentialByWebhookToken,
   recordRevenueInvoiceHints,
   recordRevenueMatchHints,
@@ -304,7 +305,7 @@ export async function processRevenueWebhook(
   //
   // Stored raw. Hashing needs `ANONYMOUS_IDENTITY_SECRET`, which the worker
   // holds as of CP3 and this service deliberately does not, so the derivation
-  // happens at projection time. Nothing here is an email.
+  // happens at projection time. A hint carries no email address.
   const hints = event.hints ?? []
   if (hints.length > 0) {
     await recordRevenueMatchHints(deps.db, {
@@ -313,6 +314,34 @@ export async function processRevenueWebhook(
       hints,
       now,
     })
+  }
+
+  // The customer's email address, when the payload carried one
+  // (`packages/domain/src/customer-email.ts`). Kept only for a site that turned
+  // customer emails on: the statement that writes checks the setting, so for
+  // every other site this is a no-op that stores nothing. It waits in Postgres
+  // under the provider's own customer id until the worker, which holds the
+  // identity secret this service does not, files it under the hashes.
+  //
+  // Its own failure boundary, and the error is not logged: an address is never
+  // worth a 5xx that makes the provider redeliver money, and a driver error
+  // quotes its parameters.
+  const contacts = event.customerContacts ?? []
+  if (contacts.length > 0) {
+    try {
+      await queueRevenueCustomerContacts(deps.db, {
+        siteId: credential.siteId,
+        provider: credential.provider,
+        contacts,
+        now,
+      })
+    } catch (error) {
+      deps.logger?.warn('revenue_customer_email_not_kept', {
+        site_id: credential.siteId,
+        provider: credential.provider,
+        reason: error instanceof Error ? error.name : 'unknown_error',
+      })
+    }
   }
 
   // The subscription lifecycle (Perier gap 7): invoice hints, subscription

@@ -25,6 +25,25 @@ describe("searchBodyFor", () => {
     });
   });
 
+  it("puts an email search in the body, trimmed, and refuses what cannot be part of an address", () => {
+    expect(
+      searchBodyFor({ mode: "email", query: "  ana@example.com ", kind: "recent", days: 30 })
+    ).toEqual({ ok: true, body: { email: "ana@example.com", kind: "recent", days: 30, limit: 50 } });
+    // Any part of an address is a search; two characters match too much.
+    expect(searchBodyFor({ mode: "email", query: "@example", kind: "recent", days: 7 })).toEqual({
+      ok: true,
+      body: { email: "@example", kind: "recent", days: 7, limit: 50 },
+    });
+    expect(searchBodyFor({ mode: "email", query: "a@", kind: "recent", days: 30 })).toEqual({
+      ok: false,
+      message: "Type at least 3 characters of an email.",
+    });
+    expect(searchBodyFor({ mode: "email", query: "ana smith", kind: "recent", days: 30 })).toEqual({
+      ok: false,
+      message: "That is not part of an email address.",
+    });
+  });
+
   it("browses when the box is empty, carrying the kind, the filters and the cursor", () => {
     expect(
       searchBodyFor({

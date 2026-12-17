@@ -10,6 +10,23 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+**Upgrade notes.** One Postgres migration (0064), applied by the upgrade as
+usual. It raises the site-deletion vocabulary, as 0060 did: between the
+migration and the new worker starting, a site deletion already in progress
+waits at its last step and then finishes by itself. Nothing about email
+addresses changes until a site owner turns the new setting on.
+
+The tracker and the collector change together, so the new `oa.js` never
+reaches a collector that does not know `email`: on Coolify and the other
+one-click platforms the collector serves `oa.js` from its own image, and
+`upgrade.sh` stops and starts the whole stack as one. A browser keeps `oa.js`
+for up to an hour, which is the harmless direction, since the older tracker
+sends no address. The one case to plan for is going back. A collector from
+0.13.x or earlier refuses an `identify` that carries `email`, and the batch it
+travels in, with a 400. If you roll back after your site started calling
+`oa.identify(id, { email })`, take the second argument out first, or accept
+that browsers holding the newer `oa.js` lose those batches for up to an hour.
+
 ### Added
 
 - **Settings › General › Tracking features.** Web vitals, engagement time,
@@ -20,6 +37,25 @@ Releases before 0.6.0 have their notes on the
   shows them yet. Owners and admins only, through the existing
   `PATCH /v1/sites/{site_id}/ingest-settings`; browsers pick a change up
   within about five minutes.
+- [Show customer emails](SELF-HOSTING.md#customer-emails): a per-site setting,
+  off by default, that stores the email address a site passes to
+  `oa.identify(userId, { email })` and the customer email Polar or Stripe
+  sends, and shows it to owners and admins on Visitors, visitor profiles and
+  the paying-visitors list, and to owners on Revenue transactions. A browser
+  two people signed in on shows no address, on any of them. Visitors can be
+  searched by email. Turning it on means storing personal data, and the
+  site's privacy notice has to say so. Addresses live in Postgres only;
+  ClickHouse, exports, public dashboards, API keys, MCP and the assistant
+  never carry one. Settings › General has the switch and a "Delete stored
+  emails" action, which also discards the addresses that were still on their
+  way in when it was pressed. Between two addresses a payment provider sent
+  for one customer, the newer payment's is kept, so a backfill does not end
+  on an old one.
+
+### Changed
+
+- `oa.identify()` takes an optional second argument, `{ email }`. The
+  one-argument call is unchanged. The tracker is 27 bytes larger gzipped.
 
 ## [0.13.1] - 2026-12-17
 

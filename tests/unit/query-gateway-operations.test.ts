@@ -248,6 +248,9 @@ describe('operation registry', () => {
       'analytics.revenue_timeseries_day',
       'analytics.revenue_timeseries_day_local',
       'analytics.revenue_timeseries_hour',
+      // The buyers' hashes of a transactions page, for the dashboard's
+      // customer email join; never read for `/v1/read`.
+      'analytics.revenue_transaction_identities',
       'analytics.revenue_transaction_journey',
       'analytics.revenue_transactions',
       'analytics.revenue_unconverted',

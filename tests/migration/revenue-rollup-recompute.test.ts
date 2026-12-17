@@ -736,9 +736,9 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
         deletionRequestId: started.deletionRequestId,
       })
 
-      expect(SITE_DELETION_TARGETS).toHaveLength(87)
-      // 87, not 88 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050, the two Meta Ads tables of Postgres 0052, the Search Console tables of Postgres 0053 and ClickHouse 0032, the two AI crawler tables of ClickHouse 0033, the six alerts tables of Postgres 0057, the visitor first-seen table of ClickHouse 0035 and the alert emails in the outbox): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
-      expect(targets).toHaveLength(87)
+      expect(SITE_DELETION_TARGETS).toHaveLength(90)
+      // 90, not 91 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050, the two Meta Ads tables of Postgres 0052, the Search Console tables of Postgres 0053 and ClickHouse 0032, the two AI crawler tables of ClickHouse 0033, the six alerts tables of Postgres 0057, the visitor first-seen table of ClickHouse 0035, the alert emails in the outbox, and the two customer email tables of Postgres 0064 with the collector's inbox in the queue store): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
+      expect(targets).toHaveLength(90)
       const clickhouse = targets.filter((t) => t.store === 'clickhouse').map((t) => t.target)
       expect(clickhouse).toHaveLength(42)
       // A vocabulary name with no purge statement verifies silently at
@@ -747,8 +747,8 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
       expect(clickhouse).not.toContain('revenue_1h')
       expect(clickhouse).toContain('revenue_1d')
       expect(clickhouse).toContain('revenue_15m')
-      expect(targets.filter((t) => t.store === 'postgres')).toHaveLength(39)
-      expect(targets.filter((t) => t.store === 'redis')).toHaveLength(5)
+      expect(targets.filter((t) => t.store === 'postgres')).toHaveLength(41)
+      expect(targets.filter((t) => t.store === 'redis')).toHaveLength(6)
       expect(targets.filter((t) => t.store === 'object')).toHaveLength(1)
     })
   })

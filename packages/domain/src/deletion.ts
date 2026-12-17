@@ -239,6 +239,10 @@ export type DeletionClickhouseTarget = (typeof DELETION_CLICKHOUSE_TARGETS)[numb
  * - `realtime_epochs` — one key per subject, and the subject list comes from
  *   Postgres membership plus the two reserved names.
  * - `day_counters` — the accepted-event and billable per-UTC-day counters.
+ * - `identity_email_inbox` — the site's `identify()` email addresses waiting
+ *   for the worker (`packages/redis/src/identity-email-inbox.ts`): one HASH
+ *   named by the site, and the site's member of the pending-sites SET. On the
+ *   queue instance, like `queue_index`.
  *
  * Short-TTL keys (`rl_*`, `sec_bot`) are deliberately absent: they expire within
  * two days on their own, and enumerating them would need a `SCAN` over the whole
@@ -250,8 +254,25 @@ export const DELETION_REDIS_TARGETS = [
   'realtime_feed',
   'realtime_epochs',
   'day_counters',
+  'identity_email_inbox',
 ] as const
 export type DeletionRedisTarget = (typeof DELETION_REDIS_TARGETS)[number]
+
+/**
+ * The Redis targets that arrived after the vocabulary was versioned, and the
+ * edition each arrived in.
+ *
+ * A worker older than a target has no purge for it: its Redis phase reaches a
+ * name it does not know, deletes nothing, and marks the target completed. So
+ * a Redis completion stamped with a vocabulary below the target's own is not
+ * a completion, and `reconcileSiteDeletionTargets` reopens it. The five
+ * original targets are absent on purpose: every worker that ever existed
+ * knows them, stamped or not.
+ */
+export const DELETION_REDIS_TARGETS_SINCE: Readonly<Partial<Record<DeletionRedisTarget, number>>> =
+  {
+    identity_email_inbox: 3,
+  }
 
 /**
  * Postgres targets — the site-scoped rows the purge deletes.
@@ -449,6 +470,13 @@ export const DELETION_POSTGRES_TARGETS = [
   // here reaches it, and a name with a purge statement behind it is the only
   // thing that does.
   'alert_email_outbox',
+  // Customer emails (migration 0064): the email addresses a site that turned
+  // the setting on keeps for its identified visitors and paying customers,
+  // and the addresses a payment provider sent that are still waiting to be
+  // filed. Personal data, and the reason a deletion of this site has to be
+  // able to say they are gone. Both reference only `sites`.
+  'identity_emails',
+  'revenue_customer_email_inbox',
 ] as const
 export type DeletionPostgresTarget = (typeof DELETION_POSTGRES_TARGETS)[number]
 
@@ -476,8 +504,8 @@ export interface DeletionTargetName {
 }
 
 /**
- * The full snapshot a site deletion writes: 42 ClickHouse + 5 Redis + 39
- * Postgres + 1 object target, in that order. **87**, and the number changes on
+ * The full snapshot a site deletion writes: 42 ClickHouse + 6 Redis + 41
+ * Postgres + 1 object target, in that order. **90**, and the number changes on
  * purpose as stores are added — the assertions that name it are the contract.
  * A change to it is a change to `SITE_DELETION_VOCABULARY` below, and to the
  * database's copy of that number.
@@ -609,7 +637,12 @@ export interface DeletionTargetName {
  *   first seen, so Postgres did not move;
  * - the alert emails queued in the outbox added `alert_email_outbox` (no
  *   migration: the rows are the shared `outbox`'s), so Postgres 38 became
- *   **39** and the site total 86 became **87** (87 became **88** on hosted).
+ *   **39** and the site total 86 became **87** (87 became **88** on hosted);
+ * - customer emails added `identity_emails` and
+ *   `revenue_customer_email_inbox` (Postgres migration 0064) and the
+ *   collector's `identity_email_inbox` in the queue store, so Postgres 39
+ *   became **41**, Redis 5 became **6**, the first time it has moved, and the
+ *   site total 87 became **90** (88 became **91** on hosted). Vocabulary 3.
  *
  * `currency_rates` (migration 0034) is deliberately **not** here and never will
  * be. It is global reference data — one row per `(rate_date, currency)`, with no
@@ -685,8 +718,9 @@ export const SITE_DELETION_TARGETS: readonly DeletionTargetName[] = siteDeletion
  * test compares it with the database's.
  *
  * 1 is every release up to v0.11.1, which declared nothing. 2 is v0.12.0.
+ * 3 is the release that added customer emails (Postgres migration 0064).
  */
-export const SITE_DELETION_VOCABULARY = 2
+export const SITE_DELETION_VOCABULARY = 3
 
 /**
  * The deletion job's phases, in the order they must run (ADR-0030, decision 4).

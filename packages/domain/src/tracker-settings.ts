@@ -92,6 +92,16 @@ export interface SiteTrackerSettings {
    * that has not opted in cannot be attributing revenue by accident.
    */
   readonly attributedRevenue: boolean
+  /**
+   * Whether this site keeps and shows identified people's email addresses
+   * (migration 0064, `customer-email.ts`).
+   *
+   * Off by default and never served to a browser. Off, the collector drops
+   * the `email` an `identify` carries, the payment paths keep none and no
+   * read returns one; what was stored while it was on stays until the owner
+   * deletes it or the site goes.
+   */
+  readonly customerEmails: boolean
 }
 
 /**
@@ -123,6 +133,7 @@ export const DEFAULT_TRACKER_SETTINGS: SiteTrackerSettings = {
     heartbeat: true,
   },
   attributedRevenue: false,
+  customerEmails: false,
 }
 
 /** The patch a settings write may carry. Every field is optional and absent
@@ -135,6 +146,7 @@ export interface TrackerSettingsPatch {
   readonly heartbeatIntervalSeconds?: number
   readonly features?: Partial<TrackerFeatureFlags>
   readonly attributedRevenue?: boolean
+  readonly customerEmails?: boolean
   /**
    * Server-side exclusions. Never part of what a browser is served — they are
    * read by the collector alone — but written through the same settings
@@ -195,6 +207,7 @@ export function normalizeTrackerSettingsPatch(
     heartbeatIntervalSeconds?: number
     features?: Partial<TrackerFeatureFlags>
     attributedRevenue?: boolean
+    customerEmails?: boolean
     exclusions?: IngestExclusions
   } = {}
 
@@ -293,6 +306,15 @@ export function normalizeTrackerSettingsPatch(
       issues.push({ field: 'attributed_revenue', code: 'not_a_boolean' })
     } else {
       patch.attributedRevenue = value
+    }
+  }
+
+  if (Object.hasOwn(body, 'customer_emails')) {
+    const value = body['customer_emails']
+    if (typeof value !== 'boolean') {
+      issues.push({ field: 'customer_emails', code: 'not_a_boolean' })
+    } else {
+      patch.customerEmails = value
     }
   }
 

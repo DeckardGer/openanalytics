@@ -68,6 +68,14 @@ export const COLLECTOR_METRICS = {
    * thing that makes that gap visible. */
   linkingHintFiltered: 'collector_linking_hint_filtered',
 
+  /** An identify() address handed to the worker, for a site with customer
+   * emails on. */
+  identifyEmailQueued: 'collector_identify_email_queued',
+  /** An identify() address that could not be handed over: the store did not
+   * answer, or the site's inbox is full. The event was accepted regardless,
+   * and the address comes back with the person's next identify(). */
+  identifyEmailDropped: 'collector_identify_email_dropped',
+
   /** Limiter store unreachable; bounded fail-open in effect (G-005). */
   limiterFailOpen: 'collector_limiter_fail_open',
   /** Fail-open expired; the in-process fallback limiter is now deciding. */

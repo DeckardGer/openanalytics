@@ -581,7 +581,7 @@ describe('the published fixture is what the route actually returns', () => {
   })
 })
 
-describe('the deletion registry, at 87 after ClickHouse 0030/0031/0032/0033/0035 and Postgres 0047/0048/0049/0050/0052/0053/0057', () => {
+describe('the deletion registry, at 90 after ClickHouse 0030/0031/0032/0033/0035 and Postgres 0047/0048/0049/0050/0052/0053/0057/0064', () => {
   /**
    * Pinned here as well as in the migration suite because that suite needs a
    * database and therefore only runs in CI: a widget table that is not a
@@ -590,7 +590,7 @@ describe('the deletion registry, at 87 after ClickHouse 0030/0031/0032/0033/0035
    */
   it('names the widget table as a Postgres target', () => {
     expect(DELETION_POSTGRES_TARGETS).toContain('widgets')
-    // 87, not 88: `billing_transfer_offers` is registered by the hosted surface
+    // 90, not 91: `billing_transfer_offers` is registered by the hosted surface
     // (`CLOUD_DELETION_EXTENSION`), so what this pins is the set a build with no
     // such surface erases. 62 became 72 when ADR-0079 booked the ten `*_15m`
     // rollups (ClickHouse migrations 0025/0026), 72 became 62 again when
@@ -607,9 +607,22 @@ describe('the deletion registry, at 87 after ClickHouse 0030/0031/0032/0033/0035
     // two ClickHouse tables (0033), 79 became 85 when alerts added six
     // Postgres tables (0057), 85 became 86 when new and returning visitors
     // added the per-visitor first-seen table (ClickHouse 0035), and 86 became
-    // 87 when the alert emails queued in the outbox became a target.
-    expect(SITE_DELETION_TARGETS).toHaveLength(87)
-    expect(SITE_DELETION_TARGETS.filter((t) => t.store === 'postgres')).toHaveLength(39)
+    // 87 when the alert emails queued in the outbox became a target, and 87
+    // became 90 when customer emails added the stored addresses, the provider
+    // addresses still waiting (Postgres 0064) and the collector's per-site
+    // inbox in the queue store, the first Redis target since the registry began.
+    expect(SITE_DELETION_TARGETS).toHaveLength(90)
+    expect(SITE_DELETION_TARGETS.filter((t) => t.store === 'postgres')).toHaveLength(41)
+    expect(SITE_DELETION_TARGETS.filter((t) => t.store === 'redis')).toHaveLength(6)
+    expect(SITE_DELETION_TARGETS).toContainEqual({ store: 'postgres', target: 'identity_emails' })
+    expect(SITE_DELETION_TARGETS).toContainEqual({
+      store: 'postgres',
+      target: 'revenue_customer_email_inbox',
+    })
+    expect(SITE_DELETION_TARGETS).toContainEqual({
+      store: 'redis',
+      target: 'identity_email_inbox',
+    })
     expect(SITE_DELETION_TARGETS).toContainEqual({ store: 'postgres', target: 'widgets' })
     expect(SITE_DELETION_TARGETS).toContainEqual({
       store: 'postgres',
@@ -643,11 +656,11 @@ describe('the deletion registry, at 87 after ClickHouse 0030/0031/0032/0033/0035
    * `site_deletion_vocabulary()` to it (0060 is the first). The migration
    * suite compares the two numbers.
    */
-  it('is vocabulary 2 at 87 targets', () => {
+  it('is vocabulary 3 at 90 targets', () => {
     expect({ targets: SITE_DELETION_TARGETS.length, vocabulary: SITE_DELETION_VOCABULARY }).toEqual(
       {
-        targets: 87,
-        vocabulary: 2,
+        targets: 90,
+        vocabulary: 3,
       },
     )
   })
