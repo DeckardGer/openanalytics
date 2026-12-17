@@ -13552,6 +13552,23 @@ components:
             name:
               $ref: '#/components/schemas/EventName'
 
+    ServerConversionEvent:
+      description: |
+        An outcome the backend records (a sign-up, an activation, a checkout
+        started), stored as the browser's `oa.conversion()` is: it counts as a
+        goal on the visitor profile and in conversion counts. Revenue is still
+        read from the payment provider, never from these.
+      allOf:
+        - $ref: '#/components/schemas/ServerEventBase'
+        - type: object
+          required: [name]
+          properties:
+            type:
+              type: string
+              const: conversion
+            name:
+              $ref: '#/components/schemas/EventName'
+
     ServerEvent:
       description: |
         One event as a backend may send it. Strict: an unknown field fails
@@ -13559,11 +13576,13 @@ components:
       oneOf:
         - $ref: '#/components/schemas/ServerPageViewEvent'
         - $ref: '#/components/schemas/ServerCustomEvent'
+        - $ref: '#/components/schemas/ServerConversionEvent'
       discriminator:
         propertyName: type
         mapping:
           page_view: '#/components/schemas/ServerPageViewEvent'
           custom_event: '#/components/schemas/ServerCustomEvent'
+          conversion: '#/components/schemas/ServerConversionEvent'
 
     ServerEventBatch:
       type: object

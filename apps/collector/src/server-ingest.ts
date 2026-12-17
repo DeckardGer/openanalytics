@@ -334,7 +334,7 @@ function asClientEvent(event: ServerEvent, eventId: string, occurredAt: Date): C
   }
   return {
     ...common,
-    type: 'custom_event',
+    type: event.type,
     name: event.name,
     ...(event.url === undefined ? {} : { page: page(event.url) }),
   }

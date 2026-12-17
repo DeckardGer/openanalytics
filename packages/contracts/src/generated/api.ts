@@ -15888,10 +15888,27 @@ export interface components {
             type: "custom_event";
         };
         /**
+         * @description An outcome the backend records (a sign-up, an activation, a checkout
+         *     started), stored as the browser's `oa.conversion()` is: it counts as a
+         *     goal on the visitor profile and in conversion counts. Revenue is still
+         *     read from the payment provider, never from these.
+         */
+        ServerConversionEvent: components["schemas"]["ServerEventBase"] & {
+            /** @constant */
+            type?: "conversion";
+            name: components["schemas"]["EventName"];
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "conversion";
+        };
+        /**
          * @description One event as a backend may send it. Strict: an unknown field fails
          *     validation instead of being ignored.
          */
-        ServerEvent: components["schemas"]["ServerPageViewEvent"] | components["schemas"]["ServerCustomEvent"];
+        ServerEvent: components["schemas"]["ServerPageViewEvent"] | components["schemas"]["ServerCustomEvent"] | components["schemas"]["ServerConversionEvent"];
         /** @description At most 100 events. `event_id` values are unique within the batch. */
         ServerEventBatch: {
             events: components["schemas"]["ServerEvent"][];

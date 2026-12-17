@@ -8,6 +8,15 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Added
+
+- Server events take `type: "conversion"`, stored as the browser's
+  `oa.conversion()` is: an outcome such as a sign-up, counted as a goal on the
+  visitor profile and in conversion counts. Revenue still comes from the
+  payment provider.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added

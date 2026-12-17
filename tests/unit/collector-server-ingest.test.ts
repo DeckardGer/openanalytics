@@ -495,6 +495,22 @@ describe('POST /v1/server/events — what is stored', () => {
     })
   })
 
+  it('takes a conversion: an outcome a backend records, counted as a goal', async () => {
+    const h = harness()
+    const response = await h.post('/v1/server/events', {
+      events: [
+        { event_id: 'signup-7', type: 'conversion', name: 'signup', properties: { plan: 'free' } },
+      ],
+    })
+    expect(response.status).toBe(202)
+    expect(h.events()[0]).toMatchObject({
+      type: 'conversion',
+      name: 'signup',
+      page: null,
+      properties: { plan: 'free' },
+    })
+  })
+
   it('never keeps the forwarded address or the raw user agent, anywhere', async () => {
     const h = harness()
     const response = await h.post('/v1/server/events', {

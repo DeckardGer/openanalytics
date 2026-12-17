@@ -91,9 +91,23 @@ const serverCustomEventSchema = z.strictObject({
   url: z.url().max(EVENT_LIMITS.urlMaxLength).optional(),
 })
 
+/**
+ * An outcome the backend records (a sign-up, an activation, a checkout
+ * started): stored as the browser's `oa.conversion()` is, so it counts as a
+ * goal on the visitor profile and in conversion counts. Revenue is still read
+ * from the payment provider, never from these.
+ */
+const serverConversionSchema = z.strictObject({
+  ...serverEventCommon,
+  type: z.literal('conversion'),
+  name: eventNameSchema,
+  url: z.url().max(EVENT_LIMITS.urlMaxLength).optional(),
+})
+
 export const serverEventSchema = z.discriminatedUnion('type', [
   serverPageViewSchema,
   serverCustomEventSchema,
+  serverConversionSchema,
 ])
 
 export type ServerEvent = z.infer<typeof serverEventSchema>

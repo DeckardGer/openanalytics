@@ -100,12 +100,15 @@ export default function ServerEventsDocsPage() {
               <Code key="b">type</Code>,
               "yes",
               <>
-                <Code>page_view</Code> or <Code>custom_event</Code>.
+                <Code>page_view</Code>, <Code>custom_event</Code> or{" "}
+                <Code>conversion</Code>. A conversion is an outcome (a sign-up,
+                an activation) and counts as a goal, like{" "}
+                <Code>oa.conversion()</Code> in the browser.
               </>,
             ],
             [
               <Code key="c">name</Code>,
-              "custom events",
+              "custom events and conversions",
               "The event name, as with the tracker.",
             ],
             [
