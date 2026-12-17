@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { SquircleSurface } from "@/components/ui/squircle-card";
 import { useApiResource } from "@/hooks/use-api-resource";
 import {
+  LIVE_API,
   revenue,
   type LifetimeValueAcquisitionDimension,
   type LifetimeValueAcquisitionResponse,
@@ -33,6 +34,8 @@ import {
   ltvStats,
   ltvValueLabel,
 } from "@/lib/lifetime-value";
+import { mockCohorts, mockLifetime } from "@/lib/mock";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { cn } from "@/lib/utils";
 
 /**
@@ -70,6 +73,7 @@ export function LifetimeValue({ siteId }: { siteId: string }) {
     (signal: AbortSignal): Promise<LifetimeValueResponse> =>
       rangePending
         ? new Promise<LifetimeValueResponse>(() => {})
+        : !LIVE_API ? Promise.resolve(mockLifetime(range, filtersParam).lifetime)
         : revenue.lifetimeValue(siteId, range, {
             signal,
             ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
@@ -147,6 +151,7 @@ function ByAcquisition({ siteId }: { siteId: string }) {
     (signal: AbortSignal): Promise<LifetimeValueAcquisitionResponse> =>
       rangePending
         ? new Promise<LifetimeValueAcquisitionResponse>(() => {})
+        : !LIVE_API ? Promise.resolve(mockLifetime(range, filtersParam, dimension).acquisition)
         : revenue.lifetimeValueAcquisition(siteId, range, {
             dimension,
             signal,
@@ -163,7 +168,7 @@ function ByAcquisition({ siteId }: { siteId: string }) {
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <p className="text-sm font-medium text-foreground/80">
-            Which traffic brings the most valuable customers
+            Acquisition
           </p>
           <InfoTip text={BY_ACQUISITION_INFO} width="w-72" />
         </div>
@@ -204,7 +209,7 @@ function ByAcquisition({ siteId }: { siteId: string }) {
 }
 
 const GRID =
-  "grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-6 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto]";
+  "grid grid-cols-[minmax(0,1fr)_5rem_4.5rem] items-center gap-x-2 px-1 sm:grid-cols-[minmax(0,1fr)_6rem_5rem_8rem_6rem] sm:gap-x-4";
 
 function AcquisitionTable({
   data,
@@ -226,7 +231,7 @@ function AcquisitionTable({
         <span className="hidden text-right sm:block">Revenue to date</span>
         <span className="hidden text-right sm:block">Lifetime</span>
       </div>
-      <ul className="flex flex-col divide-y divide-border">
+      <HoverList glideClassName="rounded-lg">
         {data.rows.map((row) => (
           <AcquisitionLine
             currency={data.currency}
@@ -244,7 +249,7 @@ function AcquisitionTable({
             muted
           />
         ) : null}
-      </ul>
+      </HoverList>
     </div>
   );
 }
@@ -266,35 +271,37 @@ function AcquisitionLine({
   const average = row ? row.smoothed_average_ltv_minor : group.average_ltv_minor;
   const raw = formatAverageMoney(group.average_ltv_minor, currency);
   return (
-    <li className={`${GRID} py-2.5`}>
-      <span className="flex min-w-0 items-center gap-2">
-        <span
-          className={cn(
-            "truncate text-sm",
-            muted ? "text-muted-foreground" : "text-foreground"
-          )}
-          title={muted ? "Customers whose first payment we could not tie to a visit" : label}
-        >
-          {label}
+    <HoverRow>
+      <div className={`${GRID} py-2.5`}>
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              "truncate text-sm",
+              muted ? "text-muted-foreground" : "text-foreground"
+            )}
+            title={muted ? "Customers whose first payment we could not tie to a visit" : label}
+          >
+            {label}
+          </span>
+          {row ? <ConfidenceMark confidence={row.confidence} /> : null}
         </span>
-        {row ? <ConfidenceMark confidence={row.confidence} /> : null}
-      </span>
-      <span
-        className="text-right text-sm font-medium tabular-nums"
-        title={row ? `${raw} before smoothing` : undefined}
-      >
-        {formatAverageMoney(average, currency)}
-      </span>
-      <span className="text-right text-sm tabular-nums text-muted-foreground">
-        {group.customers.toLocaleString("en-US")}
-      </span>
-      <span className="hidden text-right text-sm tabular-nums text-muted-foreground sm:block">
-        {formatMoney(group.revenue_minor, currency)}
-      </span>
-      <span className="hidden text-right text-sm tabular-nums text-muted-foreground sm:block">
-        {formatLifetime(group.average_lifetime_days)}
-      </span>
-    </li>
+        <span
+          className="text-right text-sm font-medium tabular-nums"
+          title={row ? `${raw} before smoothing` : undefined}
+        >
+          {formatAverageMoney(average, currency)}
+        </span>
+        <span className="text-right text-sm tabular-nums text-muted-foreground">
+          {group.customers.toLocaleString("en-US")}
+        </span>
+        <span className="hidden text-right text-sm tabular-nums text-muted-foreground sm:block">
+          {formatMoney(group.revenue_minor, currency)}
+        </span>
+        <span className="hidden text-right text-sm tabular-nums text-muted-foreground sm:block">
+          {formatLifetime(group.average_lifetime_days)}
+        </span>
+      </div>
+    </HoverRow>
   );
 }
 
@@ -335,9 +342,10 @@ function Cohorts({ siteId }: { siteId: string }) {
     (signal: AbortSignal): Promise<LifetimeValueCohortsResponse> =>
       rangePending
         ? new Promise<LifetimeValueCohortsResponse>(() => {})
+        : !LIVE_API ? Promise.resolve(mockCohorts(cohortWindow(new Date(), timezone)))
         : revenue.lifetimeValueCohorts(
             siteId,
-            // Never filtered: the grid is two years of first-purchase months,
+            // Never filtered: the grid is twelve months of first-purchase months,
             // and a filtered read serves 92 days. It wears the badge below.
             cohortWindow(new Date(), timezone),
             { signal }
@@ -348,13 +356,13 @@ function Cohorts({ siteId }: { siteId: string }) {
 
   return (
     <div className="flex flex-col">
-      <div className="flex items-center gap-2 px-4 pb-1.5 pt-3">
+      <div className="flex flex-wrap items-center gap-2 px-4 pb-1.5 pt-3">
         <p className="text-sm font-medium text-foreground/80">
-          Revenue per customer by first-purchase month
+          Revenue per customer by cohort
         </p>
         <UnfilteredBadge
           label="whole site"
-          why="The cohort grid is not filtered. It covers two years of first-purchase months, and a filtered revenue read covers at most 92 days, so this grid shows every customer while the figures above show the visits the filters select."
+          why="The cohort grid is not filtered. It covers twelve months of first-purchase months, and a filtered revenue read covers at most 92 days, so this grid shows every customer while the figures above show the visits the filters select."
         />
         <InfoTip text={COHORT_INFO} width="w-72" />
         <span className="text-xs text-muted-foreground">Last 12 months</span>

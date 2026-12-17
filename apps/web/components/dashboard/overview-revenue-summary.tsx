@@ -9,11 +9,12 @@ import { useOverviewView } from "@/components/dashboard/overview-view";
 import type { ApiResource } from "@/hooks/use-api-resource";
 import { useRetainedResource } from "@/hooks/use-retained-resource";
 import {
+  LIVE_API,
   revenue,
   type AnalyticsRange,
   type RevenueSummaryResponse,
 } from "@/lib/api";
-import { MOCK_REVENUE_SUMMARY } from "@/lib/mock";
+import { MOCK_REVENUE_SUMMARY, mockRevenueReport } from "@/lib/mock";
 
 /**
  * One revenue summary read for the overview, shared by the Revenue stat tile
@@ -62,9 +63,14 @@ export function OverviewRevenueSummaryProvider({
   // Revenue follows the screen's filter: the payments of the visits the
   // chips select, like every traffic figure beside it.
   const { filtersParam } = useAnalyticsFilters();
+  // The overview card and its See all destination share one mock ledger.
+  const mock = React.useMemo(
+    () => LIVE_API ? MOCK_REVENUE_SUMMARY : mockRevenueReport(range, filtersParam).summary,
+    [range, filtersParam]
+  );
   const summary = useSiteAnalytics(
     compare ? summaryCompared : revenue.summary,
-    MOCK_REVENUE_SUMMARY,
+    mock,
     { filters: filtersParam }
   );
   // The figures are the same with or without the comparison: only the

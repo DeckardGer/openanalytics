@@ -28,18 +28,16 @@ export default function SiteLayout({
       {/* one step wider than the sites picker (5xl); the gate swaps the
           screens for the blocked/deleting lifecycle states (§15/§17) */}
       <div className="mx-auto w-full max-w-6xl">
-        <SiteLifecycleGate>
+        <SiteLifecycleGate navigation={<TabBar />}>
           <MentionsAvailabilityProbe />
           {/* The date range, for the same reason the filter sits here: the
-              overview and the funnels read one picked range, and moving
+              overview, Revenue and the funnels read one picked range, and moving
               between them must not drop it. Inside the gate, because the
               range waits on the site's own clock from the summary the gate
-              reads. Revenue and mentions mount their own provider below
-              this one, as before. */}
+              reads. Mentions mounts its own provider. */}
           <IntervalProvider>{children}</IntervalProvider>
         </SiteLifecycleGate>
       </div>
-      <TabBar />
     </FilterProvider>
   );
 }

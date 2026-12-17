@@ -15,6 +15,13 @@ const TABS = [
 afterEach(() => setMentionsAvailable(null));
 
 describe("visibleTabs", () => {
+  it("shows Revenue only for an owner, independently of Mentions", () => {
+    const tabs = [...TABS, { segment: "/revenue", label: "Revenue" }];
+    for (const owner of [false, true]) {
+      expect(visibleTabs(tabs, false, owner).some((tab) => tab.label === "Revenue")).toBe(owner);
+    }
+  });
+
   it("drops the Mentions tab only when the install says mentions are off", () => {
     expect(visibleTabs(TABS, false).map((t) => t.label)).toEqual([
       "Overview",

@@ -1,144 +1,131 @@
 "use client";
 
-import { useParams } from "next/navigation";
 import * as React from "react";
-import {
-  FilteredRangePanel,
-  useAnalyticsFilters,
-} from "@/components/dashboard/filter-context";
-import {
-  IntervalProvider,
-  useAnalyticsInterval,
-} from "@/components/dashboard/interval-context";
+import { ApiErrorPanel } from "@/components/dashboard/api-error";
+import { FilteredRangePanel, useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { IntervalSelect } from "@/components/dashboard/interval-select";
 import { LifetimeValue } from "@/components/dashboard/lifetime-value";
 import { RevenueBySource } from "@/components/dashboard/revenue-by-source";
+import { ConnectDoor, PayingVisitorsButton } from "@/components/dashboard/revenue-card";
 import { RevenueOverview } from "@/components/dashboard/revenue-overview";
 import { RevenueSegments } from "@/components/dashboard/revenue-segments";
 import { RevenueTransactions } from "@/components/dashboard/revenue-transactions";
+import { useSiteSummary } from "@/components/dashboard/site-summary-context";
 import { SubscriptionOverview } from "@/components/dashboard/subscription-overview";
+import { Button } from "@/components/ui/button";
 import { SquircleSurface } from "@/components/ui/squircle-card";
 import { useApiResource } from "@/hooks/use-api-resource";
-import { LIVE_API, resolveSiteSlugCached, sites, type SiteSummary } from "@/lib/api";
-import { mockSiteBySlug } from "@/lib/mock";
+import { LIVE_API, revenue, type SiteSummary } from "@/lib/api";
 import { revenueFilterTooWide } from "@/lib/revenue-filter";
+import { cn } from "@/lib/utils";
 
-/**
- * The page's cards. Inside the interval provider, because whether the
- * filtered cards can be asked for at all depends on the range.
- */
-function RevenueSections({ siteId }: { siteId: string }) {
+const REPORTS = ["Sources", "Segments", "Lifetime value", "Transactions"] as const;
+
+function RevenueSections({ site }: { site: SiteSummary }) {
+  const { site_id: siteId, slug } = site;
   const { range } = useAnalyticsInterval();
   const { active } = useAnalyticsFilters();
-  // A filtered revenue read serves 92 days. Past that the filtered cards
-  // would each fail the same way, so the page says it once, with the two
-  // exits (a shorter range, or no filter), and keeps the card that does not
-  // depend on the filter.
-  if (revenueFilterTooWide(range, active)) {
+  const [report, setReport] = React.useState<typeof REPORTS[number]>("Sources");
+  // Establish the connection once per site. A site without a provider
+  // needs setup instructions, and none of the report requests.
+  const load = React.useCallback(async (signal: AbortSignal) =>
+    LIVE_API ? (await revenue.state(siteId, { signal })).status : "active",
+    [siteId]
+  );
+  const connection = useApiResource(load);
+  if (connection.status === "loading") return <Loading />;
+  if (connection.status === "error") {
+    return <ApiErrorPanel error={connection.error} onRetry={connection.retry} />;
+  }
+  if (connection.data === "not_connected") {
     return (
-      <>
-        <FilteredRangePanel />
-        <SubscriptionOverview siteId={siteId} />
-      </>
+      <SquircleSurface className="border border-border px-2 py-8">
+        <ConnectDoor slug={slug} />
+      </SquircleSurface>
     );
   }
+
+  const tooWide = revenueFilterTooWide(range, active);
   return (
     <>
-      {/* The money, then every line behind it. */}
-      <RevenueOverview siteId={siteId} />
-
-      {/* MRR and churn; renders nothing for a site with no subscriptions.
-          Never filtered, and says so while a filter is on. */}
+      {connection.data === "disabled" || connection.data === "degraded" ? (
+        <p className="rounded-xl bg-amber-500/10 px-4 py-2 text-sm text-amber-800">
+          {connection.data === "disabled"
+            ? "Provider disconnected. Only recorded history is available."
+            : "Provider sync is failing. Recent payments may be missing."}
+        </p>
+      ) : null}
+      {tooWide ? <FilteredRangePanel /> : <RevenueOverview siteId={siteId} />}
       <SubscriptionOverview siteId={siteId} />
 
-      {/* Where the money came from, before the lines behind it. */}
-      <RevenueBySource siteId={siteId} />
-
-      {/* Which kinds of visitors convert, and what a visit is worth. */}
-      <RevenueSegments siteId={siteId} />
-
-      {/* What the customers this range acquired have paid since, and
-          which traffic brought the ones worth the most. */}
-      <LifetimeValue siteId={siteId} />
-
-      <SquircleSurface
-        className="flex flex-col border border-border p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
-        render={<section />}
-      >
-        <p className="px-4 pb-1.5 pt-1 text-sm font-medium text-foreground/80">
-          Transactions
-        </p>
-        <SquircleSurface className="overflow-hidden rounded-[22px] border border-border bg-[#f6f6f6] px-4 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.06)] [--card-clip-radius:12px] sm:rounded-[44px] sm:[--card-clip-radius:17px]">
-          <RevenueTransactions siteId={siteId} />
-        </SquircleSurface>
-      </SquircleSurface>
+      {/* Only fetch the detail in use. Segments alone can have 500 rows. */}
+      {!tooWide ? (
+        <div className="flex min-w-0 flex-col gap-3">
+          <div
+            aria-label="Revenue reports"
+            className="grid grid-cols-2 gap-1 self-stretch rounded-2xl bg-muted p-1 sm:flex sm:self-start sm:rounded-full"
+            role="group"
+          >
+            {REPORTS.map((label) => (
+              <button
+                aria-pressed={label === report}
+                className={cn(
+                  "cursor-pointer rounded-xl px-3 py-1.5 text-[13px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring sm:rounded-full",
+                  label === report ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                )}
+                key={label}
+                onClick={() => setReport(label)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {report === "Sources" ? <RevenueBySource siteId={siteId} /> : null}
+          {report === "Segments" ? <RevenueSegments siteId={siteId} /> : null}
+          {report === "Lifetime value" ? <LifetimeValue siteId={siteId} /> : null}
+          {report === "Transactions" ? (
+            <SquircleSurface className="flex flex-col border border-border p-1 shadow-sm" render={<section />}>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-1.5 pt-1">
+                <h2 className="text-sm font-medium text-foreground/80">Transactions</h2>
+                <PayingVisitorsButton slug={slug} />
+              </div>
+              <SquircleSurface className="rounded-[22px] border border-border bg-[#f6f6f6] px-2 py-2 shadow-sm [--card-clip-radius:12px] sm:rounded-[44px] sm:px-4 sm:[--card-clip-radius:17px]">
+                <RevenueTransactions siteId={siteId} />
+              </SquircleSurface>
+            </SquircleSurface>
+          ) : null}
+        </div>
+      ) : null}
     </>
   );
 }
 
-/**
- * Revenue — the transaction list and the journey behind any row (§25).
- *
- * It is its own route rather than a card on the overview because the list is
- * paginated and the journey is a dialog over it: both want the whole width,
- * and neither belongs in a 60-tall panel beside the traffic breakdowns.
- *
- * **It follows the dashboard's filters.** The chips set on the overview stay
- * in force here and stay visible (the tab bar shows its filter tray on this
- * route too), and every read on the page that can take them does: the
- * totals and the chart, revenue by source, the segments, lifetime value and
- * the transaction list are the payments of the visits the chips select, each
- * saying what it could not cover. Two cards cannot be filtered, and each
- * wears a "whole site" badge while a filter is on: Subscriptions (MRR is a
- * running total since each subscription began) and the cohort grid (two
- * years of months, where a filtered read serves 92 days).
- *
- * **Owner-only, gated on the role.** `revenue:read` refuses an admin with a
- * 403, so the page says so in words rather than letting four failed reads
- * paint an error screen — and the tab that leads here is hidden for them too.
- */
+function Loading() {
+  return <p className="py-8 text-center text-sm text-muted-foreground">Loading revenue…</p>;
+}
+
 export default function RevenuePage() {
-  const params = useParams<{ site: string }>();
-  const slug = params.site ? decodeURIComponent(params.site) : "";
-
-  const loadSite = React.useCallback(async (): Promise<SiteSummary> => {
-    if (!LIVE_API) return mockSiteBySlug(slug);
-    const { site_id } = await resolveSiteSlugCached(slug);
-    return sites.get(site_id);
-  }, [slug]);
-  const site = useApiResource(loadSite);
-
+  const { phase, site, reload } = useSiteSummary();
   return (
-    <IntervalProvider>
-      <div className="flex flex-col gap-6">
-        <div className="flex items-center justify-between gap-4">
-          <h1 className="text-xl font-medium tracking-tight">Revenue</h1>
-          <div className="flex items-center gap-2">
-            {/* No clock on this screen: the header wears the overview's, and
-                only the overview's (Abbas, 2026-09-03). The pick made there
-                is remembered per site, so this screen's windows follow it. */}
-            <IntervalSelect />
-          </div>
-        </div>
-
-        {site.status !== "ready" ? (
-          <p className="px-1 py-8 text-center text-sm text-muted-foreground">
-            Loading…
-          </p>
-        ) : site.data.role !== "owner" ? (
-          <SquircleSurface className="border border-border p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
-            <SquircleSurface className="rounded-[22px] border border-border bg-[#f6f6f6] px-4 py-2 [--card-clip-radius:12px] sm:rounded-[44px] sm:[--card-clip-radius:17px]">
-              <p className="px-1 py-8 text-center text-sm leading-6 text-muted-foreground">
-                Only an owner can read this site&rsquo;s revenue. An admin can
-                connect the provider in Settings, but the figures stay with the
-                owner.
-              </p>
-            </SquircleSurface>
-          </SquircleSurface>
-        ) : (
-          <RevenueSections siteId={site.data.site_id} />
-        )}
+    <div className="flex flex-col gap-5">
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="text-xl font-medium tracking-tight">Revenue</h1>
+        <IntervalSelect />
       </div>
-    </IntervalProvider>
+      {phase === "loading" ? <Loading /> : !site ? (
+        <div className="flex items-center justify-center gap-3 py-8 text-sm">
+          Could not load this site.
+          <Button onClick={reload} size="sm" variant="secondary">Retry</Button>
+        </div>
+      ) : site.role !== "owner" ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">
+          Only an owner can read this site&rsquo;s revenue.
+        </p>
+      ) : (
+        <RevenueSections key={site.site_id} site={site} />
+      )}
+    </div>
   );
 }

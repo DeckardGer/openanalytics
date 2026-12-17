@@ -6,6 +6,7 @@ import {
   ArrowRight02Icon,
   AtIcon,
   Cancel01Icon,
+  DollarCircleIcon,
   File01Icon,
   InternetIcon,
   Link01Icon,
@@ -39,6 +40,7 @@ import {
   useMentionsAvailable,
   visibleTabs,
 } from "@/components/dashboard/mentions-availability-store";
+import { useSiteSummary } from "@/components/dashboard/site-summary-context";
 import { Favicon } from "@/components/dashboard/site-favicon";
 import {
   readGlobeVisitor,
@@ -97,14 +99,7 @@ const TABS: Tab[] = [
   // Search and profiles: the people behind the realtime board, over days.
   { segment: "/visitors", label: "Visitors", icon: UserSearch01Icon },
   { segment: "/funnels", label: "Funnels", icon: PipelineIcon },
-  // Revenue is hidden, not deleted (2026-08-09): the page's fate is
-  // undecided, so nothing navigates to it — the overview card's "See all"
-  // opens the paying-visitors modal instead. The route still answers for
-  // anyone holding the URL; restoring the tab is uncommenting one line
-  // (the icon was DollarCircleIcon, re-import it with the line):
-  // { segment: "/revenue", label: "Revenue", icon: DollarCircleIcon },
-  // Beside Funnels: both read the site's own traffic story, and mentions are
-  // the outside half of it (who is talking about the site, and when).
+  { segment: "/revenue", label: "Revenue", icon: DollarCircleIcon },
   { segment: "/mentions", label: "Mentions", icon: AtIcon },
   { segment: "/globe", label: "Live Globe", icon: InternetIcon },
   { segment: "/settings", label: "Settings", icon: Settings01Icon },
@@ -515,7 +510,8 @@ export function TabBar() {
   const slug = params.site ? decodeURIComponent(params.site) : "";
   // fork: Mentions leaves the bar on an install whose poller is off.
   const mentionsAvailable = useMentionsAvailable();
-  const tabs = visibleTabs(TABS, mentionsAvailable);
+  const { site } = useSiteSummary();
+  const tabs = visibleTabs(TABS, mentionsAvailable, site?.role === "owner");
   const TOOLTIP_LABELS = [...tabs.map((tab) => tab.label), "AI Chat", "More"];
   const CHAT_INDEX = tabs.length;
   const MORE_INDEX = tabs.length + 1;
@@ -1058,7 +1054,7 @@ export function TabBar() {
               {surface === "none" ? (
                 <motion.div
                   animate="center"
-                  className="flex items-center gap-1"
+                  className="flex items-center gap-1 max-[450px]:gap-0 max-[450px]:[&>a]:px-[7px] max-[450px]:[&>button]:px-[7px] max-[365px]:[&>a]:px-1 max-[365px]:[&>button]:px-1"
                   custom={-1}
                   exit="exit"
                   initial="enter"

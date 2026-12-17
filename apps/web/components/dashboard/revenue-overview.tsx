@@ -1,311 +1,198 @@
 "use client";
 
-import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
-import {
-  RevenueFilterNote,
-  RevenueReadError,
-} from "@/components/dashboard/revenue-filter-note";
 import * as React from "react";
 import { Area, AreaChart } from "@/components/charts/area-chart";
 import { Background } from "@/components/charts/background";
+import { ChartTooltip } from "@/components/charts/tooltip";
+import { XAxis } from "@/components/charts/x-axis";
+import { dataStateOf, DataStatePanel, FreshnessChip } from "@/components/dashboard/data-state";
+import { ChartValueAxis } from "@/components/dashboard/chart-value-axis";
+import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
+import { RevenueFilterNote, RevenueReadError } from "@/components/dashboard/revenue-filter-note";
 import { SquircleSurface } from "@/components/ui/squircle-card";
 import { useApiResource } from "@/hooks/use-api-resource";
 import {
+  LIVE_API,
   revenue,
   type RevenueSummaryResponse,
   type RevenueTimeseriesResponse,
   type RevenueTotals,
 } from "@/lib/api";
-import { formatMoney } from "@/lib/currencies";
+import { formatMoney, formatMoneyCompact } from "@/lib/currencies";
+import { mockRevenueReport } from "@/lib/mock";
+import { revenueDateFormat, revenueTrend } from "@/lib/revenue-trend";
 import { cn } from "@/lib/utils";
 
-/**
- * The money, before the list of it (frontend_tasks §23).
- *
- * The page reads top to bottom as an argument: what you took, how it moved
- * over the range, and then every line behind those two. A transaction list on
- * its own is a ledger — true, and no help in answering "was this month good".
- *
- * **The header shows the identity, not just net.** `net = gross − refunds −
- * disputes withheld + disputes reinstated − fees`, and each part is printed
- * because net alone hides the shape of a month: a flat figure is quiet trading
- * or heavy refunds, and only the parts say which.
- *
- * **The chart plots gross and net together on purpose.** The gap between the
- * two lines *is* refunds, disputes and fees — the one visual that makes the
- * cost of doing business legible without a second chart.
- */
-
-type Point = { date: Date; gross: number; net: number; incomplete: boolean };
-
-/** The house money colours: brand blue for what you kept, grey for gross. */
 const NET = "#296FF0";
 const GROSS = "#94a3b8";
 
 export function RevenueOverview({ siteId }: { siteId: string }) {
   const { range, rangePending } = useAnalyticsInterval();
-  // The dashboard's chips: this card is then the payments of the visits they
-  // select, and it says what that could not cover.
   const { filtersParam } = useAnalyticsFilters();
-  // Keyed on the selection: an answer is only ever shown under the range and
-  // filter it was asked for. A failed read for a new selection is that
-  // selection's error, never the previous selection's figures left standing.
   const load = React.useCallback(
-    (signal: AbortSignal) =>
-      // All-time's anchor is still on its way — hold, don't double-fetch.
-      rangePending
-        ? new Promise<[RevenueSummaryResponse, RevenueTimeseriesResponse]>(() => {})
-        : Promise.all([
-            // `compare` is what fills the delta beside the headline. The
-            // revenue grain picker is hour/day only — never the traffic
-            // chart's — so the resolution is left to the server rather than
-            // borrowed from it.
-            revenue.summary(siteId, range, {
-              compare: true,
-              signal,
-              ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
-            }),
-            revenue.timeseries(siteId, range, {
-              signal,
-              ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
-            }),
-          ]),
+    async (signal: AbortSignal): Promise<[RevenueSummaryResponse, RevenueTimeseriesResponse]> => {
+      if (rangePending) return new Promise(() => {});
+      if (!LIVE_API) {
+        const { summary, trend } = mockRevenueReport(range, filtersParam);
+        return [summary, trend];
+      }
+      const options = { signal, ...(filtersParam !== undefined ? { filters: filtersParam } : {}) };
+      return Promise.all([
+        revenue.summary(siteId, range, { ...options, compare: true }),
+        revenue.timeseries(siteId, range, options),
+      ]);
+    },
     [siteId, range, rangePending, filtersParam]
   );
   const resource = useApiResource(load);
   const summary = resource.status === "ready" ? resource.data[0] : null;
   const series = resource.status === "ready" ? resource.data[1] : null;
-
-  const points: Point[] = React.useMemo(
-    () =>
-      (series?.series ?? []).map((bucket) => ({
-        date: new Date(bucket.bucket),
-        gross: bucket.charge_gross_minor,
-        // A bucket holding an unconverted transaction is an understatement by
-        // a knowable amount. It is marked rather than quietly plotted low.
-        incomplete: bucket.unconverted_count > 0,
-        net: bucket.net_minor,
-      })),
-    [series]
-  );
-
-  const totals = summary?.totals ?? null;
-  const previous = summary?.comparison?.totals ?? null;
-  const incompleteBuckets = points.filter((point) => point.incomplete).length;
+  const points = React.useMemo(() => series ? revenueTrend(series) : [], [series]);
+  const dates = revenueDateFormat(range.timezone, series?.meta?.resolution === "hour");
+  const totals = summary?.totals;
+  const money = (value: number) => formatMoney(value, totals?.currency ?? "USD");
+  // Only reconcile independent reads when they cover the same charges.
+  // A missing invoice split (or a truncated series) is never zero recurring.
+  const recurring = series?.series.length && !series.meta.truncated &&
+    series.series.every((row) => row.recurring_gross_minor != null) &&
+    series.series.reduce((sum, row) => sum + row.charge_gross_minor, 0) === totals?.charge_gross_minor
+    ? series.series.reduce((sum, row) => sum + (row.recurring_gross_minor ?? 0), 0)
+    : null;
+  const empty = !!totals && !totals.charge_count && !totals.refund_count &&
+    !totals.dispute_count && !totals.unconverted_count && !totals.net_minor;
+  const state = dataStateOf(summary?.meta, empty);
+  const delayed = state.kind === "stale" || state.kind === "degraded";
 
   return (
-    <div className="flex flex-col gap-6">
-      <SquircleSurface
-        className="flex flex-col border border-border p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
-        render={<section />}
-      >
-        <SquircleSurface className="overflow-hidden rounded-[22px] border border-border bg-[#f6f6f6] shadow-[0_1px_2px_rgba(0,0,0,0.06)] [--card-clip-radius:12px] sm:rounded-[44px] sm:[--card-clip-radius:17px]">
-          <div className="flex flex-col gap-5 px-5 py-4 sm:px-7 sm:py-5">
-            {resource.status === "error" ? (
-              <RevenueReadError error={resource.error} onRetry={resource.retry} />
-            ) : (
-              <>
-                <Headline previous={previous} totals={totals} />
-                {totals ? <IdentityRow totals={totals} /> : null}
-                <RevenueFilterNote filter={summary?.meta.revenue?.filter} />
-              </>
-            )}
+    <SquircleSurface className="border border-border p-1 shadow-sm" render={<section />}>
+      <SquircleSurface className="overflow-hidden rounded-[22px] border border-border bg-[#f6f6f6] shadow-sm [--card-clip-radius:12px] sm:rounded-[44px] sm:[--card-clip-radius:17px]">
+        <div className="flex flex-col gap-3 px-4 py-4 sm:px-6 sm:py-5">
+          {resource.status === "error" ? (
+            <RevenueReadError error={resource.error} onRetry={resource.retry} />
+          ) : empty && delayed ? (
+            <DataStatePanel className="py-6" state={state} />
+          ) : summary && totals ? (
+            <>
+              {delayed ? <FreshnessChip className="self-start" state={state} /> : null}
+              <Headline previous={summary.comparison?.totals} totals={totals} />
+              {recurring !== null && recurring > 0 ? (
+                <p className="text-xs tabular-nums text-muted-foreground">
+                  Gross includes {money(totals.charge_gross_minor - recurring)} new and {money(recurring)} recurring revenue.
+                </p>
+              ) : null}
+              {empty ? (
+                <p className="text-sm text-muted-foreground">
+                  No payments or adjustments {filtersParam ? "match these filters" : "in this range"}.
+                </p>
+              ) : null}
+              <RevenueFilterNote filter={summary.meta.revenue?.filter} />
+            </>
+          ) : (
+            <div className="h-56 animate-pulse rounded-xl bg-black/5" />
+          )}
+        </div>
+
+        {totals && points.length > 1 && !empty ? (
+          <div className="px-2">
+            <AreaChart
+              animationDuration={450}
+              aspectRatio="auto"
+              className="h-48 sm:h-60"
+              data={points}
+              insetEdges
+              margin={{ bottom: 40, left: 4, right: 58, top: 8 }}
+              xLabelFormat={dates.axis}
+            >
+              <Background opacity={0.4} pattern="dots" />
+              <ChartValueAxis format={(value) => formatMoneyCompact(value, totals.currency)} />
+              <Area dataKey="gross" dashArray="4,4" fadeEdges fill={GROSS} fillOpacity={0.06} strokeWidth={1.5} />
+              <Area dataKey="net" fadeEdges fill={NET} fillOpacity={0.14} strokeWidth={2} />
+              <XAxis numTicks={7} />
+              <ChartTooltip
+                datePillFormat={dates.axis}
+                titleFormat={dates.title}
+                rows={(point) => [
+                  { color: GROSS, label: "Gross", value: money(Number(point.gross)) },
+                  { color: NET, label: "Net", value: money(Number(point.net)) },
+                  { color: "#71717a", label: "Payments", value: Number(point.payments) },
+                  ...(typeof point.recurring === "number" && point.recurring > 0
+                    ? [{ color: "#16a34a", label: "Recurring gross", value: money(point.recurring) }] : []),
+                  ...(point.refunds ? [{ color: "#dc2626", label: "Refunds", value: money(Number(point.refunds)) }] : []),
+                  ...(point.incomplete ? [{ color: "#d97706", label: "Missing exchange rate", value: "" }] : []),
+                ]}
+              />
+            </AreaChart>
           </div>
-
-          {points.length > 0 ? (
-            <div className="px-1 pb-1">
-              <AreaChart
-                animationDuration={0}
-                aspectRatio="auto"
-                className="h-56 sm:h-64"
-                data={points}
-                margin={{ bottom: 24, left: 0, right: 0, top: 12 }}
-                status="ready"
-                xLabelFormat={(date) =>
-                  date.toLocaleDateString("en-US", {
-                    day: "numeric",
-                    month: "short",
-                  })
-                }
-              >
-                <Background opacity={0.4} pattern="dots" />
-                {/* Gross first so net draws over it — the filled gap between
-                    them is what the eye should land on. */}
-                <Area
-                  dataKey="gross"
-                  fadeEdges
-                  fill={GROSS}
-                  fillOpacity={0.08}
-                  strokeOpacity={0.45}
-                  strokeWidth={1.5}
-                />
-                <Area
-                  dataKey="net"
-                  fadeEdges
-                  fill={NET}
-                  fillOpacity={0.14}
-                  strokeOpacity={0.4}
-                  strokeWidth={2}
-                />
-              </AreaChart>
-            </div>
-          ) : null}
-        </SquircleSurface>
+        ) : null}
       </SquircleSurface>
-
-      {/* Never silent, and never a loss: an understatement by a knowable
-          amount, printed with the amount. */}
       {totals && totals.unconverted_count > 0 && summary ? (
-        <p className="-mt-3 px-1 text-xs leading-5 text-muted-foreground">
-          Plus{" "}
-          {summary.unconverted
-            .map((entry) =>
-              formatMoney(entry.charge_gross_minor, entry.currency)
-            )
-            .join(", ")}{" "}
-          across {totals.unconverted_count} transactions we could not convert to{" "}
-          {totals.currency}
-          {incompleteBuckets > 0
-            ? `; ${incompleteBuckets} ${incompleteBuckets === 1 ? "day is" : "days are"} understated in the chart above.`
-            : "."}
+        <p className="px-4 pb-1 pt-2 text-xs leading-5 text-muted-foreground">
+          {totals.unconverted_count} {totals.unconverted_count === 1 ? "transaction" : "transactions"} excluded
+          from {totals.currency} totals and chart due to missing exchange rates.
+          {summary.unconverted.map((entry) => (
+            <span key={entry.currency}> {entry.currency} gross {formatMoney(entry.charge_gross_minor, entry.currency)}.</span>
+          ))}
         </p>
       ) : null}
-    </div>
+      {series?.meta?.truncated ? (
+        <p className="px-4 py-1 text-xs text-muted-foreground">Chart truncated. Choose a shorter range to see all buckets.</p>
+      ) : null}
+    </SquircleSurface>
   );
 }
 
-function Headline({
-  totals,
-  previous,
-}: {
-  totals: RevenueTotals | null;
-  previous: RevenueTotals | null;
-}) {
-  if (!totals) {
-    return (
-      <div className="flex flex-col gap-2">
-        <span className="h-8 w-40 animate-pulse rounded-md bg-black/6" />
-        <span className="h-3 w-28 animate-pulse rounded-md bg-black/6" />
-      </div>
-    );
+function Headline({ totals, previous }: { totals: RevenueTotals; previous?: RevenueTotals }) {
+  const money = (minor: number) => formatMoney(minor, totals.currency);
+  const delta = previous?.net_minor
+    ? (totals.net_minor - previous.net_minor) / Math.abs(previous.net_minor)
+    : null;
+  const disputes = totals.dispute_reinstated_minor - totals.dispute_withdrawn_minor;
+  const stats = [
+    { label: "Gross revenue", value: money(totals.charge_gross_minor), color: GROSS },
+    { label: "Payments", value: totals.charge_count.toLocaleString("en-US") },
+    { label: "Avg. payment", value: totals.charge_count ? money(Math.round(totals.charge_gross_minor / totals.charge_count)) : "—" },
+    { label: `Refunds · ${totals.refund_count}`, value: money(totals.refund_minor) },
+    { label: "Fees", value: money(totals.fee_minor) },
+  ];
+  if (totals.dispute_count || disputes) {
+    stats.push({
+      label: totals.dispute_count ? `Disputes · ${totals.dispute_count}` : "Disputes",
+      value: `${disputes > 0 ? "+" : disputes < 0 ? "−" : ""}${money(Math.abs(disputes))}`,
+    });
   }
 
-  // A percentage against a zero base is not a number, so the delta simply does
-  // not render rather than printing an infinity or a misleading 100%.
-  const delta =
-    previous && previous.net_minor !== 0
-      ? (totals.net_minor - previous.net_minor) / Math.abs(previous.net_minor)
-      : null;
-
-  const average =
-    totals.charge_count > 0
-      ? formatMoney(
-          Math.round(totals.charge_gross_minor / totals.charge_count),
-          totals.currency
-        )
-      : null;
-
   return (
-    <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
-      <div>
-        <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
-          Net revenue
-        </p>
-        <p className="mt-1.5 flex items-baseline gap-2.5">
-          <span className="text-3xl font-medium tabular-nums tracking-tight sm:text-4xl">
-            {formatMoney(totals.net_minor, totals.currency)}
-          </span>
+    <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:gap-8">
+      <div className="shrink-0">
+        <h2 className="flex items-center gap-1.5 text-sm font-medium text-foreground/80">
+          <span className="size-2 rounded-full" style={{ background: NET }} /> Net revenue
+        </h2>
+        <p className="mt-1 flex flex-wrap items-baseline gap-2 text-3xl font-medium tabular-nums tracking-tight sm:text-4xl">
+          {money(totals.net_minor)}
           {delta !== null ? (
-            <span
-              className={cn(
-                "text-sm font-medium tabular-nums",
-                delta >= 0 ? "text-success-foreground" : "text-destructive-foreground"
-              )}
-            >
-              {delta >= 0 ? "+" : "−"}
-              {Math.abs(Math.round(delta * 100))}%
+            <span className={cn("text-sm tracking-normal", delta < 0 ? "text-destructive-foreground" : "text-success-foreground")}>
+              {delta > 0 ? "+" : ""}{(delta * 100).toFixed(1)}%
             </span>
           ) : null}
         </p>
         {previous ? (
           <p className="mt-1 text-xs text-muted-foreground">
-            versus {formatMoney(previous.net_minor, previous.currency)} the
-            period before
+            {formatMoney(previous.net_minor, previous.currency)} previous period
           </p>
         ) : null}
       </div>
-
-      <dl className="flex items-end gap-8">
-        <div>
-          <dt className="text-xs text-muted-foreground">Payments</dt>
-          <dd className="mt-1 text-lg font-medium tabular-nums tracking-tight">
-            {totals.charge_count}
-          </dd>
-        </div>
-        {average ? (
-          <div>
-            <dt className="text-xs text-muted-foreground">Average</dt>
-            <dd className="mt-1 text-lg font-medium tabular-nums tracking-tight">
-              {average}
-            </dd>
+      <dl className="grid flex-1 grid-cols-2 gap-x-2 gap-y-3 border-t border-border pt-3 min-[380px]:grid-cols-3 sm:flex sm:flex-wrap sm:justify-between sm:gap-x-4 lg:border-l lg:border-t-0 lg:pl-7 lg:pt-0">
+        {stats.map(({ label, value, color }) => (
+          <div key={label}>
+            <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {color ? <span className="size-2 rounded-full" style={{ background: color }} /> : null}
+              {label}
+            </dt>
+            <dd className="mt-1 font-medium tabular-nums tracking-tight [overflow-wrap:anywhere] sm:text-lg">{value}</dd>
           </div>
-        ) : null}
+        ))}
       </dl>
     </div>
-  );
-}
-
-/**
- * The identity, as a row of parts.
- *
- * Two traps live here and both are handled by what is *not* subtracted: a
- * refunded charge keeps its full gross (the refund carries the negative in its
- * own column, so deducting on both sides would remove the money twice), and a
- * dispute the site won appears in both dispute columns — so the figure shown
- * is the difference, and a fully-won month reads as nothing held rather than
- * as a loss.
- */
-function IdentityRow({ totals }: { totals: RevenueTotals }) {
-  const money = (minor: number) => formatMoney(minor, totals.currency);
-  const heldDisputes =
-    totals.dispute_withdrawn_minor - totals.dispute_reinstated_minor;
-
-  const parts: Array<{ label: string; value: string; muted?: boolean }> = [
-    { label: "Gross", value: money(totals.charge_gross_minor) },
-    {
-      label: `Refunds · ${totals.refund_count}`,
-      muted: true,
-      value: `−${money(totals.refund_minor)}`,
-    },
-  ];
-  if (totals.dispute_count > 0) {
-    parts.push({
-      label:
-        heldDisputes === 0
-          ? `Disputes · ${totals.dispute_count} raised, none held`
-          : `Disputes · ${totals.dispute_count}`,
-      muted: true,
-      value: heldDisputes === 0 ? money(0) : `−${money(heldDisputes)}`,
-    });
-  }
-  parts.push({ label: "Fees", muted: true, value: `−${money(totals.fee_minor)}` });
-
-  return (
-    <dl className="flex flex-wrap items-baseline gap-x-7 gap-y-2 border-t border-border pt-4">
-      {parts.map((part) => (
-        <div className="flex items-baseline gap-2" key={part.label}>
-          <dt className="text-xs text-muted-foreground">{part.label}</dt>
-          <dd
-            className={cn(
-              "text-sm tabular-nums",
-              part.muted ? "text-foreground/80" : "font-medium"
-            )}
-          >
-            {part.value}
-          </dd>
-        </div>
-      ))}
-    </dl>
   );
 }

@@ -8,12 +8,17 @@ import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { SquircleSurface } from "@/components/ui/squircle-card";
 import { useApiResource } from "@/hooks/use-api-resource";
 import {
+  LIVE_API,
   revenue,
   type SubscriptionSummaryResponse,
   type SubscriptionTimeseriesResponse,
   type SubscriptionTotals,
 } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
+import { mockSubscriptions } from "@/lib/mock";
+import { revenueDateFormat } from "@/lib/revenue-trend";
+import { ChartTooltip } from "@/components/charts/tooltip";
+import { XAxis } from "@/components/charts/x-axis";
 import { cn } from "@/lib/utils";
 
 /**
@@ -41,7 +46,7 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
     (signal: AbortSignal) =>
       rangePending
         ? new Promise<[SubscriptionSummaryResponse, SubscriptionTimeseriesResponse]>(() => {})
-        : Promise.all([
+        : !LIVE_API ? Promise.resolve(mockSubscriptions(range)) : Promise.all([
             revenue.subscriptionSummary(siteId, range, { signal }),
             revenue.subscriptionTimeseries(siteId, range, { signal }),
           ]),
@@ -88,6 +93,7 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
   const totals = summary?.totals ?? null;
   if (!totals || !hasSubscriptions(totals)) return null;
 
+  const dates = revenueDateFormat(range.timezone, false);
   const renewals = summary?.purchase_kinds.find(
     (row) => row.purchase_kind === "renewal"
   );
@@ -101,14 +107,14 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
         <p className="text-sm font-medium text-foreground/80">Subscriptions</p>
         {/* MRR is a running total over every subscription since it began,
             and the server refuses a filter on it. While the screen is
-            filtered this is the one card on it that is not, and it says so. */}
+            filtered the whole-site badge explains the difference. */}
         <UnfilteredBadge
           label="whole site"
           why="Subscriptions are not filtered. MRR is a running total over every subscription since it began, so this card shows the whole site while the cards around it show the visits the filters select."
         />
       </div>
       <SquircleSurface className="overflow-hidden rounded-[22px] border border-border bg-[#f6f6f6] shadow-[0_1px_2px_rgba(0,0,0,0.06)] [--card-clip-radius:12px] sm:rounded-[44px] sm:[--card-clip-radius:17px]">
-        <div className="grid grid-cols-1 items-center gap-4 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] sm:px-7 sm:py-5">
+        <div className={cn("grid grid-cols-1 items-center gap-4 px-4 py-4 sm:px-6", points.length > 1 && "md:grid-cols-2")}>
           <Figures renewalCharges={renewals?.charges ?? 0} totals={totals} />
           {points.length > 1 ? (
             <AreaChart
@@ -116,14 +122,10 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
               aspectRatio="auto"
               className="h-28"
               data={points}
-              margin={{ bottom: 20, left: 0, right: 0, top: 8 }}
+              margin={{ bottom: 32, left: 0, right: 0, top: 8 }}
               status="ready"
-              xLabelFormat={(date) =>
-                date.toLocaleDateString("en-US", {
-                  day: "numeric",
-                  month: "short",
-                })
-              }
+              xLabelFormat={dates.axis}
+              insetEdges
             >
               <Area
                 dataKey="mrr"
@@ -132,6 +134,12 @@ export function SubscriptionOverview({ siteId }: { siteId: string }) {
                 fillOpacity={0.12}
                 strokeOpacity={0.5}
                 strokeWidth={2}
+              />
+              <XAxis numTicks={4} />
+              <ChartTooltip
+                titleFormat={dates.title}
+                datePillFormat={dates.axis}
+                rows={(point) => [{ color: MRR, label: "MRR", value: formatMoney(Number(point.mrr), totals.currency) }]}
               />
             </AreaChart>
           ) : null}
@@ -215,7 +223,7 @@ function Figures({
           ) : null}
         </p>
       </div>
-      <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 sm:flex sm:flex-wrap sm:items-baseline sm:gap-x-6">
         <Stat label="Active" value={String(totals.active_end)} />
         <Stat
           label={`Churn · ${totals.churned_subscriptions}`}
@@ -223,10 +231,14 @@ function Figures({
             churnRate === null ? "–" : `${(churnRate * 100).toFixed(1)}%`
           }
         />
+        <Stat label="New" value={String(totals.new_subscriptions)} />
         <Stat label="New MRR" value={money(totals.new_mrr_minor)} />
+        {totals.expansion_mrr_minor > 0 ? (
+          <Stat label="Expansion" value={money(totals.expansion_mrr_minor)} />
+        ) : null}
         <Stat
           label="Lost MRR"
-          value={`−${money(totals.churned_mrr_minor + totals.contraction_mrr_minor)}`}
+          value={money(totals.churned_mrr_minor + totals.contraction_mrr_minor)}
         />
         {totals.trialing_end > 0 ? (
           <Stat label="Trialing" value={String(totals.trialing_end)} />
@@ -241,7 +253,7 @@ function Figures({
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-baseline gap-2">
+    <div className="flex flex-wrap items-baseline gap-x-2">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="text-sm font-medium tabular-nums">{value}</dd>
     </div>

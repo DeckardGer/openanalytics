@@ -103,7 +103,7 @@ describe("the range a filtered revenue card can ask for", () => {
   })
 })
 
-describe("the overview Revenue card's See all", () => {
+describe("the paying visitors dialog", () => {
   it("says it is the whole site and not the view's range or filters", () => {
     expect(PAYING_VISITORS_SCOPE).toMatch(/^Whole site, last 24 hours\./)
     expect(PAYING_VISITORS_SCOPE).toContain("does not follow the range or the filters")

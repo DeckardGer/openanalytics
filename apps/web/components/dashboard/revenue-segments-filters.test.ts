@@ -138,6 +138,13 @@ describe("Most valuable traffic on the Revenue page", () => {
     expect(world.calls.at(-1)).toEqual({ filters: "country==DE" });
   });
 
+  it("gives the selection's raw rates as a baseline for the smoothed rows", async () => {
+    await render();
+    expect(container.textContent).toContain("40 buyers");
+    expect(container.textContent).toContain("2.0%");
+    expect(container.textContent).toContain("$0.50");
+  });
+
   it("reads the whole site with no chips", async () => {
     await render();
     expect(world.calls).toEqual([{}]);

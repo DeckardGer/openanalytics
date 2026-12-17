@@ -252,6 +252,11 @@ export default function DashboardDocsPage() {
           ]}
         />
         <DocHeading>Revenue under a filter</DocHeading>
+        <p>
+          Site owners can open the <DocLink slug="revenue">Revenue</DocLink>{" "}
+          tab directly or choose “See all” on the overview Revenue card. Both
+          keep the selected range, clock and filters.
+        </p>
         <DocList
           items={[
             "Revenue follows the filter. A payment belongs to the visit it is attributed to at last touch: the buyer's last visit at or before the payment. While a filter is on, every revenue figure on the overview counts the payments of the visits the filter selects: the Revenue tile and its bars on the chart, the Revenue card, the revenue on Sources and Entry pages rows, and the most valuable traffic card. Over the API the same holds for the transactions list, revenue by source, events before purchase, lifetime value and the buyers and revenue on a filtered funnel's steps.",
@@ -268,9 +273,8 @@ export default function DashboardDocsPage() {
         <DocList
           items={[
             "Ad campaigns. Ad spend comes from the ad platform per campaign, not per visit, so there is nothing for a filter to select and a return on spend over filtered revenue would divide two different things. While a filter is on the card says “not filtered”.",
-            "Subscriptions (MRR, active and trialing subscriptions, churn). MRR is a running total over every subscription since it began, and the visit that began most of them is far older than a filter can check. The API refuses a filter on these rather than answer for recent subscriptions only.",
-            "Subscriptions and the cohort grid, on the Revenue page. MRR is a running total over every subscription since it began, and the cohort grid covers two years where a filtered read covers 92 days. While a filter is on both say “whole site”. The rest of the Revenue page follows the filter chips, and shows them.",
-            "The Revenue card's “See all” on the overview. It lists the whole site's paying visitors of the last 24 hours, whatever range and filters the overview is on, and says so.",
+            "Subscriptions and the cohort grid on the Revenue tab show the whole site. MRR tracks every subscription since it began. The cohort grid covers the last twelve months. Both say “whole site” when you apply a filter.",
+            "Paying visitors under Transactions lists the whole site's paying visitors from the last 24 hours, regardless of the selected range and filters.",
             "Web vitals. A web-vital sample belongs to no visit. The card greys and says “not filtered”.",
             "AI crawlers and Google Search Console. A crawler hit is reported by your server and belongs to no visit, and Search Console’s numbers are Google’s, per query and page. While a filter is on these cards say “not filtered”.",
             "Realtime. It shows everyone on the site now, before there is a finished visit to select.",

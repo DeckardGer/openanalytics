@@ -1,3 +1,4 @@
+import { zonedDayStart } from "./zoned-day";
 import {
   analyticsOverviewFixture,
   analyticsSessionsFixture,
@@ -18,6 +19,17 @@ import type {
   AnalyticsDevicesResponse,
   AnalyticsGeographyResponse,
   AnalyticsMeta,
+  AnalyticsRange,
+  LifetimeValueAcquisitionDimension,
+  LifetimeValueAcquisitionResponse,
+  LifetimeValueCohortsResponse,
+  LifetimeValueGroup,
+  LifetimeValueResponse,
+  RevenueAttributionTouch,
+  RevenueJourneyResponse,
+  RevenueTransactionsResponse,
+  SubscriptionSummaryResponse,
+  SubscriptionTimeseriesResponse,
   AnalyticsPagesResponse,
   AnalyticsPerformanceResponse,
   AnalyticsSessionsResponse,
@@ -1018,30 +1030,34 @@ export const MOCK_NOTES: ChartNote[] = [
  * on, and the chart's mock sales reuse them, so a payer wears the same face
  * on the revenue card and on the chart.
  */
-export const MOCK_PAYING_VISITORS: RecentVisitor[] = [
-  {
-    visitor: "v_mock_payer_one",
-    country: "DE",
-    device_type: "desktop",
-    browser: "chrome",
-    os: "macos",
-    first_seen: "2026-08-09T08:05:00.000Z",
-    last_seen: "2026-08-09T08:41:00.000Z",
-    pageviews: 6,
-    revenue: { amount_minor: 2900, currency: "USD", transaction_count: 1 },
-  },
-  {
-    visitor: "v_mock_payer_two",
-    country: "US",
-    device_type: "mobile",
-    browser: "safari",
-    os: "ios",
-    first_seen: "2026-08-09T06:12:00.000Z",
-    last_seen: "2026-08-09T06:19:00.000Z",
-    pageviews: 0,
-    revenue: { amount_minor: 900, currency: "USD", transaction_count: 1 },
-  },
-];
+export function mockPayingVisitors(): RecentVisitor[] {
+  const now = Date.now();
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  return [
+    {
+      visitor: "v_mock_payer_one",
+      country: "DE",
+      device_type: "desktop",
+      browser: "chrome",
+      os: "macos",
+      first_seen: ago(52),
+      last_seen: ago(16),
+      pageviews: 6,
+      revenue: { amount_minor: 2900, currency: "USD", transaction_count: 1 },
+    },
+    {
+      visitor: "v_mock_payer_two",
+      country: "US",
+      device_type: "mobile",
+      browser: "safari",
+      os: "ios",
+      first_seen: ago(144),
+      last_seen: ago(137),
+      pageviews: 0,
+      revenue: { amount_minor: 900, currency: "USD", transaction_count: 1 },
+    },
+  ];
+}
 
 const mockSale = (
   index: number,
@@ -1191,6 +1207,9 @@ const MOCK_SALE_TOUCHES: Record<
 const MOCK_ENTRY_VISITORS: Record<string, number> = {
   "": 1_642,
   "google.com": 2_655,
+  "github.com": 740,
+  launch: 208,
+  email: 280,
   "news.ycombinator.com": 1_210,
   "chatgpt.com": 402,
   "/": 2_410,
@@ -1200,18 +1219,19 @@ const MOCK_ENTRY_VISITORS: Record<string, number> = {
 
 /** `GET /revenue/attribution` (last touch) over `MOCK_SALES`, per dimension. */
 export function mockRevenueAttribution(
-  dimension: RevenueAttributionDimension
+  dimension: RevenueAttributionDimension,
+  sales = MOCK_SALES,
+  model: RevenueAttributionTouch = "last"
 ): RevenueAttributionResponse {
   const rows = new Map<string | null, RevenueAttributionRow>();
   const buyers = new Map<string | null, Set<string>>();
-  for (const sale of MOCK_SALES) {
-    const touch = MOCK_SALE_TOUCHES[sale.object_id];
+  for (const sale of sales) {
+    if (sale.object_kind !== "charge") continue;
+    const touch = mockTouch(sale, model);
     const value =
       touch === undefined
         ? null
-        : dimension === "referrer_domain" || dimension === "entry_page" || dimension === "utm_source"
-          ? touch[dimension]
-          : "";
+        : touch[dimension];
     const row = rows.get(value) ?? {
       value,
       revenue_minor: 0,
@@ -1243,7 +1263,7 @@ export function mockRevenueAttribution(
   }
   return {
     meta: MOCK_REVENUE_SUMMARY.meta,
-    touch: "last",
+    touch: model,
     dimension,
     currency: "USD",
     visitors_available: true,
@@ -1822,5 +1842,207 @@ export function mockAlertHistory(): AlertHistoryPage {
       },
     ],
     next_cursor: null,
+  };
+}
+
+/** Revenue page scenarios. Yesterday is quiet, and a filter selects the
+ * Google visits. The ledger, chart and attribution all use the same sales. */
+function mockTouch(sale: RevenueTransaction, model: RevenueAttributionTouch) {
+  const touch = MOCK_SALE_TOUCHES[sale.object_id];
+  if (!touch) return undefined;
+  const first = model === "first" && sale.object_id === "ch_mock_2";
+  return {
+    ...touch,
+    referrer_domain: first ? "github.com" : touch.referrer_domain,
+    utm_campaign: first ? "launch" : "",
+    utm_medium: first ? "email" : "",
+  };
+}
+
+export function mockRevenueReport(range: AnalyticsRange, filters?: string) {
+  const start = Date.parse(range.from);
+  const end = Date.parse(range.to);
+  const now = Date.now();
+  const hourly = end - start < 2 * 86_400_000;
+  const quiet = hourly && end <= zonedDayStart(new Date(now), range.timezone).getTime();
+  const meta: AnalyticsMeta = {
+    ...MOCK_REVENUE_SUMMARY.meta,
+    requested_range: range,
+    effective_range: range,
+    timezone: range.timezone,
+    resolution: hourly ? "hour" : "day",
+    freshness: { state: "ok", as_of: new Date(now).toISOString(), watermark: range.to },
+    revenue: {
+      ...MOCK_REVENUE_SUMMARY.meta.revenue!,
+      filter: filters ? {
+        basis: "last_touch_visit", left_out: quiet ? 0 : 1, left_out_unit: "payments",
+        adjustments_left_out: 0, outside_reach: 0, adjustments_outside_reach: 0,
+      } : null,
+    },
+  };
+  const items = quiet ? [] : MOCK_SALES.map((sale, index) => ({
+    ...sale,
+    occurred_at: new Date(start + (Math.min(end, now) - start) *
+      (1 - (index + 0.5) / MOCK_SALES.length)).toISOString(),
+  })).filter((sale) => !filters || MOCK_SALE_TOUCHES[sale.object_id]?.referrer_domain === "google.com");
+  const zero = {
+    currency: "USD", charge_gross_minor: 0, refund_minor: 0, fee_minor: 0, net_minor: 0,
+    dispute_withdrawn_minor: 0, dispute_reinstated_minor: 0, charge_count: 0,
+    refund_count: 0, dispute_count: 0, unconverted_count: 0,
+  };
+  const totals = { ...zero };
+  const byBucket = new Map<string, RevenueTimeseriesPoint>();
+  for (const sale of items) {
+    const date = new Date(sale.occurred_at);
+    const midnight = zonedDayStart(date, range.timezone).getTime();
+    const hour = Math.floor((date.getTime() - midnight) / 3_600_000);
+    const bucket = new Date(midnight + (hourly ? hour * 3_600_000 : 0)).toISOString();
+    const point = byBucket.get(bucket) ?? { ...zero, bucket, recurring_gross_minor: 0 };
+    for (const row of [point, totals]) {
+      if (sale.reporting === null) {
+        row.unconverted_count++;
+        continue;
+      }
+      row.charge_count++;
+      row.charge_gross_minor += sale.gross.amount_minor;
+      row.net_minor += sale.reporting.amount_minor;
+      row.fee_minor += sale.fee.amount_minor;
+      row.refund_minor += sale.refund.amount_minor;
+      if (sale.refund.amount_minor) row.refund_count++;
+    }
+    if (sale.purchase_kind === "renewal" || sale.purchase_kind === "plan_change") {
+      point.recurring_gross_minor = (point.recurring_gross_minor ?? 0) + sale.gross.amount_minor;
+    }
+    byBucket.set(bucket, point);
+  }
+  const summary: RevenueSummaryResponse = {
+    meta, totals, comparison: MOCK_REVENUE_SUMMARY.comparison,
+    unconverted: totals.unconverted_count ? [{
+      currency: "EUR", charge_gross_minor: 4500, refund_minor: 0, dispute_minor: 0, transactions: 1,
+    }] : [],
+  };
+  const trend: RevenueTimeseriesResponse = { meta, series: [...byBucket.values()].reverse() };
+  return { summary, trend, items, quiet };
+}
+
+export function mockRevenueTransactions(
+  range: AnalyticsRange, filters: string | undefined, cursor: string | null
+): RevenueTransactionsResponse {
+  const { summary, items } = mockRevenueReport(range, filters);
+  const offset = Number(cursor);
+  const more = offset + 5 < items.length;
+  return {
+    meta: summary.meta, items: items.slice(offset, offset + 5),
+    next_cursor: more ? String(offset + 5) : null, has_more: more,
+  };
+}
+
+export function mockJourney(row: RevenueTransaction): RevenueJourneyResponse {
+  const arrived = new Date(Date.parse(row.occurred_at) - 180_000).toISOString();
+  const touch = (model: RevenueAttributionTouch) => {
+    const info = mockTouch(row, model);
+    return info ? { ...info, session_start: arrived, session_id: "demo", utm_content: "", utm_term: "" } : null;
+  };
+  return {
+    meta: MOCK_REVENUE_SUMMARY.meta, object_id: row.object_id, matched_via: row.matched_via,
+    confidence: row.confidence, identity_scope: "anonymous_day", model_version: 1,
+    window_days: 1, touchpoint_count: 2, journey_truncated: false,
+    first_touch: touch("first"), last_touch: touch("last"),
+    entries: [
+      { event_id: "visit", occurred_at: arrived, name: "visit", properties: {},
+        display: { kind: "session_entry", icon: "visit", text: `Visited ${touch("first")?.entry_page ?? "/"}` } },
+      { event_id: "sale", occurred_at: row.occurred_at, name: "payment", properties: { ...row.gross },
+        display: { kind: "revenue_charge", icon: "payment", text: "Paid" } },
+    ],
+  };
+}
+
+export function mockSubscriptions(range: AnalyticsRange): [SubscriptionSummaryResponse, SubscriptionTimeseriesResponse] {
+  const { quiet, summary } = mockRevenueReport(range);
+  const count = Math.max(1, Math.ceil((Date.parse(range.to) - Date.parse(range.from)) / 86_400_000));
+  const meta = { ...summary.meta, resolution: "day" as const };
+  const movement = {
+    new_mrr_minor: 0, expansion_mrr_minor: 0, contraction_mrr_minor: 0, churned_mrr_minor: 0,
+    new_subscriptions: 0, churned_subscriptions: 0, trials_started: 0, trials_converted: 0,
+    trials_expired: 0, cancels_scheduled: 0, cancels_undone: 0,
+  };
+  const totals = {
+    ...movement, currency: "USD", mrr_start_minor: 208_400, mrr_end_minor: 227_800,
+    active_start: 42, active_end: 45, trialing_start: 4, trialing_end: 4,
+    new_mrr_minor: 24_500, expansion_mrr_minor: 4_700, churned_mrr_minor: 9_800,
+    new_subscriptions: 5, churned_subscriptions: 2, unconverted_subscriptions: 0,
+  };
+  if (quiet) Object.assign(totals, movement, { mrr_end_minor: 208_400, active_end: 42 });
+  return [
+    { meta, totals, purchase_kinds: quiet ? [] : [
+      { purchase_kind: "renewal", charges: 2, charge_gross_minor: 9800, unconverted_count: 0 },
+    ] },
+    { meta, series: Array.from({ length: count }, (_, index) => {
+      const progress = quiet ? 0 : (index + 1) / count;
+      const starts = Math.floor(5 * progress);
+      const losses = Math.floor(2.5 * progress);
+      return {
+        ...movement, currency: "USD", active: 42 + starts - losses, trialing: 4,
+        bucket: zonedDayStart(new Date(range.from), range.timezone, { days: index }).toISOString(),
+        mrr_minor: 208_400 + (starts - losses) * 4900 + (progress >= 0.55 ? 4700 : 0),
+        net_mrr_minor: 0,
+      };
+    }) },
+  ];
+}
+
+export function mockLifetime(range: AnalyticsRange, filters?: string, dimension: LifetimeValueAcquisitionDimension = "channel") {
+  const { quiet, summary } = mockRevenueReport(range, filters);
+  const meta = summary.meta;
+  if (meta.revenue?.filter) meta.revenue.filter.left_out_unit = "customers";
+  const values = {
+    channel: ["organic_search", "referral"], referrer_domain: ["google.com", "news.ycombinator.com"],
+    utm_source: ["google", "hackernews"], utm_medium: ["search", "social"],
+    utm_campaign: ["launch", "summer"], entry_page: ["/pricing", "/"],
+    country: ["US", "DE"], device: ["desktop", "mobile"],
+  };
+  const group = (customers: number, revenue: number): LifetimeValueGroup => ({
+    customers, revenue_minor: revenue, average_ltv_minor: customers ? revenue / customers : null,
+    orders: customers, average_orders: customers ? 1 : null, average_lifetime_days: customers ? 1 : null,
+    subscribers: customers, active_subscribers: customers, churned_subscribers: 0,
+    churn_share: customers ? 0 : null, mrr_minor: revenue, unconverted_payments: 0,
+  });
+  const site = quiet ? group(0, 0) : filters ? group(1, 19900) : group(5, 44500);
+  const common = { meta, as_of: new Date().toISOString(), currency: "USD" };
+  const lifetime: LifetimeValueResponse = {
+    ...common, totals: { ...site, median_ltv_minor: quiet ? null : filters ? 19900 : 4900, repeat_customers: 0 },
+    excluded: { customers_before_history: 0, payments_without_customer: 0, revenue_without_customer_minor: 0 },
+  };
+  const acquisition: LifetimeValueAcquisitionResponse = {
+    ...common, touch: "first", dimension, site, unattributed: filters || quiet ? null : group(1, 4900),
+    prior: { k: 10 }, thresholds: { confidence: { low_customers: 5, high_customers: 30 } },
+    rows: (quiet ? [] : filters ? [group(1, 19900)] : [group(1, 19900), group(3, 19700)]).map((entry, i) => ({
+      ...entry, value: values[dimension][i], confidence: "low",
+      smoothed_average_ltv_minor: (entry.revenue_minor + 10 * (site.average_ltv_minor ?? 0)) / (entry.customers + 10),
+    })),
+  };
+  return { lifetime, acquisition };
+}
+
+export function mockCohorts(range: AnalyticsRange): LifetimeValueCohortsResponse {
+  const from = new Date(range.from);
+  return {
+    meta: MOCK_REVENUE_SUMMARY.meta, timezone: range.timezone, currency: "USD",
+    max_months: 12, as_of: range.to,
+    cohorts: Array.from({ length: 12 }, (_, index) => {
+      const customers = 12 + index * 2;
+      let cumulative = 0;
+      return {
+        month: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + index, 1)).toISOString().slice(0, 7),
+        customers,
+        months: Array.from({ length: 12 - index }, (_, offset) => {
+          const paying = Math.round(customers * 0.82 ** offset);
+          const revenue = paying * (3900 + index % 3 * 500);
+          cumulative += revenue;
+          return { offset, paying_customers: paying, revenue_minor: revenue,
+            cumulative_revenue_minor: cumulative, cumulative_revenue_per_customer_minor: cumulative / customers };
+        }),
+      };
+    }),
   };
 }

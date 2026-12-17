@@ -90,7 +90,7 @@ export function revenueFilterTooWide(
 }
 
 /**
- * The overview Revenue card's "See all" list is not a drill-down of the card:
+ * The paying visitors dialog under Transactions has a fixed scope:
  * it is the realtime board's paying visitors, the whole site over the last 24
  * hours, whatever range and filters the overview is on. It says so.
  */
