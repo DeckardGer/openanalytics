@@ -1,4 +1,9 @@
-import { zonedDateStart, type ImportPointer } from '@openanalytics/domain'
+import {
+  historyReadPolicy,
+  type AnalyticsDataSource,
+  zonedDateStart,
+  type ImportPointer,
+} from '@openanalytics/domain'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -52,6 +57,7 @@ export interface GatewayResult<TRow = Record<string, unknown>> {
  * into SQL and never reaches an operation's parameter schema.
  */
 export interface GatewayQueryOptions {
+  readonly liveAttribution?: boolean
   readonly cacheEpoch?: number | undefined
   /**
    * A deadline for this call alone, overriding the client's configured one.
@@ -84,9 +90,27 @@ interface EventHistory {
   cutover: string
 }
 const histories = new AsyncLocalStorage<{ current?: EventHistory }>()
+function needsHistory(operation: string, params: Record<string, unknown>, cutover: string) {
+  const policy = historyReadPolicy(operation)
+  if (policy === 'lookback') return true
+  if (policy !== 'range') return false
+  const filters = params['filters']
+  if (Array.isArray(filters) && filters.some((filter) => filter?.dimension === 'visitor_type'))
+    return true
+  return typeof params['from'] !== 'string' || Date.parse(params['from']) < Date.parse(cutover)
+}
+
 export function currentHistory() {
   return histories.getStore()?.current
 }
+export function reconstructedTraffic(range: { from: string; to: string }) {
+  const history = currentHistory()
+  if (!history || Date.parse(range.from) >= Date.parse(history.cutover)) return {}
+  const data_sources: AnalyticsDataSource[] =
+    Date.parse(range.to) > Date.parse(history.cutover) ? ['live', 'imported'] : ['imported']
+  return { data_sources, reconstructed: true }
+}
+
 export function bindPublishedImport(site: {
   siteId: string
   publishedImportRunId: string | null
@@ -238,9 +262,10 @@ export class HttpAnalyticsGateway implements AnalyticsGateway {
       operation,
       params,
       cache_epoch: options.cacheEpoch,
-      ...(history &&
+      ...(!options.liveAttribution &&
+        history &&
         history.siteId === params['site_id'] &&
-        operation !== 'analytics.freshness' && {
+        needsHistory(operation, params, history.cutover) && {
           history: { run: history.run, cutover: history.cutover },
         }),
     })

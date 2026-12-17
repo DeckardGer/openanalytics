@@ -77,7 +77,7 @@ export function createQueryRoute(deps: QueryRouteDeps): Hono<{ Variables: DoorVa
       history && sql !== operation.sql
         ? {
             ...bound,
-            history_run: history.run,
+            ...(sql.includes('{history_run:UUID}') && { history_run: history.run }),
             history_cutover: history.cutover.replace('T', ' ').replace('Z', ''),
           }
         : bound

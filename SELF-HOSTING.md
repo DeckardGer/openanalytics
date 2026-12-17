@@ -646,14 +646,21 @@ publication replaces the previous import in full. Do not combine the ZIPs.
 
 #### Visitor timelines (worker file only)
 
-Apply Postgres migration 0064 and ClickHouse migration 0036. Use the matched
+Apply Postgres migration 0065 and ClickHouse migration 0036. Use the matched
 ClickHouse image, gateway, API and worker from this release. Upgrade the
-gateway before the API. Older workers will retry site deletions until the
-new worker can purge the site from both history tables. Custom ClickHouse
+gateway before the API. After 0065, v0.14.0 and earlier workers
+cannot finalize site deletions. They retry until an upgraded worker can
+purge both history tables. Custom ClickHouse
 installations must grant the ingest user INSERT on `history_events` and
 `history_sessions`, the reader SELECT, and maintenance SELECT and ALTER
 DELETE on both. Keep the worker's `ANONYMOUS_IDENTITY_SECRET` and key
-version identical to the collector's throughout the import and afterwards.
+version (`ANONYMOUS_IDENTITY_KEY_VERSION`) identical to the collector's.
+The worker derives anonymous, session and event IDs with HMAC-SHA256 over
+the derivation version, DataFast namespace, key version, site ID, visitor
+digest and purpose. Changing the secret or either version changes these
+IDs. Keep them fixed across retries and reimports. Live identify hashes
+also depend on the secret, derivation version, site and trimmed external
+ID, but do not include the key version.
 
 Confirm you can retain visitor history under your privacy policy. The
 [visitor API](https://datafa.st/docs/api/website/visitors/retrieve) is designed
@@ -681,9 +688,12 @@ It pages visitor search at 250 rows, includes visitors found by goal search,
 and makes one GET per distinct visitor. It waits at least 1.05 seconds
 between requests and backs off on rate limits and temporary failures.
 Budget at least three hours per 10,000 visitors plus network time. Repeat
-the identical command to resume. It repeats discovery and reuses completed
-profiles. Use a fresh directory to pick up corrections. Treat the directory
-and ZIP as sensitive. They contain paths, locations and external user IDs
+the identical command to resume. It reuses the completed discovery list and
+cached profiles. Use a fresh directory to pick up corrections. A mismatch
+between a profile's reported page count and its returned timeline stops
+the export with both counts. Check for provider truncation before retrying. Treat the directory
+and ZIP as sensitive. Discovery stores visitor IDs locally. The export
+contains paths, locations and external user IDs
 until the worker hashes them. Keep them private and delete them after review.
 
 Continue with **steps 5–8 below** using the same site and cutover as above.
@@ -714,6 +724,9 @@ visitors still sum in the review. The dashboard deduplicates across days.
   Reports using reconstruction are estimates. Live performance, realtime,
   crawler hits and payment records continue independently. Importing
   history never creates charges, reruns attribution or adds billable events.
+  Transaction, segment and lifetime value lookups retain the live sessions
+  recorded by attribution. Attribution visitor counts and events before
+  purchase can include reconstructed traffic.
 
 #### Daily totals
 

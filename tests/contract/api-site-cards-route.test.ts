@@ -198,6 +198,20 @@ describe('GET /v1/sites carries the card figures (ADR-0080)', () => {
     expect((await listSites(app)).items[0]?.all_time?.visitors).toBe(0)
   })
 
+  it('keeps earlier measured weeks when the archive starts later', async () => {
+    sitesForUser.value = [
+      site({
+        history: {
+          run: WAITING,
+          from: '2026-09-01T00:00:00.000Z',
+          cutover: '2026-09-02T00:00:00.000Z',
+        },
+      }),
+    ]
+    const app = buildApp({ rows: { 'analytics.sites_all_time': [] } })
+    expect((await listSites(app)).items[0]?.sparkline).toEqual([0, 0, 0])
+  })
+
   it('answers one list with the figures attached to each summary', async () => {
     const app = buildApp({
       rows: {

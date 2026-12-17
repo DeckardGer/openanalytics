@@ -242,3 +242,57 @@ describe('HttpAnalyticsGateway and its caller', () => {
     expect(calls).toBe(1)
   })
 })
+
+import { bindCallerSignal, bindPublishedImport } from '../../apps/api/src/gateway-client.ts'
+
+it('signs only reads that need history and binds only used parameters', async () => {
+  const { reader, fetchShim } = buildGateway()
+  const attached: boolean[] = []
+  const client = clientFor((input, init) => {
+    attached.push(Boolean(JSON.parse(String(init?.body)).history))
+    return fetchShim(input, init)
+  })
+  await bindCallerSignal()(
+    { req: { raw: new Request('https://example.org') } } as Parameters<
+      ReturnType<typeof bindCallerSignal>
+    >[0],
+    async () => {
+      const site_id = OVERVIEW.site_id
+      bindPublishedImport({
+        siteId: site_id,
+        publishedImportRunId: '9f0f6f2e-6b32-4f0b-9e0a-6d1f0f6c2b41',
+        importCutoverDate: '2026-07-01',
+        historyTimezone: 'UTC',
+      })
+      const range = { site_id, from: OVERVIEW.from, to: OVERVIEW.to }
+      await client.query('analytics.overview_day', OVERVIEW)
+      await client.query('analytics.visitor_types', range)
+      await client.query('analytics.visitor_identity', { ...range, visitor: 'v1' })
+      await client.query('analytics.funnel_session', {
+        ...range,
+        steps: ['/a', '/b'],
+        window_ms: 1000,
+      })
+      for (const [dimension, value] of [
+        ['country', 'US'],
+        ['visitor_type', 'new'],
+      ]) {
+        await client.query('analytics.filtered_overview_day', {
+          ...range,
+          filters: [{ dimension, operator: 'is', values: [value] }],
+        })
+      }
+      await client.query('analytics.outbound_links_day', {
+        ...range,
+        from: '2026-06-30T00:00:00.000Z',
+      })
+      await client.query('analytics.revenue_events_before_purchase', {
+        ...range,
+        window_ms: 86400000,
+      })
+    },
+  )
+  expect.soft(attached).toEqual([false, true, true, true, false, true, true, true])
+  expect.soft(reader.calls[0]?.sql).toContain('FROM metrics_1d')
+  expect(reader.calls[6]?.parameters).not.toHaveProperty('history_run')
+})

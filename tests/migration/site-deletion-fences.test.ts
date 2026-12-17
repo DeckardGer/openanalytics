@@ -59,7 +59,14 @@ const PACE = { private: 0, group: 0 }
 /** Targets a worker of the last release before the vocabulary was versioned
  * (v0.11.1) has never heard of. */
 const UNKNOWN_TO_OLD_WORKER = {
-  clickhouse: ['search_console_rows', 'crawler_hits', 'crawler_hits_15m', 'visitor_first_seen'],
+  clickhouse: [
+    'search_console_rows',
+    'crawler_hits',
+    'crawler_hits_15m',
+    'visitor_first_seen',
+    'history_events',
+    'history_sessions',
+  ],
   postgres: [
     'search_console_connections',
     'alert_rules',
@@ -419,7 +426,7 @@ describeIfPostgres('site deletion fences', () => {
       const started = await startSiteDeletion(db, { siteId, requestedByUserId: ownerId })
       await dropUnknownTargets(started.deletionRequestId)
       expect(await targetRows(started.deletionRequestId)).toHaveLength(
-        SITE_DELETION_TARGETS.length - 12,
+        SITE_DELETION_TARGETS.length - Object.values(UNKNOWN_TO_OLD_WORKER).flat().length,
       )
 
       const first = await reconcileSiteDeletionTargets(db, {

@@ -28,8 +28,8 @@ const event = z
     host: z
       .string()
       .max(253)
-      .regex(/^[a-z0-9.-]*$/i)
-      .transform((host) => (isIP(host) ? '' : host))
+      .transform((host) => (isIP(host.replace(/^\[|\]$/g, '')) ? '' : host))
+      .pipe(z.string().regex(/^[a-z0-9.-]*$/i))
       .default(''),
     path: z
       .string()
@@ -41,7 +41,7 @@ const event = z
   .refine((e) => Boolean(e.path) !== Boolean(e.goal))
 export const historyVisitor = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{64}$/),
-  user: z.string().max(512),
+  user: z.string().trim().max(128),
   first: z.number().int().nonnegative(),
   country: label,
   region: label,

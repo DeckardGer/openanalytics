@@ -14742,6 +14742,16 @@ components:
       additionalProperties: false
       required: [requested_range, timezone, scope, window_ms, freshness, cached]
       properties:
+        data_sources:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/DataSource'
+          description: Traffic sources when a published visitor timeline contributes to this read.
+        reconstructed:
+          type: boolean
+          description: Present and true when this read includes reconstructed visitor history.
         requested_range:
           $ref: '#/components/schemas/DateRange'
         timezone:
@@ -18315,6 +18325,16 @@ components:
         `FunnelMeta` rather than `AnalyticsMeta` because these operations have no
         rollup resolution to report — they read the event facts directly.
       properties:
+        data_sources:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/DataSource'
+          description: Traffic sources when a published visitor timeline contributes to this read.
+        reconstructed:
+          type: boolean
+          description: Present and true when this read includes reconstructed visitor history.
         requested_range:
           $ref: '#/components/schemas/DateRange'
         timezone:
@@ -18585,6 +18605,16 @@ components:
         directly, as the recent-visitor reads do, so there is no rollup
         resolution to report.
       properties:
+        data_sources:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/DataSource'
+          description: Traffic sources when a published visitor timeline contributes to this read.
+        reconstructed:
+          type: boolean
+          description: Present and true when this read includes reconstructed visitor history.
         requested_range:
           $ref: '#/components/schemas/DateRange'
         freshness:

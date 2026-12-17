@@ -15,7 +15,7 @@ import {
   type OutputPropertyValue,
   type ResolvedAnalyticsFilter,
 } from '@openanalytics/domain'
-import type { AnalyticsGateway } from '../gateway-client.ts'
+import { reconstructedTraffic, type AnalyticsGateway } from '../gateway-client.ts'
 import { identifyLookupUnavailable, type IdentifyHasher } from '../identify-lookup.ts'
 import { purchaseKindOrNull } from './subscriptions.ts'
 
@@ -287,6 +287,7 @@ function meta(
   now: Date,
 ): Schemas['VisitorReadMeta'] {
   return {
+    ...reconstructedTraffic(req),
     requested_range: { from: req.from, to: req.to },
     freshness: { state: freshness.state, watermark: freshness.watermark, as_of: now.toISOString() },
     truncated,

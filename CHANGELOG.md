@@ -17,7 +17,7 @@ Releases before 0.6.0 have their notes on the
   the worker file command. It supplies hourly traffic, distinct visitors,
   journeys, filtered reports, reconstructed sessions and funnel inputs.
   Revenue continues to come from live integrations.
-- **Upgrade** — Apply Postgres 0064 and ClickHouse 0036. Older workers
+- **Upgrade** — Apply Postgres 0065 and ClickHouse 0036. Workers through v0.14.0
   cannot finish site deletions until upgraded. Update the ClickHouse
   image for the two history insert grants. Upgrade the query gateway before
   the API. See [the import guide](SELF-HOSTING.md#import-history-from-datafast)

@@ -6,7 +6,7 @@ import { createCapturedLogger } from '@openanalytics/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createHttpClickHouseReader } from '../../apps/query-gateway/src/clickhouse-http.ts'
 import type { QueryParameterValue } from '../../apps/query-gateway/src/clickhouse.ts'
-import { findOperation } from '../../apps/query-gateway/src/operations.ts'
+import { findOperation, historyPlan } from '../../apps/query-gateway/src/operations.ts'
 
 /**
  * Revenue by segment (referrer × country × device) against a live, migrated
@@ -470,6 +470,30 @@ describeIfClickHouse('revenue segment operations', () => {
 
   const segmentKey = (row: Record<string, unknown>) =>
     `${String(row['source'])}|${String(row['country'])}|${String(row['device'])}`
+
+  it('keeps pre-cutover attribution sessions when history is published', async () => {
+    const op = findOperation('analytics.revenue_segment_totals')!
+    const sql = historyPlan(op.id)!
+    const result = await reader.query({
+      sql,
+      parameters: {
+        ...op.bindParams({ site_id: site, from: FROM, to: TO }),
+        ...(sql.includes('{history_run:UUID}') && {
+          history_run: randomUUID(),
+          history_cutover: '2026-07-04 00:00:00.000',
+        }),
+      },
+      signal: new AbortController().signal,
+      queryId: randomUUID(),
+      settings: { max_execution_time: 20 },
+    })
+    const row = result.rows[0]!
+    expect(
+      [row['buyers'], row['orders'], row['revenue_minor'], row['buyers_last_visit_missing']].map(
+        Number,
+      ),
+    ).toEqual([4, 5, 3800, 2])
+  })
 
   it('totals the site and counts the hidden segments', async () => {
     const rows = await run('analytics.revenue_segment_totals', {

@@ -6,35 +6,36 @@ const generation = scope + ' AND import_run_id = {history_run:UUID}'
 const events = 'history_events WHERE ' + generation + ' AND occurred_at < ' + boundary
 const sessions = 'history_sessions WHERE ' + generation + ' AND session_start < ' + boundary
 
-function partition(table: string, column: string, history: string) {
-  return (
-    '(SELECT * FROM ' +
-    table +
-    ' WHERE ' +
-    scope +
-    ' AND ' +
-    column +
-    ' >= ' +
-    boundary +
-    ' UNION ALL ' +
-    history +
-    ')'
-  )
+function partition(table: string, column: string, columns: string, history: string) {
+  return `(SELECT ${columns} FROM ${table} WHERE ${scope} AND ${column} >= ${boundary} UNION ALL ${history})`
 }
 
+// A later expand-first migration can add columns to either side independently.
+const eventColumns = `schema_version,site_id,event_id,batch_id,type,name,origin,occurred_at,received_at,accepted_at,
+ clock_skewed,ingest_generation,billing_user_id,billing_assignment_version,usage_window_start,billing_grace,
+ billable,anonymous_id,session_id,user_id,page_url,page_path,page_title,referrer_domain,referrer_path,
+ utm_source,utm_medium,utm_campaign,utm_content,utm_term,properties,sdk,sdk_version,device_type,browser,os,
+ country,city,rule_id,click_id_source,ref_source`
+const sessionColumns = `site_id,session_id,version,visitor_id,user_id,anonymous_id,session_hint,midnight_bridged,
+ session_start,session_end,pageviews,engaged,active_duration_ms,session_duration_ms,entry_page_path,exit_page_path,
+ referrer_domain,utm_source,utm_medium,utm_campaign,device_type,browser,os,country,finalized,retracted,computed_at,
+ utm_content,utm_term,city,session_hints`
 const raw = partition(
   'events_raw',
   'occurred_at',
-  'SELECT * EXCEPT (import_run_id, region) FROM ' + events,
+  eventColumns,
+  `SELECT ${eventColumns} FROM ${events}`,
 )
 const facts = partition(
   'session_facts_versions',
   'session_start',
-  'SELECT * EXCEPT (import_run_id, first_seen) FROM ' + sessions,
+  sessionColumns,
+  `SELECT ${sessionColumns} FROM ${sessions}`,
 )
 const firstSeen = partition(
   'visitor_first_seen',
   'session_start',
+  'site_id,identity_hash,session_id,version,session_start,retracted',
   `SELECT site_id,
  sipHash128(arrayJoin(if(user_id='', [anonymous_id], [anonymous_id,user_id]))) AS identity_hash,
  session_id, version, first_seen AS session_start, retracted FROM ${sessions}`,
@@ -42,6 +43,7 @@ const firstSeen = partition(
 const sessionBuckets = partition(
   'session_rollups_15m',
   'bucket_start',
+  'site_id,bucket_start,generation,sessions,engaged_sessions,bounced_sessions,pageviews,total_session_duration_ms,total_active_duration_ms,computed_at',
   `SELECT site_id,
  toStartOfFifteenMinutes(toDateTime(session_start,'UTC')) AS bucket_start,
  toUInt64(1) AS generation, count() AS sessions, countIf(engaged=1) AS engaged_sessions,
@@ -60,33 +62,40 @@ function rollup(family: string, grain: string) {
   // Even a UTC day can straddle the site's cutover. Keep quarter-hour
   // live states until the outer query merges them with the imported ones.
   const table = family + (grain === '1m' ? '_1m' : '_15m')
-  const live = grain === '1d' ? '* REPLACE (toStartOfDay(bucket_start) AS bucket_start)' : '*'
+  const liveBucket = grain === '1d' ? 'toStartOfDay(bucket_start) AS bucket_start' : 'bucket_start'
+  let columns: string
   const bucket =
     grain === '1d' ? 'toStartOfDay' : grain === '1m' ? 'toStartOfMinute' : 'toStartOfFifteenMinutes'
   const base = `SELECT site_id,${bucket}(toDateTime(occurred_at,'UTC')) AS bucket_start,`
   const unique = 'uniqState(anonymous_id) AS visitors'
   let imported: string
   if (family === 'custom_event_samples') {
+    columns = 'event_name,event_type,events,last_seen_at,sample_page_path,sample_properties'
     imported = `${base} name AS event_name,type AS event_type,count() AS events,max(occurred_at) AS last_seen_at,
  argMaxState(page_path,occurred_at) AS sample_page_path,argMaxState(properties,occurred_at) AS sample_properties
  FROM ${events} AND name!='' GROUP BY site_id,bucket_start,event_name,event_type`
   } else if (family === 'metrics' || family === 'custom_events') {
     const custom = family === 'custom_events'
+    columns = (custom ? 'event_name,' : '') + 'event_type,events,billable_events,visitors'
     imported = `${base} ${custom ? 'name AS event_name,' : ''}type AS event_type,count() AS events,
  toUInt64(0) AS billable_events,${unique} FROM ${events} ${custom ? "AND name!=''" : ''}
  GROUP BY site_id,bucket_start,${custom ? 'event_name,' : ''}event_type`
   } else {
     const dims = dimensions[family]!
+    columns = dims + ',views,visitors'
     imported = `${base} ${dims},count() AS views,${unique} FROM ${events} AND type='page_view' GROUP BY site_id,bucket_start,${dims}`
   }
-  return `(SELECT ${live} FROM (SELECT * FROM ${table} WHERE ${scope} AND bucket_start >= ${boundary}) UNION ALL ${imported})`
+  return `(SELECT site_id,${liveBucket},${columns} FROM (SELECT site_id,bucket_start,${columns} FROM ${table} WHERE ${scope} AND bucket_start >= ${boundary}) UNION ALL ${imported})`
 }
 
 // Keep the grid batched even when several sites have different imports.
 const cardIndex = 'indexOf({site_ids:Array(UUID)}, site_id)'
-const cardCutover = `toDateTime(arrayElement({history_cutovers:Array(UInt32)}, ${cardIndex}), 'UTC')`
+const cardCutover = `fromUnixTimestamp64Milli(arrayElement({history_cutovers:Array(Int64)}, ${cardIndex}), 'UTC')`
 const cards = `(SELECT site_id,bucket_start,events,event_type,visitors
- FROM metrics_15m WHERE site_id IN {site_ids:Array(UUID)} AND bucket_start >= ${cardCutover}
+ FROM metrics_1d WHERE site_id IN {site_ids:Array(UUID)} AND bucket_start >= ${cardCutover}
+ UNION ALL SELECT site_id,bucket_start,events,event_type,visitors
+ FROM metrics_15m WHERE site_id IN {history_split_sites:Array(UUID)}
+ AND bucket_start >= ${cardCutover} AND bucket_start < addDays(toStartOfDay(${cardCutover}),1)
  UNION ALL SELECT site_id,toStartOfFifteenMinutes(toDateTime(occurred_at,'UTC')) AS bucket_start,
  count() AS events,type AS event_type,uniqState(anonymous_id) AS visitors
  FROM history_events WHERE site_id IN {site_ids:Array(UUID)}
@@ -99,7 +108,7 @@ export function historySql(sql: string): string {
     return sql.replaceAll('FROM metrics_1d', 'FROM ' + cards)
   if (sql.includes('FROM session_rollups_1d'))
     sql = sql.replace('cur.bucket_start AS bucket', 'toStartOfDay(cur.bucket_start) AS bucket')
-  return sql.replace(/\bFROM (\w+)\b/g, (match: string, table: string) => {
+  return sql.replace(/\bFROM\s+(\w+)\b/g, (match: string, table: string) => {
     switch (table) {
       case 'events_raw':
         return 'FROM ' + raw

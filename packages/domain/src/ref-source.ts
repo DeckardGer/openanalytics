@@ -146,7 +146,7 @@ export interface RefSource {
 }
 
 /** Reads `ref` case-insensitively: a CMS or link shortener may re-case a key. */
-function refValueOf(sanitized: SanitizedUrl): string | null {
+function refValueOf(sanitized: Pick<SanitizedUrl, 'query'>): string | null {
   for (const [key, value] of Object.entries(sanitized.query)) {
     if (key.toLowerCase() !== 'ref') continue
     const trimmed = value.trim().toLowerCase()
@@ -195,7 +195,7 @@ function hostInside(value: string): string {
  * Anything else derives nothing and the visit stays Direct, which is the answer
  * that was already true.
  */
-export function refSourceOf(sanitized: SanitizedUrl | null): RefSource | null {
+export function refSourceOf(sanitized: Pick<SanitizedUrl, 'query'> | null): RefSource | null {
   if (sanitized === null) return null
 
   const raw = refValueOf(sanitized)

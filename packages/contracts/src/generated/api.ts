@@ -16588,6 +16588,10 @@ export interface components {
             revenue_minor?: number;
         };
         FunnelMeta: {
+            /** @description Traffic sources when a published visitor timeline contributes to this read. */
+            data_sources?: components["schemas"]["DataSource"][];
+            /** @description Present and true when this read includes reconstructed visitor history. */
+            reconstructed?: boolean;
             requested_range: components["schemas"]["DateRange"];
             timezone: components["schemas"]["Timezone"];
             /** @enum {string} */
@@ -18859,6 +18863,10 @@ export interface components {
          *     rollup resolution to report — they read the event facts directly.
          */
         RecentVisitorsMeta: {
+            /** @description Traffic sources when a published visitor timeline contributes to this read. */
+            data_sources?: components["schemas"]["DataSource"][];
+            /** @description Present and true when this read includes reconstructed visitor history. */
+            reconstructed?: boolean;
             requested_range: components["schemas"]["DateRange"];
             timezone: components["schemas"]["Timezone"];
             freshness: components["schemas"]["AnalyticsFreshness"];
@@ -19047,6 +19055,10 @@ export interface components {
          *     resolution to report.
          */
         VisitorReadMeta: {
+            /** @description Traffic sources when a published visitor timeline contributes to this read. */
+            data_sources?: components["schemas"]["DataSource"][];
+            /** @description Present and true when this read includes reconstructed visitor history. */
+            reconstructed?: boolean;
             requested_range: components["schemas"]["DateRange"];
             freshness: components["schemas"]["AnalyticsFreshness"];
             /**

@@ -101,6 +101,43 @@ export function normalizeUserAgentClass(userAgent: string | null | undefined): U
   return { deviceType, browser, os }
 }
 
+// Provider snapshots contain names, not a UA string. Share the live family
+// names without changing the rules used to derive live anonymous identities.
+export function normalizeUserAgentLabels(
+  browser: string,
+  os: string,
+  device: string,
+): UserAgentClass {
+  const family = (value: string, rules: typeof BROWSER_RULES, aliases: Record<string, string>) => {
+    const label = value.trim().toLowerCase()
+    const name = Object.hasOwn(aliases, label) ? aliases[label] : label
+    return rules.find(([, canonical]) => canonical === name)?.[1] ?? 'unknown'
+  }
+  const type = device.trim().toLowerCase()
+  return {
+    deviceType: type === 'desktop' || type === 'mobile' || type === 'tablet' ? type : 'unknown',
+    browser: family(browser, BROWSER_RULES, {
+      'mobile safari': 'safari',
+      'chrome mobile': 'chrome',
+      'chrome mobile ios': 'chrome',
+      'chrome webview': 'chrome',
+      'samsung internet': 'samsung',
+      'samsung browser': 'samsung',
+      'opera mobile': 'opera',
+      'opera mini': 'opera',
+      'firefox mobile': 'firefox',
+      'microsoft edge': 'edge',
+    }),
+    os: family(os, OS_RULES, {
+      'mac os': 'macos',
+      'mac os x': 'macos',
+      'chrome os': 'chromeos',
+      'chromium os': 'chromeos',
+      ubuntu: 'linux',
+    }),
+  }
+}
+
 /** Stable string form of the class, used as one HMAC input. */
 export function userAgentClassKey(userAgentClass: UserAgentClass): string {
   return `${userAgentClass.deviceType}|${userAgentClass.browser}|${userAgentClass.os}`

@@ -144,3 +144,48 @@ describe('a filtered funnel resolves a channel over what its payments can reach'
     expect(await tuplesFrom(false)).toBe('2026-07-19T00:00:00.000Z')
   })
 })
+
+import { bindPublishedImport, bindCallerSignal } from '../../apps/api/src/gateway-client.ts'
+it('marks reconstructed visitor, funnel and revenue traffic, leaving live money alone', async () => {
+  const { gateway, calls } = gatewayWith({})
+  const service = new AnalyticsService(gateway, { now: () => NOW })
+  const req = { ...request(), importPointer: null, limit: 5, includeRevenue: false }
+  await bindCallerSignal()(
+    { req: { raw: new Request('https://example.org') } } as Parameters<
+      ReturnType<typeof bindCallerSignal>
+    >[0],
+    async () => {
+      bindPublishedImport({
+        siteId: SITE,
+        publishedImportRunId: SITE,
+        importCutoverDate: '2026-07-21',
+        historyTimezone: 'UTC',
+      })
+      const results = await Promise.all([
+        service.funnel({
+          ...req,
+          scope: 'visitor',
+          steps: ['/a', '/b'],
+          windowMs: 86400000,
+          withRevenue: false,
+        }),
+        service.visitorSearch({ ...req, kind: 'recent', filters: [] }),
+        service.visitorProfile({ ...req, visitor: 'v1', includeMoneyRows: false }),
+        service.recentVisitors(req),
+        service.visitorTrail({ ...req, visitor: 'v1' }),
+        service.revenueEventsBeforePurchase({ ...req, windowMs: 86400000 }),
+      ])
+      const money = await service.revenueSegments({
+        ...req,
+        limit: 20,
+        filters: [{ dimension: 'channel', operator: 'is', values: ['organic_search'] }],
+      })
+      expect(money.meta.data_sources).toEqual(['live'])
+      expect
+        .soft(calls.filter((c) => c.operation === 'analytics.session_source_tuples'))
+        .toHaveLength(2)
+      for (const { meta } of results)
+        expect.soft(meta).toMatchObject({ data_sources: ['imported'], reconstructed: true })
+    },
+  )
+})

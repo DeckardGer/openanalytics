@@ -313,7 +313,14 @@ export class SiteCardStatsReader {
       sparkline: Object.freeze(
         assembleSparkline({
           window: context.window,
-          firstEventAt: subject.history ? new Date(subject.history.from) : subject.firstEventAt,
+          firstEventAt: subject.history
+            ? new Date(
+                Math.min(
+                  Date.parse(subject.history.from),
+                  subject.firstEventAt?.getTime() ?? Infinity,
+                ),
+              )
+            : subject.firstEventAt,
           weekly: traffic?.weekly ?? new Map(),
         }),
       ) as number[],
@@ -402,7 +409,7 @@ function cacheKey(userId: string, subjects: readonly SiteCardSubject[]): string 
   const parts = subjects
     .map(
       (subject) =>
-        `${subject.siteId}:${subject.role}:${subject.status}:${subject.firstEventAt === null ? 0 : 1}:${subject.history?.run ?? ''}`,
+        `${subject.siteId}:${subject.role}:${subject.status}:${subject.firstEventAt?.getTime() ?? ''}:${subject.history?.run ?? ''}`,
     )
     .sort()
   return `${userId}\u0000${parts.join('\u0000')}`

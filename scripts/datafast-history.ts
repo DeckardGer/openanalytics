@@ -53,14 +53,55 @@ function instant(value: string) {
   if (!Number.isFinite(at)) throw new ExportError('Invalid activity timestamp')
   return at
 }
-export function timeline(p: Profile, a: Acquisition, start: number, end: number): HistoryVisitor {
+function pageUrl(value: string, domain: string) {
+  try {
+    // Profiles also return host/path with no protocol.
+    const bareHost = /^(?:\[[\da-f:]+\]|[\w-]+(?:\.[\w-]+)+)(?::\d+)?(?:[/?#]|$)/i.test(value)
+    const url = new URL(bareHost ? 'https://' + value : value, 'https://' + domain)
+    if (!/^https?:$/.test(url.protocol)) throw new Error()
+    return url
+  } catch {
+    throw new ExportError('Invalid page URL')
+  }
+}
+
+function backoff(headers: Headers, base: number) {
+  const now = Date.now()
+  function delay(header: string, relative: boolean) {
+    const value = headers.get(header)?.trim()
+    if (!value) return 0
+    const number = Number(value)
+    if (Number.isFinite(number)) {
+      if (relative) return number * 1000
+      return (number >= 1e12 ? number : number * 1000) - now
+    }
+    const time = Date.parse(value)
+    return Number.isFinite(time) ? time - now : 0
+  }
+  return Math.min(
+    15 * 60_000,
+    Math.max(base, delay('retry-after', true), delay('x-ratelimit-reset', false)),
+  )
+}
+
+export function timeline(
+  p: Profile,
+  a: Acquisition,
+  start: number,
+  end: number,
+  domain: string,
+): HistoryVisitor {
   const { identity: i, activity: h } = p
-  if (h.pageViewCount !== h.visitedPages.length) throw new ExportError('Incomplete page timeline')
+  if (!Number.isSafeInteger(h.pageViewCount)) throw new ExportError('Invalid page count')
+  if (h.pageViewCount !== h.visitedPages.length)
+    throw new ExportError(
+      `Incomplete page timeline: expected ${h.pageViewCount}, received ${h.visitedPages.length}`,
+    )
   const events: HistoryVisitor['events'] = []
   for (const page of h.visitedPages) {
     const at = instant(page.timestamp)
     if (at < start || at >= end) continue
-    const url = new URL(/^https?:\/\//i.test(page.url) ? page.url : 'https://' + page.url)
+    const url = pageUrl(page.url, domain)
     events.push({ at, path: url.pathname, host: url.hostname, goal: '' })
   }
   for (const g of h.completedGoals) {
@@ -136,14 +177,8 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       }
       if (attempt >= 5 || (response.status !== 429 && response.status < 500))
         throw new ExportError('DataFast HTTP ' + response.status)
-      const retry = response.headers.get('retry-after') ?? ''
-      const wait = Number(retry) * 1000 || Date.parse(retry) - Date.now() || 0
       await pause(
-        Math.max(
-          wait,
-          Number(response.headers.get('x-ratelimit-reset')) * 1000 - Date.now(),
-          (response.status === 429 ? 61000 : 1000) * 2 ** attempt,
-        ),
+        backoff(response.headers, (response.status === 429 ? 61000 : 1000) * 2 ** attempt),
       )
     }
   }
@@ -210,18 +245,29 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
         if (!visitors.has(row.visitorId)) visitors.set(row.visitorId, row.acquisition ?? {})
       }
     }
-    await list({})
-    // Normal visitor search is page-based. Union in goal-only visitors too.
-    const goals = await pages<{ goal: string }>(
-      'analytics/goals',
-      {
-        ...bounds,
-        startAt: from,
-        endAt: new Date(Date.parse(cutover) - 86400000).toISOString().slice(0, 10),
-      },
-      '1000',
-    )
-    for (const { goal } of goals) if (goal !== 'payment') await list({ completedGoal: goal })
+    // Publish discovery atomically, only after all goal pages succeeded.
+    // Re-paging a changing result set on resume can skip or duplicate ids.
+    const discovery = join(directory, 'discovery.json')
+    if (existsSync(discovery)) {
+      const entries: [string, Acquisition][] = JSON.parse(readFileSync(discovery, 'utf8'))
+      for (const [id, a] of entries) visitors.set(id, a)
+    } else {
+      await list({})
+      // Normal visitor search is page-based. Union in goal-only visitors too.
+      const goals = await pages<{ goal: string }>(
+        'analytics/goals',
+        {
+          ...bounds,
+          startAt: from,
+          endAt: new Date(Date.parse(cutover) - 86400000).toISOString().slice(0, 10),
+        },
+        '1000',
+      )
+      for (const { goal } of goals) if (goal !== 'payment') await list({ completedGoal: goal })
+      const pending = join(temp, 'discovery')
+      writeFileSync(pending, JSON.stringify([...visitors]), { mode: 0o600 })
+      renameSync(pending, discovery)
+    }
     const file = 'datafast-history.ndjson'
     const output = join(temp, file)
     writeFileSync(output, JSON.stringify({ version: 1, from, cutover, zone, domain }) + '\n', {
@@ -234,7 +280,7 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       if (!existsSync(cache)) {
         const { data: p } = await get<Profile>('visitors/' + encodeURIComponent(id))
         if (p.visitorId !== id) throw new ExportError('Visitor mismatch')
-        const row = timeline(p, a, start, end)
+        const row = timeline(p, a, start, end, domain)
         const tmp = join(temp, 'pending')
         writeFileSync(tmp, JSON.stringify(row), { mode: 0o600 })
         renameSync(tmp, cache)
@@ -278,9 +324,8 @@ if (import.meta.main) {
     const token =
       process.env['DATAFAST_API_KEY'] ??
       JSON.parse(readFileSync(join(homedir(), '.config/datafast/config.json'), 'utf8')).token
-    console.log(
-      await exportHistory({ domain, from, cutover, directory: resolve(out), websiteId, token }),
-    )
+    await exportHistory({ domain, from, cutover, directory: resolve(out), websiteId, token })
+    console.log('Export complete. The archive is in the private output directory.')
   } catch (e) {
     console.error(
       e instanceof ExportError

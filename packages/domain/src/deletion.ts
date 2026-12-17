@@ -687,9 +687,9 @@ export const SITE_DELETION_TARGETS: readonly DeletionTargetName[] = siteDeletion
  * test compares it with the database's.
  *
  * 1 is every release up to v0.11.1, which declared nothing. 2 is v0.12.0.
- * 3 adds the two visitor history tables.
+ * 3 is v0.14.0. 4 adds the two visitor history tables.
  */
-export const SITE_DELETION_VOCABULARY = 3
+export const SITE_DELETION_VOCABULARY = 4
 
 /**
  * The deletion job's phases, in the order they must run (ADR-0030, decision 4).

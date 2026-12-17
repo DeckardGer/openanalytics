@@ -359,6 +359,7 @@ export {
   deriveVisitorContext,
   externalUserIdHash,
   normalizeUserAgentClass,
+  normalizeUserAgentLabels,
   revenueCustomerHash,
   revenueReferenceHash,
   userAgentClassKey,
@@ -1294,3 +1295,4 @@ export {
   type TrafficAnomalyAlertSettings,
 } from './alerts.ts'
 export { historyVisitor, type HistoryVisitor } from './datafast-history.ts'
+export { historyReadPolicy } from './history-reads.ts'

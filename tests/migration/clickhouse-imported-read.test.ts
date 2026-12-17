@@ -12,6 +12,7 @@ import { createCapturedLogger } from '@openanalytics/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { operationParamsFor } from '../../apps/api/src/analytics/resolve.ts'
 import { createHttpClickHouseReader } from '../../apps/query-gateway/src/clickhouse-http.ts'
+import { historySql } from '../../apps/query-gateway/src/history.ts'
 import { findOperation, historyPlan } from '../../apps/query-gateway/src/operations.ts'
 import type { QueryParameterValue } from '../../apps/query-gateway/src/clickhouse.ts'
 
@@ -456,7 +457,7 @@ describeIfClickHouse('the imported read path', () => {
       sql: historyPlan(cards.id)!,
       parameters: cards.bindParams({
         site_ids: [randomUUID(), site],
-        histories: [{ site_id: site, run: generation, cutover: '2024-02-01T05:00:00.000Z' }],
+        histories: [{ site_id: site, run: generation, cutover: '2024-02-01T05:00:00.001Z' }],
         from: '2024-01-01T00:00:00.000Z',
         to: '2024-03-04T00:00:00.000Z',
       }),
@@ -465,9 +466,24 @@ describeIfClickHouse('the imported read path', () => {
       settings: { max_execution_time: 20 },
     })
     const total = totals.rows.find((r) => num(r['is_total']) === 1)!
-    expect(num(total['pageviews'])).toBe(5)
+    expect(num(total['pageviews'])).toBe(6)
     expect(num(total['visitors'])).toBe(3)
   })
+
+  it.each(['events_raw', 'session_facts_versions'])(
+    'keeps reads working after expanding %s',
+    async (table) => {
+      await client.command({ query: 'ALTER TABLE ' + table + ' ADD COLUMN future_field String' })
+      const result = await reader.query({
+        sql: historySql('SELECT count() AS n FROM ' + table),
+        parameters: { site_id: site, history_run: run, history_cutover: '2024-02-01 05:00:00.000' },
+        signal: new AbortController().signal,
+        queryId: randomUUID(),
+        settings: { max_execution_time: 20 },
+      })
+      expect(num(result.rows[0]?.['n'])).toBe(table === 'events_raw' ? 3 : 0)
+    },
+  )
 
   describe('range totals', () => {
     it('adds both sides and counts only live events as billable', async () => {

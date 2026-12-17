@@ -1,6 +1,9 @@
 import { createHmac } from 'node:crypto'
 import {
   DEFAULT_SESSION_CONFIG,
+  IDENTITY_DERIVATION_VERSION,
+  normalizeUserAgentLabels,
+  refSourceOf,
   isEngaged,
   externalUserIdHash,
   historyVisitor,
@@ -25,23 +28,27 @@ const stamp = (at: number) => new Date(at).toISOString().slice(0, -1).replace('T
 export function reconstruct(row: HistoryVisitor, siteId: string, runId: string, key: IdentityKey) {
   const hash = (label: string) =>
     createHmac('sha256', key.secret)
-      .update(['datafast', siteId, row.id, label].join('\n'))
+      .update(
+        [IDENTITY_DERIVATION_VERSION, 'datafast', key.keyVersion, siteId, row.id, label].join('\n'),
+      )
       .digest('hex')
   const anonymous_id = 'v_' + hash('visitor')
-  const user_id = row.user
+  const user_id = row.user.trim()
     ? externalUserIdHash({ siteId, externalUserId: row.user, key }).userId
     : ''
+  const ua = normalizeUserAgentLabels(row.browser, row.os, row.device)
+  const ref = !row.source && !row.referrer ? refSourceOf({ query: { ref: row.ref } }) : null
   const base = {
     site_id: siteId,
     import_run_id: runId,
     anonymous_id,
-    referrer_domain: row.referrer,
+    referrer_domain: ref?.domain ?? row.referrer,
     utm_source: row.source,
     utm_medium: row.medium,
     utm_campaign: row.campaign,
-    device_type: row.device,
-    browser: row.browser,
-    os: row.os,
+    device_type: ua.deviceType,
+    browser: ua.browser,
+    os: ua.os,
     country: row.country,
     city: row.city,
   }
@@ -103,7 +110,7 @@ export function reconstruct(row: HistoryVisitor, siteId: string, runId: string, 
         region: row.region,
         utm_content: row.content,
         utm_term: row.term,
-        ref_source: row.ref,
+        ref_source: ref?.value ?? '',
         schema_version: 1,
         origin: 'import',
         sdk: 'datafast',
@@ -129,7 +136,7 @@ export function reconstruct(row: HistoryVisitor, siteId: string, runId: string, 
     for (; n < j; n++) {
       const e = row.events[n]!
       path = e.path || path
-      host = e.host || host
+      if (e.path) host = e.host
       events.push(event(e.at, e.goal ? 'custom_event' : 'page_view', e.goal, path, n))
     }
   }

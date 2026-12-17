@@ -644,11 +644,11 @@ describe('the deletion registry, at 89 after ClickHouse 0030/0031/0032/0033/0035
    * `site_deletion_vocabulary()` to it (0060 is the first). The migration
    * suite compares the two numbers.
    */
-  it('is vocabulary 3 at 89 targets', () => {
+  it('is vocabulary 4 at 89 targets', () => {
     expect({ targets: SITE_DELETION_TARGETS.length, vocabulary: SITE_DELETION_VOCABULARY }).toEqual(
       {
         targets: 89,
-        vocabulary: 3,
+        vocabulary: 4,
       },
     )
   })

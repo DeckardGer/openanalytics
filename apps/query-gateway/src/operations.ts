@@ -9,6 +9,7 @@ import {
 } from '@openanalytics/contracts'
 import {
   DEFAULT_ANALYTICS_QUERY_CONFIG,
+  historyReadPolicy,
   FILTER_OPERATORS,
   MAX_EVENT_FILTER_CLAUSES,
   MAX_FILTER_CLAUSES,
@@ -151,6 +152,11 @@ function placeholdersOf(sql: string): Set<string> {
   return new Set(Array.from(sql.matchAll(PLACEHOLDER), (match) => match[1] as string))
 }
 
+// In mixed traffic/money reads, insert the payment predicate *after*
+// partitioning. Its nested visit, event and first-seen lookups all refer to
+// the live session named by the attribution worker.
+const LIVE_PAYMENTS = '__LIVE_SELECTED_PAYMENTS__'
+const historyPlans = new Map<string, string>()
 function defineOperation<TSchema extends z.ZodType>(definition: {
   id: string
   summary: string
@@ -176,16 +182,24 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
   admission?: AdmissionClass
   bind: (params: z.infer<TSchema>) => Record<string, QueryParameterValue>
 }): QueryOperation {
-  const placeholders = placeholdersOf(definition.sql)
+  const policy = historyReadPolicy(definition.id)
+  const template = definition.sql
+  const expand = (sql: string) => sql.replaceAll(LIVE_PAYMENTS, () => revenueSelectedPaymentsSql())
+  const sql = expand(template)
+  historyPlans.set(
+    definition.id,
+    policy === 'range' || policy === 'lookback' ? expand(historySql(template)) : sql,
+  )
+  const placeholders = placeholdersOf(sql)
   const cardPlaceholders =
     definition.id === 'analytics.sites_all_time'
-      ? placeholdersOf(historySql(definition.sql))
+      ? placeholdersOf(historyPlans.get(definition.id)!)
       : undefined
 
   // Definition-time assertions. These run at module load, so a malformed
   // operation fails the process at startup and every test run, not on the first
   // request that happens to use it.
-  if (/;|--|\/\*/.test(definition.sql)) {
+  if (/;|--|\/\*/.test(sql)) {
     throw new Error(`operation "${definition.id}" sql must be a single statement without comments`)
   }
   // Site scope is "names its sites", not "names one site" (ADR-0080). The site
@@ -208,7 +222,7 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
   // edit that points an operation at events_raw fails at load, not in review. The
   // funnel operation opts in explicitly (allowRawEvents), because §15 computes
   // funnels over the event facts under a bounded, site-scoped, capped query.
-  if (!definition.allowRawEvents && /\bevents_raw\b/i.test(definition.sql)) {
+  if (!definition.allowRawEvents && /\bevents_raw\b/i.test(sql)) {
     throw new Error(`operation "${definition.id}" reads events_raw; rollup operations must not`)
   }
 
@@ -216,7 +230,7 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
     id: definition.id,
     summary: definition.summary,
     requiresSiteScope: definition.requiresSiteScope,
-    sql: definition.sql,
+    sql,
     maxRows: definition.maxRows,
     cacheable: definition.cacheable ?? true,
     cacheProfile: definition.cacheProfile ?? 'default',
@@ -2061,7 +2075,7 @@ function defineFunnel(definition: {
     // (see "Revenue under a filter" below). Without this a visitor's whole
     // range of payments would sit on a funnel their other visits were cut
     // out of.
-    ...(filtered ? [`      AND cur.object_id IN (${revenueSelectedPaymentsSql()})`] : []),
+    ...(filtered ? [`      AND cur.object_id IN (${LIVE_PAYMENTS})`] : []),
     '    GROUP BY att.visitor_id',
     '  ) AS rev ON rev.visitor_key = units.vkey',
     '  GROUP BY units.vkey',
@@ -4247,7 +4261,7 @@ function purchaseBuyersSql(filtered: boolean): string {
     '  ) AS att ON att.object_id = cur.object_id',
     `  WHERE ${ATTRIBUTION_CHARGE_ELIGIBLE.join('\n    AND ')}`,
     "    AND att.visitor_id != ''",
-    ...(filtered ? [`    AND cur.object_id IN (${revenueSelectedPaymentsSql()})`] : []),
+    ...(filtered ? [`    AND cur.object_id IN (${LIVE_PAYMENTS})`] : []),
     '  GROUP BY att.visitor_id',
   ].join('\n')
 }
@@ -6050,12 +6064,17 @@ const sitesAllTimeOperation = defineOperation({
       from: toClickHouseInstant(params.from),
       to: toClickHouseInstant(params.to),
       ...(bySite.size && {
+        // Only a non-midnight UTC cutover needs one partial day of 15m states.
+        history_split_sites: toClickHouseUuidArray(
+          params.site_ids.filter((_, i) => {
+            const h = ordered[i]
+            return h && Date.parse(h.cutover) % MS_PER_DAY !== 0
+          }),
+        ),
         history_runs: toClickHouseUuidArray(
           ordered.map((h) => h?.run ?? '00000000-0000-0000-0000-000000000000'),
         ),
-        history_cutovers: JSON.stringify(
-          ordered.map((h) => (h ? Date.parse(h.cutover) / 1000 : 0)),
-        ),
+        history_cutovers: JSON.stringify(ordered.map((h) => (h ? Date.parse(h.cutover) : 0))),
       }),
     }
   },
@@ -8406,7 +8425,7 @@ function revenuePaymentsSql(mode: RevenuePaymentSelection): string {
 }
 
 /** The charge ids whose last-touch visit the filter set selects. */
-function revenueSelectedPaymentsSql(): string {
+export function revenueSelectedPaymentsSql(): string {
   return revenuePaymentsSql('selected')
 }
 
@@ -9710,7 +9729,6 @@ export const QUERY_OPERATIONS: ReadonlyMap<string, QueryOperation> = new Map(
   OPERATIONS.map((operation) => [operation.id, operation]),
 )
 
-const historyPlans = new Map(OPERATIONS.map((op) => [op.id, historySql(op.sql)]))
 export function historyPlan(id: string) {
   return historyPlans.get(id)
 }

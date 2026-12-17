@@ -38,7 +38,7 @@ const profile = {
   },
 }
 it('keeps the half-open timeline, strips private fields and never creates payment events', () => {
-  const rows = timeline(profile, { referrer: 'Google' }, start, end)
+  const rows = timeline(profile, { referrer: 'Google' }, start, end, 'example.org')
   expect(JSON.stringify(rows)).not.toMatch(/hidden|private|secret|paid|\/c"/)
   expect(rows.events.map((e) => e.path)).toEqual(['/a', '', '/b'])
   const result = reconstruct(rows, 'site', 'run', key)
@@ -84,7 +84,11 @@ it('backs off, uses goal search hasMore despite inflated totals, and resumes wit
   let calls = 0,
     profiles = 0
   vi.stubGlobal('fetch', async (url: URL) => {
-    if (!calls++) return new Response('', { status: 429, headers: { 'retry-after': '65' } })
+    if (!calls++)
+      return new Response('', {
+        status: 429,
+        headers: { 'retry-after': '65', 'x-ratelimit-reset': 'bad' },
+      })
     const path = url.pathname.split('/').at(-1)
     const result = (data: unknown, total = 1) =>
       Response.json({ status: 'success', data, pagination: { total, offset: 0, hasMore: false } })
@@ -109,8 +113,9 @@ it('backs off, uses goal search hasMore despite inflated totals, and resumes wit
           delays.push(ms)
         },
       )
-    expect(delays).toContain(65000)
+    expect.soft(delays).toContain(65000)
     expect(profiles).toBe(1)
+    expect(calls).toBe(7)
   } finally {
     vi.unstubAllGlobals()
     rmSync(directory, { recursive: true, force: true })
@@ -154,7 +159,7 @@ it('uses midnight before the Sydney spring offset change for the worker and gate
 })
 
 it('rejects repeated visitors, truncated archives and activity on the cutover', async () => {
-  const { events, ...header } = timeline(profile, {}, start, end)
+  const { events, ...header } = timeline(profile, {}, start, end, 'example.org')
   const range = { version: 1, zone: 'Australia/Perth', from: '2025-01-01', cutover: '2025-01-02' }
   for (const rows of [
     [header, ...events],
@@ -178,5 +183,207 @@ it('rejects repeated visitors, truncated archives and activity on the cutover', 
       }),
     ).rejects.toThrow('Invalid DataFast history')
     expect(insertHistory).not.toHaveBeenCalled()
+  }
+})
+
+it.each([
+  ['Chrome', 'Windows', 'Desktop', 'chrome', 'windows', 'desktop'],
+  ['Mobile Safari', 'iOS', 'Mobile', 'safari', 'ios', 'mobile'],
+  ['Safari', 'Mac OS', 'Tablet', 'safari', 'macos', 'tablet'],
+  ['Firefox', 'Linux', 'desktop', 'firefox', 'linux', 'desktop'],
+  ['Edge', 'Chrome OS', 'desktop', 'edge', 'chromeos', 'desktop'],
+  ['Opera', 'Android', 'mobile', 'opera', 'android', 'mobile'],
+  ['Samsung Internet', 'Android', 'mobile', 'samsung', 'android', 'mobile'],
+  ['Chrome Mobile', 'Mac OS X', 'desktop', 'chrome', 'macos', 'desktop'],
+  ['Other', '', 'wearable', 'unknown', 'unknown', 'unknown'],
+])('shares the live vocabulary for %s / %s', (browser, os, device, b, o, d) => {
+  const row = timeline(profile, {}, start, end, 'example.org')
+  const result = reconstruct({ ...row, browser, os, device }, 'site', 'run', key)
+  for (const part of [result.events, result.sessions])
+    expect(part[0]).toMatchObject({ browser: b, os: o, device_type: d })
+})
+it('trims identify values, refuses oversized keys and versions anonymous derivation', () => {
+  const row = timeline({ ...profile, profile: { userId: '   ' } }, {}, start, end, 'example.org')
+  const first = reconstruct(row, 'site', 'run', key)
+  expect(first.sessions[0]?.user_id).toBe('')
+  expect(first.events.some((e) => e.type === 'identify')).toBe(false)
+  expect(
+    reconstruct(row, 'site', 'run', { ...key, keyVersion: 2 }).sessions[0]?.anonymous_id,
+  ).not.toBe(first.sessions[0]?.anonymous_id)
+  expect(() =>
+    timeline({ ...profile, profile: { userId: 'x'.repeat(129) } }, {}, start, end, 'example.org'),
+  ).toThrow()
+})
+it('uses ref only in the absence of a referrer and campaign source', () => {
+  for (const [a, domain, ref] of [
+    [{ ref: 'ProductHunt' }, 'producthunt.com', 'producthunt'],
+    [{ ref: 'ProductHunt', utm_source: 'other' }, '', ''],
+    [{ ref: 'ProductHunt', referrer: 'Google' }, 'google.com', ''],
+  ] as const) {
+    const data = reconstruct(timeline(profile, a, start, end, 'example.org'), 'site', 'run', key)
+    expect(data.events[0]).toMatchObject({ referrer_domain: domain, ref_source: ref })
+    expect(data.sessions[0]?.referrer_domain).toBe(domain)
+  }
+})
+it('handles site-relative, bare-host and IPv6 URLs and reports only a safe failure kind', () => {
+  const page = (url: string) =>
+    timeline(
+      {
+        ...profile,
+        activity: {
+          ...profile.activity,
+          pageViewCount: 1,
+          visitedPages: [{ url, timestamp: new Date(start).toISOString() }],
+        },
+      },
+      {},
+      start,
+      end,
+      'example.org',
+    ).events[0]
+  expect(page('/book marks')).toMatchObject({ host: 'example.org', path: '/book%20marks' })
+  expect(page('bookmarks')).toMatchObject({ host: 'example.org', path: '/bookmarks' })
+  expect(page('other.example.org/hello world')).toMatchObject({
+    host: 'other.example.org',
+    path: '/hello%20world',
+  })
+  expect(page('https://[2001:db8::1]/a')).toMatchObject({ host: '', path: '/a' })
+  expect(() => page('https://bad host/secret')).toThrow(/^Invalid page URL$/)
+})
+it('stops incomplete archives with counts only', () => {
+  expect(() =>
+    timeline(
+      { ...profile, activity: { ...profile.activity, pageViewCount: 1214 } },
+      {},
+      start,
+      end,
+      'example.org',
+    ),
+  ).toThrow(/^Incomplete page timeline.*1214.*3$/)
+})
+
+it.each(['seconds', 'milliseconds', 'iso', 'broken', 'huge'])(
+  'bounds retry waits for %s reset headers',
+  async (kind) => {
+    const directory = mkdtempSync(join(tmpdir(), 'history-'))
+    const delays: number[] = []
+    const at = Date.now() + 95000
+    const reset =
+      kind === 'seconds'
+        ? String(at / 1000)
+        : kind === 'milliseconds'
+          ? String(at)
+          : kind === 'iso'
+            ? new Date(at).toISOString()
+            : kind === 'huge'
+              ? '1e90'
+              : 'invalid'
+    let calls = 0
+    vi.stubGlobal('fetch', async () =>
+      ++calls === 1
+        ? new Response('', { status: 429, headers: { 'x-ratelimit-reset': reset } })
+        : new Response('', { status: 403 }),
+    )
+    try {
+      await expect(
+        exportHistory(
+          {
+            domain: 'example.org',
+            from: '2025-01-01',
+            cutover: '2025-01-02',
+            token: 'synthetic',
+            directory,
+          },
+          async (ms) => {
+            delays.push(ms)
+          },
+        ),
+      ).rejects.toThrow('403')
+      expect(delays[1]).toBeGreaterThanOrEqual(kind === 'broken' ? 61000 : 94000)
+      expect(delays[1]).toBeLessThanOrEqual(15 * 60 * 1000)
+    } finally {
+      vi.unstubAllGlobals()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  },
+)
+it('uses the key version for stable history identities', () => {
+  const row = timeline(profile, {}, start, end, 'example.org')
+  expect(
+    reconstruct(row, 'site', 'run', { ...key, keyVersion: 2 }).sessions[0]?.anonymous_id,
+  ).not.toBe(reconstruct(row, 'site', 'run', key).sessions[0]?.anonymous_id)
+})
+
+import {
+  QUERY_OPERATIONS,
+  historyPlan,
+  revenueSelectedPaymentsSql,
+} from '../../apps/query-gateway/src/operations.ts'
+it('keeps live attribution and LTV lookups intact on publication', () => {
+  for (const name of [
+    'revenue_transactions',
+    'revenue_segment_totals',
+    'revenue_segments',
+    'lifetime_value_acquisition_country',
+    'lifetime_value_acquisition_device',
+  ]) {
+    for (const prefix of ['', 'filtered_']) {
+      const id = 'analytics.' + prefix + name
+      expect.soft(historyPlan(id) === QUERY_OPERATIONS.get(id)?.sql, id).toBe(true)
+    }
+  }
+  for (const name of [
+    'filtered_funnel_session',
+    'filtered_revenue_events_before_purchase',
+    'filtered_revenue_purchase_population',
+  ]) {
+    const sql = historyPlan('analytics.' + name)!
+    expect.soft(sql.includes('FROM session_facts_versions AS sfv'), name).toBe(true)
+    expect.soft(sql.includes('FROM history_events'), name).toBe(true)
+  }
+})
+it('keeps full days on daily states for mixed site cards', () => {
+  const sql = historyPlan('analytics.sites_all_time')!
+  expect(sql).toContain('FROM metrics_1d')
+  expect(sql).toContain('FROM metrics_15m')
+})
+
+import { historyReadPolicy } from '@openanalytics/domain'
+it('classifies every registry operation and covers every traffic reference within the ClickHouse query budget', () => {
+  // Count table tokens independently of the compiler's FROM matcher. This
+  // catches a JOIN, quoted name or formatting change even in a nested read.
+  const table =
+    /\b(?:events_raw|session_facts_versions|visitor_first_seen|(?:metrics|pages|sources|geography|devices|custom_events|custom_event_samples|custom_event_properties|session_rollups)_(?:1m|15m|1d))\b/gi
+  for (const [id, op] of QUERY_OPERATIONS) {
+    const policy = historyReadPolicy(id)
+    expect(policy, id).toBeDefined()
+    const sql = historyPlan(id)!
+    expect(Buffer.byteLength(sql), id).toBeLessThan(262144)
+    if (policy === 'live') {
+      expect(sql === op.sql, id).toBe(true)
+      continue
+    }
+    expect(sql !== op.sql, id).toBe(true)
+    if (id === 'analytics.sites_all_time') {
+      expect(sql.match(/FROM history_events/g)).toHaveLength(2)
+      continue
+    }
+    // Strip only exact copies of the live payment predicate.
+    const traffic = (statement: string) => statement.replaceAll(revenueSelectedPaymentsSql(), '')
+    const refs = traffic(op.sql).match(table) ?? []
+    expect(refs.length, id).toBeGreaterThan(0)
+    const plan = traffic(sql)
+    const liveRefs = [...plan.matchAll(table)]
+    expect(liveRefs.length, id).toBe(refs.length)
+    for (const m of liveRefs)
+      expect(
+        plan.slice(m.index + m[0].length).startsWith(' WHERE site_id = {site_id:UUID} AND '),
+        id,
+      ).toBe(true)
+    expect(plan.match(/\{history_cutover:String\}/g)?.length, id).toBe(
+      refs.length + (plan.match(/FROM history_(events|sessions)/g)?.length ?? 0),
+    )
+    if (id === 'analytics.sessions_finalized_day')
+      expect(sql).toContain('toStartOfDay(cur.bucket_start) AS bucket')
   }
 })

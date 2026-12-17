@@ -1,4 +1,4 @@
-import { currentHistory } from '../gateway-client.ts'
+import { currentHistory, reconstructedTraffic } from '../gateway-client.ts'
 import { ApiError, LINKING_EVENT_NAMES, buildCursorPage } from '@openanalytics/contracts'
 import type { components } from '@openanalytics/contracts'
 import {
@@ -660,9 +660,8 @@ export class AnalyticsService {
     asOf?: Date
     truncated: boolean
     cached: boolean
-    /** Absent on the surfaces that have no imported branch at all (sessions,
-     * funnels, recent visitors), which is the same answer as `['live']`/`exact`
-     * and keeps their metadata byte-identical to CP2's. */
+    /** Traffic from a published timeline, including any query lookback. */
+    historyLookbackMs?: number
     eventHistory?: boolean
     sources?: AnalyticsSourceVerdict
     /**
@@ -679,7 +678,7 @@ export class AnalyticsService {
     if (history) {
       const ranges = rangesOf(input.effective, input.comparisonRange)
       const at = Date.parse(history.cutover)
-      if (ranges.some((r) => Date.parse(r.from) < at)) {
+      if (ranges.some((r) => Date.parse(r.from) - (input.historyLookbackMs ?? 0) < at)) {
         sources = {
           accuracy: 'estimated',
           dataSources: ranges.some((r) => Date.parse(r.to) > at)
@@ -817,18 +816,37 @@ export class AnalyticsService {
     reachMs = 86_400_000,
   ): Promise<readonly ResolvedAnalyticsFilter[]> {
     if (!hasChannelFilter(filters)) return filters as readonly ResolvedAnalyticsFilter[]
-    const result = await this.#gateway.query<Record<string, unknown>>(
-      'analytics.session_source_tuples',
-      {
-        site_id: siteId,
-        // A session that began up to a session cap before the range can own
-        // events inside it, and the filtered reads select it.
-        from: new Date(Date.parse(range.from) - reachMs).toISOString(),
-        to: range.to,
-      },
-      { cacheEpoch },
+    const from = new Date(Date.parse(range.from) - reachMs).toISOString()
+    const read = (liveAttribution: boolean) =>
+      this.#gateway.query<Record<string, unknown>>(
+        'analytics.session_source_tuples',
+        { site_id: siteId, from, to: range.to },
+        { cacheEpoch, liveAttribution },
+      )
+    // A channel may match only a pre-cutover live payment session. Include
+    // its tuples as well as the ones used by the traffic denominator.
+    const history = currentHistory()
+    const includeLive =
+      history &&
+      Date.parse(from) < Date.parse(history.cutover) &&
+      reachMs === REVENUE_FILTER_REACH_DAYS * 86_400_000
+    const [traffic, live] = await Promise.all([read(false), includeLive ? read(true) : null])
+    const rows = live ? [...traffic.rows, ...live.rows] : traffic.rows
+    const tuples = new Map(
+      rows.map((row) => {
+        const tuple = {
+          referrerDomain: str(row['referrer_domain']),
+          utmSource: str(row['utm_source']),
+          utmMedium: str(row['utm_medium']),
+        }
+        return [JSON.stringify(tuple), tuple]
+      }),
     )
-    if (result.rows.length > MAX_SOURCE_TUPLES) {
+    if (
+      traffic.rows.length > MAX_SOURCE_TUPLES ||
+      (live?.rows.length ?? 0) > MAX_SOURCE_TUPLES ||
+      tuples.size > MAX_SOURCE_TUPLES
+    ) {
       const message = `this range has more than ${MAX_SOURCE_TUPLES} distinct sources, which is too many to filter by channel — narrow the range or filter by source instead`
       throw new ApiError('VALIDATION_FAILED', message, {
         details: {
@@ -838,14 +856,7 @@ export class AnalyticsService {
         },
       })
     }
-    return resolveChannelFilters(
-      filters,
-      result.rows.map((row) => ({
-        referrerDomain: str(row['referrer_domain']),
-        utmSource: str(row['utm_source']),
-        utmMedium: str(row['utm_medium']),
-      })),
-    )
+    return resolveChannelFilters(filters, [...tuples.values()])
   }
 
   // ---- Overview ---------------------------------------------------------
@@ -2417,6 +2428,7 @@ export class AnalyticsService {
     const currency = str(row?.['currency'])
     return {
       meta: {
+        ...reconstructedTraffic(req),
         requested_range: { from: req.from, to: req.to },
         timezone: req.timezone,
         scope: req.scope,
@@ -2600,6 +2612,7 @@ export class AnalyticsService {
     hitRowCap: boolean,
   ): Schemas['RecentVisitorsMeta'] {
     return {
+      ...reconstructedTraffic(req),
       requested_range: { from: req.from, to: req.to },
       timezone: req.timezone,
       freshness: {
@@ -3437,6 +3450,7 @@ export class AnalyticsService {
     return {
       meta: {
         ...this.#meta({
+          eventHistory: visitorsAvailable && values.length > 0 && !visitorsDegraded,
           requested: { from: req.from, to: req.to },
           effective: range,
           timezone: req.timezone,
@@ -3978,6 +3992,8 @@ export class AnalyticsService {
     return {
       meta: {
         ...this.#meta({
+          eventHistory: true,
+          historyLookbackMs: req.windowMs,
           requested: { from: req.from, to: req.to },
           effective: range,
           timezone: req.timezone,
