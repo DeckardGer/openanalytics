@@ -11,6 +11,7 @@ import {
   SeeAllSkeleton,
   useIntervalLabel,
 } from "@/components/dashboard/see-all-modal";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { RowBar } from "@/components/dashboard/row-bar";
 import type { CustomEventRow } from "@/lib/api";
 import { trafficBars, type BarSegment } from "@/lib/row-bars";
@@ -137,19 +138,22 @@ export function CustomEventsModal({
               </span>
             </span>
           </div>
-          {events.map((row) => (
-            <EventRow
-              bar={bar(row.events)}
-              key={`${row.event_name}-${row.event_type}`}
-              row={row}
-              expanded={expanded === row.event_name}
-              onToggle={() =>
-                setExpanded((current) =>
-                  current === row.event_name ? null : row.event_name
-                )
-              }
-            />
-          ))}
+          {/* the shared white glide, rounded like the rows */}
+          <HoverList className="[&>li>span]:rounded-[14px]">
+            {events.map((row) => (
+              <EventRow
+                bar={bar(row.events)}
+                key={`${row.event_name}-${row.event_type}`}
+                row={row}
+                expanded={expanded === row.event_name}
+                onToggle={() =>
+                  setExpanded((current) =>
+                    current === row.event_name ? null : row.event_name
+                  )
+                }
+              />
+            ))}
+          </HoverList>
         </div>
       )}
     </SeeAllModal>
@@ -226,118 +230,123 @@ function EventRow({
   expanded: boolean;
   onToggle: () => void;
 }) {
+  // A row of the list, details and all: the glide covers the open row whole,
+  // and the open row keeps its own white, which stays when the pointer
+  // leaves. The details stay selectable, for a path or a property to copy.
   return (
-    <div
-      className={cn("rounded-[14px] transition-colors", expanded && "bg-white")}
-    >
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
+    <HoverRow className="select-auto">
+      <div
         className={cn(
-          "group group/bar relative flex w-full cursor-pointer items-center justify-between gap-4 rounded-[14px] px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          !expanded && "hover:bg-white/70"
+          "rounded-[14px] transition-colors",
+          expanded && "bg-white"
         )}
       >
-        <RowBar className="right-3 left-3" segments={bar} />
-        <span className="relative min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="truncate text-sm font-medium">
-              {row.display_name ?? row.event_name}
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          className="relative flex w-full cursor-pointer select-none items-center justify-between gap-4 rounded-[14px] px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <RowBar className="right-3 left-3" segments={bar} />
+          <span className="relative min-w-0 flex-1">
+            <span className="flex items-center gap-2">
+              <span className="truncate text-sm font-medium">
+                {row.display_name ?? row.event_name}
+              </span>
+              {row.event_type === "conversion" ? (
+                <Badge className="shrink-0" size="sm" variant="success">
+                  conversion
+                </Badge>
+              ) : null}
             </span>
-            {row.event_type === "conversion" ? (
-              <Badge className="shrink-0" size="sm" variant="success">
-                conversion
-              </Badge>
+            {/* The raw tracked name, when a definition renamed it — otherwise
+                the title already says it. */}
+            {row.display_name !== null ? (
+              <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground/70">
+                {row.event_name}
+              </span>
             ) : null}
           </span>
-          {/* The raw tracked name, when a definition renamed it — otherwise
-              the title already says it. */}
-          {row.display_name !== null ? (
-            <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground/70">
-              {row.event_name}
-            </span>
-          ) : null}
-        </span>
-        <span className="relative flex items-center gap-2">
-          <span className="flex items-baseline gap-2">
-            <span
-              className="w-14 text-right text-sm tabular-nums text-foreground/80"
-              title="Events"
-            >
-              {row.events.toLocaleString("en-US")}
-            </span>
-            <span
-              className="w-14 text-right text-sm tabular-nums text-foreground/70"
-              title="Unique visitors"
-            >
-              {row.visitors.toLocaleString("en-US")}
-            </span>
-          </span>
-          <span className="flex w-7 justify-center">
-            <ArrowDown01Icon
-              aria-hidden="true"
-              className={cn(
-                "size-4 text-muted-foreground/50 transition-transform duration-200",
-                expanded && "rotate-180"
-              )}
-            />
-          </span>
-        </span>
-      </button>
-
-      {expanded ? (
-        <div className="flex flex-col gap-2 px-3 pb-3 pt-0.5">
-          <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
-            <span className="text-muted-foreground">
-              Events{" "}
-              <span className="font-medium tabular-nums text-foreground">
+          <span className="relative flex items-center gap-2">
+            <span className="flex items-baseline gap-2">
+              <span
+                className="w-14 text-right text-sm tabular-nums text-foreground/80"
+                title="Events"
+              >
                 {row.events.toLocaleString("en-US")}
               </span>
-            </span>
-            <span className="text-muted-foreground">
-              Visitors{" "}
-              <span className="font-medium tabular-nums text-foreground">
+              <span
+                className="w-14 text-right text-sm tabular-nums text-foreground/70"
+                title="Unique visitors"
+              >
                 {row.visitors.toLocaleString("en-US")}
               </span>
             </span>
-            {/* Billable differs from total only when test-mode traffic is in
-                the range — worth a number exactly then. */}
-            {row.billable_events !== row.events ? (
+            <span className="flex w-7 justify-center">
+              <ArrowDown01Icon
+                aria-hidden="true"
+                className={cn(
+                  "size-4 text-muted-foreground/50 transition-transform duration-200",
+                  expanded && "rotate-180"
+                )}
+              />
+            </span>
+          </span>
+        </button>
+
+        {expanded ? (
+          <div className="flex flex-col gap-2 px-3 pb-3 pt-0.5">
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
               <span className="text-muted-foreground">
-                Billable{" "}
+                Events{" "}
                 <span className="font-medium tabular-nums text-foreground">
-                  {row.billable_events.toLocaleString("en-US")}
+                  {row.events.toLocaleString("en-US")}
                 </span>
               </span>
+              <span className="text-muted-foreground">
+                Visitors{" "}
+                <span className="font-medium tabular-nums text-foreground">
+                  {row.visitors.toLocaleString("en-US")}
+                </span>
+              </span>
+              {/* Billable differs from total only when test-mode traffic is in
+                  the range — worth a number exactly then. */}
+              {row.billable_events !== row.events ? (
+                <span className="text-muted-foreground">
+                  Billable{" "}
+                  <span className="font-medium tabular-nums text-foreground">
+                    {row.billable_events.toLocaleString("en-US")}
+                  </span>
+                </span>
+              ) : null}
+            </div>
+            {row.display_template !== null ? (
+              <p className="truncate font-mono text-xs text-muted-foreground/70">
+                {row.display_template}
+              </p>
             ) : null}
+
+            {/* The newest event in the range — when it fired, where, and what it
+                carried. All three come from one `argMax` over the same instant,
+                so they describe the same event rather than three different ones.
+                Absent together; the absence renders as "No sample yet". */}
+            {/* `?? null` because the three are *optional as well as* nullable
+                (contracts 267cfc5): a client compiled against the older row
+                keeps compiling, so `undefined` is a shape we have to read. */}
+            <LastSeen
+              at={row.last_seen_at ?? null}
+              path={row.sample_page_path ?? null}
+            />
+
+            {/* That event's own properties, as stored — already through the
+                collector's redaction pass, one bag per event name, never a
+                per-visitor stream. An event that fired with no properties
+                answers `{}`, which is a different fact from `null` but shows the
+                same way here: there is nothing to draw either way. */}
+            <SampleProperties properties={row.sample_properties} />
           </div>
-          {row.display_template !== null ? (
-            <p className="truncate font-mono text-xs text-muted-foreground/70">
-              {row.display_template}
-            </p>
-          ) : null}
-
-          {/* The newest event in the range — when it fired, where, and what it
-              carried. All three come from one `argMax` over the same instant,
-              so they describe the same event rather than three different ones.
-              Absent together; the absence renders as "No sample yet". */}
-          {/* `?? null` because the three are *optional as well as* nullable
-              (contracts 267cfc5): a client compiled against the older row
-              keeps compiling, so `undefined` is a shape we have to read. */}
-          <LastSeen
-            at={row.last_seen_at ?? null}
-            path={row.sample_page_path ?? null}
-          />
-
-          {/* That event's own properties, as stored — already through the
-              collector's redaction pass, one bag per event name, never a
-              per-visitor stream. An event that fired with no properties
-              answers `{}`, which is a different fact from `null` but shows the
-              same way here: there is nothing to draw either way. */}
-          <SampleProperties properties={row.sample_properties} />
-        </div>
-      ) : null}
-    </div>
+        ) : null}
+      </div>
+    </HoverRow>
   );
 }
