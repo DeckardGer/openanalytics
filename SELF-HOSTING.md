@@ -2160,6 +2160,14 @@ them (Polar's customer `external_id`, Stripe Checkout's `client_reference_id`),
 and otherwise by the provider's address for that customer. Free-form metadata
 such as a Polar `reference_id` is never used to file an address.
 
+Between two addresses a provider sent for one customer, the one from the newer
+payment is kept, whichever arrived first. A backfill reads a customer's newest
+Stripe charge first and older ones afterwards, and a webhook can be redelivered
+days late; neither puts an older address back. Stripe's address is dated by the
+charge or the Checkout Session it was typed for. Polar sends the customer's
+current record with every order, so there the latest delivery is the latest
+address.
+
 **Who sees one.** An owner or an admin, signed in to the dashboard, on a site
 with the setting on: on Visitors rows and the search by email, the profile
 header, Revenue transactions and their journey (owners, as all of Revenue), and
@@ -2180,17 +2188,33 @@ of the personal data outside the access rules above, so it is not offered.
 
 **Turning it off, and deleting.**
 
-- Turning the setting off stops capture and display. It deletes nothing;
-  turning it back on shows what was stored.
-- Turning it on reaches the collector when its settings cache next refreshes
-  (`INGEST_CONFIG_CACHE_TTL_SECONDS`, 30 by default): an `identify()` sent in
-  that window is not captured, and the person's next one is. Display follows
-  the setting at once.
+- Turning the setting off stops display at once and storing at once: the
+  write to Postgres checks the setting itself. It deletes nothing; turning it
+  back on shows what was stored.
+- The collector learns of a change, on or off, when its settings cache next
+  refreshes (`INGEST_CONFIG_CACHE_TTL_SECONDS`, 30 by default). After turning
+  it on, an `identify()` sent in that window is not captured, and the person's
+  next one is. After turning it off, the collector keeps handing addresses to
+  the queue Valkey for up to that long; the worker takes them on its next pass
+  (every 5 seconds) and discards them, so none is stored.
 - **Delete stored emails**, on the same panel, deletes every address of the
-  site (`DELETE /v1/sites/{site_id}/customer-emails`). Visitors, history and
-  payments stay, under generated names. While the setting stays on, a person's
-  address is stored again the next time they sign in or pay; turn the setting
-  off first to stop.
+  site (`DELETE /v1/sites/{site_id}/customer-emails`), including the ones
+  still on their way in: a provider's address waiting in
+  `revenue_customer_email_inbox` is deleted with the rest, and an `identify()`
+  address waiting in the queue Valkey, which the api does not connect to, is
+  taken and discarded by the worker's next pass instead of filed. That last
+  step needs the worker running; while it is stopped those addresses stay in
+  the queue Valkey, unfiled, and are discarded when it starts. Visitors,
+  history and payments stay, under generated names. While the setting stays
+  on, a person's address is stored again the next time they sign in or pay
+  after the delete; turn the setting off first to stop.
+- What makes that hold is a timestamp the delete leaves on the site
+  (`site_ingest_settings.customer_emails_cleared_at`, Postgres's clock):
+  every write of an address refuses one received at or before it. An
+  `identify()` address is dated by the collector's clock, so the two clocks
+  have to agree. On one host they are the same clock. With Postgres on another
+  machine, keep both on NTP: a collector running ahead by some seconds could
+  let an address from those seconds before the delete be filed after it.
 - Deleting a site deletes its addresses as two of the deletion's own targets,
   with the queue entries still waiting. An account that owns a site is not
   deleted until its sites are, so account deletion removes them by the same path.

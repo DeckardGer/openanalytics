@@ -9819,9 +9819,11 @@ export interface paths {
         /**
          * Delete every email address the site has stored (owner or admin).
          * @description Deletes every stored address of the site, and any a payment provider
-         *     sent that was still waiting to be filed. Nothing else changes: the
-         *     visitors, their history and their payments stay, under the same
-         *     pseudonyms as before.
+         *     sent that was still waiting to be filed. An `identify()` address that
+         *     was still on its way in when this was called is discarded by the
+         *     worker instead of filed, so it does not appear afterwards. Nothing
+         *     else changes: the visitors, their history and their payments stay,
+         *     under the same pseudonyms as before.
          *
          *     The setting is not changed. While `customer_emails` stays on, the next
          *     `identify()` or payment event stores that person's address again; to
@@ -19068,7 +19070,10 @@ export interface components {
             stored: number;
         };
         CustomerEmailsDeleted: {
-            /** @description How many stored addresses were deleted. */
+            /**
+             * @description How many stored addresses were deleted. Addresses that were still
+             *     waiting to be filed are discarded too and are not in this count.
+             */
             deleted: number;
         };
         /**
