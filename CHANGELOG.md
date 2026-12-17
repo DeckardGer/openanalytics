@@ -8,7 +8,13 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.13.0] - 2026-12-17
+
+**Upgrade notes: none required.** No migrations. Two optional settings:
+`OA_REVENUE_BACKFILL_DAYS` on Coolify (set it before connecting Polar if you
+want more than 90 days of orders), and `OA_COLLECTOR_EXTRA_HOSTS` on Docker
+Compose (only to serve the tracker from a site's own subdomain). The release
+also lets "All time" reach imported history from before the site was created.
 
 ### Added
 
@@ -23,6 +29,12 @@ Releases before 0.6.0 have their notes on the
 - `OA_REVENUE_BACKFILL_DAYS` on the Coolify blueprint sets how far back a newly
   connected Polar account's orders are fetched (default 90 days). The worker
   read `REVENUE_BACKFILL_DAYS` already; the blueprint never passed it.
+
+### Fixed
+
+- **"All time" includes imported history from before the site was created.**
+  It started at the site's creation date, so a published import of older
+  days counted for nothing there.
 
 ## [0.12.1] - 2026-12-17
 
