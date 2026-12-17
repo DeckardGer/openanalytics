@@ -7,8 +7,14 @@ import { expect, it, vi } from 'vitest'
 import { timeline, exportHistory } from '../../scripts/datafast-history.ts'
 import { reconstruct, stageHistory } from '../../apps/worker/src/imports/history.ts'
 import { historySql } from '../../apps/query-gateway/src/history.ts'
-import { historyReadPolicy, externalUserIdHash, zonedDateStart } from '@openanalytics/domain'
+import {
+  historyReadPolicy,
+  historyVisitor,
+  externalUserIdHash,
+  zonedDateStart,
+} from '@openanalytics/domain'
 import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import {
   snapshotFile,
   removeSnapshot,
@@ -440,5 +446,53 @@ it('freezes aliases with the private archive across retries and picks up late jo
   } finally {
     await removeSnapshot(first)
     await removeSnapshot(next)
+  }
+})
+
+it('imports the goals named as conversions as conversions, so they count as goals', () => {
+  const rows = timeline(profile, {}, start, end, 'example.org')
+  const marked = {
+    ...rows,
+    events: rows.events.map((e) => (e.goal === 'signup' ? { ...e, conversion: true } : e)),
+  }
+  const types = reconstruct(historyVisitor.parse(marked), 'site', 'run', key).events.map(
+    (e) => e.type + ':' + e.name,
+  )
+  expect(types).toContain('conversion:signup')
+  expect(types).not.toContain('custom_event:signup')
+})
+
+it('marks the named goals in the archive it writes, from cache, without refetching', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const path = url.pathname.split('/').at(-1)
+    const result = (data: unknown, total = 1) =>
+      Response.json({ status: 'success', data, pagination: { total, offset: 0, hasMore: false } })
+    if (path === 'metadata') return result([{ domain: 'example.org', timezone: 'Australia/Perth' }])
+    if (path === 'goals') return result([{ goal: 'signup' }])
+    if (path === 'visitors') return result([{ visitorId }])
+    return result(profile)
+  })
+  try {
+    const zip = await exportHistory(
+      {
+        domain: 'example.org',
+        from: '2025-01-01',
+        cutover: '2025-01-02',
+        token: 'synthetic',
+        directory,
+        conversions: ['signup'],
+      },
+      async () => {},
+    )
+    const lines = execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    const signup = lines.find((line) => line['goal'] === 'signup')
+    expect(signup).toMatchObject({ conversion: true })
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
   }
 })

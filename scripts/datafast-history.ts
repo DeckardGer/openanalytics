@@ -140,6 +140,8 @@ interface Options {
   directory: string
   websiteId?: string | undefined
   token: string
+  /** Goal names to import as conversions, so they count as goals. */
+  conversions?: readonly string[] | undefined
 }
 interface Page<T> {
   data: T
@@ -147,6 +149,7 @@ interface Page<T> {
 }
 export async function exportHistory(opts: Options, pause: (ms: number) => Promise<void> = sleep) {
   const { domain, from, cutover, directory, websiteId, token } = opts
+  const conversions = new Set(opts.conversions ?? [])
   if (!isCalendarDate(from) || !isCalendarDate(cutover) || from >= cutover || from < '1970-01-02')
     throw new ExportError('Expected FROM before CUTOVER, both YYYY-MM-DD.')
   if (!token || token.startsWith('dft_') !== Boolean(websiteId))
@@ -291,7 +294,14 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       const { events: activity, ...header } = row
       if (activity.length) {
         appendFileSync(output, JSON.stringify(header) + '\n')
-        for (const event of activity) appendFileSync(output, JSON.stringify(event) + '\n')
+        // Marked here, not in the cache: changing the list needs no refetch.
+        for (const event of activity)
+          appendFileSync(
+            output,
+            JSON.stringify(
+              event.goal && conversions.has(event.goal) ? { ...event, conversion: true } : event,
+            ) + '\n',
+          )
         events += activity.length
       }
       if (++done % 100 === 0)
@@ -316,15 +326,32 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
 }
 if (import.meta.main) {
   try {
-    const [domain, from, cutover, out, websiteId] = process.argv.slice(2)
+    const args = process.argv.slice(2)
+    const flag = args.find((a) => a.startsWith('--conversions='))
+    const conversions = flag
+      ? flag
+          .slice('--conversions='.length)
+          .split(',')
+          .map((name) => name.trim())
+          .filter(Boolean)
+      : []
+    const [domain, from, cutover, out, websiteId] = args.filter((a) => !a.startsWith('--'))
     if (!domain || !from || !cutover || !out)
       throw new ExportError(
-        'Usage: node scripts/datafast-history.ts DOMAIN FROM CUTOVER DIRECTORY [WEBSITE_ID]',
+        'Usage: node scripts/datafast-history.ts DOMAIN FROM CUTOVER DIRECTORY [WEBSITE_ID] [--conversions=goal,goal]',
       )
     const token =
       process.env['DATAFAST_API_KEY'] ??
       JSON.parse(readFileSync(join(homedir(), '.config/datafast/config.json'), 'utf8')).token
-    await exportHistory({ domain, from, cutover, directory: resolve(out), websiteId, token })
+    await exportHistory({
+      domain,
+      from,
+      cutover,
+      directory: resolve(out),
+      websiteId,
+      token,
+      conversions,
+    })
     console.log('Export complete. The archive is in the private output directory.')
   } catch (e) {
     console.error(

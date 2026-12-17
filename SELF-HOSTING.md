@@ -689,7 +689,11 @@ ssh USER@HOST
 ```
 
 The command uses `DATAFAST_API_KEY` or the CLI login. Omit the website ID
-and website list for a website key. Never put the key in the command.
+and website list for a website key. Never put the key in the command. DataFast calls every custom event a goal, while OpenAnalytics counts only
+conversions as goals. To import some as conversions, add
+`--conversions=signup,first_bookmark_saved` (comma-separated goal names); the
+rest stay custom events. The list is applied as the archive is written, so
+changing it reuses the cached profiles.
 It pages visitor search at 250 rows, includes visitors found by goal search,
 and makes one GET per distinct visitor. It waits at least 1.05 seconds
 between requests and backs off on rate limits and temporary failures.

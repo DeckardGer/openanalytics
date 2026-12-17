@@ -16,6 +16,9 @@ Releases before 0.6.0 have their notes on the
   `oa.conversion()` is: an outcome such as a sign-up, counted as a goal on the
   visitor profile and in conversion counts. Revenue still comes from the
   payment provider.
+- The DataFast history exporter takes `--conversions=goal,goal`: those goals
+  are imported as conversions, so they count as goals in OpenAnalytics the way
+  the same names sent live with `oa.conversion()` do.
 
 ## [0.15.0] - 2026-12-17
 

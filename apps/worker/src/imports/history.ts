@@ -146,7 +146,8 @@ export function reconstruct(
       const e = row.events[n]!
       path = e.path || path
       if (e.path) host = e.host
-      events.push(event(e.at, e.goal ? 'custom_event' : 'page_view', e.goal, path, n))
+      const type = e.goal ? (e.conversion ? 'conversion' : 'custom_event') : 'page_view'
+      events.push(event(e.at, type, e.goal, path, n))
     }
   }
   return { sessions, events, joined: alias !== undefined }

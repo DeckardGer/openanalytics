@@ -37,8 +37,14 @@ const event = z
       .regex(/^(?:\/[^?#\r\n]*)?$/)
       .transform(historyLabel),
     goal: label,
+    /**
+     * Import this goal as a conversion (a goal in OpenAnalytics) rather than
+     * a plain custom event. Set by the exporter's `--conversions` list.
+     */
+    conversion: z.literal(true).optional(),
   })
   .refine((e) => Boolean(e.path) !== Boolean(e.goal))
+  .refine((e) => !e.conversion || Boolean(e.goal))
 export const historyVisitor = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{64}$/),
   user: z.string().trim().max(128),
