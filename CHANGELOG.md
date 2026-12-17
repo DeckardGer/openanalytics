@@ -10,6 +10,13 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+### Fixed
+
+- A stored webhook signing secret can be replaced from Settings → Integrations
+  (**Replace signing secret**) without disconnecting. Before, a wrong secret
+  could only be corrected by reconnecting, which mints a new webhook address.
+  Polar's placeholder now shows its current `whsec_…` format.
+
 ### Changed
 
 - The DataFast timeline export also keeps each fetched profile whole in its
