@@ -8,9 +8,9 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.16.0] - 2026-12-18
 
-**Upgrade notes for 0.16.0 (minor)** — Back up first. Apply Postgres 0066
+**Upgrade notes (minor)** — Back up first. Apply Postgres 0066
 and ClickHouse 0037. Recreate the ClickHouse container with the new image so
 `oa-entrypoint.sh` renders the new grants. A restart keeps the old image.
 Postgres 0066 raises the site-deletion vocabulary to 5, so older workers
