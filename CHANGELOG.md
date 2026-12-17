@@ -8,7 +8,12 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.13.1] - 2026-12-17
+
+**Upgrade notes:** no migrations. If your Polar webhook was created with API
+version `2027-01`, change it to `2026-10` in Polar. API clients: revoking a
+site's last live tracking key now answers `409 LAST_TRACKING_KEY` instead of
+`204`.
 
 ### Fixed
 
