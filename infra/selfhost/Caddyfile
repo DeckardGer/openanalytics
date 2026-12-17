@@ -11,6 +11,16 @@
 #
 # All four must resolve to this host before the first start, or issuance fails
 # and Caddy serves nothing on 443.
+#
+# One optional extra, for serving the tracker from a subdomain of a site's own
+# domain (Settings → Installation → Custom subdomain):
+#
+#   OA_COLLECTOR_EXTRA_HOSTS   more names for the collector   o.example.com
+#
+# Space-separated (a comma without a space after it is refused at start), each
+# with a DNS record pointing here. They join the collector's block below, so
+# they get its certificate handling, its `oa.js` and the same client-identity
+# hygiene as OA_COLLECTOR_HOST. Unset, the block has its one name.
 
 {
 	email {$OA_ACME_EMAIL}
@@ -89,7 +99,12 @@
 # and Caddy already does conditional requests and compression correctly. The
 # file is written into the shared `tracker` volume by the one-shot
 # `tracker-build` container.
-{$OA_COLLECTOR_HOST} {
+#
+# A site's own subdomain (OA_COLLECTOR_EXTRA_HOSTS, see the top of this file)
+# goes on this same line and nowhere else: a separate block for it would have
+# to repeat every rule below, and a block that forgot `client_identity_hygiene`
+# would let its visitors choose their own address.
+{$OA_COLLECTOR_HOST} {$OA_COLLECTOR_EXTRA_HOSTS} {
 	handle /oa.js {
 		root * /srv/tracker
 

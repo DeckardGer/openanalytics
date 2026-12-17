@@ -506,6 +506,9 @@ services:
       OA_API_HOST: ${OA_API_HOST:?set OA_API_HOST in infra/selfhost/.env}
       OA_COLLECTOR_HOST: ${OA_COLLECTOR_HOST:?set OA_COLLECTOR_HOST in infra/selfhost/.env}
       OA_REALTIME_HOST: ${OA_REALTIME_HOST:?set OA_REALTIME_HOST in infra/selfhost/.env}
+      # Optional: a site's own subdomain served as the collector too, space-
+      # separated. Empty is the default and adds nothing; see the Caddyfile.
+      OA_COLLECTOR_EXTRA_HOSTS: ${OA_COLLECTOR_EXTRA_HOSTS:-}
       OA_ACME_EMAIL: ${OA_ACME_EMAIL:?set OA_ACME_EMAIL in infra/selfhost/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
