@@ -664,7 +664,18 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke an API key. Requires the `credentials:manage` capability. */
+        /**
+         * Revoke an API key. Requires the `credentials:manage` capability.
+         * @description Revocation is immediate: the key stops resolving on the next request.
+         *
+         *     A site's last live `tracking_write` key is refused. It is the key the
+         *     tracking snippet on the site carries, and revoking it stops every page
+         *     from sending — the collector answers `SITE_NOT_FOUND` from then on. To
+         *     replace it, create a new tracking key, move the snippet to it, then
+         *     revoke the old one; that revoke is allowed, because another live
+         *     tracking key exists. "Live" is the resolver's meaning: not revoked and
+         *     not past `expires_at`.
+         */
         delete: operations["revokeSiteApiKey"];
         options?: never;
         head?: never;
@@ -13251,7 +13262,7 @@ export interface components {
          *     `message` (docs snapshot 03 §6.1).
          * @enum {string}
          */
-        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "REAUTH_REQUIRED" | "SITE_SUSPENDED" | "SITE_NOT_FOUND" | "NOT_FOUND" | "VALIDATION_FAILED" | "PAYLOAD_TOO_LARGE" | "IDEMPOTENCY_CONFLICT" | "ALREADY_MEMBER" | "ACCOUNT_DELETION_BLOCKED" | "IMPORT_IN_PROGRESS" | "IMPORT_UPLOAD_MISSING" | "IMPORT_ROLLBACK_UNAVAILABLE" | "EXPORT_IN_PROGRESS" | "EXPORT_EXPIRED" | "REVENUE_ALREADY_CONNECTED" | "REVENUE_CREDENTIAL_REJECTED" | "ADS_CREDENTIAL_REJECTED" | "SEARCH_CONSOLE_RECONNECT_REQUIRED" | "ALERT_CREDENTIAL_REJECTED" | "RATE_LIMITED" | "RANGE_TOO_LARGE" | "RESOLUTION_NOT_AVAILABLE" | "EVENT_DEFINITION_NAME_TAKEN" | "EVENT_DEFINITION_VERSION_CONFLICT" | "IMPORT_FAILED" | "PROVIDER_UNAVAILABLE" | "DATA_NOT_READY" | "SERVICE_UNAVAILABLE" | "INTERNAL_ERROR";
+        ErrorCode: "UNAUTHENTICATED" | "FORBIDDEN" | "REAUTH_REQUIRED" | "SITE_SUSPENDED" | "SITE_NOT_FOUND" | "NOT_FOUND" | "VALIDATION_FAILED" | "PAYLOAD_TOO_LARGE" | "IDEMPOTENCY_CONFLICT" | "ALREADY_MEMBER" | "ACCOUNT_DELETION_BLOCKED" | "LAST_TRACKING_KEY" | "IMPORT_IN_PROGRESS" | "IMPORT_UPLOAD_MISSING" | "IMPORT_ROLLBACK_UNAVAILABLE" | "EXPORT_IN_PROGRESS" | "EXPORT_EXPIRED" | "REVENUE_ALREADY_CONNECTED" | "REVENUE_CREDENTIAL_REJECTED" | "ADS_CREDENTIAL_REJECTED" | "SEARCH_CONSOLE_RECONNECT_REQUIRED" | "ALERT_CREDENTIAL_REJECTED" | "RATE_LIMITED" | "RANGE_TOO_LARGE" | "RESOLUTION_NOT_AVAILABLE" | "EVENT_DEFINITION_NAME_TAKEN" | "EVENT_DEFINITION_VERSION_CONFLICT" | "IMPORT_FAILED" | "PROVIDER_UNAVAILABLE" | "DATA_NOT_READY" | "SERVICE_UNAVAILABLE" | "INTERNAL_ERROR";
         ErrorEnvelope: {
             error: {
                 code: components["schemas"]["ErrorCode"];
@@ -21910,8 +21921,21 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
-            /** @description No such key on this site. */
+            /** @description No such key on this site, or it is already revoked. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `LAST_TRACKING_KEY` — this is the site's only live tracking key,
+             *     the one its tracking snippet uses. Nothing was changed.
+             *     `details.key_id` names the key.
+             */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

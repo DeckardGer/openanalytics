@@ -1357,7 +1357,10 @@ without marking the connection degraded. Subscriptions then arrive only by
 webhook, and one that existed before the webhook was added is never listed.
 
 **The webhook.** In Polar, add an endpoint at the address the Integrations
-panel shows, with the **Raw** format, and paste its secret into the panel.
+panel shows, with the **Raw** format and API version **`2026-10`**, and paste
+its secret into the panel. Every API request the worker makes names
+`2026-10` too (`polar-version`), because the payloads were read from that
+version; Polar answers an unversioned request with its newest one.
 Subscribe it to every event (anything not consumed is acknowledged and
 ignored), or exactly to these:
 

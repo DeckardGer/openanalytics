@@ -63,6 +63,7 @@ import {
   type SiteSummary,
 } from "@/lib/api";
 import { isEcbConvertible } from "@/lib/currencies";
+import { snippetTrackingKey } from "@/lib/api-keys";
 import { MOCK_KEYS, mockSiteBySlug } from "@/lib/mock";
 import { useAction, useApi } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
@@ -1090,10 +1091,9 @@ function Installation({ site }: { site: SiteSummary }) {
     site.site_id
   );
 
-  const siteKey =
-    keyList.data?.find(
-      (entry) => entry.type === "tracking_write" && entry.public_token
-    )?.public_token ?? null;
+  // The newest live one, as the API's install block reads it: never a
+  // revoked row, and a key minted to replace an old one wins.
+  const siteKey = snippetTrackingKey(keyList.data ?? [])?.public_token ?? null;
 
   // Per-panel content skeletons, pixel-matched to the bodies they stand in
   // for: code lines at the real leading-6 rhythm, notes at their 24px line

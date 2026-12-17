@@ -1207,6 +1207,16 @@ paths:
       operationId: revokeSiteApiKey
       tags: [sites]
       summary: Revoke an API key. Requires the `credentials:manage` capability.
+      description: |
+        Revocation is immediate: the key stops resolving on the next request.
+
+        A site's last live `tracking_write` key is refused. It is the key the
+        tracking snippet on the site carries, and revoking it stops every page
+        from sending — the collector answers `SITE_NOT_FOUND` from then on. To
+        replace it, create a new tracking key, move the snippet to it, then
+        revoke the old one; that revoke is allowed, because another live
+        tracking key exists. "Live" is the resolver's meaning: not revoked and
+        not past `expires_at`.
       responses:
         '204':
           description: The key is revoked and no longer resolves.
@@ -1215,7 +1225,16 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          description: No such key on this site.
+          description: No such key on this site, or it is already revoked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: |
+            `LAST_TRACKING_KEY` — this is the site's only live tracking key,
+            the one its tracking snippet uses. Nothing was changed.
+            `details.key_id` names the key.
           content:
             application/json:
               schema:
@@ -9460,6 +9479,7 @@ components:
         - IDEMPOTENCY_CONFLICT
         - ALREADY_MEMBER
         - ACCOUNT_DELETION_BLOCKED
+        - LAST_TRACKING_KEY
         - IMPORT_IN_PROGRESS
         - IMPORT_UPLOAD_MISSING
         - IMPORT_ROLLBACK_UNAVAILABLE

@@ -236,7 +236,9 @@ export const MOCK_KEYS: ApiKeySummary[] = [
   {
     id: "key_01",
     type: "tracking_write",
-    name: "Website",
+    // Unnamed, as `createSite` mints it: the keys page names it for what it
+    // is ("Tracking snippet key") rather than "Untitled key".
+    name: null,
     key_prefix: "oa_pk_7f3a",
     public_token: createdSiteFixture.tracking_key.public_token,
     // null, not an empty array: a tracking key carries no scopes at all

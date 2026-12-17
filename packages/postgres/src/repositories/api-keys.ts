@@ -311,13 +311,65 @@ export async function getLiveTrackingToken(db: Database, siteId: string): Promis
   return row?.publicToken ?? null
 }
 
-/** Revokes a key. Scoped to `siteId` so a caller authorized on one site cannot
- * revoke another site's key by id. Returns whether a live key was revoked. */
+/**
+ * What `revokeApiKey` did. A refusal names its reason, because the two are
+ * different answers to the person who asked: `not_found` is "there is no live
+ * key with that id on this site" and `last_tracking_key` is "that key is the one
+ * your tracking snippet uses".
+ */
+export type RevokeApiKeyOutcome =
+  | { readonly revoked: true }
+  | { readonly revoked: false; readonly reason: 'not_found' | 'last_tracking_key' }
+
+/**
+ * Revokes a key. Scoped to `siteId` so a caller authorized on one site cannot
+ * revoke another site's key by id.
+ *
+ * Refuses the site's last live `tracking_write` key. That key is the one the
+ * tracking snippet on the site carries, so revoking it stops all of the site's
+ * tracking — the collector answers `SITE_NOT_FOUND` from the next page load on.
+ * It happened in production: the key is minted unnamed with the site, an owner
+ * read it as clutter, and one click took the site's tracking down. Replacing it
+ * is create-then-revoke, and the revoke is allowed once another live one exists.
+ * "Live" is the resolver's meaning: not revoked and not expired.
+ *
+ * The site's live tracking keys are read `FOR UPDATE`, so two revokes racing on
+ * the site's last two keys serialize: the second one re-reads after the first
+ * commits, finds only its own key left, and is refused.
+ */
 export async function revokeApiKey(
   db: Database,
   input: { id: string; siteId: string; actorUserId?: string },
-): Promise<{ revoked: boolean }> {
+): Promise<RevokeApiKeyOutcome> {
   return db.transaction(async (tx) => {
+    const [target] = await tx
+      .select({ type: apiKeys.type })
+      .from(apiKeys)
+      .where(
+        and(eq(apiKeys.id, input.id), eq(apiKeys.siteId, input.siteId), isNull(apiKeys.revokedAt)),
+      )
+    if (!target) return { revoked: false, reason: 'not_found' } as const
+
+    if (target.type === 'tracking_write') {
+      const live = await tx
+        .select({ id: apiKeys.id })
+        .from(apiKeys)
+        .where(
+          and(
+            eq(apiKeys.siteId, input.siteId),
+            eq(apiKeys.type, 'tracking_write'),
+            isNull(apiKeys.revokedAt),
+            sql`(expires_at IS NULL OR expires_at > now())`,
+          ),
+        )
+        .for('update')
+      // An expired target stops nothing by going: only a live one is guarded.
+      const targetIsLive = live.some((row) => row.id === input.id)
+      if (targetIsLive && !live.some((row) => row.id !== input.id)) {
+        return { revoked: false, reason: 'last_tracking_key' } as const
+      }
+    }
+
     const updated = await tx
       .update(apiKeys)
       .set({ revokedAt: new Date() })
@@ -325,7 +377,7 @@ export async function revokeApiKey(
         and(eq(apiKeys.id, input.id), eq(apiKeys.siteId, input.siteId), isNull(apiKeys.revokedAt)),
       )
       .returning({ id: apiKeys.id })
-    if (updated.length === 0) return { revoked: false }
+    if (updated.length === 0) return { revoked: false, reason: 'not_found' } as const
 
     await writeAudit(tx, {
       action: 'api_key.revoked',
@@ -335,7 +387,7 @@ export async function revokeApiKey(
       targetType: 'api_key',
       targetId: input.id,
     })
-    return { revoked: true }
+    return { revoked: true } as const
   })
 }
 

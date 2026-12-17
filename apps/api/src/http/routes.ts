@@ -1434,8 +1434,21 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
       const actor = c.get('user')
       const { siteId } = c.get('membership')
       const keyId = c.req.param('key_id')
-      const { revoked } = await revokeApiKey(db, { id: keyId, siteId, actorUserId: actor.id })
-      if (!revoked) throw new ApiError('NOT_FOUND', 'No such key on this site')
+      const outcome = await revokeApiKey(db, { id: keyId, siteId, actorUserId: actor.id })
+      if (!outcome.revoked) {
+        // The site's last live tracking key is the one its snippet carries;
+        // revoking it would stop the site's tracking outright. The repository
+        // refuses it under a row lock, and this says why in words a person can
+        // act on, with its own code so the keys page can branch on it.
+        if (outcome.reason === 'last_tracking_key') {
+          throw new ApiError(
+            'LAST_TRACKING_KEY',
+            'This is the key your tracking snippet uses, and the site has no other live tracking key. To replace it, create a new tracking key, put it in the snippet, then revoke this one.',
+            { details: { key_id: keyId } },
+          )
+        }
+        throw new ApiError('NOT_FOUND', 'No such key on this site')
+      }
       return c.body(null, 204)
     },
   )
