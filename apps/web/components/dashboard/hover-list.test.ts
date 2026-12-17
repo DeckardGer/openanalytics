@@ -198,3 +198,41 @@ describe("a hover list whose rows re-order", () => {
     expect(glideEl.style.transform).toMatch(/^(none|translateY\(0px\))$/)
   })
 })
+
+describe("a hover list whose rows expand", () => {
+  it("moves the glide with its row when the row above collapses as it expands", async () => {
+    // A See all list: etsy.com is open, then en.wikipedia.org is opened under
+    // it. The one click closes etsy's pages and opens wikipedia's, the list
+    // keeps its height, and wikipedia's row moves up out of the glide.
+    host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+    const render = (open: "etsy" | "wiki") =>
+      act(() =>
+        root!.render(
+          createElement(
+            HoverList,
+            null,
+            createElement(Row, { key: "etsy" }, createElement("span", null, "etsy.com")),
+            open === "etsy" ? createElement("li", { key: "etsy-pages" }, "/shop") : null,
+            createElement(Row, { key: "wiki" }, createElement("span", null, "en.wikipedia.org")),
+            open === "wiki" ? createElement("li", { key: "wiki-pages" }, "/wiki") : null
+          )
+        )
+      )
+    render("etsy")
+    const list = host.querySelector("ul")!
+    const rows = () => [...list.querySelectorAll<HTMLElement>(":scope > li[data-hovered], :scope > li.group")]
+    const [etsy, wiki] = rows()
+    place(etsy!, list, 0, 32)
+    place(wiki!, list, 66, 32)
+    enter(wiki!)
+    place(wiki!, list, 32, 32)
+    render("wiki")
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    })
+    const glideEl = list.querySelector<HTMLElement>(":scope > [data-hover-glide]")!
+    expect(glideEl.style.transform).toBe("translateY(32px)")
+  })
+})
