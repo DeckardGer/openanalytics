@@ -2,7 +2,8 @@
 
 import type * as React from "react";
 import { BreakdownRow } from "@/components/dashboard/breakdown-row";
-import { HoverList } from "@/components/dashboard/hover-list";
+import { ModalFigures, ModalList } from "@/components/dashboard/see-all-modal";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import type { ApiResource } from "@/hooks/use-api-resource";
 import type { AdCampaignRow, AdCampaignsResponse, SiteRole } from "@/lib/api";
 import { formatMoney, formatMoneyCompact } from "@/lib/currencies";
@@ -86,7 +87,7 @@ function rowTooltip(row: AdCampaignRow, currency: string): React.ReactNode {
   );
 }
 
-/** The rows, ranked; what the card and its modal both draw. */
+/** The compact rows on the card. */
 export function AdCampaignList({
   data,
   sort,
@@ -132,5 +133,47 @@ export function AdCampaignList({
         );
       })}
     </HoverList>
+  );
+}
+
+/** The modal keeps the figures a touch screen cannot reach by hovering. */
+export function CampaignReport({
+  data,
+  sort,
+  actions,
+}: {
+  data: AdCampaignsResponse;
+  sort: CampaignSort;
+  actions: React.ReactNode;
+}) {
+  if (!data.campaigns.length) return <AdCampaignList data={data} sort={sort} />;
+  return (
+    <ModalList
+      rows={rankCampaigns(data.campaigns, sort)}
+      label="Search campaigns"
+      text={(row) => [campaignLabel(row), row.id].join(" ")}
+      actions={actions}
+    >
+      {(visible) => (
+        <HoverList className="[&>li>span]:rounded-[12px]">
+          {visible.map((row) => {
+            const spend = campaignSpend(row, data.currency);
+            const reason = roasReason(row.roas_unavailable, row.spend.currency);
+            return (
+              <HoverRow className="px-3 py-2.5" key={row.id}>
+                <p className="text-sm font-medium [overflow-wrap:anywhere]">{campaignLabel(row)}</p>
+                <ModalFigures values={{
+                  Spend: formatMoney(spend.minor, spend.currency),
+                  Revenue: formatMoney(row.revenue_minor, data.currency),
+                  Orders: row.orders,
+                  ROAS: formatRoas(row.roas),
+                }} />
+                {reason && <p className="mt-1 text-xs text-muted-foreground">{reason}</p>}
+              </HoverRow>
+            );
+          })}
+        </HoverList>
+      )}
+    </ModalList>
   );
 }

@@ -3,6 +3,7 @@
 import { ArrowDown01Icon, Location01Icon } from "hugeicons-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
+import type { ApiResource } from "@/hooks/use-api-resource";
 import {
   AnalyticsCardBody,
   breakdownShare,
@@ -15,6 +16,7 @@ import {
   useRowFilter,
 } from "@/components/dashboard/filter-context";
 import { usePublishPosterCountries } from "@/components/dashboard/poster-publishers";
+import { VisitorRanking } from "@/components/dashboard/visitor-ranking";
 import { HoverList } from "@/components/dashboard/hover-list";
 import {
   SeeAllModal,
@@ -32,7 +34,7 @@ import {
 } from "@/components/ui/squircle-card";
 import {
   getAnalyticsGeography,
-  type AnalyticsMeta,
+  type AnalyticsGeographyResponse,
   type GeographyRow,
 } from "@/lib/api";
 import { MOCK_GEOGRAPHY } from "@/lib/mock";
@@ -69,24 +71,24 @@ type FoldedPlace = {
   /** The flag the row wears — the city's country, or the country itself. */
   country: string;
   visitors: number;
+  views: number;
 };
 
 function foldCountries(items: GeographyRow[]): FoldedPlace[] {
-  const byCountry = new Map<string, number>();
+  const byCountry = new Map<string, FoldedPlace>();
   for (const row of items) {
-    byCountry.set(
-      row.country,
-      (byCountry.get(row.country) ?? 0) + row.visitors
-    );
+    const bucket = byCountry.get(row.country) ?? {
+      key: row.country,
+      country: row.country,
+      label: countryName(row.country),
+      visitors: 0,
+      views: 0,
+    };
+    bucket.visitors += row.visitors;
+    bucket.views += row.views;
+    byCountry.set(row.country, bucket);
   }
-  return [...byCountry.entries()]
-    .map(([code, visitors]) => ({
-      key: code,
-      label: "",
-      country: code,
-      visitors,
-    }))
-    .sort((a, b) => b.visitors - a.visitors);
+  return [...byCountry.values()].sort((a, b) => b.visitors - a.visitors);
 }
 
 /** City rows keep their country for the flag; nameless cities fold away —
@@ -102,8 +104,10 @@ function foldCities(items: GeographyRow[]): FoldedPlace[] {
       label: city,
       country: row.country,
       visitors: 0,
+      views: 0,
     };
     bucket.visitors += row.visitors;
+    bucket.views += row.views;
     byCity.set(key, bucket);
   }
   return [...byCity.values()].sort((a, b) => b.visitors - a.visitors);
@@ -243,11 +247,7 @@ export function LocationsCard() {
                             />
                           }
                           key={place.key}
-                          name={
-                            view === "countries"
-                              ? countryName(place.country)
-                              : place.label
-                          }
+                          name={place.label}
                           // The filter takes what the session entry stores:
                           // the ISO code for a country, the raw city string
                           // for a city, never the display name.
@@ -273,9 +273,9 @@ export function LocationsCard() {
     <AnimatePresence>
       {open && (
         <LocationsModal
-          items={resource.status === "ready" ? resource.data.items : null}
-          meta={resource.status === "ready" ? resource.data.meta : null}
+          resource={resource}
           view={view}
+          onView={setView}
           onClose={() => setOpen(false)}
         />
       )}
@@ -286,17 +286,20 @@ export function LocationsCard() {
 
 /** The whole ranking of the cut the card is on, in the vertical shell. */
 function LocationsModal({
-  items,
-  meta,
+  resource,
   view,
+  onView,
   onClose,
 }: {
-  items: GeographyRow[] | null;
-  meta: AnalyticsMeta | null;
+  resource: ApiResource<AnalyticsGeographyResponse>;
   view: LocationView;
+  onView: (view: LocationView) => void;
   onClose: () => void;
 }) {
+  const items = resource.status === "ready" ? resource.data.items : null;
+  const meta = resource.status === "ready" ? resource.data.meta : null;
   const intervalLabel = useIntervalLabel();
+  const rowFilter = useRowFilter();
   const current = VIEWS.find((entry) => entry.id === view) ?? VIEWS[0];
   const places =
     items === null
@@ -304,16 +307,14 @@ function LocationsModal({
       : view === "countries"
         ? foldCountries(items)
         : foldCities(items);
-  const share = breakdownShare(
-    places === null ? [] : places.map((place) => place.visitors),
-    meta?.truncated ?? false
-  );
-  const bar = trafficBars(places === null ? [] : places.map((place) => place.visitors));
+
 
   return (
     <SeeAllModal
-      title={current.label}
-      subtitle={`Where your visitors are · ${intervalLabel}`}
+      resource={resource}
+      title="Locations"
+      sections={{ options: VIEWS, value: view, onChange: onView }}
+      subtitle={`Visitors by location · ${intervalLabel}`}
       onClose={onClose}
     >
       {places === null ? (
@@ -332,23 +333,22 @@ function LocationsModal({
               meta={meta}
             />
           ) : null}
-          {/* the shared white glide, rounded for the grey band */}
-          <HoverList className="[&>li>span]:rounded-[10px]">
-            {places.map((place) => (
-              <BreakdownRow
-                icon={<FlagIcon code={place.country} className="size-4" />}
-                key={place.key}
-                name={
-                  view === "countries"
-                    ? countryName(place.country)
-                    : place.label
-                }
-                bar={bar(place.visitors)}
-                pct={share(place.visitors)}
-                value={place.visitors.toLocaleString("en-US")}
-              />
-            ))}
-          </HoverList>
+          <VisitorRanking
+            label={current.label}
+            truncated={meta?.truncated ?? false}
+            rows={places.map((place) => ({
+              id: place.key,
+              name: place.label,
+              description: view === "cities" ? countryName(place.country) : undefined,
+              icon: <FlagIcon code={place.country} className="size-4" />,
+              visitors: place.visitors,
+              views: place.views,
+              onSelect: rowFilter(
+                view === "countries" ? "country" : "city",
+                view === "countries" ? place.country : place.label
+              ),
+            }))}
+          />
         </>
       )}
     </SeeAllModal>

@@ -12,6 +12,7 @@ import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import { UnfilteredBadge } from "@/components/dashboard/filter-context";
 import { HoverList } from "@/components/dashboard/hover-list";
 import {
+  ModalList,
   SeeAllModal,
   SeeAllSkeleton,
   useIntervalLabel,
@@ -188,6 +189,7 @@ function CrawlerRows({
             icon={companyMark(row)}
             key={row.crawler}
             name={row.token}
+            wrapName={rounded}
             pct={share(row.hits)}
             tooltip={
               <span className="block max-w-64 text-xs leading-5">
@@ -425,7 +427,8 @@ export function AiCrawlersCard() {
       <AnimatePresence>
         {open && (
           <AiCrawlersModal
-            initialTab={tab}
+            tab={tab}
+            onTab={setPicked}
             onClose={() => setOpen(false)}
             summary={resource}
           />
@@ -620,16 +623,17 @@ function SectionResource<T>({
 
 function AiCrawlersModal({
   summary,
-  initialTab,
+  tab,
+  onTab,
   onClose,
 }: {
   /** The card's own read, shown while the reader stays on the default view. */
   summary: ApiResource<CrawlersResponse>;
-  initialTab: CrawlerTab;
+  tab: CrawlerTab;
+  onTab: (tab: CrawlerTab) => void;
   onClose: () => void;
 }) {
   const intervalLabel = useIntervalLabel();
-  const [tab, setTab] = React.useState<CrawlerTab>(initialTab);
   const [spoofed, setSpoofed] = React.useState(false);
   const verdicts = spoofed ? VERDICTS_SPOOFED : VERDICTS_DEFAULT;
 
@@ -699,15 +703,18 @@ function AiCrawlersModal({
 
   return (
     <SeeAllModal
+      resource={active}
+      sections={unconnected ? undefined : {
+        value: tab,
+        onChange: onTab,
+        options: CRAWLER_TABS.map((entry) => ({
+          ...entry,
+          count: data?.totals.by_purpose[entry.id],
+        })),
+      }}
       header={
         unconnected ? undefined : (
           <div className="flex flex-col gap-2.5">
-            <PurposeTabs
-              className="-ml-1 flex-wrap"
-              onChange={setTab}
-              tab={tab}
-              totals={data?.totals.by_purpose ?? null}
-            />
             <p className="text-xs leading-5 text-muted-foreground">{blurb}</p>
             {base !== null && base.totals.spoofed_hits > 0 ? (
               <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl bg-[#f6f6f6] px-3 py-2">
@@ -733,9 +740,7 @@ function AiCrawlersModal({
       subtitle={subtitle}
       title="AI crawlers"
     >
-      {summary.status === "error" ? (
-        <ApiErrorPanel error={summary.error} onRetry={summary.retry} />
-      ) : unconnected ? (
+      {unconnected ? (
         <CrawlerSetup compact={false} />
       ) : data === null || series === null || rows === null ? (
         <SeeAllSkeleton />
@@ -816,61 +821,71 @@ function AiCrawlersModal({
 function PageRows({ items }: { items: CrawlerPagesResponse["items"] }) {
   const bar = trafficBars(items.map((item) => item.hits));
   return (
-    <HoverList className="[&>li>span]:rounded-[10px]">
-      {items.map((item) => (
-        <BreakdownRow
-          bar={bar(item.hits)}
-          key={item.path}
-          name={item.path}
-          tooltip={
-            <span className="block max-w-64 text-xs leading-5">
-              {item.crawlers === 1
-                ? "1 crawler"
-                : `${item.crawlers.toLocaleString("en-US")} crawlers`}
-              {item.error_hits > 0
-                ? ` · ${item.error_hits.toLocaleString("en-US")} answered with an error`
-                : ""}
-            </span>
-          }
-          trailing={
-            item.error_hits > 0 ? (
-              <span className="rounded-full bg-destructive/10 px-1.5 text-[11px] tabular-nums text-destructive-foreground">
-                {item.error_hits.toLocaleString("en-US")} err
-              </span>
-            ) : undefined
-          }
-          value={item.hits.toLocaleString("en-US")}
-        />
-      ))}
-    </HoverList>
+    <ModalList rows={items} label="Search crawled pages" text={(item) => item.path}>
+      {(visible) => (
+        <HoverList className="[&>li>span]:rounded-[10px]">
+          {visible.map((item) => (
+            <BreakdownRow
+              bar={bar(item.hits)}
+              key={item.path}
+              name={item.path}
+              wrapName
+              tooltip={
+                <span className="block max-w-64 text-xs leading-5">
+                  {item.crawlers === 1
+                    ? "1 crawler"
+                    : `${item.crawlers.toLocaleString("en-US")} crawlers`}
+                  {item.error_hits > 0
+                    ? ` · ${item.error_hits.toLocaleString("en-US")} answered with an error`
+                    : ""}
+                </span>
+              }
+              trailing={
+                item.error_hits > 0 ? (
+                  <span className="rounded-full bg-destructive/10 px-1.5 text-[11px] tabular-nums text-destructive-foreground">
+                    {item.error_hits.toLocaleString("en-US")} err
+                  </span>
+                ) : undefined
+              }
+              value={item.hits.toLocaleString("en-US")}
+            />
+          ))}
+        </HoverList>
+      )}
+    </ModalList>
   );
 }
 
 function ReferralRows({ items }: { items: CrawlerReferralsResponse["items"] }) {
   const bar = trafficBars(items.map((item) => item.crawler_hits));
   return (
-    <HoverList className="[&>li>span]:rounded-[10px]">
-      {items.map((item) => (
-        <BreakdownRow
-          bar={bar(item.crawler_hits)}
-          icon={companyMark(item)}
-          key={`${item.company}\u0000${item.path}`}
-          name={item.path}
-          tooltip={
-            <span className="block max-w-64 text-xs leading-5">
-              {item.company_name}: {hitsLabel(item.crawler_hits)},{" "}
-              {item.referred_visitors.toLocaleString("en-US")}{" "}
-              {item.referred_visitors === 1 ? "visitor" : "visitors"} sent
-            </span>
-          }
-          trailing={
-            <span className="w-12 text-right text-sm tabular-nums text-success-foreground">
-              {item.referred_visitors.toLocaleString("en-US")}
-            </span>
-          }
-          value={item.crawler_hits.toLocaleString("en-US")}
-        />
-      ))}
-    </HoverList>
+    <ModalList rows={items} label="Search pages or companies" text={(item) => [item.path, item.company_name].join(" ")}>
+      {(visible) => (
+        <HoverList className="[&>li>span]:rounded-[10px]">
+          {visible.map((item) => (
+            <BreakdownRow
+              bar={bar(item.crawler_hits)}
+              icon={companyMark(item)}
+              key={`${item.company}\u0000${item.path}`}
+              name={item.path}
+              wrapName
+              tooltip={
+                <span className="block max-w-64 text-xs leading-5">
+                  {item.company_name}: {hitsLabel(item.crawler_hits)},{" "}
+                  {item.referred_visitors.toLocaleString("en-US")}{" "}
+                  {item.referred_visitors === 1 ? "visitor" : "visitors"} sent
+                </span>
+              }
+              trailing={
+                <span className="w-12 text-right text-sm tabular-nums text-success-foreground">
+                  {item.referred_visitors.toLocaleString("en-US")}
+                </span>
+              }
+              value={item.crawler_hits.toLocaleString("en-US")}
+            />
+          ))}
+        </HoverList>
+      )}
+    </ModalList>
   );
 }

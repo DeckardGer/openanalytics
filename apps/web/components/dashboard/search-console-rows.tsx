@@ -1,8 +1,9 @@
 "use client";
 
-import type * as React from "react";
+import * as React from "react";
 import { BreakdownRow } from "@/components/dashboard/breakdown-row";
-import { HoverList } from "@/components/dashboard/hover-list";
+import { ModalFigures, ModalList } from "@/components/dashboard/see-all-modal";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import type { ApiResource } from "@/hooks/use-api-resource";
 import type {
   SearchConsoleDimension,
@@ -209,41 +210,105 @@ export function SearchConsoleLandingList({
   );
 }
 
-/** The full table the See all modal draws: every measure, one column each. */
+const MEASURES = [
+  { key: "clicks", label: "Clicks" },
+  { key: "impressions", label: "Impressions" },
+  { key: "ctr", label: "CTR" },
+  { key: "position", label: "Position" },
+] as const;
+
+type Measure = (typeof MEASURES)[number]["key"];
+
+/** Keep the query legible even when Compare adds a second click figure. */
 export function SearchConsoleTable({ data }: { data: SearchConsoleReportResponse }) {
+  const [sort, setSort] = React.useState<Measure>("clicks");
+  if (!data.rows.length) return <Empty>{emptyText(data.connection?.synced_through)}</Empty>;
+  const ranked = [...data.rows].sort((a, b) => {
+    const left = a[sort];
+    const right = b[sort];
+    if (left === null || right === null) return Number(left === null) - Number(right === null);
+    return sort === "position" ? left - right : right - left;
+  });
   return (
-    <table className="w-full text-sm">
-      <thead className="text-xs text-muted-foreground">
-        <tr>
-          <th className="px-3 py-1.5 text-left font-medium">
-            {data.dimension === "query" ? "Query" : data.dimension === "page" ? "Page" : "Key"}
-          </th>
-          <th className="px-2 py-1.5 text-right font-medium">Clicks</th>
-          <th className="px-2 py-1.5 text-right font-medium">Impressions</th>
-          <th className="px-2 py-1.5 text-right font-medium">CTR</th>
-          <th className="px-3 py-1.5 text-right font-medium">Position</th>
-        </tr>
-      </thead>
-      <tbody className="tabular-nums">
-        {data.rows.map((row) => (
-          <tr className="border-t border-border/60" key={row.key}>
-            <td className="max-w-0 truncate px-3 py-1.5" title={row.key}>
-              {searchConsoleRowLabel(data.dimension, row.key)}
-            </td>
-            <td className="px-2 py-1.5 text-right">
-              {formatCount(row.clicks)}
-              {row.previous !== null ? (
-                <span className="ml-1 text-xs text-muted-foreground">
-                  {formatChange(clicksChange(row, row.previous)) ?? ""}
-                </span>
-              ) : null}
-            </td>
-            <td className="px-2 py-1.5 text-right">{formatCount(row.impressions)}</td>
-            <td className="px-2 py-1.5 text-right">{formatCtr(row.ctr)}</td>
-            <td className="px-3 py-1.5 text-right">{formatPosition(row.position)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <ModalList
+      rows={ranked}
+      label={data.dimension === "query" ? "Search queries" : "Search pages"}
+      text={(row) => row.key}
+    >
+      {(visible) => (
+        <>
+          <div className="grid grid-cols-[1fr_1.35fr_1fr_1fr] px-2 text-xs text-muted-foreground">
+            {MEASURES.map(({ key, label }) => (
+              <button
+                aria-pressed={sort === key}
+                className="cursor-pointer rounded-lg py-2 font-medium outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-black/5 aria-pressed:text-foreground"
+                key={key}
+                onClick={() => setSort(key)}
+                title={key === "position" ? "Best position first" : "Highest first"}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <HoverList className="[&>li>span]:rounded-[12px]">
+            {visible.map((row) => (
+              <HoverRow className="px-2 py-2 text-sm" key={row.key}>
+                <div className="px-1 font-medium [overflow-wrap:anywhere]" title={row.key}>
+                  {searchConsoleRowLabel(data.dimension, row.key)}
+                </div>
+                <div className="mt-1 grid grid-cols-[1fr_1.35fr_1fr_1fr] text-center tabular-nums text-foreground/75">
+                  <span>
+                    {formatCount(row.clicks)}
+                    {row.previous !== null && (
+                      <span className="block text-xs text-muted-foreground">
+                        {formatChange(clicksChange(row, row.previous))}
+                      </span>
+                    )}
+                  </span>
+                  <span>{formatCount(row.impressions)}</span>
+                  <span>{formatCtr(row.ctr)}</span>
+                  <span>{formatPosition(row.position)}</span>
+                </div>
+              </HoverRow>
+            ))}
+          </HoverList>
+        </>
+      )}
+    </ModalList>
+  );
+}
+
+export function SearchLandingTable({ data }: { data: SearchConsoleLandingPagesResponse }) {
+  if (!data.rows.length) return <Empty>{emptyText(data.connection?.synced_through)}</Empty>;
+  return (
+    <>
+      {!data.visitors_available && (
+        <p className="px-3 pb-2 text-xs text-muted-foreground">
+          Entry visitors are available for ranges of 92 days or less.
+        </p>
+      )}
+      <ModalList rows={data.rows} label="Search landing pages" text={(row) => row.path}>
+        {(visible) => (
+          <HoverList className="[&>li>span]:rounded-[12px]">
+            {visible.map((row) => (
+              <HoverRow className="px-3 py-2.5" key={row.path}>
+                <p className="text-sm font-medium [overflow-wrap:anywhere]">{row.path}</p>
+                <ModalFigures values={{
+                  Clicks: formatCount(row.clicks),
+                  Visitors: row.visitors === null ? "—" : formatCount(row.visitors),
+                  Revenue: row.revenue_minor === null ? undefined : formatMoney(row.revenue_minor, data.currency),
+                  Orders: row.orders ?? undefined,
+                }} />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {formatCount(row.impressions)} impressions · {formatCtr(row.ctr)} CTR · Position {formatPosition(row.position)}
+                  {row.urls > 1 && ` · ${row.urls} URLs`}
+                </p>
+              </HoverRow>
+            ))}
+          </HoverList>
+        )}
+      </ModalList>
+    </>
   );
 }

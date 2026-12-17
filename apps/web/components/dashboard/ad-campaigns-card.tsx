@@ -7,6 +7,7 @@ import { UnfilteredBadge } from "@/components/dashboard/filter-context";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import {
   AdCampaignList,
+  CampaignReport,
   adCampaignsTitleFigure,
   adCampaignsVisibility,
 } from "@/components/dashboard/ad-campaign-rows";
@@ -20,7 +21,7 @@ import {
 import { useSiteSummary } from "@/components/dashboard/site-summary-context";
 import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { SquircleCard, SquircleCardScroll } from "@/components/ui/squircle-card";
-import { useApiResource } from "@/hooks/use-api-resource";
+import { useApiResource, type ApiResource } from "@/hooks/use-api-resource";
 import { LIVE_API, metaAds, type AdCampaignsResponse } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
 import { formatRoas, roasReason, type CampaignSort } from "@/lib/meta-ads";
@@ -154,7 +155,12 @@ export function AdCampaignsCard() {
 
       <AnimatePresence>
         {open ? (
-          <AdCampaignsModal data={data} onClose={() => setOpen(false)} sort={sort} />
+          <AdCampaignsModal
+            resource={resource}
+            onClose={() => setOpen(false)}
+            sort={sort}
+            onSort={setSort}
+          />
         ) : null}
       </AnimatePresence>
     </>
@@ -163,14 +169,17 @@ export function AdCampaignsCard() {
 
 /** Every campaign, with the totals and the spend nothing matched. */
 function AdCampaignsModal({
-  data,
+  resource,
   sort,
+  onSort,
   onClose,
 }: {
-  data: AdCampaignsResponse | null;
+  resource: ApiResource<AdCampaignsResponse>;
+  onSort: (sort: CampaignSort) => void;
   sort: CampaignSort;
   onClose: () => void;
 }) {
+  const data = resource.status === "ready" ? resource.data : null;
   const intervalLabel = useIntervalLabel();
   const subtitle =
     data === null
@@ -190,12 +199,29 @@ function AdCampaignsModal({
           .join(" · ");
   const unmatched = data?.unmatched;
   return (
-    <SeeAllModal onClose={onClose} subtitle={subtitle} title="Ad campaigns">
+    <SeeAllModal resource={resource} onClose={onClose} subtitle={subtitle} title="Ad campaigns">
       {data === null ? (
         <SeeAllSkeleton />
       ) : (
         <div className="flex flex-col gap-2">
-          <AdCampaignList className="[&>li>span]:rounded-[10px]" data={data} sort={sort} />
+          {data.connection?.status === "needs_reconnect" && (
+            <p className="px-3 text-xs text-warning-foreground">Syncing stopped. Reconnect Meta in Settings under Integrations.</p>
+          )}
+          <CampaignReport
+            data={data}
+            sort={sort}
+            actions={
+              <RowSortToggle
+                onSort={(next) => onSort(next === "visitors" ? "spend" : "roas")}
+                revenueLabel="ROAS"
+                sort={sort === "spend" ? "visitors" : "revenue"}
+                trafficLabel="Spend"
+              />
+            }
+          />
+          <p className="px-3 text-xs leading-5 text-muted-foreground">
+            ROAS is attributed revenue divided by ad spend.
+          </p>
           {unmatched !== undefined && unmatched.campaigns > 0 ? (
             <p className="px-3 pb-2 text-xs leading-5 text-muted-foreground">
               {formatMoney(

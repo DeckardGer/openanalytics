@@ -180,6 +180,7 @@ export function CustomEventsCard() {
       <AnimatePresence>
         {open && (
           <CustomEventsModal
+            resource={resource}
             events={resource.status === "ready" ? resource.data.items : null}
             onClose={() => setOpen(false)}
           />

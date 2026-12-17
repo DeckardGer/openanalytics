@@ -7,12 +7,14 @@ import { useParams } from "next/navigation";
 import * as React from "react";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
+  ModalList,
   SeeAllModal,
   SeeAllSkeleton,
   useIntervalLabel,
 } from "@/components/dashboard/see-all-modal";
 import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { RowBar } from "@/components/dashboard/row-bar";
+import type { ApiResource } from "@/hooks/use-api-resource";
 import type { CustomEventRow } from "@/lib/api";
 import { trafficBars, type BarSegment } from "@/lib/row-bars";
 import { cn } from "@/lib/utils";
@@ -59,7 +61,7 @@ function SnippetRow({ caption, snippet }: { caption: string; snippet: string }) 
       <span className="shrink-0 text-[11px] font-medium text-muted-foreground/70">
         {caption}
       </span>
-      <code className="min-w-0 flex-1 truncate font-mono text-xs">
+      <code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]">
         {snippet}
       </code>
       <CopyButton label={`Copy ${caption} snippet`} text={snippet} />
@@ -69,10 +71,12 @@ function SnippetRow({ caption, snippet }: { caption: string; snippet: string }) 
 
 export function CustomEventsModal({
   events,
+  resource,
   onClose,
 }: {
   /** The card's range-scoped read; null while it is still on its way. */
   events: CustomEventRow[] | null;
+  resource?: ApiResource<unknown>;
   onClose: () => void;
 }) {
   const [expanded, setExpanded] = React.useState<string | null>(null);
@@ -83,6 +87,7 @@ export function CustomEventsModal({
 
   return (
     <SeeAllModal
+      resource={resource}
       title="Custom events"
       subtitle={`Everything your site tracked · ${intervalLabel}`}
       header={
@@ -123,38 +128,45 @@ export function CustomEventsModal({
           </p>
         </div>
       ) : (
-        <div>
-          {/* column captions — once, not per row */}
-          <div className="flex items-center justify-between gap-4 px-3 pb-1.5">
-            <span className="text-xs font-medium text-muted-foreground/70">
-              Event
-            </span>
-            <span className="flex items-baseline gap-2 pr-9">
-              <span className="w-14 text-right text-xs font-medium text-muted-foreground/70">
-                Events
-              </span>
-              <span className="w-14 text-right text-xs font-medium text-muted-foreground/70">
-                Visitors
-              </span>
-            </span>
-          </div>
-          {/* the shared white glide, rounded like the rows */}
-          <HoverList className="[&>li>span]:rounded-[14px]">
-            {events.map((row) => (
-              <EventRow
-                bar={bar(row.events)}
-                key={`${row.event_name}-${row.event_type}`}
-                row={row}
-                expanded={expanded === row.event_name}
-                onToggle={() =>
-                  setExpanded((current) =>
-                    current === row.event_name ? null : row.event_name
-                  )
-                }
-              />
-            ))}
-          </HoverList>
-        </div>
+        <ModalList
+          rows={events}
+          label="Search events"
+          text={(row) => [row.display_name, row.event_name].join(" ")}
+        >
+          {(visible) => (
+            <div>
+              {/* column captions — once, not per row */}
+              <div className="flex items-center justify-between gap-4 px-3 pb-1.5">
+                <span className="text-xs font-medium text-muted-foreground/70">
+                  Event
+                </span>
+                <span className="flex items-baseline gap-2 pr-9">
+                  <span className="w-14 text-right text-xs font-medium text-muted-foreground/70">
+                    Events
+                  </span>
+                  <span className="w-14 text-right text-xs font-medium text-muted-foreground/70">
+                    Visitors
+                  </span>
+                </span>
+              </div>
+              {/* the shared white glide, rounded like the rows */}
+              <HoverList className="[&>li>span]:rounded-[14px]">
+                {visible.map((row) => {
+                  const id = `${row.event_type}:${row.event_name}`;
+                  return (
+                    <EventRow
+                      bar={bar(row.events)}
+                      key={id}
+                      row={row}
+                      expanded={expanded === id}
+                      onToggle={() => setExpanded((current) => current === id ? null : id)}
+                    />
+                  );
+                })}
+              </HoverList>
+            </div>
+          )}
+        </ModalList>
       )}
     </SeeAllModal>
   );
@@ -184,7 +196,7 @@ function LastSeen({ at, path }: { at: string | null; path: string | null }) {
       {path !== null ? (
         <>
           {" on "}
-          <span className="font-mono text-foreground">{path}</span>
+          <span className="font-mono text-foreground [overflow-wrap:anywhere]">{path}</span>
         </>
       ) : null}
     </p>
@@ -207,7 +219,7 @@ function SampleProperties({ properties }: { properties: unknown }) {
     <div className="flex flex-wrap gap-1">
       {entries.map(([key, value]) => (
         <span
-          className="inline-flex items-center gap-1 rounded-md bg-black/5 px-1.5 py-0.5 font-mono text-[11px]"
+          className="inline-flex max-w-full items-center gap-1 rounded-md [overflow-wrap:anywhere] bg-black/5 px-1.5 py-0.5 font-mono text-[11px]"
           key={key}
         >
           <span className="text-muted-foreground">{key}</span>
@@ -245,12 +257,12 @@ function EventRow({
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="relative flex w-full cursor-pointer select-none items-center justify-between gap-4 rounded-[14px] px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative flex w-full cursor-pointer select-none items-center justify-between gap-2 rounded-[14px] px-3 max-sm:flex-col max-sm:items-stretch py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <RowBar className="right-3 left-3" segments={bar} />
           <span className="relative min-w-0 flex-1">
-            <span className="flex items-center gap-2">
-              <span className="truncate text-sm font-medium">
+            <span className="flex flex-wrap items-center gap-1.5">
+              <span className="text-sm font-medium [overflow-wrap:anywhere]">
                 {row.display_name ?? row.event_name}
               </span>
               {row.event_type === "conversion" ? (
@@ -262,12 +274,12 @@ function EventRow({
             {/* The raw tracked name, when a definition renamed it — otherwise
                 the title already says it. */}
             {row.display_name !== null ? (
-              <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground/70">
+              <span className="mt-0.5 block [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground/70">
                 {row.event_name}
               </span>
             ) : null}
           </span>
-          <span className="relative flex items-center gap-2">
+          <span className="relative flex items-center justify-end gap-2">
             <span className="flex items-baseline gap-2">
               <span
                 className="w-14 text-right text-sm tabular-nums text-foreground/80"
@@ -296,32 +308,13 @@ function EventRow({
 
         {expanded ? (
           <div className="flex flex-col gap-2 px-3 pb-3 pt-0.5">
-            <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
-              <span className="text-muted-foreground">
-                Events{" "}
-                <span className="font-medium tabular-nums text-foreground">
-                  {row.events.toLocaleString("en-US")}
-                </span>
-              </span>
-              <span className="text-muted-foreground">
-                Visitors{" "}
-                <span className="font-medium tabular-nums text-foreground">
-                  {row.visitors.toLocaleString("en-US")}
-                </span>
-              </span>
-              {/* Billable differs from total only when test-mode traffic is in
-                  the range — worth a number exactly then. */}
-              {row.billable_events !== row.events ? (
-                <span className="text-muted-foreground">
-                  Billable{" "}
-                  <span className="font-medium tabular-nums text-foreground">
-                    {row.billable_events.toLocaleString("en-US")}
-                  </span>
-                </span>
-              ) : null}
-            </div>
+            {row.billable_events !== row.events && (
+              <p className="text-xs text-muted-foreground">
+                Billable {row.billable_events.toLocaleString("en-US")}
+              </p>
+            )}
             {row.display_template !== null ? (
-              <p className="truncate font-mono text-xs text-muted-foreground/70">
+              <p className="font-mono text-xs [overflow-wrap:anywhere] text-muted-foreground/70">
                 {row.display_template}
               </p>
             ) : null}

@@ -72,3 +72,13 @@ describe("the Custom events See all", () => {
     expect(row.getAttribute("data-hovered")).toBeNull();
   });
 });
+
+it("only expands the selected event when a conversion shares its raw name", () => {
+  const conversion = MOCK_CUSTOM_EVENTS.items[0]!;
+  act(() => root.render(createElement(CustomEventsModal, {
+    events: [conversion, { ...conversion, event_type: "custom" }],
+    onClose: () => {},
+  })));
+  act(() => rowButtons()[0]!.click());
+  expect(rowButtons().map((button) => button.getAttribute("aria-expanded"))).toEqual(["true", "false"]);
+});
