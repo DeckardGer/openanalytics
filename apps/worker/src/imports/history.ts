@@ -1,5 +1,10 @@
-import { createHmac } from 'node:crypto'
+import { toAttributionRow } from '../revenue/attribute.ts'
+import { createHash, createHmac } from 'node:crypto'
 import {
+  revenueJourneyOf,
+  REVENUE_ATTRIBUTION_MODEL_VERSION,
+  REVENUE_ATTRIBUTION_WINDOW_DAYS,
+  REVENUE_JOURNEY_MAX_TOUCHPOINTS,
   DEFAULT_SESSION_CONFIG,
   IDENTITY_DERIVATION_VERSION,
   normalizeUserAgentLabels,
@@ -15,7 +20,12 @@ import {
   type ImportRunSummary,
 } from '@openanalytics/domain'
 import type { ImportedAggregatesWriter } from '@openanalytics/clickhouse'
-import { recordStagingProgress } from '@openanalytics/postgres'
+import {
+  stageHistoryEmails,
+  countHistoryEmails,
+  type HistoryEmail,
+  recordStagingProgress,
+} from '@openanalytics/postgres'
 import type { JobExecutorContext } from '../jobs/runner.ts'
 
 function invalid(): never {
@@ -80,6 +90,8 @@ export function reconstruct(
     const start = stamp(first.at)
     sessions.push({
       ...base,
+      utm_content: row.content,
+      utm_term: row.term,
       session_id: hash('session:' + first.at),
       session_hint: hint,
       session_hints: [hint],
@@ -153,6 +165,55 @@ export function reconstruct(
   return { sessions, events, joined: alias !== undefined }
 }
 
+type Sessions = ReturnType<typeof reconstruct>['sessions']
+
+function historyCredit(sessions: Sessions, objectId: string, paid: number) {
+  const from = paid - REVENUE_ATTRIBUTION_WINDOW_DAYS * 86400000
+  const touches = sessions.flatMap((s) => {
+    const sessionStartMs = Date.parse(s.session_start.replace(' ', 'T') + 'Z')
+    if (sessionStartMs < from || sessionStartMs > paid) return []
+    return [
+      {
+        sessionStartMs,
+        sessionId: s.session_id,
+        userId: s.user_id,
+        anonymousId: s.anonymous_id,
+        referrerDomain: s.referrer_domain,
+        utmSource: s.utm_source,
+        utmMedium: s.utm_medium,
+        utmCampaign: s.utm_campaign,
+        utmContent: s.utm_content,
+        utmTerm: s.utm_term,
+        entryPagePath: s.entry_page_path,
+      },
+    ]
+  })
+  if (!touches.length) return null
+  const first = sessions[0]!
+  return {
+    import_run_id: first.import_run_id,
+    ...toAttributionRow({
+      siteId: first.site_id,
+      computedAtMs: paid,
+      attribution: {
+        ...revenueJourneyOf(touches, REVENUE_JOURNEY_MAX_TOUCHPOINTS),
+        provider: 'polar',
+        objectId,
+        occurredAtMs: paid,
+        version: 1,
+        subscriptionId: '',
+        matchedVia: 'import',
+        confidence: 'linked',
+        identityScope: first.user_id ? 'identified' : 'anonymous_stable',
+        userId: first.user_id,
+        visitorId: first.visitor_id,
+        modelVersion: REVENUE_ATTRIBUTION_MODEL_VERSION,
+        windowDays: REVENUE_ATTRIBUTION_WINDOW_DAYS,
+      },
+    }),
+  }
+}
+
 export async function stageHistory(input: {
   aliases: ReadonlyMap<string, string>
   lines: AsyncIterable<string>
@@ -174,6 +235,11 @@ export async function stageHistory(input: {
     events: [],
     sessions: [],
   }
+  const orders = new Map<string, Sessions>()
+  const seenOrders = new Set<string>()
+  let paymentChunk = 0
+  const emails: HistoryEmail[] = []
+  let hasEmails = false
   let bytes = 0,
     from = '',
     start = 0,
@@ -201,6 +267,37 @@ export async function stageHistory(input: {
       }
       batch[report] = []
     }
+    if (orders.size) {
+      if (!writer.readHistoryOrders || !writer.countHistoryCredits)
+        throw new ImportRunFailure('adapter_unavailable', 'Missing history payment reader')
+      const chunk = paymentChunk++
+      if (chunk >= (progress['attributions'] ?? 0)) {
+        const live = await writer.readHistoryOrders(siteId, [...orders.keys()])
+        const rows = []
+        for (const [digest, sessions] of orders) {
+          const charge = live.get(digest)
+          if (!charge || Number(charge.paid) < start || Number(charge.paid) >= end) continue
+          const row = historyCredit(sessions, charge.object_id, Number(charge.paid))
+          if (row) rows.push(row)
+        }
+        if (rows.length)
+          await writer.insertHistory!({
+            report: 'attributions',
+            rows,
+            insertDeduplicationToken: runId + ':attributions:' + chunk,
+          })
+        await recordStagingProgress(job.db, {
+          importRunId: runId,
+          report: 'attributions',
+          nextChunk: chunk + 1,
+        })
+      }
+      orders.clear()
+    }
+    if (emails.length) {
+      await stageHistoryEmails(job.db, siteId, runId, emails)
+      emails.length = 0
+    }
     bytes = 0
     return true
   }
@@ -226,6 +323,23 @@ export async function stageHistory(input: {
       days.add(day)
     }
     const data = reconstruct(row, siteId, runId, key!, input.aliases)
+    for (const payment of row.payments ?? []) {
+      if (payment.at < start || payment.at >= end) invalid()
+      if (payment.provider !== 'polar') continue
+      const digest = createHash('sha256').update(payment.providerRefId).digest('hex')
+      // Match the exporter even when a repeated order spans flushes or a retry.
+      if (seenOrders.has(digest)) continue
+      seenOrders.add(digest)
+      orders.set(digest, data.sessions)
+    }
+    if (row.email && row.user) {
+      hasEmails = true
+      emails.push({
+        identityHash: data.sessions[0]!.user_id,
+        email: row.email,
+        seenAt: new Date(previous),
+      })
+    }
     if (data.joined) joined++
     for (const event of data.events) batch.events.push(event)
     for (const session of data.sessions) batch.sessions.push(session)
@@ -273,6 +387,10 @@ export async function stageHistory(input: {
   return {
     reports,
     monthly,
+    payments_to_credit: paymentChunk
+      ? await writer.countHistoryCredits!(siteId, runId, stamp(end))
+      : 0,
+    emails_to_file: hasEmails ? await countHistoryEmails(job.db, siteId, runId) : 0,
     joined_visitors: joined,
     total_rows: reports.events.rows + reports.sessions.rows,
     date_range: { from, to: new Date(Date.parse(cutover) - 86400000).toISOString().slice(0, 10) },

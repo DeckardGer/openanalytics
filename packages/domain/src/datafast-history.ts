@@ -1,10 +1,11 @@
+import { normalizeCustomerEmail } from './customer-email.ts'
 import { scrubImportDimension } from './import-adapter.ts'
 import { isIP } from 'node:net'
 import { z } from 'zod'
 import { redactSensitiveText, PII_REDACTED } from './event-sanitize.ts'
 
 // Validate again at the worker boundary. The ZIP is operator-supplied, and
-// only the external id (immediately hashed) may contain identifying text.
+// private contact and payment fields must never be spread into analytics rows.
 export function historyLabel(value: string): string {
   return value
     .split('/')
@@ -45,8 +46,19 @@ const event = z
   })
   .refine((e) => Boolean(e.path) !== Boolean(e.goal))
   .refine((e) => !e.conversion || Boolean(e.goal))
+export const historyPayment = z.strictObject({
+  provider: z
+    .string()
+    .regex(/^[a-z0-9_-]{1,40}$/i)
+    .toLowerCase(),
+  providerRefId: z.string().max(255).regex(/\S/),
+  at: z.number().int().positive(),
+})
+
 export const historyVisitor = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{64}$/),
+  payments: z.array(historyPayment).max(100000).optional(),
+  email: z.string().transform(normalizeCustomerEmail).optional(),
   user: z.string().trim().max(128),
   first: z.number().int().nonnegative(),
   country: label,

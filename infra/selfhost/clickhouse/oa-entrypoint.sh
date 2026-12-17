@@ -136,6 +136,8 @@ cat >"$TARGET" <<XML
         <query>GRANT INSERT ON analytics.imported_custom_events_1d</query>
         <query>GRANT INSERT ON analytics.history_events</query>
         <query>GRANT INSERT ON analytics.history_sessions</query>
+        <query>GRANT INSERT, SELECT ON analytics.history_attributions</query>
+        <query>GRANT SELECT ON analytics.history_payment_credits</query>
 
         <!-- Revenue facts, attributions and their two rollups. The rollups
              need SELECT as well as INSERT: the rollup step reads the current

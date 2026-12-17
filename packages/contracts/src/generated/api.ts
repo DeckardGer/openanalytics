@@ -18530,11 +18530,12 @@ export interface components {
          *     in confidence order. `subscription` is a later payment of a
          *     subscription (a renewal or a plan change) that took the attribution of
          *     the subscription's earliest matched payment, with that payment's
-         *     confidence. `none` is a first-class outcome, not a gap: exact
+         *     confidence. `import` links an otherwise unmatched Polar order to its
+         *     published DataFast journey. `none` is a first-class outcome, not a gap: exact
          *     signals only, no IP or time-proximity matching (docs snapshot 05, D-102).
          * @enum {string}
          */
-        RevenueMatchedVia: "conversion_event" | "client_reference" | "customer_identity" | "subscription" | "none";
+        RevenueMatchedVia: "conversion_event" | "client_reference" | "customer_identity" | "subscription" | "import" | "none";
         /** @enum {string} */
         RevenueMatchConfidence: "exact" | "linked" | "none";
         /**
@@ -18701,6 +18702,10 @@ export interface components {
          *     value `POST .../publish` uses when the request omits one.
          */
         ImportRunSummary: {
+            /** @description Unmatched Polar charges eligible for credit including subscription payments at review time. */
+            payments_to_credit?: number;
+            /** @description Distinct eligible DataFast user addresses at review time. */
+            emails_to_file?: number;
             /** @description Distinct anonymous DataFast visitor IDs joined to live cookie identities during timeline staging. */
             joined_visitors?: number;
             /** @description Reporting timezone confirmed for a server import. */
@@ -19136,7 +19141,7 @@ export interface components {
             /**
              * @description An email address, or any part of one (3 or more characters),
              *     matched case-insensitively against the addresses the site keeps
-             *     for its identified visitors. Matches require a live identify event.
+             *     for its identified visitors. Matches include identified DataFast history.
              *     Dashboard only, for an owner or an
              *     admin of a site with `customer_emails` on: `403` otherwise, and
              *     `400` on `/v1/read`. In the request body so that it is never in a

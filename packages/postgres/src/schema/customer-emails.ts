@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { check, index, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
 import { idColumn } from './_shared.ts'
+import { importRuns } from './imports.ts'
 import { sites } from './sites.ts'
 
 /**
@@ -21,7 +22,7 @@ export const identityEmails = pgTable(
     kind: text('kind', { enum: ['user', 'customer'] }).notNull(),
     identityHash: text('identity_hash').notNull(),
     email: text('email').notNull(),
-    source: text('source', { enum: ['identify', 'polar', 'stripe'] }).notNull(),
+    source: text('source', { enum: ['identify', 'polar', 'stripe', 'datafast'] }).notNull(),
     // When the source says this was the person's address; orders two
     // sightings from the same kind of source.
     observedAt: timestamp('observed_at', { withTimezone: true }).notNull().defaultNow(),
@@ -32,7 +33,10 @@ export const identityEmails = pgTable(
     primaryKey({ columns: [t.siteId, t.kind, t.identityHash] }),
     check('identity_emails_kind_check', sql`${t.kind} IN ('user', 'customer')`),
     check('identity_emails_identity_hash_check', sql`${t.identityHash} ~ '^[0-9a-f]{64}$'`),
-    check('identity_emails_source_check', sql`${t.source} IN ('identify', 'polar', 'stripe')`),
+    check(
+      'identity_emails_source_check',
+      sql`${t.source} IN ('identify', 'polar', 'stripe', 'datafast')`,
+    ),
     check('identity_emails_email_length_check', sql`char_length(${t.email}) BETWEEN 3 AND 254`),
     check(
       'identity_emails_email_normalized_check',
@@ -77,5 +81,25 @@ export const revenueCustomerEmailInbox = pgTable(
       'revenue_customer_email_inbox_email_length_check',
       sql`char_length(${t.email}) BETWEEN 3 AND 254`,
     ),
+  ],
+)
+
+export const historyEmails = pgTable(
+  'history_emails',
+  {
+    siteId: idColumn('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    importRunId: idColumn('import_run_id')
+      .notNull()
+      .references(() => importRuns.id, { onDelete: 'cascade' }),
+    identityHash: text('identity_hash').notNull(),
+    email: text('email').notNull(),
+    observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.siteId, t.importRunId, t.identityHash] }),
+    check('history_emails_identity_hash_check', sql`${t.identityHash} ~ '^[0-9a-f]{64}$'`),
+    check('history_emails_email_check', sql`char_length(${t.email}) BETWEEN 3 AND 254`),
   ],
 )

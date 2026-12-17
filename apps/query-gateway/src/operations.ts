@@ -1,4 +1,4 @@
-import { historySql } from './history.ts'
+import { historySql, paymentCreditsSql, paymentSessionsSql } from './history.ts'
 import {
   ApiError,
   LINKING_EVENT_NAMES,
@@ -154,9 +154,12 @@ function placeholdersOf(sql: string): Set<string> {
 }
 
 // In mixed traffic/money reads, insert the payment predicate *after*
-// partitioning. Its nested visit, event and first-seen lookups all refer to
-// the live session named by the attribution worker.
+// partitioning. Money may name a live session before cutover or an
+// imported journey, even when the traffic denominator hides overlap.
 const LIVE_PAYMENTS = '__LIVE_SELECTED_PAYMENTS__'
+// Segment queries always need the payment plan, even for a post-cutover
+// range. Expand their traffic denominator separately from the purchase joins.
+const SEGMENT_VISITS = '__SEGMENT_VISITS__'
 const historyPlans = new Map<string, string>()
 function defineOperation<TSchema extends z.ZodType>(definition: {
   id: string
@@ -185,12 +188,24 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
 }): QueryOperation {
   const policy = historyReadPolicy(definition.id)
   const template = definition.sql
-  const expand = (sql: string) => sql.replaceAll(LIVE_PAYMENTS, () => revenueSelectedPaymentsSql())
-  const sql = expand(template)
-  historyPlans.set(
-    definition.id,
-    policy === 'range' || policy === 'lookback' ? expand(historySql(template)) : sql,
-  )
+  const expanded = template.replaceAll(LIVE_PAYMENTS, () => revenueSelectedPaymentsSql())
+  const expandVisits = (statement: string, history: boolean) =>
+    statement.replaceAll(SEGMENT_VISITS, () => {
+      const visits = definition.id.startsWith('analytics.filtered_')
+        ? filteredSegmentSessionsSql()
+        : SEGMENT_SESSIONS
+      return history ? historySql(visits) : visits
+    })
+  const sql = expandVisits(expanded, false)
+  const historical =
+    policy === 'payments'
+      ? expandVisits(paymentSessionsSql(expanded), true)
+      : policy === 'range' || policy === 'lookback'
+        ? historySql(template).replaceAll(LIVE_PAYMENTS, () =>
+            paymentSessionsSql(revenueSelectedPaymentsSql()),
+          )
+        : sql
+  historyPlans.set(definition.id, policy === 'live' ? sql : paymentCreditsSql(historical))
   const placeholders = placeholdersOf(sql)
   const cardPlaceholders =
     definition.id === 'analytics.sites_all_time'
@@ -2476,11 +2491,11 @@ const VISITOR_REVENUE_ATTRIBUTIONS = [
   '  GROUP BY ra.site_id, ra.provider, ra.object_id',
 ].join('\n')
 
-const VISITOR_REVENUE_ELIGIBLE = [
+const ELIGIBLE_CHARGE = [
   "WHERE cur.object_kind = 'charge'",
   "  AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
-  "  AND att.visitor_id != ''",
 ].join('\n')
+const VISITOR_REVENUE_ELIGIBLE = ELIGIBLE_CHARGE + "\n  AND att.visitor_id != ''"
 
 const visitorRevenueOperation = defineOperation({
   id: 'analytics.visitor_revenue',
@@ -2720,32 +2735,32 @@ const profileSetSchema = z
   })
   .superRefine(profileSpan)
 
+const PROFILE_BUYER = "if(att.visitor_id='',cur.external_user_hash,att.visitor_id)"
+
 /**
- * Attributed, eligible charges' identity keys over the site's whole history —
- * the "with revenue" browse's membership test. Not range-bound: a visitor seen
- * in the range who paid before it still has revenue. Constant-false (and so
- * never read) unless the browse asked for it.
+ * Use the same owner as the lifetime marker, including a buyer known only
+ * by external user hash. A visitor seen in range may have paid before it.
  */
 const REVENUE_VISITOR_KEYS = [
-  'SELECT att.visitor_id',
+  `SELECT ${PROFILE_BUYER} AS buyer`,
   'FROM (',
-  '  SELECT ra.object_id AS object_id, argMax(ra.visitor_id, ra.version) AS visitor_id',
-  '  FROM revenue_attributions AS ra',
-  "  WHERE ra.site_id = {site_id:UUID} AND {kind:String} = 'revenue'",
-  '  GROUP BY ra.site_id, ra.provider, ra.object_id',
-  ') AS att',
-  'INNER JOIN (',
-  '  SELECT',
-  '    re.object_id AS object_id,',
+  '  SELECT re.provider AS provider, re.object_id AS object_id,',
+  '    argMax(re.external_user_hash, re.version) AS external_user_hash,',
   '    argMax(re.object_kind, re.version) AS object_kind,',
   '    argMax(re.status, re.version) AS status',
   '  FROM revenue_events AS re',
   "  WHERE re.site_id = {site_id:UUID} AND {kind:String} = 'revenue'",
   '  GROUP BY re.site_id, re.provider, re.object_id',
-  ') AS cur ON cur.object_id = att.object_id',
+  ') AS cur',
+  'LEFT JOIN (',
+  '  SELECT ra.provider AS provider, ra.object_id AS object_id, argMax(ra.visitor_id, ra.version) AS visitor_id',
+  '  FROM revenue_attributions AS ra',
+  "  WHERE ra.site_id = {site_id:UUID} AND {kind:String} = 'revenue'",
+  '  GROUP BY ra.site_id, ra.provider, ra.object_id',
+  ') AS att ON att.provider = cur.provider AND att.object_id = cur.object_id',
   "WHERE cur.object_kind = 'charge'",
   "  AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
-  "  AND att.visitor_id != ''",
+  "  AND buyer != ''",
 ].join('\n')
 
 /**
@@ -2770,6 +2785,8 @@ function visitorSearchShape() {
     // One for a user-id search; up to fifty for a search by email address,
     // which the api resolves to the hashes of the people who matched.
     user_ids: z.array(z.string().min(1).max(128)).max(VISITOR_SEARCH_USER_IDS_MAX).default([]),
+    email_search: z.boolean().default(false),
+    // Deprecated in 0.16. Pre-upgrade APIs still send this spelling.
     live_identity_only: z.boolean().default(false),
     /** An anonymous id, or the start of one (at least 6 characters). Empty: no id filter. */
     visitor_prefix: z.union([z.literal(''), z.string().min(6).max(128)]).default(''),
@@ -2815,17 +2832,13 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "      AND ix.type = 'identify'",
     '      AND ix.user_id IN {user_ids:Array(String)}',
-    "      AND ({live_identity_only:UInt8} = 0 OR ix.origin != 'import')",
     '  ))',
     // Filtered: only the events of the sessions the filter set selects, so the
     // counts are the filtered sessions' — the rule every filtered read keeps.
     ...(filtered ? ["  AND er.session_id != ''", '  AND own.selected = 1'] : []),
     'GROUP BY visitor',
     "HAVING ({kind:String} != 'identified' OR user_id != '')",
-    // An email search answers only for activity that is all live: a browser
-    // carrying imported anonymous history may be a shared one, so a live
-    // sign-in on it does not tie the searched address to that history.
-    '  AND ({live_identity_only:UInt8} = 0 OR imported = 0)',
+    '  AND ({email_search:UInt8} = 0 OR (user_hashes = 1 AND user_id IN {user_ids:Array(String)}))',
     "  AND ({kind:String} != 'revenue' OR visitor IN (",
     indentSql(REVENUE_VISITOR_KEYS, '    '),
     // Through its identify() user only when it signed in as one: a shared
@@ -2867,7 +2880,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
         to: toClickHouseInstant(p.to),
         kind: p.kind,
         user_ids: toClickHouseStringArray(p.user_ids),
-        live_identity_only: Number(p.live_identity_only),
+        email_search: Number(p.email_search || p.live_identity_only),
         visitor_prefix: p.visitor_prefix,
         cursor_last_seen: toClickHouseInstant(p.cursor_last_seen ?? p.to),
         cursor_visitor: p.cursor_visitor,
@@ -3086,25 +3099,25 @@ const revenueKeysSchema = z.strictObject({
   keys: z.array(z.string().min(1).max(128)).min(1).max(VISITOR_REVENUE_KEYS_MAX),
 })
 
-/** Attributed charges of a key set over the site's whole history — no range:
- * "lifetime value to date" is the point, and a site's money facts are small. */
-const KEYED_ATTRIBUTIONS = [
-  '  SELECT',
-  '    ra.object_id AS object_id,',
-  '    argMax(ra.visitor_id, ra.version) AS visitor_id,',
-  '    argMax(ra.lt_session_id, ra.version) AS lt_session_id',
-  '  FROM revenue_attributions AS ra',
-  '  WHERE ra.site_id = {site_id:UUID}',
-  // A superset (every version's key); the current key is checked after argMax.
-  '    AND ra.object_id IN (',
-  '      SELECT k.object_id FROM revenue_attributions AS k',
-  '      WHERE k.site_id = {site_id:UUID} AND k.visitor_id IN {keys:Array(String)}',
-  '    )',
-  '  GROUP BY ra.site_id, ra.provider, ra.object_id',
-].join('\n')
+// An exact customer id can establish ownership of a payment without a
+// session in the attribution window. It cannot displace a matched journey.
+const KEYED_IDS = `
+      SELECT provider,object_id FROM revenue_attributions
+      WHERE site_id={site_id:UUID} AND visitor_id IN {keys:Array(String)}
+      UNION ALL
+      SELECT provider,object_id FROM revenue_events
+      WHERE site_id={site_id:UUID} AND external_user_hash IN {keys:Array(String)}`
+const KEYED_ATTRIBUTIONS = `
+  SELECT ra.provider AS provider, ra.object_id AS object_id,
+    argMax(ra.visitor_id,ra.version) AS visitor_id,
+    argMax(ra.lt_session_id,ra.version) AS lt_session_id
+  FROM revenue_attributions AS ra
+  WHERE ra.site_id={site_id:UUID} AND (ra.provider,ra.object_id) IN (${KEYED_IDS})
+  GROUP BY ra.site_id,ra.provider,ra.object_id`
 
 const KEYED_FACTS = [
   '  SELECT',
+  '    re.provider AS provider, argMax(re.external_user_hash,re.version) AS external_user_hash,',
   '    re.object_id AS object_id,',
   '    argMax(re.object_kind, re.version) AS object_kind,',
   "    toDateTime64(argMax(re.occurred_at, re.version), 3, 'UTC') AS occurred_at,",
@@ -3119,10 +3132,7 @@ const KEYED_FACTS = [
   '    argMax(re.product_name, re.version) AS product_name',
   '  FROM revenue_events AS re',
   '  WHERE re.site_id = {site_id:UUID}',
-  '    AND re.object_id IN (',
-  '      SELECT k.object_id FROM revenue_attributions AS k',
-  '      WHERE k.site_id = {site_id:UUID} AND k.visitor_id IN {keys:Array(String)}',
-  '    )',
+  `    AND (re.provider,re.object_id) IN (${KEYED_IDS})`,
   '  GROUP BY re.site_id, re.provider, re.object_id',
 ].join('\n')
 
@@ -3137,20 +3147,20 @@ const visitorLifetimeRevenueOperation = defineOperation({
   params: revenueKeysSchema,
   sql: [
     'SELECT',
-    '  att.visitor_id AS visitor_key,',
+    `  ${PROFILE_BUYER} AS visitor_key,`,
     '  sum(cur.reporting_gross_minor) AS amount_minor,',
     '  any(cur.reporting_currency) AS currency,',
     '  count() AS transaction_count',
     'FROM (',
     KEYED_FACTS,
     ') AS cur',
-    'INNER JOIN (',
+    'LEFT JOIN (',
     KEYED_ATTRIBUTIONS,
-    ') AS att ON att.object_id = cur.object_id',
-    VISITOR_REVENUE_ELIGIBLE,
+    ') AS att ON att.provider=cur.provider AND att.object_id = cur.object_id',
+    ELIGIBLE_CHARGE,
     "  AND cur.conversion_source != 'unavailable'",
-    '  AND att.visitor_id IN {keys:Array(String)}',
-    'GROUP BY att.visitor_id',
+    `  AND ${PROFILE_BUYER} IN {keys:Array(String)}`,
+    'GROUP BY visitor_key',
     'ORDER BY visitor_key ASC',
     `LIMIT ${VISITOR_REVENUE_KEYS_MAX}`,
   ].join('\n'),
@@ -3186,12 +3196,12 @@ const visitorPaymentsOperation = defineOperation({
     'FROM (',
     KEYED_FACTS,
     ') AS cur',
-    'INNER JOIN (',
+    'LEFT JOIN (',
     KEYED_ATTRIBUTIONS,
-    ') AS att ON att.object_id = cur.object_id',
+    ') AS att ON att.provider=cur.provider AND att.object_id = cur.object_id',
     ...purchaseKindJoins('cur.object_id', 'cur.order_id', 'site'),
-    VISITOR_REVENUE_ELIGIBLE,
-    '  AND att.visitor_id IN {keys:Array(String)}',
+    ELIGIBLE_CHARGE,
+    `  AND ${PROFILE_BUYER} IN {keys:Array(String)}`,
     'ORDER BY cur.occurred_at DESC, cur.object_id DESC',
     // One past the cap, so the gateway can say the list was cut.
     `LIMIT ${VISITOR_PAYMENTS_MAX_ROWS + 1}`,
@@ -3214,11 +3224,11 @@ const KEYED_SUBSCRIPTION_IDS = [
   'FROM (',
   KEYED_FACTS,
   ') AS cur',
-  'INNER JOIN (',
+  'LEFT JOIN (',
   KEYED_ATTRIBUTIONS,
-  ') AS att ON att.object_id = cur.object_id',
-  VISITOR_REVENUE_ELIGIBLE,
-  '  AND att.visitor_id IN {keys:Array(String)}',
+  ') AS att ON att.provider=cur.provider AND att.object_id = cur.object_id',
+  ELIGIBLE_CHARGE,
+  `  AND ${PROFILE_BUYER} IN {keys:Array(String)}`,
   "  AND cur.subscription_id != ''",
 ].join('\n')
 
@@ -4765,7 +4775,7 @@ function segmentCountsSql(filtered: boolean): string {
     '      toUInt64(0) AS buyers_before_range,',
     '      toUInt64(0) AS buyers_missing',
     '    FROM (',
-    filtered ? filteredSegmentSessionsSql() : SEGMENT_SESSIONS,
+    SEGMENT_VISITS,
     '    ) AS s',
     '    WHERE s.retracted = 0',
     '    GROUP BY GROUPING SETS ((src, ctry, dev), ())',

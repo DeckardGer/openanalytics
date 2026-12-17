@@ -1,3 +1,4 @@
+import { createImportedAggregatesWriter } from '@openanalytics/clickhouse'
 import { stat } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
@@ -5,12 +6,14 @@ import {
   ImportRunFailure,
   findImportProvider,
   loadServiceEnv,
+  zonedDateStart,
   resolveCutoverDate,
   type ImportRunSummary,
   type ServiceEnv,
 } from '@openanalytics/domain'
 import {
   createDatabase,
+  countHistoryEmails,
   createImportRun,
   createPool,
   newId,
@@ -173,13 +176,16 @@ async function waitForRun(
     if (!['uploaded', 'validating', 'processing', 'publishing'].includes(run.state)) return run
     if (Date.now() > deadline)
       throw new CommandError(
-        `Run still ${run.state}. Check the worker and retry --review ${importRunId}.`,
+        `Run still ${run.state}. Check the worker and retry --review with the same run ID.`,
       )
     await delay(1000)
   }
 }
 
-function review(run: ImportRunRow, previous: string | null) {
+export function review(
+  run: Pick<ImportRunRow, 'id' | 'state' | 'provider' | 'summary'>,
+  previous: string | null,
+) {
   const summary = run.summary as unknown as ImportRunSummary | null
   if (!summary?.date_range || !summary.proposed_cutover_date)
     throw new CommandError('No staged dates to publish.')
@@ -189,6 +195,10 @@ function review(run: ImportRunRow, previous: string | null) {
   )
   for (const [report, counts] of Object.entries(summary.reports))
     console.log(`  ${report} ${counts.rows}`)
+  if (summary.payments_to_credit !== undefined)
+    console.log(`  Polar payments to credit ${summary.payments_to_credit}`)
+  if (summary.emails_to_file !== undefined)
+    console.log(`  DataFast emails to file ${summary.emails_to_file}`)
   if (summary.joined_visitors !== undefined)
     console.log(`  DataFast visitors joined to live browsers ${summary.joined_visitors}`)
   if (summary.monthly) {
@@ -200,21 +210,21 @@ function review(run: ImportRunRow, previous: string | null) {
   for (const warning of summary.warnings)
     console.log(`Warning · ${warning.code} (${warning.count})`)
   if (previous && previous !== run.id)
-    console.log(`Publishing replaces all imported history from run ${previous}.`)
+    console.log('Publishing replaces all previously imported history.')
   return summary
 }
 
 async function execute(db: Database, command: Command, env: ServiceEnv<'worker'>) {
   const site = await resolveImportSite(db, command.site)
   if (!site) throw new CommandError('Unknown or ambiguous site. Use the site slug or ID.')
-  console.log(`Site ${site.slug} (${site.id}) · ${site.timezone}`)
+  if (command.action !== 'review') console.log(`Site ${site.slug} (${site.id}) · ${site.timezone}`)
   if (command.action === 'stage') {
     const context = await readSiteImportContext(db, site.id)
     if (!context) throw new CommandError('Site unavailable.')
     checkCutover(command.cutover, context.firstEventAt)
   }
   const runId = command.action === 'stage' ? await stage(db, site, command, env) : command.runId
-  console.log(`Run ${runId}`)
+  if (command.action !== 'review') console.log(`Run ${runId}`)
   const run = await waitForRun(db, site.id, runId)
   if (command.action === 'rollback') {
     const result = await rollbackImportRun(db, { siteId: site.id, importRunId: runId })
@@ -233,7 +243,36 @@ async function execute(db: Database, command: Command, env: ServiceEnv<'worker'>
   const current = await readSiteImportContext(db, site.id)
   if (!current || ['deleting', 'deleted'].includes(current.status))
     throw new CommandError('Site unavailable.')
+  // Settings, provider addresses and live matches can change during review.
+  const staged = run.summary as unknown as ImportRunSummary | null
+  if (
+    command.action !== 'stage' &&
+    staged?.payments_to_credit !== undefined &&
+    staged.source_timezone &&
+    staged.proposed_cutover_date
+  ) {
+    if (!env.CLICKHOUSE_URL || !env.CLICKHOUSE_INGEST_USER || !env.CLICKHOUSE_INGEST_PASSWORD)
+      throw new CommandError('Missing worker ClickHouse configuration.')
+    const reader = createImportedAggregatesWriter({
+      url: env.CLICKHOUSE_URL,
+      database: env.CLICKHOUSE_DB,
+      username: env.CLICKHOUSE_INGEST_USER,
+      password: env.CLICKHOUSE_INGEST_PASSWORD,
+    })
+    try {
+      const end = zonedDateStart(staged.proposed_cutover_date, staged.source_timezone)
+      run.summary!['payments_to_credit'] = await reader.countHistoryCredits!(
+        site.id,
+        runId,
+        new Date(end).toISOString().slice(0, -1).replace('T', ' '),
+      )
+      run.summary!['emails_to_file'] = await countHistoryEmails(db, site.id, runId)
+    } finally {
+      await reader.close()
+    }
+  }
   const summary = review(run, current.publishedImportRunId)
+  if (command.action === 'review') return
   if (command.action !== 'publish') {
     console.log(`Unpublished. To publish use --site ${site.id} --publish ${runId}`)
     return

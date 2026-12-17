@@ -841,6 +841,7 @@ export {
   REVENUE_ATTRIBUTION_WINDOW_DAYS,
   REVENUE_JOURNEY_MAX_TOUCHPOINTS,
   fingerprintsEqual as revenueAttributionFingerprintsEqual,
+  journeyOf as revenueJourneyOf,
   planRevenueAttributions,
   type AttributableCharge,
   type AttributionTouchBlock,
@@ -1311,5 +1312,5 @@ export {
   type TrackingStoppedAlertSettings,
   type TrafficAnomalyAlertSettings,
 } from './alerts.ts'
-export { historyVisitor, type HistoryVisitor } from './datafast-history.ts'
+export { historyPayment, historyVisitor, type HistoryVisitor } from './datafast-history.ts'
 export { historyReadPolicy } from './history-reads.ts'

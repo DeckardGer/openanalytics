@@ -92,7 +92,7 @@ interface EventHistory {
 const histories = new AsyncLocalStorage<{ current?: EventHistory }>()
 function needsHistory(operation: string, params: Record<string, unknown>, cutover: string) {
   const policy = historyReadPolicy(operation)
-  if (policy === 'lookback') return true
+  if (policy === 'lookback' || policy === 'payments') return true
   if (policy !== 'range') return false
   const filters = params['filters']
   if (Array.isArray(filters) && filters.some((filter) => filter?.dimension === 'visitor_type'))

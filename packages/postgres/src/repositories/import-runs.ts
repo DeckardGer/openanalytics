@@ -6,6 +6,7 @@ import {
   type ImportRunState,
 } from '@openanalytics/domain'
 import type { Database, Executor } from '../client.ts'
+import { swapHistoryEmails } from './customer-emails.ts'
 import { enqueueJob } from './jobs.ts'
 import { newId } from '../ids.ts'
 import { importRuns, importUploads } from '../schema/imports.ts'
@@ -334,6 +335,24 @@ export interface TransitionImportRunInput {
   readonly now?: Date
 }
 
+// Delete stored emails locks settings before deleting candidates. Take the
+// same lock first, including on updates that invoke remove_history_emails.
+// The run lookup is read-only and its site is immutable.
+async function withRunEmailLock(
+  db: Executor,
+  runId: string,
+  update: (tx: Executor) => Promise<boolean>,
+) {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`
+      SELECT 1 FROM site_ingest_settings
+       WHERE site_id = (SELECT site_id FROM import_runs WHERE id = ${runId})
+       FOR SHARE
+    `)
+    return update(tx)
+  })
+}
+
 /**
  * Move a run between states, guarded on where it is now.
  *
@@ -347,19 +366,24 @@ export async function transitionImportRun(
   input: TransitionImportRunInput,
 ): Promise<boolean> {
   const now = input.now ?? new Date()
-  const rows = await db
-    .update(importRuns)
-    .set({
-      state: input.to,
-      ...(input.errorCode === undefined ? {} : { errorCode: input.errorCode }),
-      ...(input.finished === true ? { finishedAt: now } : {}),
-      ...(input.summary === undefined ? {} : { summary: input.summary }),
-      ...(input.cutoverDate === undefined ? {} : { cutoverDate: input.cutoverDate }),
-      updatedAt: now,
-    })
-    .where(and(eq(importRuns.id, input.importRunId), inArray(importRuns.state, [...input.from])))
-    .returning({ id: importRuns.id })
-  return rows.length > 0
+  const update = async (tx: Executor) => {
+    const rows = await tx
+      .update(importRuns)
+      .set({
+        state: input.to,
+        ...(input.errorCode === undefined ? {} : { errorCode: input.errorCode }),
+        ...(input.finished === true ? { finishedAt: now } : {}),
+        ...(input.summary === undefined ? {} : { summary: input.summary }),
+        ...(input.cutoverDate === undefined ? {} : { cutoverDate: input.cutoverDate }),
+        updatedAt: now,
+      })
+      .where(and(eq(importRuns.id, input.importRunId), inArray(importRuns.state, [...input.from])))
+      .returning({ id: importRuns.id })
+    return rows.length > 0
+  }
+  return input.to === 'failed' || input.to === 'discarded' || input.to === 'rolled_back'
+    ? withRunEmailLock(db, input.importRunId, update)
+    : update(db)
 }
 
 /**
@@ -611,7 +635,7 @@ export type PublishImportRunResult =
   | { readonly ok: false; readonly conflict: 'state' | 'site_unavailable' }
 
 /**
- * The publish swap (D3): one transaction, three rows.
+ * The publish swap (D3): one transaction for the pointer, runs and imported addresses.
  *
  * `sites` is taken `FOR UPDATE` first and everything else follows from that
  * lock. It serializes this against `createImportRun` and `startSiteDeletion`,
@@ -654,6 +678,9 @@ export async function publishImportRun(
       return { ok: false, conflict: 'site_unavailable' } as const
     }
 
+    await tx.execute(
+      sql`SELECT 1 FROM site_ingest_settings WHERE site_id=${input.siteId} FOR SHARE`,
+    )
     const current = await tx
       .select({ state: importRuns.state, supersededRunId: importRuns.supersededRunId })
       .from(importRuns)
@@ -698,6 +725,7 @@ export async function publishImportRun(
        WHERE id = ${input.siteId}::uuid
     `)
 
+    await swapHistoryEmails(tx, input.siteId, input.importRunId)
     return { ok: true, swapped: true, predecessorRunId } as const
   })
 }
@@ -774,6 +802,9 @@ export async function rollbackImportRun(
     // decided first, so a refusal returns from a transaction that has changed
     // nothing — no `tx.rollback()`, no half-applied rollback, and the published
     // run is provably still published when the caller sees the conflict.
+    await tx.execute(
+      sql`SELECT 1 FROM site_ingest_settings WHERE site_id=${input.siteId} FOR SHARE`,
+    )
     const current = await tx
       .select({ state: importRuns.state, supersededRunId: importRuns.supersededRunId })
       .from(importRuns)
@@ -834,6 +865,7 @@ export async function rollbackImportRun(
        WHERE id = ${input.siteId}::uuid
     `)
 
+    await swapHistoryEmails(tx, input.siteId, restoredRunId)
     return { ok: true, restoredRunId } as const
   })
 }
@@ -989,18 +1021,20 @@ export async function claimImportRunForCleanup(
   input: { importRunId: string; now?: Date },
 ): Promise<boolean> {
   const now = input.now ?? new Date()
-  const rows = await db
-    .update(importRuns)
-    .set({ sweptAt: now, stagingProgress: null })
-    .where(
-      and(
-        eq(importRuns.id, input.importRunId),
-        isNull(importRuns.sweptAt),
-        inArray(importRuns.state, [...IMPORT_RUN_CLEANABLE_STATES]),
-      ),
-    )
-    .returning({ id: importRuns.id })
-  return rows.length > 0
+  return withRunEmailLock(db, input.importRunId, async (tx) => {
+    const rows = await tx
+      .update(importRuns)
+      .set({ sweptAt: now, stagingProgress: null })
+      .where(
+        and(
+          eq(importRuns.id, input.importRunId),
+          isNull(importRuns.sweptAt),
+          inArray(importRuns.state, [...IMPORT_RUN_CLEANABLE_STATES]),
+        ),
+      )
+      .returning({ id: importRuns.id })
+    return rows.length > 0
+  })
 }
 
 /**

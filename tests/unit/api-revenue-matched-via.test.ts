@@ -14,6 +14,7 @@ describe('matched_via on the wire', () => {
       'client_reference',
       'customer_identity',
       'subscription',
+      'import',
     ] as const) {
       expect(matchedVia(value)).toBe(value)
     }

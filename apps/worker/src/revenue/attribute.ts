@@ -1312,7 +1312,9 @@ function chInstant(ms: number): string {
 
 export function toAttributionRow(input: {
   siteId: string
-  attribution: ComputedRevenueAttribution
+  attribution: Omit<ComputedRevenueAttribution, 'matchedVia'> & {
+    matchedVia: ComputedRevenueAttribution['matchedVia'] | 'import'
+  }
   computedAtMs: number
 }): RevenueAttributionRow {
   const a = input.attribution

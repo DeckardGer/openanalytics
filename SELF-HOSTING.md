@@ -646,14 +646,22 @@ publication replaces the previous import in full. Do not combine the ZIPs.
 
 #### Visitor timelines (worker file only)
 
-Apply Postgres migration 0065 and ClickHouse migration 0036. Use the matched
-ClickHouse image, gateway, API and worker from this release. Upgrade the
-gateway before the API. After 0065, v0.14.0 and earlier workers
-cannot finalize site deletions. They retry until an upgraded worker can
-purge both history tables. Custom ClickHouse
-installations must grant the ingest user INSERT on `history_events` and
-`history_sessions`, the reader SELECT, and maintenance SELECT and ALTER
-DELETE on both. Keep the worker's `ANONYMOUS_IDENTITY_SECRET` and key
+**Upgrading to 0.16.0 (minor).** Back up and apply migrations through
+Postgres 0066 and ClickHouse 0037. Recreate the ClickHouse container with
+the matching image so `oa-entrypoint.sh` renders the new grants. In the
+updated Compose installation, run `docker compose up -d --force-recreate clickhouse`
+if the upgrade did not already recreate it. A restart uses the old image
+and environment. Postgres 0066 raises the site-deletion vocabulary to 5.
+Older workers retry site deletions until upgraded. Upgrade the gateway,
+API and workers before staging or publishing.
+
+On custom ClickHouse installations, grant the ingest user INSERT on
+`history_events`, `history_sessions` and `history_attributions`, the reader
+SELECT on all three, and maintenance SELECT and ALTER DELETE on all three.
+Ingest and reader also need SELECT on `history_payment_credits`,
+`history_attributions`, `revenue_events` and `revenue_attributions`.
+
+Keep the worker's `ANONYMOUS_IDENTITY_SECRET` and key
 version (`ANONYMOUS_IDENTITY_KEY_VERSION`) identical to the collector's.
 The worker derives anonymous, session and event IDs with HMAC-SHA256 over
 the derivation version, DataFast namespace, key version, site ID, visitor
@@ -702,11 +710,25 @@ the identical command to resume. It reuses the completed discovery list and
 cached profiles. Use a fresh directory to pick up corrections. A mismatch
 between a profile's reported page count and its returned timeline stops
 the export with both counts. Check for provider truncation before retrying. Treat the directory
-and ZIP as sensitive. Discovery stores visitor IDs locally. The export
-contains paths, locations and external user IDs
-until the worker hashes them. Each fetched profile is also kept whole in the
-directory (`*.profile.json`, never in the ZIP), including any email address
-and payment references DataFast holds. Keep them private and delete them after review.
+and ZIP as sensitive. Discovery stores visitor IDs locally. The ZIP contains
+paths, locations, external user IDs, identified visitors' valid email
+addresses and payment references. The full profiles stay outside the ZIP
+in private `*.profile.json` files. Rerun the export in the same directory
+to include these fields without fetching profiles again. Older cache entries
+without a profile file contribute neither field. Delete private copies,
+including the ZIP, when you finish checking the import.
+
+For historical Polar credit, enable **Attributed revenue** before syncing
+the orders. Wait for the sync and the live attribution worker to process
+them before staging. Each charge needs a live attribution row, even when
+the worker found no match. Sync alone cannot supply that row. Turning the
+setting on later does not itself backfill skipped orders.
+
+Enable **Show customer emails** before staging if you want the addresses.
+Keep it enabled through publication. Review shows eligible user and payment
+counts, including subscription payments. Run `--review` again to refresh
+the counts after changes to live matches, addresses or settings. Restage if
+the original orders arrived after staging.
 
 Continue with **steps 5–8 below** using the same site and cutover as above.
 The worker reads one `datafast-history.ndjson` ZIP member with a versioned
@@ -730,19 +752,32 @@ visitors still sum in the review. The dashboard deduplicates across days.
   when available. Anonymous visitors can link through the optional signal below.
   New and returning use earliest known visits and stable identities.
 - DataFast supplies one account per visitor, so a profile cannot rule out
-  a shared browser. Even with customer emails enabled, imported rows and
-  profiles containing imported identities show no stored email. Email
-  search requires a live identify event. The archive omits profile emails.
+  a shared browser. With customer emails enabled, an owner or admin can
+  see and search the address of the single user identified on a visitor
+  row or profile, including one with reconstructed history.
 - Publication freezes the boundary at midnight in the export timezone,
   including when viewed from another zone. Events before it and sessions
   starting before it come from the published generation. Later traffic
-  comes from live tracking. A visit crossing midnight can be split.
+  comes from live tracking. Revenue segments use the same boundary for
+  visitor counts. A live purchase can still refer to a visit before it.
+  A visit crossing midnight can be split.
   Reports using reconstruction are estimates. Live performance, realtime,
-  crawler hits and payment records continue independently. Importing
-  history never creates charges, reruns attribution or adds billable events.
-  Transaction, segment and lifetime value lookups retain the live sessions
-  recorded by attribution. Attribution visitor counts and events before
-  purchase can include reconstructed traffic.
+  crawler hits and payment records continue independently.
+- Only a matching Polar order can credit an existing charge. The DataFast
+  export skips invalid payment references and lowercases provider names.
+  For a repeated order, export and staging keep the first valid reference
+  in archive order, even across visitors. The reference links sessions in the 30
+  days up to and including the charge. The first and last visits supply
+  acquisition and the journey. An unmatched renewal or plan change inherits
+  the subscription's earliest credited journey, even after cutover. An
+  earlier live match prevents a later import from taking over renewals.
+  Live matches always win. An exact external user hash can show an unmatched
+  payment on the buyer's profile without assigning a traffic source.
+- Imports never create charges or billable events. Publishing switches
+  journey credit and imported addresses with the visitor history. Replacing
+  or rolling back the import removes its credit and addresses and restores
+  the selected generation, subject to the current setting and deletions.
+  The live payment facts and attribution records stay intact.
 
 ##### Optional anonymous visitor matching
 
@@ -905,7 +940,7 @@ storage. The dashboard continues to show its current data until you publish.
    ```
 
    Publishing **replaces all previously imported history** on this site.
-   Review names the current run if there is one. Include the entire history
+   Review warns if there is a previous import. Include the entire history
    you want to keep in one archive. Once satisfied, publish the reviewed run.
 
    ```sh
@@ -2313,6 +2348,13 @@ basis is the site's to decide, as with `identify()` itself.
 - The customer address Polar or Stripe sends with an order, a subscription, a
   checkout or a charge: from webhooks as they arrive, and from a backfill or the
   periodic sync for customers you already had. With the setting off none is kept.
+- DataFast timelines can supply a profile address for a visitor with a user
+  ID. The worker holds candidates in Postgres `history_emails` for review
+  and rollback. Only publication files them under the user's identify hash.
+  Both steps check the switch. A live identify or provider address takes
+  precedence even if it is older. **Delete stored emails** clears staged
+  and rollback copies too. Reimporting a timeline whose last activity was
+  at or before deletion cannot restore that address.
 
 An address is trimmed and lowercased; anything that is not one address of at
 most 254 characters is ignored, and the event or payment it came with is not
@@ -2358,12 +2400,12 @@ read. The realtime board shows no addresses; it lists anonymous visitors only.
 in the body of the same `POST` the user-id search uses, so an address is never
 in a URL or an access log. It is matched in Postgres and only hashes go on to
 the query gateway. It follows the 50 most recently seen people that match. It
-does not exist on `/v1/read`. Only a live identify event can match an
-email search. Imported visitor rows and profiles containing reconstructed
-identities omit addresses because a DataFast snapshot cannot rule out a
-shared browser.
+does not exist on `/v1/read`. A DataFast identity can match even before
+a live sign-in. Rows with multiple users omit the address and do not
+match an email search. DataFast reports only one account per browser,
+so earlier activity on a shared browser may belong to someone else.
 
-**Exports contain no addresses.** A raw export is the events, which carry the
+**OpenAnalytics raw exports contain no addresses.** A raw export is the events, which carry the
 `identify()` hash as before. Joining addresses into it would be a second copy
 of the personal data outside the access rules above, so it is not offered.
 

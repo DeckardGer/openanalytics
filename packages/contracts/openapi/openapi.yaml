@@ -17792,13 +17792,14 @@ components:
 
     RevenueMatchedVia:
       type: string
-      enum: [conversion_event, client_reference, customer_identity, subscription, none]
+      enum: [conversion_event, client_reference, customer_identity, subscription, import, none]
       description: |
         Which exact signal matched this transaction to a visitor (ADR-0033, D6),
         in confidence order. `subscription` is a later payment of a
         subscription (a renewal or a plan change) that took the attribution of
         the subscription's earliest matched payment, with that payment's
-        confidence. `none` is a first-class outcome, not a gap: exact
+        confidence. `import` links an otherwise unmatched Polar order to its
+        published DataFast journey. `none` is a first-class outcome, not a gap: exact
         signals only, no IP or time-proximity matching (docs snapshot 05, D-102).
 
     RevenueMatchConfidence:
@@ -18100,6 +18101,14 @@ components:
         value `POST .../publish` uses when the request omits one.
       required: [reports, date_range, warnings, proposed_cutover_date, total_rows]
       properties:
+        payments_to_credit:
+          type: integer
+          minimum: 0
+          description: Unmatched Polar charges eligible for credit including subscription payments at review time.
+        emails_to_file:
+          type: integer
+          minimum: 0
+          description: Distinct eligible DataFast user addresses at review time.
         joined_visitors:
           type: integer
           minimum: 0
@@ -18718,7 +18727,7 @@ components:
           description: |
             An email address, or any part of one (3 or more characters),
             matched case-insensitively against the addresses the site keeps
-            for its identified visitors. Matches require a live identify event.
+            for its identified visitors. Matches include identified DataFast history.
             Dashboard only, for an owner or an
             admin of a site with `customer_emails` on: `403` otherwise, and
             `400` on `/v1/read`. In the request body so that it is never in a

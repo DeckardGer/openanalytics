@@ -119,7 +119,8 @@ const rowsOf = <T>(result: unknown): T[] => (result as { rows: T[] }).rows
  * Which sighting may overwrite which is `identitySightingReplaces`, written
  * out in the `WHERE` of the conflict branch: identify() replaces a provider's
  * whatever the times, a provider never replaces identify()'s, and between two
- * of the same kind the newer observation wins, so an old charge read late
+ * of the same kind the newer observation wins. Both live sources replace
+ * a DataFast fallback. An old charge read late
  * does not put an old address back. Returns the rows written, which is fewer
  * than the input whenever a site has the setting off, an address is unchanged
  * or older than what is held, identify() already named the person, or the
@@ -186,7 +187,9 @@ export async function upsertIdentityEmails(
            observed_at = EXCLUDED.observed_at,
            last_seen_at = greatest(identity_emails.last_seen_at, EXCLUDED.last_seen_at)
      WHERE ((EXCLUDED.source = 'identify' AND identity_emails.source <> 'identify')
-            OR ((EXCLUDED.source = 'identify') = (identity_emails.source = 'identify')
+            OR (identity_emails.source = 'datafast' AND EXCLUDED.source <> 'datafast')
+            OR ((EXCLUDED.source = 'datafast') = (identity_emails.source = 'datafast')
+                AND (EXCLUDED.source = 'identify') = (identity_emails.source = 'identify')
                 AND EXCLUDED.observed_at >= identity_emails.observed_at))
        AND (identity_emails.email <> EXCLUDED.email
             OR identity_emails.source <> EXCLUDED.source
@@ -315,6 +318,7 @@ export async function deleteSiteIdentityEmails(
          SET customer_emails_cleared_at = clock_timestamp()
        WHERE site_id = ${siteId}
     `)
+    await tx.execute(sql`DELETE FROM history_emails WHERE site_id=${siteId}`)
     const stored = await tx.execute(sql`
       DELETE FROM identity_emails WHERE site_id = ${siteId} RETURNING 1 AS gone
     `)
@@ -540,4 +544,82 @@ export async function drainRevenueCustomerEmailInbox(
       return { taken: taken.length, written }
     }),
   )
+}
+
+/** A private, run-scoped candidate. Use the last historical activity as the
+ * observation so rebuilding a ZIP cannot bypass Delete stored emails. */
+export interface HistoryEmail {
+  identityHash: string
+  email: string
+  seenAt: Date
+}
+
+export async function stageHistoryEmails(
+  db: Executor,
+  siteId: string,
+  runId: string,
+  inputs: readonly HistoryEmail[],
+) {
+  const payload = JSON.stringify(
+    inputs.flatMap(({ identityHash, email, seenAt }) => {
+      const normalized = normalizeCustomerEmail(email)
+      return normalized ? [{ hash: identityHash, email: normalized, at: seenAt.toISOString() }] : []
+    }),
+  )
+  const result = await withoutParameters('stage history', () =>
+    db.execute(sql`
+    INSERT INTO history_emails (site_id,import_run_id,identity_hash,email,observed_at)
+    SELECT DISTINCT ON (v.hash) r.site,r.id,v.hash,v.email,v.at
+      FROM jsonb_to_recordset(${payload}::jsonb) v(hash text,email text,at timestamptz)
+      CROSS JOIN (
+        SELECT sites.id AS site,settings.customer_emails_cleared_at,run.id
+        FROM sites
+        JOIN site_ingest_settings settings ON settings.site_id=sites.id
+        JOIN import_runs run ON run.site_id=sites.id
+        WHERE sites.id=${siteId} AND sites.status NOT IN ('deleting','deleted')
+          AND run.id=${runId} AND run.provider='datafast'
+          AND run.state IN ('processing','ready_for_review')
+          AND settings.customer_emails
+        FOR SHARE OF sites,settings,run
+      ) r
+      WHERE (r.customer_emails_cleared_at IS NULL OR v.at>r.customer_emails_cleared_at)
+        AND NOT EXISTS (SELECT 1 FROM identity_emails i WHERE i.site_id=r.site
+          AND i.kind='user' AND i.identity_hash=v.hash AND i.source<>'datafast')
+      ORDER BY v.hash,v.at DESC,v.email
+    ON CONFLICT (site_id,import_run_id,identity_hash) DO UPDATE
+    SET email=EXCLUDED.email,observed_at=EXCLUDED.observed_at
+    WHERE EXCLUDED.observed_at > history_emails.observed_at
+    RETURNING 1
+  `),
+  )
+  return rowsOf(result).length
+}
+
+export async function countHistoryEmails(db: Executor, siteId: string, runId: string) {
+  const result = await db.execute(sql`
+    SELECT count(*)::int AS n FROM history_emails h
+    JOIN site_ingest_settings s USING(site_id)
+    WHERE h.site_id=${siteId} AND h.import_run_id=${runId} AND s.customer_emails
+      AND (s.customer_emails_cleared_at IS NULL OR h.observed_at>s.customer_emails_cleared_at)
+      AND NOT EXISTS (SELECT 1 FROM identity_emails i WHERE i.site_id=h.site_id
+        AND i.kind='user' AND i.identity_hash=h.identity_hash AND i.source<>'datafast')
+  `)
+  return rowsOf<{ n: number }>(result)[0]!.n
+}
+
+/** Called only while holding the site and settings locks. A conflict
+ * here is always a live source and belongs to it regardless of timestamp. */
+export async function swapHistoryEmails(db: Executor, siteId: string, runId: string | null) {
+  await withoutParameters('publish history', async () => {
+    await db.execute(sql`DELETE FROM identity_emails WHERE site_id=${siteId} AND source='datafast'`)
+    if (!runId) return
+    await db.execute(sql`
+      INSERT INTO identity_emails(site_id,kind,identity_hash,email,source,observed_at,first_seen_at,last_seen_at)
+      SELECT h.site_id,'user',h.identity_hash,h.email,'datafast',h.observed_at,h.observed_at,h.observed_at
+      FROM history_emails h JOIN site_ingest_settings s USING(site_id)
+      WHERE h.site_id=${siteId} AND h.import_run_id=${runId}
+        AND s.customer_emails AND (s.customer_emails_cleared_at IS NULL OR h.observed_at>s.customer_emails_cleared_at)
+      ON CONFLICT DO NOTHING
+    `)
+  })
 }

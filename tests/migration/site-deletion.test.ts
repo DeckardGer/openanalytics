@@ -253,12 +253,12 @@ describeIfPostgres('site deletion', () => {
       // again (migration 0022 drops it), the first shrink: **62**.
       // Still no `stripe` row: a site deletion cancels no subscription, because
       // the site is one of several a payer may fund.
-      // Includes the three customer email targets and both history tables.
-      expect(targets).toHaveLength(92)
+      // Includes customer emails and all four history tables.
+      expect(targets).toHaveLength(94)
       const byStore = (store: string) => targets.filter((t) => t.store === store).length
-      expect(byStore('clickhouse')).toBe(44)
+      expect(byStore('clickhouse')).toBe(45)
       expect(byStore('redis')).toBe(6)
-      expect(byStore('postgres')).toBe(41)
+      expect(byStore('postgres')).toBe(42)
       expect(byStore('stripe')).toBe(0)
       expect(byStore('object')).toBe(1)
 

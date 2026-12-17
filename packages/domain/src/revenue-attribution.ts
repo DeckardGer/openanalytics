@@ -977,7 +977,7 @@ function touchpointsFor(
   return [...bySessionId.values()].sort(compareTouchpoints)
 }
 
-function journeyOf(
+export function journeyOf(
   touchpoints: readonly SessionTouchpoint[],
   maxTouchpoints: number,
 ): Pick<
