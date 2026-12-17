@@ -11,7 +11,12 @@ import type {
   ClickHouseReader,
 } from '../../apps/query-gateway/src/clickhouse.ts'
 import { InMemoryNonceStore } from '../../apps/query-gateway/src/nonce-store.ts'
-import { HttpAnalyticsGateway, withCallerSignal } from '../../apps/api/src/gateway-client.ts'
+import {
+  bindCallerSignal,
+  bindPublishedImport,
+  HttpAnalyticsGateway,
+  withCallerSignal,
+} from '../../apps/api/src/gateway-client.ts'
 
 /**
  * Milestone 7 item 5: the API's signed service client and the gateway's
@@ -242,8 +247,6 @@ describe('HttpAnalyticsGateway and its caller', () => {
     expect(calls).toBe(1)
   })
 })
-
-import { bindCallerSignal, bindPublishedImport } from '../../apps/api/src/gateway-client.ts'
 
 it('signs only reads that need history and binds only used parameters', async () => {
   const { reader, fetchShim } = buildGateway()

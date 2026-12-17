@@ -18990,9 +18990,9 @@ export interface components {
              */
             visitor: string;
             /**
-             * @description The address kept for the user this visitor most recently
-             *     identified as in the window. See `CustomerEmail` for who is served
-             *     it.
+             * @description The address kept for the sole user this visitor identified as
+             *     in the window. Omitted for reconstructed visitors. See
+             *     `CustomerEmail` for who is served it.
              */
             email?: components["schemas"]["CustomerEmail"];
             /** @description Two-letter country code, or empty when geo is unknown. */
@@ -19117,7 +19117,8 @@ export interface components {
             /**
              * @description An email address, or any part of one (3 or more characters),
              *     matched case-insensitively against the addresses the site keeps
-             *     for its identified visitors. Dashboard only, for an owner or an
+             *     for its identified visitors. Matches require a live identify event.
+             *     Dashboard only, for an owner or an
              *     admin of a site with `customer_emails` on: `403` otherwise, and
              *     `400` on `/v1/read`. In the request body so that it is never in a
              *     URL; never logged.
@@ -19196,7 +19197,8 @@ export interface components {
             /**
              * @description The address kept for this id's `identify()` user: the user only
              *     when the id signed in as one (or the searched user, on a `user_id`
-             *     or `email` search). See `CustomerEmail` for who is served it.
+             *     or `email` search). Omitted for reconstructed visitors.
+             *     See `CustomerEmail` for who is served it.
              */
             email?: components["schemas"]["CustomerEmail"];
             /** @description Two-letter country code, or empty when geo is unknown. */
@@ -19240,7 +19242,8 @@ export interface components {
             identified: boolean;
             /**
              * @description The address kept for the `identify()` user this profile follows.
-             *     Absent for an `ambiguous` id that no `context` named a user for.
+             *     Absent for profiles containing reconstructed identities and
+             *     for an `ambiguous` id that no `context` named a user for.
              *     See `CustomerEmail` for who is served it.
              */
             email?: components["schemas"]["CustomerEmail"];

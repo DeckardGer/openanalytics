@@ -95,6 +95,7 @@ const cards = `(SELECT site_id,bucket_start,events,event_type,visitors
  FROM metrics_1d WHERE site_id IN {site_ids:Array(UUID)} AND bucket_start >= ${cardCutover}
  UNION ALL SELECT site_id,bucket_start,events,event_type,visitors
  FROM metrics_15m WHERE site_id IN {history_split_sites:Array(UUID)}
+ AND toDate(bucket_start) IN {history_split_days:Array(Date)}
  AND bucket_start >= ${cardCutover} AND bucket_start < addDays(toStartOfDay(${cardCutover}),1)
  UNION ALL SELECT site_id,toStartOfFifteenMinutes(toDateTime(occurred_at,'UTC')) AS bucket_start,
  count() AS events,type AS event_type,uniqState(anonymous_id) AS visitors

@@ -1,7 +1,11 @@
 import type { AnalyticsFilter } from '@openanalytics/domain'
 import { describe, expect, it } from 'vitest'
 import { AnalyticsService, type RevenueRequest } from '../../apps/api/src/analytics/service.ts'
-import type { AnalyticsGateway } from '../../apps/api/src/gateway-client.ts'
+import {
+  bindPublishedImport,
+  bindCallerSignal,
+  type AnalyticsGateway,
+} from '../../apps/api/src/gateway-client.ts'
 
 /**
  * Two things the api derived wrongly from what the gateway told it.
@@ -145,7 +149,6 @@ describe('a filtered funnel resolves a channel over what its payments can reach'
   })
 })
 
-import { bindPublishedImport, bindCallerSignal } from '../../apps/api/src/gateway-client.ts'
 it('marks reconstructed visitor, funnel and revenue traffic, leaving live money alone', async () => {
   const { gateway, calls } = gatewayWith({})
   const service = new AnalyticsService(gateway, { now: () => NOW })

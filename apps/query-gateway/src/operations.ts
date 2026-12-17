@@ -6158,18 +6158,19 @@ const sitesAllTimeOperation = defineOperation({
     // means live data from the epoch and no imported branch for this site.
     const bySite = new Map(params.histories?.map((h) => [h.site_id, h]))
     const ordered = params.site_ids.map((id) => bySite.get(id))
+    // Bind constant sets for ClickHouse partition pruning. The per-site
+    // predicate still checks the precise millisecond boundary.
+    const split = ordered.flatMap((h) => (h && Date.parse(h.cutover) % MS_PER_DAY !== 0 ? [h] : []))
     return {
       site_ids: toClickHouseUuidArray(params.site_ids),
       from: toClickHouseInstant(params.from),
       to: toClickHouseInstant(params.to),
       ...(bySite.size && {
         // Only a non-midnight UTC cutover needs one partial day of 15m states.
-        history_split_sites: toClickHouseUuidArray(
-          params.site_ids.filter((_, i) => {
-            const h = ordered[i]
-            return h && Date.parse(h.cutover) % MS_PER_DAY !== 0
-          }),
-        ),
+        history_split_sites: toClickHouseUuidArray(split.map((h) => h.site_id)),
+        history_split_days: toClickHouseStringArray([
+          ...new Set(split.map((h) => h.cutover.slice(0, 10))),
+        ]),
         history_runs: toClickHouseUuidArray(
           ordered.map((h) => h?.run ?? '00000000-0000-0000-0000-000000000000'),
         ),

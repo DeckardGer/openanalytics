@@ -924,7 +924,8 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
         queryId: randomUUID(),
         settings: { max_execution_time: 20 },
       })
-      return [...result.rows]
+      // Every pairing in this reference fixture is a live identify.
+      return result.rows.map((row) => ({ ...row, imported: 0 }))
     }
 
     it('reads events_raw once', () => {

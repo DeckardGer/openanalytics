@@ -2278,7 +2278,10 @@ read. The realtime board shows no addresses; it lists anonymous visitors only.
 in the body of the same `POST` the user-id search uses, so an address is never
 in a URL or an access log. It is matched in Postgres and only hashes go on to
 the query gateway. It follows the 50 most recently seen people that match. It
-does not exist on `/v1/read`.
+does not exist on `/v1/read`. Only a live identify event can match an
+email search. Imported visitor rows and profiles containing reconstructed
+identities omit addresses because a DataFast snapshot cannot rule out a
+shared browser.
 
 **Exports contain no addresses.** A raw export is the events, which carry the
 `identify()` hash as before. Joining addresses into it would be a second copy

@@ -1,13 +1,16 @@
-import { expect, it } from 'vitest'
-import { timeline } from '../../scripts/datafast-history.ts'
+import {
+  QUERY_OPERATIONS,
+  historyPlan,
+  revenueSelectedPaymentsSql,
+} from '../../apps/query-gateway/src/operations.ts'
+import { expect, it, vi } from 'vitest'
+import { timeline, exportHistory } from '../../scripts/datafast-history.ts'
 import { reconstruct, stageHistory } from '../../apps/worker/src/imports/history.ts'
 import { historySql } from '../../apps/query-gateway/src/history.ts'
-import { externalUserIdHash, zonedDateStart } from '@openanalytics/domain'
+import { historyReadPolicy, externalUserIdHash, zonedDateStart } from '@openanalytics/domain'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { vi } from 'vitest'
-import { exportHistory } from '../../scripts/datafast-history.ts'
 
 const start = Date.parse('2024-12-31T16:00Z')
 const end = start + 86400000
@@ -202,14 +205,11 @@ it.each([
   for (const part of [result.events, result.sessions])
     expect(part[0]).toMatchObject({ browser: b, os: o, device_type: d })
 })
-it('trims identify values, refuses oversized keys and versions anonymous derivation', () => {
+it('trims identify values and refuses oversized keys', () => {
   const row = timeline({ ...profile, profile: { userId: '   ' } }, {}, start, end, 'example.org')
   const first = reconstruct(row, 'site', 'run', key)
   expect(first.sessions[0]?.user_id).toBe('')
   expect(first.events.some((e) => e.type === 'identify')).toBe(false)
-  expect(
-    reconstruct(row, 'site', 'run', { ...key, keyVersion: 2 }).sessions[0]?.anonymous_id,
-  ).not.toBe(first.sessions[0]?.anonymous_id)
   expect(() =>
     timeline({ ...profile, profile: { userId: 'x'.repeat(129) } }, {}, start, end, 'example.org'),
   ).toThrow()
@@ -314,11 +314,6 @@ it('uses the key version for stable history identities', () => {
   ).not.toBe(reconstruct(row, 'site', 'run', key).sessions[0]?.anonymous_id)
 })
 
-import {
-  QUERY_OPERATIONS,
-  historyPlan,
-  revenueSelectedPaymentsSql,
-} from '../../apps/query-gateway/src/operations.ts'
 it('keeps live attribution and LTV lookups intact on publication', () => {
   for (const name of [
     'revenue_transactions',
@@ -346,9 +341,23 @@ it('keeps full days on daily states for mixed site cards', () => {
   const sql = historyPlan('analytics.sites_all_time')!
   expect(sql).toContain('FROM metrics_1d')
   expect(sql).toContain('FROM metrics_15m')
+  expect(sql).toContain('toDate(bucket_start) IN {history_split_days:Array(Date)}')
+  const site = '3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77'
+  const live = '3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c78'
+  const utc = '3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c79'
+  const args = QUERY_OPERATIONS.get('analytics.sites_all_time')!.bindParams({
+    from: '2024-01-01T00:00:00.000Z',
+    to: '2024-03-04T00:00:00.000Z',
+    site_ids: [live, site, utc],
+    histories: [
+      { site_id: site, run: live, cutover: '2024-01-31T16:00:00.001Z' },
+      { site_id: utc, run: site, cutover: '2024-02-02T00:00:00.000Z' },
+    ],
+  })
+  expect(args['history_split_sites']).toBe(`['${site}']`)
+  expect(args['history_split_days']).toBe("['2024-01-31']")
 })
 
-import { historyReadPolicy } from '@openanalytics/domain'
 it('classifies every registry operation and covers every traffic reference within the ClickHouse query budget', () => {
   // Count table tokens independently of the compiler's FROM matcher. This
   // catches a JOIN, quoted name or formatting change even in a nested read.
@@ -365,6 +374,8 @@ it('classifies every registry operation and covers every traffic reference withi
     }
     expect(sql !== op.sql, id).toBe(true)
     if (id === 'analytics.sites_all_time') {
+      expect(op.sql.match(table)).toEqual(['metrics_1d', 'metrics_1d'])
+      expect(sql.match(table)).toEqual(['metrics_1d', 'metrics_15m', 'metrics_1d', 'metrics_15m'])
       expect(sql.match(/FROM history_events/g)).toHaveLength(2)
       continue
     }
