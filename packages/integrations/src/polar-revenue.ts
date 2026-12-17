@@ -141,6 +141,15 @@ export const POLAR_REVENUE_PROVIDER_ID = 'polar'
 export const POLAR_API_BASE = 'https://api.polar.sh/v1'
 
 /**
+ * The Polar API version every request names. Polar answers an unversioned
+ * request with its newest version, which became `2027-01` on 2027-01-11; the
+ * payload shapes this adapter reads were taken from `2026-10` (see the
+ * lifecycle notes above), so moving is a change to review, not one to drift
+ * into.
+ */
+export const POLAR_API_VERSION = '2026-10'
+
+/**
  * The probe: `GET /v1/orders/?limit=1` (D-P8).
  *
  * Orders is the resource every other one hangs off, so a token that can read it
@@ -1152,7 +1161,11 @@ async function polarGet(
   try {
     response = await fetchImpl(`${baseUrl}${path}`, {
       method: 'GET',
-      headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' },
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        accept: 'application/json',
+        'polar-version': POLAR_API_VERSION,
+      },
       signal: AbortSignal.timeout(SYNC_TIMEOUT_MS),
     })
   } catch {
@@ -1267,7 +1280,11 @@ export function createPolarRevenueAdapter(
       try {
         response = await fetchImpl(`${baseUrl}${PROBE_PATH}`, {
           method: 'GET',
-          headers: { authorization: `Bearer ${secretKey}`, accept: 'application/json' },
+          headers: {
+            authorization: `Bearer ${secretKey}`,
+            accept: 'application/json',
+            'polar-version': POLAR_API_VERSION,
+          },
           signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
         })
       } catch {

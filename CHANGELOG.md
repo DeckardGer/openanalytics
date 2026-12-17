@@ -8,6 +8,15 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- **Polar requests name their API version.** Polar answers a request that
+  names none with its newest version, and that becomes `2027-01` on
+  2027-01-11; the adapter reads `2026-10` payloads, so every request now sends
+  `polar-version: 2026-10`. Point the Polar webhook at version `2026-10` too.
+
 ## [0.13.0] - 2026-12-17
 
 **Upgrade notes: none required.** No migrations. Two optional settings:
