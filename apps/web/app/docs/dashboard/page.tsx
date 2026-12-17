@@ -57,6 +57,32 @@ export default function DashboardDocsPage() {
           row&apos;s share of all the rows, so the first bar is always full and
           its percentage usually is not.
         </p>
+        <p>
+          Open See all to explore a breakdown. Use the tabs to switch between
+          sections of the same card, such as Devices, Browsers and OS. The card
+          keeps your selection when you close the list. With the keyboard,
+          use the left and right arrows on a tab and Escape to close.
+        </p>
+        <p>
+          Search narrows the rows already loaded for that section. It leaves
+          the dashboard filters, percentages and bar lengths alone. In
+          Locations, Technology and AI referrals, select Visitors or Views to
+          rank the rows by that number. Share always refers to visitors.
+        </p>
+        <DocHeading>Web vitals</DocHeading>
+        <p>
+          See all shows how often each metric was good, needed improvement or
+          was poor. The coloured bar shows the share of samples in each group.
+          Choose a device to focus on its measurements. The percentiles stay
+          separate for each device even with All devices selected.
+        </p>
+        <p>
+          The p75 value means that 75% of samples measured that value or less.
+          Compare it with p50 (the median) and p99 to see how much worse the
+          slowest experiences were. Lower is better for all five metrics.
+          Cumulative Layout Shift measures how much the layout moved and has
+          no time unit.
+        </p>
         <DocHeading>Pages</DocHeading>
         <p>
           Top paths by pageviews, with entries and exits, so you can see where

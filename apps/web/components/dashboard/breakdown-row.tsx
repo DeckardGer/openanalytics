@@ -48,6 +48,8 @@ export function RevenueAmount({ amount }: { amount: string | null }) {
 /** Shared row for simple name/value breakdowns (moved off the mock page). */
 export function BreakdownRow({
   name,
+  description,
+  wrapName,
   value,
   pct,
   icon,
@@ -62,6 +64,9 @@ export function BreakdownRow({
   reserveExpander,
 }: {
   name: string;
+  description?: string;
+  /** Let long labels use the full space in an expanded report. */
+  wrapName?: boolean;
   value: string;
   pct?: number;
   /** A real mark (flag, favicon, browser glyph) in place of the dot. Sits
@@ -123,13 +128,16 @@ export function BreakdownRow({
         )}
         <span
           className={
-            "truncate text-sm" +
+            (wrapName || description ? "text-sm [overflow-wrap:anywhere]" : "truncate text-sm") +
             (onSelect !== undefined
               ? " underline-offset-2 group-data-[hovered]:underline"
               : "")
           }
         >
           {name}
+          {description && (
+            <span className="block text-xs text-muted-foreground">{description}</span>
+          )}
         </span>
       </span>
       {/* The numbers sit on the row's bar, so they are a step darker than
@@ -144,6 +152,7 @@ export function BreakdownRow({
           </span>
         )}
         {revenue !== undefined && <RevenueAmount amount={revenue} />}
+        {trailing !== undefined && trailing}
         {onToggle === undefined && reserveExpander === true && (
           <span aria-hidden="true" className="w-3.5 shrink-0" />
         )}
@@ -156,7 +165,6 @@ export function BreakdownRow({
             }
           />
         )}
-        {trailing !== undefined && trailing}
       </span>
     </>
   );
@@ -165,7 +173,11 @@ export function BreakdownRow({
      the dots' centre, tuned by eye against the header icon. */
   const rowClass =
     "flex items-center justify-between gap-4 py-1.5 pr-5 " +
-    (icon !== undefined ? "pl-4.5" : "pl-5");
+    (icon !== undefined ? "pl-4.5" : "pl-5") +
+    (wrapName ? " max-sm:gap-2 max-sm:px-3" : "") +
+    (wrapName && revenue !== undefined
+      ? " max-sm:flex-col max-sm:items-stretch max-sm:gap-0.5 max-sm:[&>span:last-child]:justify-end"
+      : "");
 
   const row =
     onToggle !== undefined ? (

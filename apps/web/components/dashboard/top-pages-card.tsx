@@ -3,6 +3,7 @@
 import { ArrowDown01Icon, File01Icon } from "hugeicons-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
+import type { ApiResource } from "@/hooks/use-api-resource";
 import {
   AnalyticsCardBody,
   useSiteAnalytics,
@@ -20,6 +21,7 @@ import { usePublishPosterPages } from "@/components/dashboard/poster-publishers"
 import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { RowBar } from "@/components/dashboard/row-bar";
 import {
+  ModalList,
   SeeAllModal,
   SeeAllSkeleton,
   useIntervalLabel,
@@ -337,6 +339,9 @@ export function TopPagesCard() {
                 : null
             }
             view={current}
+            onView={setView}
+            onSort={setSort}
+            resource={resource}
           />
         )}
       </AnimatePresence>
@@ -387,19 +392,25 @@ function modalCells(view: PagesView, page: PageRow): [string, string] {
 }
 
 const MODAL_SUBTITLE: Record<PagesView, string> = {
-  pages: "Every page your visitors opened",
-  entries: "Where visits began, and how many left from there",
+  pages: "Pages your visitors opened",
+  entries: "Entries and their bounce rate",
   exits: "The last page of each visit",
 };
 
 function TopPagesModal({
   pages,
+  resource,
+  onView,
+  onSort,
   view,
   revenue,
   sort,
   onClose,
 }: {
   pages: PageRow[] | null;
+  resource: ApiResource<unknown>;
+  onView: (view: PagesView) => void;
+  onSort: (sort: RowSort) => void;
   view: (typeof VIEWS)[number];
   /** The card's entry-page revenue, when it shows any: a Revenue column. */
   revenue: RowRevenue | null;
@@ -408,73 +419,68 @@ function TopPagesModal({
   onClose: () => void;
 }) {
   const intervalLabel = useIntervalLabel();
+  const rowFilter = useRowFilter();
   const columns = seeAllColumns(view.id, revenue !== null);
   return (
     <SeeAllModal
-      title={view.label}
+      title="Pages"
+      resource={resource}
+      sections={{ options: VIEWS, value: view.id, onChange: onView }}
       subtitle={`${MODAL_SUBTITLE[view.id]} · ${intervalLabel}`}
       onClose={onClose}
     >
       {pages === null ? (
         <SeeAllSkeleton />
+      ) : pages.length === 0 ? (
+        <p className="py-14 text-center text-sm text-muted-foreground">No pages in this range.</p>
       ) : (
-        <div>
-          <div className="flex items-center justify-between gap-4 px-3 pb-1.5">
-            <span className="text-xs font-medium text-muted-foreground/70">
-              Page
-            </span>
-            <span className="flex items-baseline gap-2">
-              {columns.map((column) => (
-                <span
-                  className="w-14 text-right text-xs font-medium text-muted-foreground/70"
-                  key={column}
-                >
-                  {column}
+        <ModalList
+          rows={rankPages(pages, view, revenue, sort)}
+          label="Search pages"
+          text={({ page }) => page.page_path}
+          actions={revenue && <RowSortToggle onSort={onSort} sort={sort} trafficLabel="Entries" />}
+        >
+          {(visible) => (
+            <>
+              <div className="flex justify-between px-3 pb-1 text-xs text-muted-foreground">
+                Page
+                <span className="flex gap-2">
+                  {columns.map((column) => (
+                    <span className="w-14 text-right" key={column}>{column}</span>
+                  ))}
                 </span>
-              ))}
-            </span>
-          </div>
-          {/* the shared white glide, rounded for the grey band */}
-          <HoverList className="[&>li>span]:rounded-[10px]">
-            {rankPages(pages, view, revenue, sort).map(({ page, bar }) => {
-              const [first, second] = modalCells(view.id, page);
-              return (
-                <HoverRow
-                  backdrop={<RowBar segments={bar} />}
-                  key={page.page_path}
-                >
-                  <div className="flex items-center justify-between gap-4 px-3 py-2">
-                    <span
-                      aria-hidden="true"
-                      className="size-2 shrink-0 rounded-full bg-primary/50 transition-colors group-data-[hovered]:bg-primary"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm">
-                        {page.page_path}
-                      </span>
-                    </span>
-                    <span className="flex items-baseline gap-2">
-                      <span className="w-14 text-right text-sm tabular-nums text-foreground/80">
-                        {first}
-                      </span>
-                      <span className="w-14 text-right text-sm tabular-nums text-foreground/70">
-                        {second}
-                      </span>
-                      {revenue !== null ? (
-                        <RevenueAmount
-                          amount={rowRevenueAmount(
-                            revenueOf(revenue, page.page_path),
-                            revenue.currency
+              </div>
+              <HoverList className="[&>li>span]:rounded-[10px]">
+                {visible.map(({ page, bar }) => {
+                  const [first, second] = modalCells(view.id, page);
+                  const select = rowFilter(PAGE_DIMENSION[view.id], page.page_path);
+                  const Tag = select ? "button" : "div";
+                  return (
+                    <HoverRow backdrop={<RowBar segments={bar} />} key={page.page_path}>
+                      <Tag
+                        className="flex w-full flex-col gap-1 rounded-xl px-3 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-4 [&:is(button)]:cursor-pointer"
+                        onClick={select && ((event) => select({ exclude: event.altKey }))}
+                        title={select && "Click to filter · Alt-click to exclude"}
+                        type={select && "button"}
+                      >
+                        <span className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${select ? "underline-offset-2 group-data-[hovered]:underline" : ""}`}>
+                          {page.page_path}
+                        </span>
+                        <span className="flex items-baseline justify-end gap-2 text-right tabular-nums text-foreground/80">
+                          <span className="min-w-14">{first}</span>
+                          <span className="min-w-14">{second}</span>
+                          {revenue !== null && (
+                            <RevenueAmount amount={rowRevenueAmount(revenueOf(revenue, page.page_path), revenue.currency)} />
                           )}
-                        />
-                      ) : null}
-                    </span>
-                  </div>
-                </HoverRow>
-              );
-            })}
-          </HoverList>
-        </div>
+                        </span>
+                      </Tag>
+                    </HoverRow>
+                  );
+                })}
+              </HoverList>
+            </>
+          )}
+        </ModalList>
       )}
     </SeeAllModal>
   );

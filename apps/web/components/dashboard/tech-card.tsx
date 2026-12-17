@@ -3,6 +3,7 @@
 import { ArrowDown01Icon, SmartPhone01Icon } from "hugeicons-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
+import type { ApiResource } from "@/hooks/use-api-resource";
 import {
   AnalyticsCardBody,
   breakdownShare,
@@ -12,6 +13,7 @@ import {
 import { ImportedGapNote } from "@/components/dashboard/data-state";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import type { FilterDimension } from "@/lib/analytics-filters";
+import { VisitorRanking } from "@/components/dashboard/visitor-ranking";
 import { HoverList } from "@/components/dashboard/hover-list";
 import {
   SeeAllModal,
@@ -33,7 +35,7 @@ import {
 } from "@/components/ui/squircle-card";
 import {
   getAnalyticsDevices,
-  type AnalyticsMeta,
+  type AnalyticsDevicesResponse,
   type DeviceRow,
 } from "@/lib/api";
 import { MOCK_DEVICES } from "@/lib/mock";
@@ -56,15 +58,16 @@ import { trafficBars } from "@/lib/row-bars";
 export function fold(
   items: DeviceRow[],
   keyOf: (row: DeviceRow) => string
-): Array<{ label: string; visitors: number }> {
-  const byLabel = new Map<string, number>();
+) {
+  const byLabel = new Map<string, { label: string; visitors: number; views: number }>();
   for (const row of items) {
     const label = keyOf(row);
-    byLabel.set(label, (byLabel.get(label) ?? 0) + row.visitors);
+    const bucket = byLabel.get(label) ?? { label, visitors: 0, views: 0 };
+    bucket.visitors += row.visitors;
+    bucket.views += row.views;
+    byLabel.set(label, bucket);
   }
-  return [...byLabel.entries()]
-    .map(([label, visitors]) => ({ label, visitors }))
-    .sort((a, b) => b.visitors - a.visitors);
+  return [...byLabel.values()].sort((a, b) => b.visitors - a.visitors);
 }
 
 export const DEVICE_LABEL: Record<string, string> = {
@@ -93,14 +96,13 @@ const SPRING = { type: "spring", stiffness: 550, damping: 38 } as const;
 
 type TechView = "browsers" | "os" | "devices";
 
-const TECH_VIEWS: { id: TechView; label: string; subtitle: string }[] = [
-  { id: "devices", label: "Devices", subtitle: "What your visitors browse on" },
+const TECH_VIEWS: { id: TechView; label: string }[] = [
+  { id: "devices", label: "Devices" },
   {
     id: "browsers",
     label: "Browsers",
-    subtitle: "What your visitors browse with",
   },
-  { id: "os", label: "OS", subtitle: "What your visitors browse with" },
+  { id: "os", label: "OS" },
 ];
 
 /**
@@ -111,7 +113,7 @@ const TECH_VIEWS: { id: TechView; label: string; subtitle: string }[] = [
 function foldView(
   items: DeviceRow[],
   view: TechView
-): Array<{ label: string; visitors: number }> {
+) {
   if (view === "devices") return fold(items, (row) => row.device_type);
   return fold(items, (row) => {
     const value = view === "browsers" ? row.browser : row.os;
@@ -292,9 +294,9 @@ export function TechCard() {
       <AnimatePresence>
         {open && (
           <TechModal
-            items={resource.status === "ready" ? resource.data.items : null}
-            meta={resource.status === "ready" ? resource.data.meta : null}
+            resource={resource}
             view={view}
+            onView={setView}
             onClose={() => setOpen(false)}
           />
         )}
@@ -305,34 +307,37 @@ export function TechCard() {
 
 /** The whole ranking of whichever cut the card is on, in the vertical shell. */
 function TechModal({
-  items,
-  meta,
+  resource,
   view,
+  onView,
   onClose,
 }: {
-  items: DeviceRow[] | null;
-  /** Read for `truncated` alone: a share of a capped row set is inflated. */
-  meta: AnalyticsMeta | null;
+  resource: ApiResource<AnalyticsDevicesResponse>;
   view: TechView;
+  onView: (view: TechView) => void;
   onClose: () => void;
 }) {
+  const items = resource.status === "ready" ? resource.data.items : null;
+  const meta = resource.status === "ready" ? resource.data.meta : null;
   const intervalLabel = useIntervalLabel();
-  const current = TECH_VIEWS.find((entry) => entry.id === view) ?? TECH_VIEWS[0];
+  const filter = useAnalyticsFilters();
   const rows = items === null ? null : foldView(items, view);
-  const share = breakdownShare(
-    rows === null ? [] : rows.map((row) => row.visitors),
-    meta?.truncated ?? false
-  );
-  const bar = trafficBars(rows === null ? [] : rows.map((row) => row.visitors));
+
 
   return (
     <SeeAllModal
-      title={current.label}
-      subtitle={`${current.subtitle} · ${intervalLabel}`}
+      resource={resource}
+      title="Technology"
+      sections={{ options: TECH_VIEWS, value: view, onChange: onView }}
+      subtitle={`Visitors by device, browser or OS · ${intervalLabel}`}
       onClose={onClose}
     >
       {rows === null ? (
         <SeeAllSkeleton />
+      ) : rows.length === 0 ? (
+        <p className="py-14 text-center text-sm text-muted-foreground">
+          No visits in this range.
+        </p>
       ) : (
         <>
           {view !== "devices" && meta !== null ? (
@@ -342,19 +347,18 @@ function TechModal({
               meta={meta}
             />
           ) : null}
-          {/* the shared white glide, rounded for the grey band */}
-          <HoverList className="[&>li>span]:rounded-[10px]">
-            {rows.map((row) => (
-              <BreakdownRow
-                icon={rowMark(view, row.label)}
-                key={row.label}
-                name={rowName(view, row.label)}
-                bar={bar(row.visitors)}
-                pct={share(row.visitors)}
-                value={row.visitors.toLocaleString("en-US")}
-              />
-            ))}
-          </HoverList>
+          <VisitorRanking
+            label={TECH_VIEWS.find((entry) => entry.id === view)?.label ?? "Devices"}
+            truncated={meta?.truncated ?? false}
+            rows={rows.map((row) => ({
+              id: row.label,
+              name: rowName(view, row.label),
+              icon: rowMark(view, row.label),
+              visitors: row.visitors,
+              views: row.views,
+              onSelect: techRowFilter(view, row.label, filter),
+            }))}
+          />
         </>
       )}
     </SeeAllModal>

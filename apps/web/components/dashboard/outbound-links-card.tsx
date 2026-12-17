@@ -14,6 +14,7 @@ import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import {
+  ModalList,
   SeeAllModal,
   SeeAllSkeleton,
   useIntervalLabel,
@@ -24,12 +25,11 @@ import {
   SquircleCard,
   SquircleCardScroll,
 } from "@/components/ui/squircle-card";
-import { useApiResource } from "@/hooks/use-api-resource";
+import { useApiResource, type ApiResource } from "@/hooks/use-api-resource";
 import {
   getOutboundLinks,
   LIVE_API,
   resolveSiteSlugCached,
-  type AnalyticsMeta,
   type AnalyticsRange,
   type OutboundLinkRow,
   type OutboundLinksResponse,
@@ -135,8 +135,7 @@ export function OutboundLinksCard() {
       <AnimatePresence>
         {open && (
           <OutboundLinksModal
-            items={resource.status === "ready" ? resource.data.items : null}
-            meta={resource.status === "ready" ? resource.data.meta : null}
+            resource={resource}
             onClose={() => setOpen(false)}
           />
         )}
@@ -193,15 +192,18 @@ function OutboundUrlList({ host }: { host: string }) {
       </p>
     );
   }
+  if (!resource.data.length) {
+    return <p className="px-5 py-2 text-sm text-muted-foreground">No destination pages in this range.</p>;
+  }
   return (
-    <ul className="flex flex-col pl-[46px] pr-5">
+    <ul className="flex flex-col pl-7 pr-3 sm:pl-[46px] sm:pr-5">
       {resource.data.map((row) => {
         const url = row.url ?? row.host;
         return (
           <HoverRow className="select-auto" key={url}>
             <div className="flex items-baseline justify-between gap-4 py-1">
               <a
-                className="line-clamp-2 min-w-0 break-all text-[13px] text-muted-foreground underline-offset-2 transition-colors duration-100 ease-out hover:underline group-data-[hovered]:text-foreground"
+                className="min-w-0 break-all text-[13px] text-muted-foreground underline-offset-2 transition-colors duration-100 ease-out hover:underline group-data-[hovered]:text-foreground"
                 href={`https://${url}`}
                 rel="noopener noreferrer"
                 target="_blank"
@@ -213,7 +215,7 @@ function OutboundUrlList({ host }: { host: string }) {
                 <span className="text-[13px] tabular-nums text-muted-foreground">
                   {row.visitors.toLocaleString("en-US")}
                 </span>
-                <span aria-hidden="true" className="w-10" />
+                <span className="w-12 text-right text-[13px] tabular-nums text-muted-foreground">{row.clicks.toLocaleString("en-US")}</span>
                 <span aria-hidden="true" className="w-3.5" />
               </span>
             </div>
@@ -226,15 +228,14 @@ function OutboundUrlList({ host }: { host: string }) {
 
 /** Every destination host, each opening onto its URLs, in the vertical shell. */
 function OutboundLinksModal({
-  items,
-  meta,
+  resource,
   onClose,
 }: {
-  items: OutboundLinkRow[] | null;
-  /** Read for `truncated` alone: a share of a capped row set is inflated. */
-  meta: AnalyticsMeta | null;
+  resource: ApiResource<OutboundLinksResponse>;
   onClose: () => void;
 }) {
+  const items = resource.status === "ready" ? resource.data.items : null;
+  const meta = resource.status === "ready" ? resource.data.meta : null;
   const intervalLabel = useIntervalLabel();
   const [open, setOpen] = React.useState<string | null>(null);
   const share = breakdownShare(
@@ -245,8 +246,9 @@ function OutboundLinksModal({
 
   return (
     <SeeAllModal
+      resource={resource}
       title="Outbound links"
-      subtitle={`Where visitors left by a link · ${intervalLabel}`}
+      subtitle={`Expand a site to see destination pages · ${intervalLabel}`}
       onClose={onClose}
     >
       {items === null ? (
@@ -257,24 +259,35 @@ function OutboundLinksModal({
         </p>
       ) : (
         // the shared white glide, rounded for the grey band
-        <HoverList className="[&>li>span]:rounded-[10px]">
-          {items.map((row) => (
-            <BreakdownRow
-              bar={bar(row.visitors)}
-              details={<OutboundUrlList host={row.host} />}
-              expanded={open === row.host}
-              icon={<HostMark host={row.host} />}
-              key={row.host}
-              name={row.host}
-              onToggle={() =>
-                setOpen((host) => (host === row.host ? null : row.host))
-              }
-              pct={share(row.visitors)}
-              reserveExpander
-              value={row.visitors.toLocaleString("en-US")}
-            />
-          ))}
-        </HoverList>
+        <ModalList rows={items} label="Search sites" text={(row) => row.host}>
+          {(visible) => (
+            <>
+              <div className="flex justify-between pb-1 pl-3 pr-9 text-xs text-muted-foreground sm:pl-5 sm:pr-11">
+                <span>Site</span><span className="flex gap-2">Visitors<span className="w-12 text-right">Clicks</span></span>
+              </div>
+              <HoverList className="[&>li>span]:rounded-[10px]">
+                {visible.map((row) => (
+                  <BreakdownRow
+                    bar={bar(row.visitors)}
+                    details={<OutboundUrlList host={row.host} />}
+                    expanded={open === row.host}
+                    icon={<HostMark host={row.host} />}
+                    key={row.host}
+                    name={row.host}
+                    onToggle={() =>
+                      setOpen((host) => (host === row.host ? null : row.host))
+                    }
+                    wrapName
+                    description={share(row.visitors) !== undefined ? `${share(row.visitors)}% share` : undefined}
+                    trailing={<span className="w-12 text-right text-sm tabular-nums">{row.clicks.toLocaleString("en-US")}</span>}
+                    reserveExpander
+                    value={row.visitors.toLocaleString("en-US")}
+                  />
+                ))}
+              </HoverList>
+            </>
+          )}
+        </ModalList>
       )}
     </SeeAllModal>
   );

@@ -15,8 +15,9 @@ import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import type { FilterDimension } from "@/lib/analytics-filters";
 import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
-import { useApiResource } from "@/hooks/use-api-resource";
+import { useApiResource, type ApiResource } from "@/hooks/use-api-resource";
 import {
+  ModalList,
   SeeAllModal,
   SeeAllSkeleton,
   useIntervalLabel,
@@ -41,7 +42,7 @@ import {
   getReferrerPaths,
   LIVE_API,
   resolveSiteSlugCached,
-  type AnalyticsMeta,
+  type AnalyticsSourcesResponse,
   type RevenueAttributionDimension,
   type SourceRow,
 } from "@/lib/api";
@@ -249,6 +250,10 @@ export function TopSourcesCard() {
   // The Channels cut's own `group_by=channel` read, fired the first time the
   // cut is picked and kept from then on, so switching back is instant.
   const [channelsWanted, setChannelsWanted] = React.useState(false);
+  function changeView(next: SourceView) {
+    if (sourcesGroupByFor(next) === "channel") setChannelsWanted(true);
+    setView(next);
+  }
   const channels = useSiteAnalytics(getAnalyticsChannels, MOCK_CHANNELS, {
     filters: filtersParam,
     enabled: channelsWanted,
@@ -339,12 +344,7 @@ export function TopSourcesCard() {
           {VIEWS.map((entry) => (
             <DropdownMenuItem
               key={entry.id}
-              onClick={() => {
-                if (sourcesGroupByFor(entry.id) === "channel") {
-                  setChannelsWanted(true);
-                }
-                setView(entry.id);
-              }}
+              onClick={() => changeView(entry.id)}
             >
               {entry.label}
             </DropdownMenuItem>
@@ -413,11 +413,12 @@ export function TopSourcesCard() {
     <AnimatePresence>
       {open && (
         <SourcesModal
-          items={resource.status === "ready" ? resource.data.items : null}
-          meta={resource.status === "ready" ? resource.data.meta : null}
+          resource={resource}
           revenue={revenue}
           sort={sort}
+          onSort={setSort}
           view={view}
+          onView={changeView}
           onClose={() => setOpen(false)}
         />
       )}
@@ -491,12 +492,12 @@ function ReferrerPathList({
   revenue: boolean;
 }) {
   return (
-    <ul className="flex flex-col pl-[46px] pr-5">
+    <ul className="flex flex-col pl-7 pr-3 sm:pl-[46px] sm:pr-5">
       {paths.map((path) => (
         <HoverRow className="select-auto" key={path.label}>
-          <div className="flex items-baseline justify-between gap-4 py-1">
+          <div className="flex items-baseline justify-between gap-2 py-1">
             <a
-              className="line-clamp-2 min-w-0 break-all text-[13px] text-muted-foreground underline-offset-2 transition-colors duration-100 ease-out hover:underline group-data-[hovered]:text-foreground"
+              className="min-w-0 break-all text-[13px] text-muted-foreground underline-offset-2 transition-colors duration-100 ease-out hover:underline group-data-[hovered]:text-foreground"
               href={`https://${path.label}`}
               rel="noopener noreferrer"
               target="_blank"
@@ -508,8 +509,8 @@ function ReferrerPathList({
               <span className="text-[13px] tabular-nums text-muted-foreground">
                 {path.visitors.toLocaleString("en-US")}
               </span>
-              {pct ? <span aria-hidden="true" className="w-10" /> : null}
-              {revenue ? <span aria-hidden="true" className="w-14" /> : null}
+              {pct ? <span aria-hidden="true" className="hidden w-10 sm:block" /> : null}
+              {revenue ? <span aria-hidden="true" className="hidden w-14 sm:block" /> : null}
               <span aria-hidden="true" className="w-3.5" />
             </span>
           </div>
@@ -521,24 +522,28 @@ function ReferrerPathList({
 
 /** The whole ranking of the cut the card is on, in the vertical shell. */
 function SourcesModal({
-  items,
-  meta,
+  resource,
   revenue,
   sort,
+  onSort,
   view,
+  onView,
   onClose,
 }: {
-  items: SourceRow[] | null;
-  /** Read for `truncated` alone: a share of a capped row set is inflated. */
-  meta: AnalyticsMeta | null;
+  resource: ApiResource<AnalyticsSourcesResponse>;
   /** The card's revenue, when it shows any: a Revenue column here. */
   revenue: RowRevenue | null;
   /** The card's order, so the modal continues the list the card began. */
   sort: RowSort;
+  onSort: (sort: RowSort) => void;
   view: SourceView;
+  onView: (view: SourceView) => void;
   onClose: () => void;
 }) {
+  const items = resource.status === "ready" ? resource.data.items : null;
+  const meta = resource.status === "ready" ? resource.data.meta : null;
   const intervalLabel = useIntervalLabel();
+  const filter = useAnalyticsFilters();
   const current = VIEWS.find((entry) => entry.id === view) ?? VIEWS[0];
   const rows = React.useMemo(
     () => (items === null ? null : foldView(items, view)),
@@ -567,8 +572,17 @@ function SourcesModal({
 
   return (
     <SeeAllModal
-      title={current.label}
-      subtitle={`Where every visit came from · ${intervalLabel}`}
+      resource={resource}
+      title="Sources"
+      sections={{
+        options: VIEWS,
+        value: view,
+        onChange: (next) => {
+          if (next !== view) setOpen(null);
+          onView(next);
+        },
+      }}
+      subtitle={`Visitors by acquisition source · ${intervalLabel}`}
       onClose={onClose}
     >
       {rows === null || ranked === null ? (
@@ -578,63 +592,74 @@ function SourcesModal({
           {current.empty}
         </p>
       ) : (
-        <div>
-          {revenue !== null ? (
-            <SourcesColumns
-              columns={seeAllColumns("sources", true)}
-              expander={anyExpander}
-              pct={printsPct}
-            />
-          ) : null}
-          {/* the shared white glide, rounded for the grey band */}
-          <HoverList className="[&>li>span]:rounded-[10px]">
-            {ranked.map(({ row, bar }) => {
-              const rowPaths = paths?.get(row.label);
-              const expandable = rowPaths !== undefined && rowPaths.length > 0;
-              return (
-                <BreakdownRow
-                  bar={bar}
-                  icon={sourceMark(row)}
-                  key={row.label}
-                  name={row.label}
-                  pct={share(row.visitors)}
-                  revenue={
-                    revenue === null
-                      ? undefined
-                      : rowRevenueAmount(
-                          revenueOf(revenue, row.label),
-                          revenue.currency
-                        )
-                  }
-                  value={row.visitors.toLocaleString("en-US")}
-                  reserveExpander={anyExpander}
-                  {...(expandable
-                    ? {
-                        expanded: open === row.label,
-                        onToggle: () =>
-                          setOpen((label) =>
-                            label === row.label ? null : row.label
-                          ),
-                        details: (
-                          <ReferrerPathList
-                            paths={rowPaths}
-                            pct={share(row.visitors) !== undefined}
-                            revenue={revenue !== null}
-                          />
-                        ),
-                      }
-                    : {})}
+        <>
+          <ModalList
+            rows={ranked}
+            label="Search sources"
+            text={({ row }) => [row.label, ...row.raw].join(" ")}
+            actions={revenue && <RowSortToggle onSort={onSort} sort={sort} />}
+          >
+            {(visible) => (
+              <>
+                <SourcesColumns
+                  columns={seeAllColumns("sources", revenue !== null)}
+                  expander={anyExpander}
+                  pct={printsPct}
                 />
-              );
-            })}
-          </HoverList>
+                {/* the shared white glide, rounded for the grey band */}
+                <HoverList className="[&>li>span]:rounded-[10px]">
+                  {visible.map(({ row, bar }) => {
+                    const rowPaths = paths?.get(row.label);
+                    const expandable = rowPaths !== undefined && rowPaths.length > 0;
+                    return (
+                      <BreakdownRow
+                        bar={bar}
+                        icon={sourceMark(row)}
+                        key={row.label}
+                        name={row.label}
+                        wrapName
+                        onSelect={expandable ? undefined : sourceRowFilter(view, row, filter)}
+                        pct={share(row.visitors)}
+                        revenue={
+                          revenue === null
+                            ? undefined
+                            : rowRevenueAmount(
+                                revenueOf(revenue, row.label),
+                                revenue.currency
+                              )
+                        }
+                        value={row.visitors.toLocaleString("en-US")}
+                        reserveExpander={anyExpander}
+                        {...(expandable
+                          ? {
+                              expanded: open === row.label,
+                              onToggle: () =>
+                                setOpen((label) =>
+                                  label === row.label ? null : row.label
+                                ),
+                              details: (
+                                <ReferrerPathList
+                                  paths={rowPaths}
+                                  pct={share(row.visitors) !== undefined}
+                                  revenue={revenue !== null}
+                                />
+                              ),
+                            }
+                          : {})}
+                      />
+                    );
+                  })}
+                </HoverList>
+              </>
+            )}
+          </ModalList>
           {pathsTooWide ? (
             <p className="px-5 pb-1 pt-3 text-xs text-muted-foreground">
               Referring pages are available for ranges up to{" "}
               {REFERRER_PATHS_MAX_DAYS} days.
             </p>
           ) : null}
-        </div>
+        </>
       )}
     </SeeAllModal>
   );
@@ -657,7 +682,7 @@ function SourcesColumns({
 }) {
   const [first, ...rest] = columns;
   return (
-    <div className="flex items-center justify-between gap-4 pb-1.5 pl-4.5 pr-5">
+    <div className="flex items-center justify-between gap-1 px-3 pb-1.5 sm:pl-4.5 sm:pr-5">
       <span className="text-xs font-medium text-muted-foreground/70">
         Source
       </span>
@@ -665,7 +690,7 @@ function SourcesColumns({
         <span className="text-xs font-medium text-muted-foreground/70">
           {first}
         </span>
-        {pct ? <span aria-hidden="true" className="w-10" /> : null}
+        {pct ? <span className="w-10 text-right text-xs text-muted-foreground">Share</span> : null}
         {rest.map((column) => (
           <span
             className="w-14 text-right text-xs font-medium text-muted-foreground/70"

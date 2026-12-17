@@ -613,7 +613,10 @@ export const MOCK_PERFORMANCE: AnalyticsPerformanceResponse = {
     { metric: "INP", device_type: "desktop", samples: 9100, mean: 152.2, p50: 120, p75: 140, p90: 240, p95: 330, p99: 520, good_samples: 8200, needs_improvement_samples: 700, poor_samples: 200 },
     { metric: "CLS", device_type: "desktop", samples: 9400, mean: 0.05, p50: 0.03, p75: 0.04, p90: 0.09, p95: 0.14, p99: 0.31, good_samples: 8800, needs_improvement_samples: 450, poor_samples: 150 },
     { metric: "FCP", device_type: "desktop", samples: 9700, mean: 1240.8, p50: 1100, p75: 1200, p90: 1900, p95: 2400, p99: 3600, good_samples: 8500, needs_improvement_samples: 950, poor_samples: 250 },
-    { metric: "TTFB", device_type: "desktop", samples: 9800, mean: 710.5, p50: 540, p75: 620, p90: 1300, p95: 1900, p99: 2900, good_samples: 6900, needs_improvement_samples: 2200, poor_samples: 700 },
+    { metric: "TTFB", device_type: "desktop", samples: 9800, mean: 790.5, p50: 540, p75: 920, p90: 1300, p95: 1900, p99: 2900, good_samples: 6900, needs_improvement_samples: 2200, poor_samples: 700 },
+    { metric: "LCP", device_type: "mobile", samples: 3200, mean: 2710, p50: 2210, p75: 3180, p90: 4420, p95: 5210, p99: 7600, good_samples: 1900, needs_improvement_samples: 850, poor_samples: 450 },
+    { metric: "CLS", device_type: "mobile", samples: 3100, mean: 0.08, p50: 0.04, p75: 0.09, p90: 0.19, p95: 0.28, p99: 0.43, good_samples: 2490, needs_improvement_samples: 400, poor_samples: 210 },
+    { metric: "INP", device_type: "mobile", samples: 2600, mean: 250, p50: 160, p75: 270, p90: 440, p95: 680, p99: 980, good_samples: 1560, needs_improvement_samples: 830, poor_samples: 210 },
   ],
 };
 

@@ -12,6 +12,7 @@ import {
   SearchConsoleLandingList,
   SearchConsoleReportList,
   SearchConsoleTable,
+  SearchLandingTable,
   VIEW_DIMENSION,
   searchConsoleTitleFigure,
   searchConsoleVisibility,
@@ -26,7 +27,7 @@ import { useSiteSummary } from "@/components/dashboard/site-summary-context";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { SquircleCard, SquircleCardScroll } from "@/components/ui/squircle-card";
-import { useApiResource } from "@/hooks/use-api-resource";
+import { useApiResource, type ApiResource } from "@/hooks/use-api-resource";
 import {
   LIVE_API,
   searchConsole,
@@ -217,7 +218,12 @@ export function SearchConsoleCard() {
 
       <AnimatePresence>
         {open ? (
-          <SearchConsoleModal loaded={loaded} onClose={() => setOpen(false)} title={current?.label ?? ""} />
+          <SearchConsoleModal
+            resource={resource}
+            view={view}
+            onView={setView}
+            onClose={() => setOpen(false)}
+          />
         ) : null}
       </AnimatePresence>
     </>
@@ -225,14 +231,17 @@ export function SearchConsoleCard() {
 }
 
 function SearchConsoleModal({
-  loaded,
-  title,
+  resource,
+  view,
+  onView,
   onClose,
 }: {
-  loaded: Loaded | null;
-  title: string;
+  resource: ApiResource<Loaded>;
+  view: SearchConsoleView;
+  onView: (view: SearchConsoleView) => void;
   onClose: () => void;
 }) {
+  const loaded = resource.status === "ready" ? resource.data : null;
   const intervalLabel = useIntervalLabel();
   const report = loaded !== null && loaded.view !== "landing" ? loaded.data : null;
   const subtitle = [
@@ -245,7 +254,13 @@ function SearchConsoleModal({
   const stopped =
     loaded?.data.connection?.status === "needs_reconnect" ? loaded.data.connection : null;
   return (
-    <SeeAllModal onClose={onClose} subtitle={subtitle} title={title}>
+    <SeeAllModal
+      resource={resource}
+      title="Search Console"
+      subtitle={subtitle}
+      sections={{ options: SEARCH_CONSOLE_VIEWS, value: view, onChange: onView }}
+      onClose={onClose}
+    >
       {loaded === null ? (
         <SeeAllSkeleton />
       ) : (
@@ -261,7 +276,7 @@ function SearchConsoleModal({
           ) : null}
           {loaded.view === "landing" ? (
             <>
-              <SearchConsoleLandingList className="[&>li>span]:rounded-[10px]" data={loaded.data} />
+              <SearchLandingTable data={loaded.data} />
               <p className="px-3 pb-2 text-xs leading-5 text-muted-foreground">
                 Clicks are Google search clicks. Visitors and revenue count every visit that entered on
                 the page, whatever brought it, so read them as a lead, not an attribution.
@@ -272,6 +287,7 @@ function SearchConsoleModal({
             <>
               <SearchConsoleTable data={loaded.data} />
               <p className="px-3 pb-2 text-xs leading-5 text-muted-foreground">
+                CTR is the share of impressions that led to clicks. Position is the average search rank.
                 Rows are Google’s top rows and leave out searches too rare to show, so they add up to
                 less than the total above. Days are Pacific days; Google’s data is two to three days
                 behind.

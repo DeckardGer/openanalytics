@@ -3,12 +3,14 @@
 import { AiChat02Icon } from "hugeicons-react";
 import { AnimatePresence } from "motion/react";
 import * as React from "react";
+import type { ApiResource } from "@/hooks/use-api-resource";
 import {
   AnalyticsCardBody,
   breakdownShare,
   BreakdownRow,
 } from "@/components/dashboard/analytics-card";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
+import { VisitorRanking } from "@/components/dashboard/visitor-ranking";
 import { HoverList } from "@/components/dashboard/hover-list";
 import { InfoTip } from "@/components/dashboard/stat-card";
 import {
@@ -22,7 +24,7 @@ import {
   SquircleCard,
   SquircleCardScroll,
 } from "@/components/ui/squircle-card";
-import type { AnalyticsMeta, SourceRow } from "@/lib/api";
+import type { AnalyticsSourcesResponse, SourceRow } from "@/lib/api";
 import { foldAiReferrals } from "@/lib/source-rows";
 import { trafficBars } from "@/lib/row-bars";
 
@@ -95,6 +97,14 @@ export function aiTotals(
 
 export function AiReferralsCard() {
   const { filters, active, addFilter, hasValue } = useAnalyticsFilters();
+  function assistantFilter(domains: string[]) {
+    if (!filters("referrer_domain") || domains.every((domain) => hasValue("referrer_domain", domain))) {
+      return undefined;
+    }
+    return ({ exclude }: { exclude: boolean }) => {
+      for (const domain of domains) addFilter("referrer_domain", domain, exclude ? "is_not" : "is");
+    };
+  }
   const resource = useSourcesResource();
   const [open, setOpen] = React.useState(false);
   // The share rides beside the title once the read is in; until then, and
@@ -154,23 +164,7 @@ export function AiReferralsCard() {
                       // dimension: every host the row folded. A row that
                       // qualified by its tag alone has no host to filter by
                       // and stays a plain row.
-                      onSelect={
-                        filters("referrer_domain") &&
-                        row.raw.length > 0 &&
-                        !row.raw.every((domain) =>
-                          hasValue("referrer_domain", domain)
-                        )
-                          ? ({ exclude }) => {
-                              for (const domain of row.raw) {
-                                addFilter(
-                                  "referrer_domain",
-                                  domain,
-                                  exclude ? "is_not" : "is"
-                                );
-                              }
-                            }
-                          : undefined
-                      }
+                      onSelect={assistantFilter(row.raw)}
                       bar={bar(row.visitors)}
                       pct={share(row.visitors)}
                       value={row.visitors.toLocaleString("en-US")}
@@ -186,8 +180,8 @@ export function AiReferralsCard() {
       <AnimatePresence>
         {open && (
           <AiReferralsModal
-            items={resource.status === "ready" ? resource.data.items : null}
-            meta={resource.status === "ready" ? resource.data.meta : null}
+            assistantFilter={assistantFilter}
+            resource={resource}
             onClose={() => setOpen(false)}
           />
         )}
@@ -198,22 +192,19 @@ export function AiReferralsCard() {
 
 /** Every assistant, in the vertical shell. */
 function AiReferralsModal({
-  items,
-  meta,
+  assistantFilter,
+  resource,
   onClose,
 }: {
-  items: SourceRow[] | null;
-  /** Read for `truncated` alone: a share of a capped row set is inflated. */
-  meta: AnalyticsMeta | null;
+  resource: ApiResource<AnalyticsSourcesResponse>;
+  assistantFilter: (domains: string[]) => React.ComponentProps<typeof BreakdownRow>["onSelect"];
   onClose: () => void;
 }) {
+  const items = resource.status === "ready" ? resource.data.items : null;
+  const meta = resource.status === "ready" ? resource.data.meta : null;
   const intervalLabel = useIntervalLabel();
   const rows = items === null ? null : foldAiReferrals(items);
-  const share = breakdownShare(
-    rows === null ? [] : rows.map((row) => row.visitors),
-    meta?.truncated ?? false
-  );
-  const bar = trafficBars(rows === null ? [] : rows.map((row) => row.visitors));
+
   // The total and the share live in the header here, the one place the
   // card shows a figure that is not a row: "1,204 visitors · 4% of all
   // visitors · Last 30 days", or without the share when it is withheld.
@@ -231,7 +222,7 @@ function AiReferralsModal({
           .join(" · ");
 
   return (
-    <SeeAllModal title="AI referrals" subtitle={subtitle} onClose={onClose}>
+    <SeeAllModal resource={resource} title="AI referrals" subtitle={subtitle} onClose={onClose}>
       {rows === null ? (
         <SeeAllSkeleton />
       ) : rows.length === 0 ? (
@@ -239,19 +230,24 @@ function AiReferralsModal({
           No visits from AI assistants in this range yet.
         </p>
       ) : (
-        // the shared white glide, rounded for the grey band
-        <HoverList className="[&>li>span]:rounded-[10px]">
-          {rows.map((row) => (
-            <BreakdownRow
-              icon={sourceMark(row)}
-              key={row.label}
-              name={row.label}
-              bar={bar(row.visitors)}
-              pct={share(row.visitors)}
-              value={row.visitors.toLocaleString("en-US")}
-            />
-          ))}
-        </HoverList>
+        <>
+          <VisitorRanking
+            label="Assistant"
+            truncated={meta?.truncated ?? false}
+            rows={rows.map((row) => ({
+              id: row.label,
+              name: row.label,
+              icon: sourceMark(row),
+              visitors: row.visitors,
+              views: row.views,
+              onSelect: assistantFilter(row.raw),
+            }))}
+          />
+          <p className="px-4 py-3 text-xs leading-5 text-muted-foreground">
+            {meta?.truncated ? "Only the top sources are included." : "Share is the percentage of AI visitors from each assistant."}
+            {" "}Visits can come from a referring site or a campaign tag. Citations without a click are invisible.
+          </p>
+        </>
       )}
     </SeeAllModal>
   );

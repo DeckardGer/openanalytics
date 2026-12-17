@@ -1111,6 +1111,15 @@ Found in review of the release candidate, in features this release adds.
 
 #### Changed
 
+- **Switch sections inside an overview card’s “See all”.** Move between
+  Devices, Browsers and OS, for example, without closing the list. The same
+  tabs work for pages, sources, locations, Search Console and AI crawlers.
+  Search longer lists, rank locations, technology and AI referrals by views
+  or visitors, and change the order of campaigns and search results. Long
+  names and the figures beside them have room on a phone.
+- **Web vitals shows the spread for each device.** See the full metric names,
+  good thresholds and shares of good, needs-improvement and poor samples
+  alongside the percentiles. Pick a device to see just its measurements.
 - **The overview chart, reworked after review in the browser.** The revenue
   bars are one green in both views, round at every corner whatever parts they
   stack, and fade at the plot's ends like the lines. Hovering dims the lines
