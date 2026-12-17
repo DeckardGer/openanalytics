@@ -109,7 +109,16 @@ dig +short app.<domain> A
 ### A site's own subdomain for the tracker
 
 Settings › Installation can serve the tracker from a subdomain of a site's own
-domain (`o.example.com`) instead of `c.<domain>`. The name goes on the same
+domain (`o.example.com`) instead of `c.<domain>`. On a Coolify whose
+**Domains** page lists one entry per domain, choose **Add Domain**: service
+`collector`, `https`, the new name, port `8083` (the existing collector
+entry's), no path. Do not edit the existing entry, which replaces its domain.
+Coolify may add a `www.` entry for the new name by itself; remove it with its
+DNS option unticked, since nothing points that name at the server and its
+failing certificate request can hold up the new name's. Checked on prod on
+2026-12-17: the dashboard kept `c.<domain>` as the collector address.
+
+On a Coolify with one Domains field per service, the name goes on the same
 `collector` row, **after** the existing domain, comma-separated:
 
 ```

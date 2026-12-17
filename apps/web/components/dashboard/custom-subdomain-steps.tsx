@@ -165,30 +165,39 @@ export function CustomSubdomainSteps({
           value={platform}
         />
         {platform === "coolify" ? (
-          collectorHost === null ? (
+          <>
             <Note>
-              In Domains, add https://{host} to the collector after its
-              existing domain, comma-separated, and redeploy.
+              In <b>Domains</b>, choose <b>Add Domain</b>: service{" "}
+              <Mono>collector</Mono>, protocol <Mono>https</Mono>, domain{" "}
+              <Mono>{host}</Mono>, port <Mono>8083</Mono>{" "}(the existing
+              collector entry&apos;s), no path. Then redeploy. Don&apos;t edit
+              the existing entry: that replaces its domain.
             </Note>
-          ) : (
-            <>
-              <Note>
-                In <b>Domains</b>, on the <Mono>collector</Mono>{" "}row, add the
-                new name after the existing one, comma-separated. Then
-                redeploy.
-              </Note>
-              <CopyableCode caption="collector" copyLabel="Copy domains">
-                {coolifyCollectorDomains(collectorHost, host)}
-              </CopyableCode>
-              <Note>
-                Keep <Mono>{collectorHost}</Mono>{" "}first: Coolify takes the
-                collector address the dashboard prints from the first domain.
-                The new name gets its own certificate and the same
-                visitor-address rules. After the redeploy, check that the
-                Tracking snippet above still names {collectorHost}.
-              </Note>
-            </>
-          )
+            <Note>
+              If Coolify adds a <Mono>www.{host}</Mono>{" "}entry by itself,
+              remove it, and leave its DNS option unticked. Nothing points that
+              name at the server, and asking for its certificate can hold up the
+              one for {host}.
+            </Note>
+            {collectorHost === null ? null : (
+              <>
+                <Note>
+                  On an older Coolify with one Domains field per service, add
+                  the name after the existing one, comma-separated, keeping{" "}
+                  <Mono>{collectorHost}</Mono>{" "}first: Coolify takes the
+                  collector address the dashboard prints from the first domain.
+                </Note>
+                <CopyableCode caption="collector" copyLabel="Copy domains">
+                  {coolifyCollectorDomains(collectorHost, host)}
+                </CopyableCode>
+                <Note>
+                  The new name gets its own certificate and the same
+                  visitor-address rules. After the redeploy, check that the
+                  Tracking snippet above still names {collectorHost}.
+                </Note>
+              </>
+            )}
+          </>
         ) : platform === "compose" ? (
           <>
             <Note>
