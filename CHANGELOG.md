@@ -20,6 +20,14 @@ Releases before 0.6.0 have their notes on the
   are imported as conversions, so they count as goals in OpenAnalytics the way
   the same names sent live with `oa.conversion()` do.
 
+### Changed
+
+- **A refused origin is named in the collector's log.** When a page outside a
+  site's allowed domains sends events or heartbeats, the collector now logs a
+  `collector_origin_rejected` warning with the page's host name (or `missing`,
+  `null`, `unparseable`, `ip-address`), so a steady stream of refusals can be
+  traced to the page sending it. Never a path, a port or an address.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added
