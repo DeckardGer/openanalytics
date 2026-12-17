@@ -21,27 +21,39 @@ import { useAction } from "@/lib/use-api";
  * One switch, off until somebody turns it on: with it on, the site keeps the
  * email address it passes to `oa.identify(id, { email })` and the one a
  * payment provider sends for a customer, and owners and admins see them
- * beside the person. This panel is for those two roles only; the parent does
- * not render it for a viewer.
+ * beside the person: both on Visitors, and an owner on Revenue too, which an
+ * admin cannot open at all. This panel is for those two roles only; the
+ * parent does not render it for a viewer.
  *
  * Turning it off stops keeping and showing addresses and deletes nothing.
  * Deleting is its own button with its own confirmation, because the two are
  * different decisions: "stop" is reversible, "delete" is not.
  */
-export function CustomerEmailsPanel({
-  siteId,
-  enabled,
-  busy,
-  error,
-  onToggle,
-}: {
+type CustomerEmailsPanelProps = {
   siteId: string;
   /** The site's `customer_emails` setting, or null while it loads. */
   enabled: boolean | null;
   busy: boolean;
   error: ErrorPresentation | null;
   onToggle: (next: boolean) => void;
-}) {
+};
+
+/**
+ * Keyed by the site: an open confirmation, and the "Deleted N addresses"
+ * line standing in front of the count, are about the site they were made on.
+ * A new site is a new panel, so neither can describe a site nobody touched.
+ */
+export function CustomerEmailsPanel(props: CustomerEmailsPanelProps) {
+  return <SiteCustomerEmailsPanel key={props.siteId} {...props} />;
+}
+
+function SiteCustomerEmailsPanel({
+  siteId,
+  enabled,
+  busy,
+  error,
+  onToggle,
+}: CustomerEmailsPanelProps) {
   const load = React.useCallback(async (): Promise<CustomerEmailsStatus> => {
     if (!LIVE_API) return mockCustomerEmails();
     return customerEmails.get(siteId);
@@ -91,9 +103,10 @@ export function CustomerEmailsPanel({
           <code className="font-mono text-[11px]">
             oa.identify(id, {"{"} email {"}"})
           </code>{" "}
-          and the customer email your payment provider sends are stored, and
-          owners and admins see them on Visitors and Revenue. Viewers, public
-          dashboards, API keys and the assistant never do.
+          and the customer email your payment provider sends are stored.
+          Owners and admins see them on Visitors. Owners also see them on
+          Revenue, which only owners can open. Viewers, public dashboards, API
+          keys and the assistant never do.
         </p>
         <p className="text-xs leading-5 text-muted-foreground">
           An email address is personal data. Turning this on means your site

@@ -26,7 +26,10 @@ const world = vi.hoisted(() => ({
   /** The viewer's role, and the site's customer-emails setting. */
   role: "admin" as "owner" | "admin" | "viewer",
   emailsEnabled: false,
-  emailStatusReads: 0,
+  /** Reads of the site's settings, which is where the board learns the above. */
+  settingsReads: 0,
+  /** Reads of the stored-address count, which is the settings page's alone. */
+  emailCountReads: 0,
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -40,9 +43,15 @@ vi.mock("@/lib/api", () => ({
   }),
   resolveSiteSlugCached: async () => ({ site_id: "site-1" }),
   sites: { get: async () => ({ site_id: "site-1", role: world.role }) },
+  ingestSettings: {
+    get: async () => {
+      world.settingsReads += 1;
+      return { customer_emails: world.emailsEnabled };
+    },
+  },
   customerEmails: {
     get: async () => {
-      world.emailStatusReads += 1;
+      world.emailCountReads += 1;
       return { enabled: world.emailsEnabled, stored: 2 };
     },
   },
@@ -76,7 +85,8 @@ beforeEach(() => {
   world.searches = [];
   world.role = "admin";
   world.emailsEnabled = false;
-  world.emailStatusReads = 0;
+  world.settingsReads = 0;
+  world.emailCountReads = 0;
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -284,6 +294,18 @@ describe("Visitors: customer emails", () => {
     await render();
     await answer(latest(), null);
     expect(button("Email")).toBeUndefined();
-    expect(world.emailStatusReads).toBe(0);
+    expect(world.settingsReads).toBe(0);
+    expect(world.emailCountReads).toBe(0);
+  });
+
+  it("learns it from the site's settings, without counting the stored addresses", async () => {
+    // The count is a `count(*)` over the site's addresses, for the settings
+    // page's "128 addresses stored". Opening Visitors needs one boolean.
+    world.emailsEnabled = true;
+    await render();
+    await answer(latest(), null);
+    expect(button("Email")).toBeDefined();
+    expect(world.settingsReads).toBe(1);
+    expect(world.emailCountReads).toBe(0);
   });
 });

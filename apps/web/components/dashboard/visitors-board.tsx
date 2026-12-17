@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { SkeletonBar } from "@/components/ui/skeleton-reveal";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import {
-  customerEmails,
+  ingestSettings,
   LIVE_API,
   presentError,
   resolveSiteSlugCached,
@@ -120,16 +120,19 @@ export function VisitorsBoard() {
   const isOwner = site.data?.role === "owner";
   // Whether the site keeps addresses, asked only for a role that may see
   // them: it decides one thing here, whether the email search is offered.
+  // Read off the site's settings, which the same two roles may read, and not
+  // off the customer-emails resource: that one also counts the stored
+  // addresses for the settings page, a `count(*)` nobody here looks at.
   const canSeeEmails = canManageCustomerEmails(site.data?.role);
-  const emailState = useApi(
+  const emailsEnabled = useApi(
     () =>
       canSeeEmails && siteId !== ""
-        ? customerEmails.get(siteId)
-        : Promise.resolve({ enabled: false, stored: 0 }),
-    () => mockCustomerEmails(),
+        ? ingestSettings.get(siteId).then((settings) => settings.customer_emails)
+        : Promise.resolve(false),
+    () => mockCustomerEmails().enabled,
     `${siteId}:${String(canSeeEmails)}`
   );
-  const emailSearch = canSeeEmails && emailState.data?.enabled === true;
+  const emailSearch = canSeeEmails && emailsEnabled.data === true;
   const modes = SEARCH_MODES.filter((choice) => choice.value !== "email" || emailSearch);
 
   const { active: filtered, clauses, filtersParam } = useAnalyticsFilters();
