@@ -85,3 +85,80 @@ describe("a hover list's rows", () => {
     expect(glide(second)).not.toBeNull()
   })
 })
+
+/**
+ * Fakes the layout happy-dom does not do: where an element sits in its
+ * offset parent. A See all list's detail rows sit inside the detail row
+ * under the row that expanded, so their offsets are counted from there.
+ */
+function place(el: HTMLElement, offsetParent: HTMLElement, offsetTop: number, offsetHeight = 20) {
+  Object.defineProperty(el, "offsetParent", { configurable: true, get: () => offsetParent })
+  Object.defineProperty(el, "offsetTop", { configurable: true, get: () => offsetTop })
+  Object.defineProperty(el, "offsetHeight", { configurable: true, get: () => offsetHeight })
+}
+
+describe("a hover list's nested rows", () => {
+  it("glide to a row inside another element of the list, at its place in the list", () => {
+    // An expanded row's detail rows are rows of the list they expanded in:
+    // the one glide slides down into them, measured from the list's top
+    // rather than from the detail block they sit in.
+    host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+    act(() =>
+      root!.render(
+        createElement(
+          HoverList,
+          null,
+          createElement(Row, { key: "a" }, createElement("span", null, "example.com")),
+          createElement(
+            "li",
+            { key: "details", "data-details": "" },
+            createElement(
+              "ul",
+              null,
+              createElement(Row, { key: "b" }, createElement("span", null, "/pricing"))
+            )
+          )
+        )
+      )
+    )
+    const list = host.querySelector("ul")!
+    const details = host.querySelector<HTMLElement>("[data-details]")!
+    const nested = details.querySelector<HTMLElement>("li")!
+    place(details, list, 40)
+    place(nested, details, 8, 24)
+    enter(nested)
+    expect(nested.getAttribute("data-hovered")).toBe("true")
+    const glideEl = list.querySelector<HTMLElement>(":scope > [data-hover-glide]")!
+    expect(glideEl.style.transform).toContain("translateY(48px)")
+    expect(glideEl.style.height).toBe("24px")
+  })
+})
+
+describe("a hover list's glide colour", () => {
+  it("is white by default, for the grey cards and modals", () => {
+    const { list, second } = mount()
+    enter(second)
+    expect(list.querySelector("[data-hover-glide] > span")!.className).toContain("bg-white/90")
+  })
+
+  it("takes the list's own fill on a white page, where white would not show", () => {
+    host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+    act(() =>
+      root!.render(
+        createElement(
+          HoverList as FC<{ glideClassName?: string; children?: ReactNode }>,
+          { glideClassName: "bg-accent/60" },
+          createElement(Row, { key: "a" }, createElement("span", null, "Ada"))
+        )
+      )
+    )
+    enter(host.querySelector("li")!)
+    const fill = host.querySelector("[data-hover-glide] > span")!.className
+    expect(fill).toContain("bg-accent/60")
+    expect(fill).not.toContain("bg-white/90")
+  })
+})

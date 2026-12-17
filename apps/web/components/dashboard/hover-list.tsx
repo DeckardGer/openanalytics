@@ -27,6 +27,25 @@ const HoverListContext = React.createContext<HoverListContextValue | null>(null)
 type GlideSpot = { top: number; height: number };
 
 /**
+ * A row's top in the list's coordinates. Most rows are the list's own
+ * children, measured from it directly; an expanded row's detail rows sit
+ * inside the detail block under it, so the offsets are added up the chain to
+ * the list. Offsets, not bounding boxes: a See all modal pops in scaled, and
+ * a box measured mid-pop would put the glide off its row.
+ */
+function topInList(row: HTMLElement, list: HTMLElement): number {
+  let top = 0;
+  let el: HTMLElement | null = row;
+  while (el && el !== list) {
+    top += el.offsetTop;
+    const parent = el.offsetParent as HTMLElement | null;
+    if (parent && parent !== list) top += parent.clientTop;
+    el = parent;
+  }
+  return top;
+}
+
+/**
  * List whose rows share a single hover highlight: a rounded, inset pill that
  * glides between rows (logo-menu style) instead of each row lighting up on
  * its own.
@@ -39,12 +58,23 @@ type GlideSpot = { top: number; height: number };
  *
  * It is an `<li>` holding a `<span>`, like a row's own layers, so a list that
  * rounds its rows (`[&>li>span]:rounded-…`) rounds the highlight too.
+ *
+ * A row need not be the list's own child: a `HoverRow` anywhere inside joins
+ * it, so an expanded row's detail rows (a See all list's referring pages) are
+ * rows the one glide slides down into, not a second highlight of their own.
  */
 export function HoverList({
   className,
+  glideClassName,
   children,
 }: {
   className?: string;
+  /**
+   * The glide's fill, for a list on the white page (the Visitors, Realtime
+   * and Funnels lists), where the white the cards and modals use would not
+   * show: `bg-accent/60`, the grey those rows lit up in on their own.
+   */
+  glideClassName?: string;
   children: React.ReactNode;
 }) {
   const [hovered, setHovered] = React.useState<string | null>(null);
@@ -54,9 +84,10 @@ export function HoverList({
   const restingRow = React.useRef<HTMLElement | null>(null);
   const measure = React.useCallback(() => {
     const row = restingRow.current;
-    if (!row || !row.isConnected) return;
+    const list = listRef.current;
+    if (!row || !list || !row.isConnected) return;
     setSpot((current) => {
-      const next = { top: row.offsetTop, height: row.offsetHeight };
+      const next = { top: topInList(row, list), height: row.offsetHeight };
       return current && current.top === next.top && current.height === next.height
         ? current
         : next;
@@ -101,7 +132,9 @@ export function HoverList({
             opacity: lit ? FADE_IN : FADE_OUT,
           }}
         >
-          <span className="absolute inset-x-0 inset-y-px bg-white/90" />
+          <span
+            className={cn("absolute inset-x-0 inset-y-px bg-white/90", glideClassName)}
+          />
         </motion.li>
       ) : null}
       <HoverListContext.Provider value={value}>{children}</HoverListContext.Provider>
