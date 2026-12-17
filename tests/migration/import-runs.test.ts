@@ -500,13 +500,13 @@ describeIfPostgres('import runs', () => {
       // 47 was M11's end state; M12 took it to 57 across CP1-CP5 (ADR-0033, D8
       // and its CP3 amendment). The object target deliberately did not multiply
       // and revenue adds none — provider bodies are never persisted.
-      // 87, not 88 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050, the two Meta Ads tables of Postgres 0052, the Search Console tables of Postgres 0053 and ClickHouse 0032, the two AI crawler tables of ClickHouse 0033, the six alerts tables of Postgres 0057, the visitor first-seen table of ClickHouse 0035 and the alert emails in the outbox): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
-      expect(targets).toHaveLength(87)
+      // 90, not 91 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050, the two Meta Ads tables of Postgres 0052, the Search Console tables of Postgres 0053 and ClickHouse 0032, the two AI crawler tables of ClickHouse 0033, the six alerts tables of Postgres 0057, the visitor first-seen table of ClickHouse 0035, the alert emails in the outbox, and the two customer email tables of Postgres 0064 with the collector's inbox in the queue store): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
+      expect(targets).toHaveLength(90)
       expect(targets).toHaveLength(SITE_DELETION_TARGETS.length)
       const byStore = (store: string) => targets.filter((t) => t.store === store).length
       expect(byStore('clickhouse')).toBe(42)
-      expect(byStore('redis')).toBe(5)
-      expect(byStore('postgres')).toBe(39)
+      expect(byStore('redis')).toBe(6)
+      expect(byStore('postgres')).toBe(41)
       expect(byStore('object')).toBe(1)
 
       // The row exists even with nothing to purge. Omitting it would make the

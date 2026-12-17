@@ -3,6 +3,7 @@ import {
   REALTIME_ACCESS_REVOKED_TOPIC,
   REALTIME_SITE_SUBJECT,
   DELETION_CLICKHOUSE_TARGETS,
+  DELETION_REDIS_TARGETS_SINCE,
   SITE_DELETION_TARGETS,
   SITE_DELETION_VOCABULARY,
   type DeletionStore,
@@ -680,6 +681,11 @@ export interface ReconcileSiteDeletionTargetsResult {
  *   names it.** "Retired" is what a worker writes for a target outside its
  *   own vocabulary: correct for a table a migration dropped, and wrong for
  *   one a later migration created.
+ * - **A Redis completion older than its target is reopened.** A worker that
+ *   predates a Redis target has no purge for it and completes it having
+ *   deleted nothing (`DELETION_REDIS_TARGETS_SINCE`). The five original
+ *   targets are never reopened: every worker knows them, and one of their
+ *   walks (the epochs) reads rows the Postgres purge has since deleted.
  *
  * What the other build recorded is kept under `superseded` on the reopened
  * target: it is evidence of what happened, and for Postgres it holds the row
@@ -759,6 +765,18 @@ export async function reconcileSiteDeletionTargets(
             AND target IN (${sql.join(
               DELETION_CLICKHOUSE_TARGETS.map((target) => sql`${target}`),
               sql`, `,
+            )}))
+           OR
+           (store = 'redis'
+            AND (${sql.join(
+              Object.entries(DELETION_REDIS_TARGETS_SINCE).map(
+                ([target, since]) => sql`(target = ${target}
+                  AND COALESCE(
+                        CASE WHEN verification ->> 'vocabulary' ~ '^[0-9]{1,9}$'
+                             THEN (verification ->> 'vocabulary')::integer END,
+                        0) < ${since})`,
+              ),
+              sql` OR `,
             )}))
          )
       RETURNING store, target

@@ -259,6 +259,22 @@ export const DELETION_REDIS_TARGETS = [
 export type DeletionRedisTarget = (typeof DELETION_REDIS_TARGETS)[number]
 
 /**
+ * The Redis targets that arrived after the vocabulary was versioned, and the
+ * edition each arrived in.
+ *
+ * A worker older than a target has no purge for it: its Redis phase reaches a
+ * name it does not know, deletes nothing, and marks the target completed. So
+ * a Redis completion stamped with a vocabulary below the target's own is not
+ * a completion, and `reconcileSiteDeletionTargets` reopens it. The five
+ * original targets are absent on purpose: every worker that ever existed
+ * knows them, stamped or not.
+ */
+export const DELETION_REDIS_TARGETS_SINCE: Readonly<Partial<Record<DeletionRedisTarget, number>>> =
+  {
+    identity_email_inbox: 3,
+  }
+
+/**
  * Postgres targets — the site-scoped rows the purge deletes.
  *
  * Three tables are site-scoped and deliberately *not* here, and each absence is
