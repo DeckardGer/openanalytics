@@ -329,7 +329,8 @@ const identifyEventSchema = z.strictObject({
   type: z.literal('identify'),
   /**
    * The customer's own user id. It must not be raw PII; the server HMACs it
-   * site-scoped before storage (docs snapshot 02 §10).
+   * site-scoped before storage (docs snapshot 02 §10). An address belongs in
+   * `email` below, never here.
    */
   external_user_id: z.string().min(1).max(EVENT_LIMITS.externalUserIdMaxLength),
   /**

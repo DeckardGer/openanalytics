@@ -1177,9 +1177,10 @@ async function resolveHorizon(
  * is recorded rather than papered over. D5 words the signal as
  * `metadata.oa_external_id`, else the customer email. Neither is reachable from
  * anything at rest: `oa_external_id` lives on the Stripe *Customer*, which the
- * sync walk never lists, and an email is never stored in any form (D-102 forbids
- * the raw value and the api, which receives the payload, does not hold the
- * secret that would produce a hashed one). The field is threaded through the
+ * sync walk never lists, and an email is not available to match on (one is
+ * stored only for a site that turned customer emails on, for display, and the
+ * api, which receives the payload, does not hold the secret that would produce
+ * a hashed one). The field is threaded through the
  * planner anyway so the checkpoint that fetches a Customer in flight supplies it
  * without a caller, a signature or a test changing shape — the same discipline
  * `resolveRevenueExternalUserId` used one checkpoint earlier.

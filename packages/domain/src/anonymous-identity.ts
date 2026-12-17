@@ -223,7 +223,9 @@ export function anonymousIdentityCandidates(input: {
  *
  * `identify()` values are the customer's own ids and must not be raw PII; they
  * are hashed before storage regardless, so a customer that sends an email
- * address anyway does not put one in our analytics store. Unlike the anonymous
+ * address as the id does not put one in our analytics store. (The address a
+ * site passes on purpose, `identify(id, { email })`, is a different field with
+ * its own rules: `customer-email.ts`.) Unlike the anonymous
  * id this does not rotate daily — it is a stable identity the customer already
  * has.
  */

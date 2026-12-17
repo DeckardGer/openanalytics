@@ -113,10 +113,13 @@ export const REVENUE_SYNC_RESOURCE_KINDS: Readonly<Record<RevenueSyncResource, R
  * - **No raw provider body.** The ledger stores a `payload_hash`; the body it
  *   hashed is never persisted (D5's privacy boundary). What survives is this
  *   structure, whose every field is here because a read surface needs it.
- * - **No raw email, ever.** `customer_id` is the provider's own opaque customer
+ * - **No email address.** `customer_id` is the provider's own opaque customer
  *   id (`cus_…`), which CP3 turns into a site-scoped `customer_hash`. An email
  *   address never enters this structure in any form — see `external_hint` below
- *   for why the hashed form is absent too.
+ *   for why the hashed form is absent too. The one place an address is kept is
+ *   `identity_emails`, for a site that turned customer emails on
+ *   (`customer-email.ts`); it reaches that table beside this structure
+ *   (`RevenueCustomerContact`), never through it.
  * - **Integer minor units only.** Every amount comes from the provider's own
  *   integer field. Nothing here is ever parsed from a decimal string or
  *   multiplied by 100; `packages/contracts/src/money.ts` has forbidden float
@@ -211,8 +214,10 @@ export interface RevenueNormalizedObject {
    * raw IP and a key that can re-derive an anonymous id has no business anywhere
    * else (`packages/domain/src/env.ts`).
    *
-   * So CP2 stores **nothing**: not the raw email (D-102 forbids it outright),
-   * not a hash under an improvised second secret (AGENTS.md: never fabricate a
+   * So CP2 stores **nothing**: not the raw email (D-102 kept it out of this
+   * snapshot, and it still is: see `customer-email.ts` for the one table an
+   * opted-in site's addresses live in), not a hash under an improvised second
+   * secret (AGENTS.md: never fabricate a
    * value a gate has not decided).
    *
    * **CP3 answered the secret question and this field is still absent.** The
@@ -330,8 +335,10 @@ export interface RevenueMatchHint {
  *   a Customer fetch, which belongs with CP4's matcher (the worker holds both
  *   the credential keyring and the identity secret, so it can fetch and hash
  *   without anything at rest seeing the value).
- * - **The customer email** is worse: D-102 forbids storing it raw, and CP2
- *   deliberately refused to. So it can only ever be hashed *in flight*, from a
+ * - **The customer email** is worse: it is not in what CP2 stores (and since
+ *   customer emails became a per-site opt-in it is in `identity_emails` only
+ *   for a site that asked, which a matching signal cannot depend on). So it
+ *   can only ever be hashed *in flight*, from a
  *   payload that carries it inline, by a service holding the secret. The api
  *   holds no secret and the worker sees no payload, so in CP3 that path is
  *   structurally unavailable. **Recorded as CP4's gap**, not papered over.

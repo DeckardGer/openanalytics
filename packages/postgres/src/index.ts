@@ -506,6 +506,7 @@ export {
   deleteSiteIdentityEmails,
   drainRevenueCustomerEmailInbox,
   findIdentityEmails,
+  queueRevenueCustomerContacts,
   queueRevenueCustomerEmail,
   searchIdentityEmails,
   upsertIdentityEmails,

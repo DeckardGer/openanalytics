@@ -730,6 +730,7 @@ export {
   type RevenueAdapterRegistry,
   type RevenueCredentialVerification,
   type RevenueEventContext,
+  type RevenueCustomerContact,
   type RevenueEventNormalization,
   type RevenueFetchOutcome,
   type RevenueIgnoreReason,

@@ -14,6 +14,7 @@ import {
   type RevenueLifecycleSyncResource,
   type RevenueListOptions,
   type RevenueListOutcome,
+  type RevenueCustomerContact,
   type RevenueMatchHint,
   type RevenueNormalizeOutcome,
   type RevenueNormalizedObject,
@@ -310,8 +311,8 @@ function referenceId(flat: unknown, nested: unknown): string {
  * checkout-link docs may have put its own customer number, an order number or
  * a campaign tag there, with no thought of analytics. So:
  *
- * - It is returned raw, and never an email (no key read here holds one by
- *   Polar's contract, and nothing derives one). Raw because the api holds no
+ * - It is returned raw, and is not an email address (no key read here holds
+ *   one by Polar's contract, and nothing derives one). Raw because the api holds no
  *   `ANONYMOUS_IDENTITY_SECRET` and cannot hash it (D6 amendment).
  * - It is stored raw in exactly one place: the Postgres object head. The
  *   worker reads it there and derives two hashes, the `identify()` join key
@@ -342,6 +343,45 @@ function siteReference(object: Record<string, unknown>): string {
     if (value !== null && value !== '' && !CHECKOUT_REFERENCE.test(value)) return value
   }
   return ''
+}
+
+/**
+ * The customer's email address, beside the customer it belongs to
+ * (`RevenueCustomerContact`).
+ *
+ * An order and a subscription carry the expanded `customer`; a checkout
+ * carries the flat `customer_email`, `customer_id` and `customer_external_id`.
+ * Null without both an address and a customer id: the id is what the address
+ * is filed under, and an open checkout has an address typed into a form and
+ * no customer yet.
+ *
+ * The site's id for the customer is Polar's `external_id` and nothing else.
+ * `siteReference` also reads free-form metadata, which is right for a matching
+ * hint (a wrong one matches nothing) and wrong here: an address filed under a
+ * campaign tag's hash would be shown for every order carrying the tag.
+ *
+ * In flight only: this is the one function in the file that reads an address,
+ * and what it returns goes into `customerContacts` and no other output.
+ */
+function customerContact(object: Record<string, unknown>): RevenueCustomerContact | null {
+  const customer = asRecord(object['customer'])
+  const email =
+    (customer ? asString(customer['email']) : null) ?? asString(object['customer_email'])
+  const customerId = referenceId(object['customer_id'], object['customer'])
+  if (email === null || email === '' || customerId === '') return null
+  const externalId =
+    (customer ? asString(customer['external_id']) : null) ??
+    asString(object['customer_external_id']) ??
+    ''
+  return { customerId, externalId, email }
+}
+
+/** `{ customerContacts: [contact] }` when the object carried one, else nothing. */
+function contactsOf(object: Record<string, unknown>): {
+  readonly customerContacts?: readonly RevenueCustomerContact[]
+} {
+  const contact = customerContact(object)
+  return contact === null ? {} : { customerContacts: [contact] }
 }
 
 /**
@@ -796,8 +836,10 @@ function firstStaticPriceId(object: Record<string, unknown>): string {
  * A Polar Subscription → its normalized snapshot.
  *
  * Null without an id, a status, a `created_at` or a currency; none can be
- * defaulted honestly. No email or name is read — `customer` is expanded on
- * the payload, and only its opaque id leaves this function.
+ * defaulted honestly. No email or name is read here — `customer` is expanded
+ * on the payload, and only its opaque id leaves this function. (The address
+ * is read by `customerContact`, into its own list, for a site that turned
+ * customer emails on.)
  *
  * ## One item, quantity one
  *
@@ -997,8 +1039,9 @@ function normalizeRefund(
  * `checkoutSessionId`. `RevenueMatchHint.orderId` already documents the empty
  * case for exactly this shape.
  *
- * A customer email is never read, in any form: D-102 forbids storing it and the
- * api cannot hash it.
+ * The hint carries no email address. The one a confirmed checkout has is read
+ * by `customerContact`, into its own list, and kept only for a site that
+ * turned customer emails on.
  */
 function normalizeCheckoutHint(
   object: Record<string, unknown>,
@@ -1349,7 +1392,12 @@ export function createPolarRevenueAdapter(
 
       if (kind === 'checkout') {
         const hint = normalizeCheckoutHint(object, eventAt)
-        if (hint) return { ok: true, event: { ...base, observations: [], hints: [hint] } }
+        if (hint) {
+          return {
+            ok: true,
+            event: { ...base, observations: [], hints: [hint], ...contactsOf(object) },
+          }
+        }
         return ignored(base, 'no_observations')
       }
 
@@ -1365,6 +1413,7 @@ export function createPolarRevenueAdapter(
             ...base,
             observations: [],
             subscriptions: [{ ...subscription, changesEventId: eventId }],
+            ...contactsOf(object),
           },
         }
       }
@@ -1393,6 +1442,8 @@ export function createPolarRevenueAdapter(
           // equal-timestamp tie.
           observations: [{ ...observation, snapshotAt: eventAt }],
           ...(hint === null ? {} : { invoiceHints: [hint] }),
+          // An order carries the customer; a refund carries only their id.
+          ...(kind === 'order' ? contactsOf(object) : {}),
         },
       }
     },
@@ -1492,6 +1543,10 @@ export function createPolarRevenueAdapter(
       // An order is its own invoice, so the charges page carries the hints too
       // and labelling costs no second walk of `/v1/orders/`.
       const invoiceHints: RevenueInvoiceHint[] = []
+      // One per customer: a backfilled page is mostly renewals of the same
+      // few customers, and the page is walked oldest first, so the last
+      // address seen for a customer is the newest.
+      const contacts = new Map<string, RevenueCustomerContact>()
       // Only meaningful for a resource whose window this module has to apply
       // itself; see `SERVER_SIDE_WINDOW`.
       let pastWindow = false
@@ -1520,6 +1575,10 @@ export function createPolarRevenueAdapter(
           const hint = normalizeOrderHint(object)
           if (hint) invoiceHints.push(hint)
         }
+        if (resource === 'charges') {
+          const contact = customerContact(object)
+          if (contact) contacts.set(contact.customerId, contact)
+        }
       }
 
       const pagination = asRecord(result.body['pagination'])
@@ -1531,6 +1590,7 @@ export function createPolarRevenueAdapter(
         page: {
           observations,
           ...(invoiceHints.length === 0 ? {} : { invoiceHints }),
+          ...(contacts.size === 0 ? {} : { customerContacts: [...contacts.values()] }),
           // Null at the end of the walk rather than the next page number, so a
           // caller that stores it verbatim records "finished" rather than a
           // position it would resume from and re-read.

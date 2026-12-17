@@ -1,8 +1,10 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import {
   identityEmailReplaces,
+  normalizeCustomerEmail,
   type IdentityEmailKind,
   type IdentityEmailSource,
+  type RevenueCustomerContact,
 } from '@openanalytics/domain'
 import type { Database } from '../client.ts'
 import { identityEmails, revenueCustomerEmailInbox } from '../schema/customer-emails.ts'
@@ -281,6 +283,53 @@ export async function queueRevenueCustomerEmail(
   `),
   )
   return rowsOf(result).length > 0
+}
+
+/** The providers an address is accepted from (`IDENTITY_EMAIL_SOURCES`). */
+const isEmailProvider = (provider: string): provider is 'polar' | 'stripe' =>
+  provider === 'polar' || provider === 'stripe'
+
+/** The longest provider id kept, the column's own bound. */
+const PROVIDER_ID_MAX_LENGTH = 255
+
+/**
+ * Queue the contacts an adapter lifted out of a webhook or a backfilled page
+ * (`RevenueCustomerContact`). Returns how many were kept: none for a site
+ * with customer emails off, and none for what is not an address.
+ *
+ * The one entry point the webhook and the sync both use, so that "what a
+ * provider's address has to look like to be kept" is decided once.
+ */
+export async function queueRevenueCustomerContacts(
+  db: Executor,
+  input: {
+    readonly siteId: string
+    readonly provider: string
+    readonly contacts: readonly RevenueCustomerContact[]
+    readonly now: Date
+  },
+): Promise<number> {
+  const provider = input.provider
+  if (!isEmailProvider(provider)) return 0
+  let queued = 0
+  for (const contact of input.contacts) {
+    const email = normalizeCustomerEmail(contact.email)
+    const customerId = contact.customerId.trim()
+    if (email === null || customerId === '' || customerId.length > PROVIDER_ID_MAX_LENGTH) continue
+    const externalId = contact.externalId.trim()
+    const kept = await queueRevenueCustomerEmail(db, {
+      siteId: input.siteId,
+      provider,
+      customerId,
+      // An id too long to be one of the site's is dropped, not truncated: a
+      // truncated id would hash to somebody else or to nobody.
+      externalId: externalId.length > PROVIDER_ID_MAX_LENGTH ? '' : externalId,
+      email,
+      observedAt: input.now,
+    })
+    if (kept) queued += 1
+  }
+  return queued
 }
 
 export interface QueuedRevenueCustomerEmail {
