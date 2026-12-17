@@ -16,12 +16,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Search = {
-  body: { days?: number; cursor?: string };
+  body: { days?: number; cursor?: string; email?: string; user_id?: string };
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
 };
 
-const world = vi.hoisted(() => ({ searches: [] as Search[] }));
+const world = vi.hoisted(() => ({
+  searches: [] as Search[],
+  /** The viewer's role, and the site's customer-emails setting. */
+  role: "admin" as "owner" | "admin" | "viewer",
+  emailsEnabled: false,
+  emailStatusReads: 0,
+}));
 
 vi.mock("@/lib/api", () => ({
   LIVE_API: true,
@@ -33,7 +39,13 @@ vi.mock("@/lib/api", () => ({
     retryable: true,
   }),
   resolveSiteSlugCached: async () => ({ site_id: "site-1" }),
-  sites: { get: async () => ({ site_id: "site-1", role: "admin" }) },
+  sites: { get: async () => ({ site_id: "site-1", role: world.role }) },
+  customerEmails: {
+    get: async () => {
+      world.emailStatusReads += 1;
+      return { enabled: world.emailsEnabled, stored: 2 };
+    },
+  },
   searchVisitors: (_site: string, body: Search["body"]) =>
     new Promise((resolve, reject) => {
       world.searches.push({ body, resolve, reject });
@@ -62,6 +74,9 @@ let root: Root;
 
 beforeEach(() => {
   world.searches = [];
+  world.role = "admin";
+  world.emailsEnabled = false;
+  world.emailStatusReads = 0;
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -198,5 +213,77 @@ describe("Visitors: the rows share one gliding highlight", () => {
     await flush();
     expect(list.querySelectorAll(":scope > li[data-hover-glide]")).toHaveLength(1);
     expect(list.querySelectorAll("a[href]")).toHaveLength(3);
+  });
+});
+
+/**
+ * Customer emails. The server sends an address only to an owner or admin of
+ * a site that turned the setting on; the list shows what arrived, and offers
+ * a search by address only where that search can answer.
+ */
+describe("Visitors: customer emails", () => {
+  async function render(): Promise<void> {
+    await act(async () => {
+      root.render(createElement(VisitorsBoard));
+    });
+    await flush();
+  }
+
+  it("names a visitor by the address the server sent, and the rest by their generated name", async () => {
+    world.emailsEnabled = true;
+    await render();
+    await act(async () => {
+      latest().resolve({
+        meta: {},
+        items: [{ ...visitor("a1"), identified: true, email: "ana@example.com" }, visitor("b2")],
+        next_cursor: null,
+      });
+    });
+    await flush();
+
+    const links = [...container.querySelectorAll<HTMLAnchorElement>("ul a[href]")];
+    expect(links[0]!.textContent).toContain("ana@example.com");
+    expect(links[1]!.textContent).not.toContain("@");
+    // An address is on the page and nowhere a link or a log could carry it.
+    for (const link of links) expect(link.getAttribute("href")).not.toContain("example.com");
+  });
+
+  it("offers the email search on a site that keeps addresses, and sends it in the body", async () => {
+    world.emailsEnabled = true;
+    await render();
+    await answer(latest(), null);
+
+    await click("Email");
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    expect(input.getAttribute("aria-label")).toBe("Email address");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "ana@example.com");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(latest().body.email).toBe("ana@example.com");
+    expect(latest().body.user_id).toBeUndefined();
+  });
+
+  it("does not offer it while the setting is off", async () => {
+    world.emailsEnabled = false;
+    await render();
+    await answer(latest(), null);
+    expect(button("Email")).toBeUndefined();
+    expect(button("User ID")).toBeDefined();
+  });
+
+  it("does not offer it to a viewer, and does not ask whether the site keeps addresses", async () => {
+    world.role = "viewer";
+    world.emailsEnabled = true;
+    await render();
+    await answer(latest(), null);
+    expect(button("Email")).toBeUndefined();
+    expect(world.emailStatusReads).toBe(0);
   });
 });

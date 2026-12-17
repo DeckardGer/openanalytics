@@ -57,6 +57,8 @@ export type PublicDashboardSettings = Schemas["PublicDashboardSettings"];
 export type SiteIngestSettings = Schemas["SiteIngestSettings"];
 export type UpdateSiteIngestSettings =
   Schemas["UpdateSiteIngestSettingsRequest"];
+export type CustomerEmailsStatus = Schemas["CustomerEmailsStatus"];
+export type CustomerEmailsDeleted = Schemas["CustomerEmailsDeleted"];
 export type AnalyticsMeta = Schemas["AnalyticsMeta"];
 export type AnalyticsFreshness = Schemas["AnalyticsFreshness"];
 export type FreshnessState = Schemas["FreshnessState"];
@@ -1792,6 +1794,26 @@ export const ingestSettings = {
       "PATCH",
       `/v1/sites/${encodeURIComponent(siteId)}/ingest-settings`,
       { body }
+    ),
+};
+
+/**
+ * Customer emails: whether the site keeps identified people's email addresses,
+ * how many it holds, and the delete. Owner or admin. The switch itself is
+ * `ingestSettings.update(siteId, { customer_emails })`. No address is returned
+ * here; an address arrives on the rows that show a person, and only for a
+ * caller the server decided may see one.
+ */
+export const customerEmails = {
+  get: (siteId: string, options?: RequestOptions) =>
+    api.get<CustomerEmailsStatus>(
+      `/v1/sites/${encodeURIComponent(siteId)}/customer-emails`,
+      options
+    ),
+  removeAll: (siteId: string) =>
+    send<CustomerEmailsDeleted>(
+      "DELETE",
+      `/v1/sites/${encodeURIComponent(siteId)}/customer-emails`
     ),
 };
 

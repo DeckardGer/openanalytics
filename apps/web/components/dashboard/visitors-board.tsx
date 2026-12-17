@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { SkeletonBar } from "@/components/ui/skeleton-reveal";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import {
+  customerEmails,
   LIVE_API,
   presentError,
   resolveSiteSlugCached,
@@ -30,6 +31,11 @@ import {
   type VisitorSearchRow,
 } from "@/lib/api";
 import { describeClause } from "@/lib/analytics-filters";
+import {
+  canManageCustomerEmails,
+  mockCustomerEmails,
+  personLabel,
+} from "@/lib/customer-emails";
 import { formatMoney } from "@/lib/currencies";
 import { mockSiteBySlug } from "@/lib/mock";
 import { useApi } from "@/lib/use-api";
@@ -48,7 +54,43 @@ import {
  * The "With revenue" browse and the money pill on each row are an owner's,
  * decided from the role (never by probing for the field), exactly as the
  * Revenue card decides.
+ *
+ * On a site that turned customer emails on, an owner or an admin also sees
+ * each signed-in visitor's address in place of the generated name, and can
+ * search by one. The server decides who is sent an address; this screen
+ * shows what arrived and offers the email search only where it can answer.
  */
+
+/** The three ways to find someone. Email only where the site keeps addresses. */
+const SEARCH_MODES: readonly {
+  value: SearchMode;
+  label: string;
+  inputLabel: string;
+  placeholder: string;
+  hint: string;
+}[] = [
+  {
+    value: "email",
+    label: "Email",
+    inputLabel: "Email address",
+    placeholder: "An email address, or part of one",
+    hint: "Searches the addresses this site keeps for its signed-in visitors. It is sent in the request body, never in a link, and never logged.",
+  },
+  {
+    value: "user",
+    label: "User ID",
+    inputLabel: "Your user ID",
+    placeholder: "Your user ID, as passed to identify()",
+    hint: "Searches the ID your site passes to identify(). It is hashed the way the collector stored it and never saved or logged.",
+  },
+  {
+    value: "visitor",
+    label: "Visitor ID",
+    inputLabel: "Visitor ID",
+    placeholder: "A visitor ID, or its first 6 characters",
+    hint: "Cookieless visitor IDs change at UTC midnight; cookie-mode IDs start with v_ and last across days.",
+  },
+];
 
 const KINDS: { value: VisitorSearchKind; label: string; ownerOnly: boolean }[] = [
   { value: "recent", label: "Everyone", ownerOnly: false },
@@ -76,11 +118,28 @@ export function VisitorsBoard() {
   );
   const siteId = site.data?.site_id ?? "";
   const isOwner = site.data?.role === "owner";
+  // Whether the site keeps addresses, asked only for a role that may see
+  // them: it decides one thing here, whether the email search is offered.
+  const canSeeEmails = canManageCustomerEmails(site.data?.role);
+  const emailState = useApi(
+    () =>
+      canSeeEmails && siteId !== ""
+        ? customerEmails.get(siteId)
+        : Promise.resolve({ enabled: false, stored: 0 }),
+    () => mockCustomerEmails(),
+    `${siteId}:${String(canSeeEmails)}`
+  );
+  const emailSearch = canSeeEmails && emailState.data?.enabled === true;
+  const modes = SEARCH_MODES.filter((choice) => choice.value !== "email" || emailSearch);
 
   const { active: filtered, clauses, filtersParam } = useAnalyticsFilters();
   const [useFilters, setUseFilters] = React.useState(true);
 
-  const [mode, setMode] = React.useState<SearchMode>("user");
+  const [chosenMode, setMode] = React.useState<SearchMode>("user");
+  // A mode that is not on offer (the email search, once the setting is seen
+  // to be off) falls back to the user ID rather than searching for nothing.
+  const mode = modes.some((choice) => choice.value === chosenMode) ? chosenMode : "user";
+  const modeCopy = modes.find((choice) => choice.value === mode) ?? SEARCH_MODES[1]!;
   const [draft, setDraft] = React.useState("");
   // What was submitted: typing does not search, Enter does — a user id is
   // somebody's identifier, and half of one is not worth a request.
@@ -197,26 +256,17 @@ export function VisitorsBoard() {
         <div className="flex items-center gap-2 rounded-2xl border border-border bg-card px-3 py-1.5 focus-within:ring-2 focus-within:ring-ring">
           <Search01Icon className="size-4 shrink-0 text-muted-foreground" />
           <input
-            aria-label={mode === "user" ? "Your user ID" : "Visitor ID"}
+            aria-label={modeCopy.inputLabel}
             autoComplete="off"
             className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
             onChange={(event) => setDraft(event.target.value)}
-            placeholder={
-              mode === "user"
-                ? "Your user ID, as passed to identify()"
-                : "A visitor ID, or its first 6 characters"
-            }
+            placeholder={modeCopy.placeholder}
             spellCheck={false}
             type="search"
             value={draft}
           />
           <div className="flex shrink-0 rounded-full bg-secondary p-0.5">
-            {(
-              [
-                ["user", "User ID"],
-                ["visitor", "Visitor ID"],
-              ] as const
-            ).map(([value, label]) => (
+            {modes.map(({ value, label }) => (
               <button
                 aria-pressed={mode === value}
                 className={cn(
@@ -236,9 +286,7 @@ export function VisitorsBoard() {
           </div>
         </div>
         <p className="px-1 text-xs leading-5 text-muted-foreground">
-          {mode === "user"
-            ? "Searches the ID your site passes to identify(). It is hashed the way the collector stored it and never saved or logged."
-            : "Cookieless visitor IDs change at UTC midnight; cookie-mode IDs start with v_ and last across days."}
+          {modeCopy.hint}
           {invalid !== null ? (
             <span className="ml-1 font-medium text-destructive">{invalid}</span>
           ) : null}
@@ -332,7 +380,9 @@ export function VisitorsBoard() {
           <p className="max-w-sm text-sm leading-6 text-muted-foreground">
             {submitted.mode === "user" && submitted.query.trim() !== ""
               ? `No visitor signed in with that ID in the last ${days} days. IDs are matched exactly, as your site sent them.`
-              : "Widen the range or clear the filters."}
+              : submitted.mode === "email" && submitted.query.trim() !== ""
+                ? `No signed-in visitor with a matching address was here in the last ${days} days. Only addresses your site passed to identify() or your payment provider sent are known.`
+                : "Widen the range or clear the filters."}
           </p>
         </div>
       ) : (
@@ -387,7 +437,17 @@ function VisitorRow({
         href={href}
       >
         <UserAvatar seed={row.visitor} size={24} />
-        <span className="min-w-0 shrink-0 text-sm font-medium">{name}</span>
+        {/* The address, for a caller the server sent one to; the generated
+            name for everyone else. An address can be long, so it gives way. */}
+        <span
+          className={cn(
+            "text-sm font-medium",
+            row.email ? "min-w-0 max-w-[45%] truncate" : "min-w-0 shrink-0"
+          )}
+          title={row.email ? `${row.email} · ${name}` : undefined}
+        >
+          {personLabel(row.email, name)}
+        </span>
         {row.identified ? (
           <UserCheck01Icon
             aria-label="Signed in"

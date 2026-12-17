@@ -412,6 +412,15 @@ function TransactionRow({
             className="mt-0.5 block truncate text-xs text-muted-foreground"
             title={row.object_id}
           >
+            {/* The buyer's address, for an owner of a site that keeps
+                addresses; absent for everyone else and for a buyer the site
+                holds none for. */}
+            {row.email ? (
+              <>
+                <span className="font-medium text-foreground/80">{row.email}</span>
+                {" · "}
+              </>
+            ) : null}
             {title}
             {" · "}
             {new Date(row.occurred_at).toLocaleString("en-US", { timeZone: range.timezone, dateStyle: "medium", timeStyle: "short" })}
@@ -518,6 +527,11 @@ function JourneyDialog({
                 ·{" "}
                 {new Date(transaction.occurred_at).toLocaleString("en-US", { timeZone: range.timezone })}
               </p>
+              {transaction.email ? (
+                <p className="mt-1 max-w-full truncate text-xs font-medium text-foreground/80">
+                  {transaction.email}
+                </p>
+              ) : null}
               {/* The buyer's profile, when the charge matched a visitor:
                   every session and payment of theirs, not just this one. */}
               {transaction.visitor ? (
