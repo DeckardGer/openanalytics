@@ -26,6 +26,8 @@ export const PAGE_TITLE_MAX_LENGTH = 256
 export const SELECTOR_MAX_LENGTH = 256
 export const ELEMENT_TEXT_MAX_LENGTH = 128
 export const EXTERNAL_USER_ID_MAX_LENGTH = 128
+/** RFC 5321's ceiling on an address. A longer string is not one. */
+export const EMAIL_MAX_LENGTH = 254
 export const CLIENT_SESSION_ID_MAX_LENGTH = 64
 export const ACTION_ID_MAX_LENGTH = 64
 export const MAX_EVENTS_PER_BATCH = 100
@@ -83,6 +85,7 @@ export const LIMITS = {
   selectorMaxLength: SELECTOR_MAX_LENGTH,
   elementTextMaxLength: ELEMENT_TEXT_MAX_LENGTH,
   externalUserIdMaxLength: EXTERNAL_USER_ID_MAX_LENGTH,
+  emailMaxLength: EMAIL_MAX_LENGTH,
   clientSessionIdMaxLength: CLIENT_SESSION_ID_MAX_LENGTH,
   actionIdMaxLength: ACTION_ID_MAX_LENGTH,
   maxEventsPerBatch: MAX_EVENTS_PER_BATCH,

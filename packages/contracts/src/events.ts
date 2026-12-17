@@ -79,6 +79,8 @@ export const EVENT_LIMITS = {
   /** Element text for a heatmap click, after tracker-side redaction. */
   elementTextMaxLength: 128,
   externalUserIdMaxLength: 128,
+  /** RFC 5321's ceiling on an address, as sent with `identify`. */
+  emailMaxLength: 254,
   clientSessionIdMaxLength: 64,
   actionIdMaxLength: 64,
   trackingKeyMaxLength: 64,
@@ -330,6 +332,17 @@ const identifyEventSchema = z.strictObject({
    * site-scoped before storage (docs snapshot 02 §10).
    */
   external_user_id: z.string().min(1).max(EVENT_LIMITS.externalUserIdMaxLength),
+  /**
+   * The user's email address, when the site passes one
+   * (`oa.identify(id, { email })`).
+   *
+   * Bounded in length and otherwise unchecked here, on purpose: a batch is
+   * validated atomically, and a malformed address must cost the address, not
+   * the visitor's page views. The collector normalizes it, keeps it only for a
+   * site with `customer_emails` on and drops it otherwise. It is never part
+   * of the persisted event.
+   */
+  email: z.string().max(EVENT_LIMITS.emailMaxLength).optional(),
 })
 
 const engagementEventSchema = z.strictObject({

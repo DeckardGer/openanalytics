@@ -1,5 +1,6 @@
 import {
   ACTION_ID_MAX_LENGTH,
+  EMAIL_MAX_LENGTH,
   EXTERNAL_USER_ID_MAX_LENGTH,
   HEARTBEAT_INTERVAL_SECONDS,
   PAGE_TITLE_MAX_LENGTH,
@@ -192,11 +193,15 @@ export interface Tracker {
   /**
    * `oa.identify("customer-internal-id")` — hashed site-scoped by the server.
    *
+   * `oa.identify("customer-internal-id", { email })` also sends the user's
+   * email address. The server keeps it only for a site that turned "Show
+   * customer emails" on, and drops it otherwise; the id is hashed either way.
+   *
    * Sends whenever collection is allowed at all. It carries a consent obligation
    * for the site that calls it, which the documentation states and the tracker
    * does not enforce (ADR-0064).
    */
-  identify(externalUserId: string): void
+  identify(externalUserId: string, traits?: { email?: string }): void
   /**
    * `oa.conversion("purchase", { order_id, value, currency })`
    *
@@ -613,10 +618,15 @@ export function createTracker(options: TrackerOptions): Tracker {
       })
     },
 
-    identify(externalUserId) {
+    identify(externalUserId, traits) {
       if (typeof externalUserId !== 'string' || externalUserId === '') return
+      // Sent as given, or not at all: an address that is not a string or is
+      // longer than one can be is left out rather than cut, and the server
+      // drops it unless the site turned customer emails on.
+      const email = traits?.email
       emit('identify', {
         external_user_id: truncate(externalUserId, EXTERNAL_USER_ID_MAX_LENGTH),
+        email: typeof email === 'string' && email.length <= EMAIL_MAX_LENGTH ? email : undefined,
       })
     },
 

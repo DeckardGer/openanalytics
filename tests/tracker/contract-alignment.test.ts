@@ -40,6 +40,7 @@ describe('tracker constants match the contract', () => {
     'selectorMaxLength',
     'elementTextMaxLength',
     'externalUserIdMaxLength',
+    'emailMaxLength',
     'clientSessionIdMaxLength',
     'actionIdMaxLength',
     'maxEventsPerBatch',

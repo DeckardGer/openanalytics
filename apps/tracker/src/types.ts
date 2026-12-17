@@ -72,6 +72,8 @@ export interface TrackerEvent {
    * server checks against the site's published rules, never a grant. */
   readonly rule_id?: string | undefined
   readonly external_user_id?: string
+  /** With `identify` only, and only when the site passed one. */
+  readonly email?: string | undefined
   readonly engagement?: EngagementPayload
   readonly web_vital?: WebVitalPayload
   readonly interaction?: InteractionPayload
