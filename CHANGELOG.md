@@ -8,6 +8,19 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Added
+
+- **Settings › General › Tracking features.** Web vitals, engagement time,
+  click positions and live presence can each be switched off per site from the
+  dashboard, with the click sampling rate (100, 50 or 10%) and the presence
+  interval (15, 30 or 60 s) under their switch. Each row says what it records
+  and where it shows up; click positions are stored but no dashboard view
+  shows them yet. Owners and admins only, through the existing
+  `PATCH /v1/sites/{site_id}/ingest-settings`; browsers pick a change up
+  within about five minutes.
+
 ## [0.13.1] - 2026-12-17
 
 **Upgrade notes:** no migrations. If your Polar webhook was created with API

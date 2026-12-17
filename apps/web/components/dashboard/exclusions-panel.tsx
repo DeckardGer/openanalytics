@@ -8,6 +8,11 @@ import {
 } from "@/components/dashboard/exclusions-form";
 import { VisitorIdentityChoice } from "@/components/dashboard/visitor-identity";
 import { SettingsPanel } from "@/components/dashboard/settings-panel";
+import {
+  TrackingFeaturesForm,
+  TrackingFeaturesSkeleton,
+  TrackingFeaturesViewerNotice,
+} from "@/components/dashboard/tracking-features";
 import { SkeletonBar, SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { useApiResource } from "@/hooks/use-api-resource";
 import {
@@ -15,9 +20,11 @@ import {
   LIVE_API,
   type SiteIngestSettings,
   type SiteSummary,
+  type UpdateSiteIngestSettings,
 } from "@/lib/api";
 import { canEditExclusions, type ExclusionLists } from "@/lib/exclusions";
 import { mockIngestSettings } from "@/lib/mock";
+import { applyTrackingPatch } from "@/lib/tracking-features";
 import { useAction } from "@/lib/use-api";
 
 /**
@@ -43,7 +50,7 @@ export function IngestSettingsPanels({
 }) {
   const canEdit = canEditExclusions(site.role);
 
-  // The same owner/admin capability covers both panels. Keep one settings
+  // The same owner/admin capability covers every panel. Keep one settings
   // read and serialize saves so an older response cannot undo a newer one.
   if (canEdit) {
     return (
@@ -54,12 +61,21 @@ export function IngestSettingsPanels({
       />
     );
   }
+  // The read is owner/admin too, so a viewer is told what these are rather
+  // than shown values nobody fetched.
   return (
-    <SettingsPanel title="Exclusions">
-      <SkeletonReveal ready={revealed} skeleton={<ExclusionsSkeleton />}>
-        <ExclusionsViewerNotice />
-      </SkeletonReveal>
-    </SettingsPanel>
+    <>
+      <SettingsPanel title="Tracking features">
+        <SkeletonReveal ready={revealed} skeleton={<TrackingFeaturesSkeleton />}>
+          <TrackingFeaturesViewerNotice />
+        </SkeletonReveal>
+      </SettingsPanel>
+      <SettingsPanel title="Exclusions">
+        <SkeletonReveal ready={revealed} skeleton={<ExclusionsSkeleton />}>
+          <ExclusionsViewerNotice />
+        </SkeletonReveal>
+      </SettingsPanel>
+    </>
   );
 }
 
@@ -93,6 +109,14 @@ function IngestEditor({
     }
   );
 
+  const tracking = useAction(async (patch: UpdateSiteIngestSettings) => {
+    if (!settings) return;
+    const next = LIVE_API
+      ? await ingestSettings.update(siteId, patch)
+      : applyTrackingPatch(settings, patch);
+    setConfirmed(next);
+  });
+
   const write = useAction(async (exclusions: ExclusionLists) => {
     if (!settings) return;
     const next = LIVE_API
@@ -102,7 +126,7 @@ function IngestEditor({
   });
 
   const ready = revealed && resource.status !== "loading";
-  const busy = write.busy || identity.busy;
+  const busy = write.busy || identity.busy || tracking.busy;
   return (
     <>
       <SettingsPanel title="Visitor identity">
@@ -123,6 +147,20 @@ function IngestEditor({
             <p className="px-5 pb-4 text-xs text-destructive" role="alert">
               <strong>{identity.error.title}</strong> {identity.error.body}
             </p>
+          ) : null}
+        </SkeletonReveal>
+      </SettingsPanel>
+      <SettingsPanel title="Tracking features">
+        <SkeletonReveal ready={ready} skeleton={<TrackingFeaturesSkeleton />}>
+          {resource.status === "error" ? (
+            <ApiErrorPanel error={resource.error} onRetry={resource.retry} />
+          ) : settings ? (
+            <TrackingFeaturesForm
+              busy={busy}
+              error={tracking.error}
+              onChange={tracking.run}
+              settings={settings}
+            />
           ) : null}
         </SkeletonReveal>
       </SettingsPanel>

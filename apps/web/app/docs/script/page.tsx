@@ -96,8 +96,11 @@ export default function ScriptOptionsPage() {
           client-side route changes), engagement time (visible time, and
           active time near a real interaction),{" "}
           <DocLink slug="web-vitals">Core Web Vitals</DocLink>, clicks on
-          links to other sites, and the events you mark up, including{" "}
-          <DocLink slug="custom-events">scroll goals</DocLink>. Pageviews and
+          links to other sites, the events you mark up, including{" "}
+          <DocLink slug="custom-events">scroll goals</DocLink>, where on the
+          page clicks land, and a presence ping for{" "}
+          <DocLink slug="realtime">realtime</DocLink> while the tab is
+          visible. Pageviews and
           outbound clicks send immediately by default, because the page may be
           gone a moment later. With advance cookie consent the first pageview
           waits up to 1.5 seconds for configuration. Other events batch for
@@ -134,6 +137,17 @@ export default function ScriptOptionsPage() {
           Site-level behaviour (heartbeat cadence, redacted query keys,
           no-code rules, sampling) comes from your site&apos;s configuration
           and updates without touching the snippet.
+        </p>
+        <p>
+          Four of those signals can be switched off per site under Settings ›
+          General › Tracking features: web vitals, engagement time, click
+          positions and live presence. Each row says where its data shows up.
+          Engagement time is what bounce rate and visit duration are made of;
+          click positions (the element, its redacted text and where it was
+          clicked, up to 100 per pageview) are stored but no view in the
+          dashboard shows them yet. The same panel sets how many clicks are
+          kept and how often the presence ping is sent. Browsers pick a change
+          up within about five minutes, on their next page load.
         </p>
       </DocSection>
 
