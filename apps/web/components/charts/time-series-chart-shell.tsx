@@ -169,6 +169,12 @@ export interface TimeSeriesChartInnerProps {
   xDomain?: [Date, Date];
   /** Full dataset length for x-scale padding when `xDomain` is set. */
   xDomainSlotCount?: number;
+  /**
+   * Keep the first and last points half a step in from the plot's edges, so
+   * whatever is centred on a point (a bar, a marker) fits whole there and
+   * lines up with it, instead of the first and last days sitting on the edge.
+   */
+  insetEdges?: boolean;
   /** Tween y-domain when the visible x-range changes during the ready phase. */
   tweenYDomainOnXDomainChange?: boolean;
   onPhaseChange?: (phase: ChartPhase) => void;
@@ -261,6 +267,7 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
   yDomainTweenDuration = DEFAULT_Y_DOMAIN_TWEEN_MS,
   xDomain,
   xDomainSlotCount,
+  insetEdges = false,
   tweenYDomainOnXDomainChange = false,
   onPhaseChange,
   scrubDimOpacity,
@@ -339,6 +346,9 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
     [children]
   );
 
+  const slotCount =
+    xDomain && xDomainSlotCount != null ? xDomainSlotCount : visiblePlotData.length;
+
   const xScale = useMemo(() => {
     const minTime = xDomain
       ? xDomain[0].getTime()
@@ -352,11 +362,13 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
       maxTime = mergeProjectionXDomainMax(maxTime, projectionConfigs);
     }
 
+    // Inset: n points over n equal steps, the first and last half a step in.
+    const inset = insetEdges && slotCount >= 2 ? innerWidth / slotCount / 2 : 0;
     return scaleTime({
-      range: [0, innerWidth],
+      range: [inset, innerWidth - inset],
       domain: [minTime, maxTime],
     });
-  }, [innerWidth, plotData, projectionConfigs, xAccessor, xDomain]);
+  }, [innerWidth, plotData, projectionConfigs, xAccessor, xDomain, insetEdges, slotCount]);
 
   // When brushing, keep the full series for path rendering so edge fades stay
   // anchored to the viewport while the line pans through them. Y-domain and
@@ -373,15 +385,12 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
   }, [seriesSourceData, innerWidth, lines]);
 
   const columnWidth = useMemo(() => {
-    const slotCount =
-      xDomain && xDomainSlotCount != null
-        ? xDomainSlotCount
-        : visiblePlotData.length;
     if (slotCount < 2) {
       return 0;
     }
-    return innerWidth / (slotCount - 1);
-  }, [innerWidth, visiblePlotData.length, xDomain, xDomainSlotCount]);
+    // Inset, the points are a step apart over n steps; flush, over n - 1.
+    return innerWidth / (insetEdges ? slotCount : slotCount - 1);
+  }, [innerWidth, slotCount, insetEdges]);
 
   const yDomainSkeletonByAxis = useMemo(
     () =>

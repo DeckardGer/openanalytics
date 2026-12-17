@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { revenueBarShape } from "./chart-revenue"
+import { barLayerOpacity, barStackHeight, revenueBarShape } from "./chart-revenue"
 
 /** The path's points, in order: every coordinate pair after a command letter. */
 const commands = (d: string) => d.match(/[MVHAL][^MVHAL]*/g) ?? []
@@ -105,5 +105,37 @@ describe("a revenue bar in three parts", () => {
       recurring: null,
       refund: null,
     })
+  })
+})
+
+describe("a revenue bar under the hover", () => {
+  const DIM = 0.28
+
+  it("shows its edge-faded copy at rest", () => {
+    expect(barLayerOpacity("faded", null, DIM)).toBe(1)
+    expect(barLayerOpacity("lit", null, DIM)).toBe(0)
+  })
+
+  it("lifts the hovered day out of the edge fade at full strength", () => {
+    expect(barLayerOpacity("lit", 0, DIM)).toBe(1)
+    expect(barLayerOpacity("faded", 0, DIM)).toBe(0)
+  })
+
+  it("lifts the days either side too, halfway between full and the dim", () => {
+    expect(barLayerOpacity("lit", 1, DIM)).toBeCloseTo(0.64)
+    expect(barLayerOpacity("faded", 1, DIM)).toBe(0)
+  })
+
+  it("dims every other day the way the lines dim", () => {
+    expect(barLayerOpacity("faded", 2, DIM)).toBe(DIM)
+    expect(barLayerOpacity("lit", 5, DIM)).toBe(0)
+  })
+})
+
+describe("a revenue bar's stacked height", () => {
+  it("is its parts' heights, each at least its minimum, so the rounding covers them all", () => {
+    expect(barStackHeight({ newHeight: 40, recurringHeight: 0.5, refundHeight: 0 })).toBe(42)
+    expect(barStackHeight({ newHeight: 0, recurringHeight: 0, refundHeight: 1 })).toBe(3)
+    expect(barStackHeight({ newHeight: 0, recurringHeight: 0, refundHeight: 0 })).toBe(0)
   })
 })

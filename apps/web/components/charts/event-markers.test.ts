@@ -295,25 +295,20 @@ describe("the marker layer, drawn into a chart", () => {
     expect(faceCalls.mock.calls.length).toBe(drawn)
   })
 
-  it("puts the chart tooltip away when the pointer enters a face, but not on a dense chart", async () => {
+  it("leaves the chart tooltip alone on hover, and puts it away when a marker is pressed", async () => {
+    // Opening on hover fought the tooltip for the same cursor: a marker now
+    // opens on click only, and pressing it is what clears the tooltip.
     const faces = await render({ tooltipIndex: 4 })
     await act(async () => {
       triggers(faces)[0]!.dispatchEvent(
         new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })
       )
     })
-    expect(setTooltipData).toHaveBeenCalledWith(null)
-
-    await act(async () => root?.unmount())
-    document.body.innerHTML = ""
-    setTooltipData.mockClear()
-    const dense = await render({ tooltipIndex: 4, columnWidth: 10 })
-    await act(async () => {
-      triggers(dense)[0]!.dispatchEvent(
-        new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })
-      )
-    })
     expect(setTooltipData).not.toHaveBeenCalled()
+    await act(async () => {
+      triggers(faces)[0]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))
+    })
+    expect(setTooltipData).toHaveBeenCalledWith(null)
   })
 
   it("keeps a dense chart's hit areas inside their own columns", async () => {

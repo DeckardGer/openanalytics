@@ -313,21 +313,26 @@ function EventMarkersLayer<K extends string, P>({
    * layer is a child of the plot's interaction `<g>`: left alone, a pointer
    * over a marker reached the chart's handlers with coordinates measured from
    * the button and pinned the crosshair to the first bucket. The layer keeps
-   * its events to itself. Entering a face puts the chart tooltip away, so the
-   * face's popover and the tooltip never show at once; a dense chart's
-   * glyphs open on click only, and leave the tooltip where it is.
+   * its events to itself. A marker opens on click only: opening on hover
+   * fought the chart's tooltip for the same cursor. Pressing one puts the
+   * tooltip away, so the popover and the tooltip never show at once.
    */
   const handlers = useMemo<TriggerHandlers>(
     () => ({
-      onMouseDown: stop,
+      onMouseDown: (event) => {
+        stop(event);
+        setTooltipData(null);
+      },
       onMouseMove: stop,
       onMouseUp: stop,
       onTouchEnd: stop,
       onTouchMove: stop,
-      onTouchStart: stop,
-      ...(faces ? { onMouseEnter: () => setTooltipData(null) } : {}),
+      onTouchStart: (event) => {
+        stop(event);
+        setTooltipData(null);
+      },
     }),
-    [faces, setTooltipData]
+    [setTooltipData]
   );
 
   // The bucket a just-saved item fell in, by the rule `bucketMarkers` uses:
@@ -498,9 +503,7 @@ const MarkerBucket = memo(function MarkerBucket<K extends string, P>({
             "focus-visible:ring-2 focus-visible:ring-ring",
             "data-popup-open:bg-black/6 [@media(hover:hover)]:hover:bg-black/6"
           )}
-          closeDelay={120}
-          delay={150}
-          openOnHover={faces}
+          openOnHover={false}
           {...handlers}
           style={{
             width: hitWidth,

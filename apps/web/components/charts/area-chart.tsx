@@ -60,6 +60,8 @@ export interface AreaChartProps {
   xDomain?: [Date, Date];
   /** Full dataset length for x-scale padding when `xDomain` is set. */
   xDomainSlotCount?: number;
+  /** Keep the first and last points half a step in from the plot's edges (`TimeSeriesChartInner`). */
+  insetEdges?: boolean;
   /** Tween y-domain when brush changes the visible x-range. Default: false */
   tweenYDomainOnXDomainChange?: boolean;
   /** Inline container styles (e.g. fixed height for brush strip). */
@@ -132,6 +134,7 @@ interface ChartInnerProps {
   yDomainTween: boolean;
   xDomain?: [Date, Date];
   xDomainSlotCount?: number;
+  insetEdges?: boolean;
   tweenYDomainOnXDomainChange?: boolean;
   children: ReactNode;
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -156,6 +159,7 @@ function ChartInner({
   yDomainTween,
   xDomain,
   xDomainSlotCount,
+  insetEdges,
   tweenYDomainOnXDomainChange,
   children,
   containerRef,
@@ -186,6 +190,7 @@ function ChartInner({
       xDomain={xDomain}
       xLabelFormat={xLabelFormat}
       xDomainSlotCount={xDomainSlotCount}
+      insetEdges={insetEdges}
       yDomainTween={yDomainTween}
       yDomainTweenDuration={yDomainTweenDuration}
     >
@@ -211,6 +216,7 @@ export function AreaChart({
   yDomainTween = true,
   xDomain,
   xDomainSlotCount,
+  insetEdges,
   tweenYDomainOnXDomainChange = false,
   style,
   onPhaseChange,
@@ -264,6 +270,7 @@ export function AreaChart({
             xDataKey={xDataKey}
             xDomain={xDomain}
             xDomainSlotCount={xDomainSlotCount}
+            insetEdges={insetEdges}
             xLabelFormat={xLabelFormat}
             yDomainTween={yDomainTween}
             yDomainTweenDuration={yDomainTweenDuration}

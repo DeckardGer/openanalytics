@@ -47,8 +47,8 @@ function mount() {
   return { list: host.querySelector("ul")!, first: first!, second: second! }
 }
 
-const glide = (li: Element) =>
-  [...li.children].find((child) => child.className.includes("bg-white")) ?? null
+// The list's one highlight: its first child, under every row.
+const glide = (li: Element) => li.parentElement!.querySelector(":scope > [data-hover-glide]")
 
 const enter = (el: Element) =>
   act(() => {
@@ -73,10 +73,13 @@ describe("a hover list's rows", () => {
     expect(bar.className).not.toContain("group-hover:")
   })
 
-  it("keep the glide on the last row after the pointer leaves the list, to fade it out", () => {
+  it("keep one highlight under every row, and keep it after the pointer leaves, to fade it out", () => {
+    // A highlight inside the hovered row was painted over the rows before
+    // it while it glided down to it. As the list's first child it is under
+    // them all.
     const { list, second } = mount()
     enter(second)
-    expect(glide(second)).not.toBeNull()
+    expect(list.firstElementChild).toBe(glide(second))
     leave(list)
     expect(second.getAttribute("data-hovered")).toBeNull()
     expect(glide(second)).not.toBeNull()

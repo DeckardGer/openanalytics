@@ -4,7 +4,12 @@ import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import { scaleLinear } from "@visx/scale";
 import { motion } from "motion/react";
 import * as React from "react";
-import { useChartStable, useYScale } from "@/components/charts/chart-context";
+import { useChartHover, useChartStable, useYScale } from "@/components/charts/chart-context";
+import {
+  fadeGradientStops,
+  resolveFadeSides,
+  viewportFadeGradientAttrs,
+} from "@/components/charts/fade-edges";
 import { useAxisWidth } from "@/components/dashboard/use-axis-width";
 import { RIGHT_AXIS_GAP } from "@/lib/chart-axis";
 import { liveRevenueState } from "@/components/dashboard/chart-markers";
@@ -134,15 +139,16 @@ function useRevenueScale(model: RevenueModel, placement: RevenueAxisPlacement) {
 
 const BAR_FILL = "var(--success)";
 /**
- * The bar's weight behind the traffic, and as the chart's main series (the
- * Revenue tile pressed), where it carries the weight a traffic area does: new
- * revenue's fill, recurring revenue's lighter fill of the same green, the
- * refunded part's lighter tint still, and that part's dashed outline.
+ * The bar's weight, the same behind the traffic and as the chart's main series
+ * (the Revenue tile pressed): new revenue's fill, recurring revenue's lighter
+ * fill of the same green, the refunded part's lighter tint still, and that
+ * part's dashed outline.
  */
-const BAR_TONE = {
-  secondary: { fill: 0.22, recurringFill: 0.12, refundFill: 0.07, refundStroke: 0.6 },
-  primary: { fill: 0.55, recurringFill: 0.3, refundFill: 0.14, refundStroke: 0.85 },
-} as const;
+const BAR_TONE = { fill: 0.3, recurringFill: 0.13, refundFill: 0.06, refundStroke: 0.6 } as const;
+/** Every bar's corners, top and bottom, whatever parts it stacks. */
+const BAR_CORNER = 3;
+/** How a bar brightens or dims as the cursor reaches or leaves its day. */
+const BAR_HOVER_TRANSITION = "opacity 200ms ease-out";
 /** At most this wide, and never more than 60% of a bucket. */
 const MAX_BAR_WIDTH = 24;
 /** The bar's outer top corners. */
@@ -210,6 +216,50 @@ export function revenueBarShape({
   return { new: fresh ?? null, recurring: recurring ?? null, refund: refund ?? null };
 }
 
+/** The height a bar's parts stack to, minimums included, as `revenueBarShape` draws them. */
+export function barStackHeight({
+  newHeight,
+  recurringHeight,
+  refundHeight,
+}: {
+  newHeight: number;
+  recurringHeight: number;
+  refundHeight: number;
+}): number {
+  return (
+    (newHeight > 0 ? Math.max(newHeight, MIN_PART_HEIGHT) : 0) +
+    (recurringHeight > 0 ? Math.max(recurringHeight, MIN_PART_HEIGHT) : 0) +
+    (refundHeight > 0 ? Math.max(refundHeight, MIN_REFUND_HEIGHT) : 0)
+  );
+}
+
+/**
+ * A bar's opacity on each of its two layers. Every bar is drawn twice: once
+ * under the plot's edge fade, and once outside it. At rest the faded copy
+ * shows. While the chart is hovered the hovered day crossfades to its unfaded
+ * copy at full strength, so it stands out even at the plot's faded ends; the
+ * days either side crossfade to theirs too, halfway between full and the dim;
+ * and the rest dim the way the lines do.
+ *
+ * `distance` is how many days this bar is from the hovered one, or null when
+ * nothing is hovered.
+ */
+export function barLayerOpacity(
+  layer: "faded" | "lit",
+  distance: number | null,
+  hoverDimOpacity: number
+): number {
+  // The hovered day and the days either side come off the edge fade
+  // together, so at the plot's ends they read as they do in the middle.
+  const lifted = distance !== null && distance <= 1;
+  if (layer === "lit") {
+    if (!lifted) return 0;
+    return distance === 0 ? 1 : (1 + hoverDimOpacity) / 2;
+  }
+  if (distance === null) return 1;
+  return lifted ? 0 : hoverDimOpacity;
+}
+
 const SERIES_PHASES = new Set(["revealing", "ready", "exitingReady"]);
 
 /**
@@ -221,20 +271,27 @@ export function RevenueBars({
   model,
   visible,
   placement = "secondary",
+  hoverDimOpacity = 1,
 }: {
   model: RevenueModel;
   visible: boolean;
   placement?: RevenueAxisPlacement;
+  /** What the other days' bars fade to while the chart is hovered, as the series do. */
+  hoverDimOpacity?: number;
 }) {
   const { data, xAccessor, xScale, innerWidth, columnWidth, chartPhase } =
     useChartStable();
   const yScale = useRevenueScale(model, placement);
-  const tone = BAR_TONE[placement];
+  const tone = BAR_TONE;
+  const uid = React.useId().replace(/:/g, "");
+  const { tooltipData } = useChartHover();
   if (!SERIES_PHASES.has(chartPhase) || model.buckets.size === 0) return null;
+  const fadeMaskId = `${uid}-bars-fade`;
 
   const slot = columnWidth > 0 ? columnWidth : innerWidth;
   const barWidth = Math.max(2, Math.min(slot * 0.6, MAX_BAR_WIDTH));
   const baseline = yScale(0) ?? 0;
+  const hoveredIndex = tooltipData ? tooltipData.index : null;
 
   return (
     <motion.g
@@ -243,7 +300,44 @@ export function RevenueBars({
       pointerEvents="none"
       transition={{ duration: 0.2, ease: "easeOut" }}
     >
-      {data.map((point) => {
+      {/* The same edge fade the traffic lines and areas have (`fadeEdges`):
+          the bars thin out over the plot's first and last 15% with them. */}
+      <defs>
+        <linearGradient id={`${fadeMaskId}-g`} {...viewportFadeGradientAttrs(innerWidth)}>
+          {fadeGradientStops(resolveFadeSides(true)).map((stop) => (
+            <stop
+              key={stop.offset}
+              offset={stop.offset}
+              stopColor="white"
+              stopOpacity={stop.opacity}
+            />
+          ))}
+        </linearGradient>
+        <mask
+          height={20_000}
+          id={fadeMaskId}
+          maskUnits="userSpaceOnUse"
+          width={innerWidth}
+          x={0}
+          y={-10_000}
+        >
+          <rect
+            fill={`url(#${fadeMaskId}-g)`}
+            height={20_000}
+            width={innerWidth}
+            x={0}
+            y={-10_000}
+          />
+        </mask>
+      </defs>
+      <g mask={`url(#${fadeMaskId})`}>
+        {data.map((point, index) => bar(point, index, "faded"))}
+      </g>
+      <g>{data.map((point, index) => bar(point, index, "lit"))}</g>
+    </motion.g>
+  );
+
+  function bar(point: (typeof data)[number], index: number, layer: "faded" | "lit") {
         const date = xAccessor(point);
         const bucket = model.buckets.get(date.getTime());
         if (!bucket) return null;
@@ -256,16 +350,38 @@ export function RevenueBars({
         // The plot runs edge to edge: keep the first and last bars whole.
         const x = Math.min(Math.max(centre - barWidth / 2, 0), innerWidth - barWidth);
         const at = (minor: number) => yScale(minor) ?? baseline;
-        const shape = revenueBarShape({
-          x,
-          width: barWidth,
-          baseline,
+        const heights = {
           newHeight: parts.newMinor > 0 ? baseline - at(parts.newMinor) : 0,
           recurringHeight: parts.recurringMinor > 0 ? at(parts.newMinor) - at(kept) : 0,
           refundHeight: parts.refundMinor > 0 ? at(kept) - at(kept + parts.refundMinor) : 0,
-        });
+        };
+        const shape = revenueBarShape({ x, width: barWidth, baseline, ...heights });
+        const stackHeight = barStackHeight(heights);
+        const clipId = `${uid}-${layer}-${bucket.startMs}`;
+        const opacity = barLayerOpacity(
+          layer,
+          hoveredIndex === null ? null : Math.abs(index - hoveredIndex),
+          hoverDimOpacity
+        );
         return (
-          <g data-revenue-bar="" key={bucket.startMs}>
+          <g
+            clipPath={`url(#${clipId})`}
+            data-revenue-bar={layer === "faded" ? "" : undefined}
+            data-revenue-bar-lit={layer === "lit" ? "" : undefined}
+            key={bucket.startMs}
+            style={{ opacity, transition: BAR_HOVER_TRANSITION }}
+          >
+            {/* The whole bar's rounding, whatever its parts: a thin part on
+                top no longer squares the corners off. */}
+            <clipPath id={clipId}>
+              <rect
+                height={stackHeight}
+                rx={BAR_CORNER}
+                width={barWidth}
+                x={x}
+                y={baseline - stackHeight}
+              />
+            </clipPath>
             {shape.new ? (
               <path d={shape.new} fill={BAR_FILL} fillOpacity={tone.fill} />
             ) : null}
@@ -296,9 +412,7 @@ export function RevenueBars({
             ) : null}
           </g>
         );
-      })}
-    </motion.g>
-  );
+  }
 }
 
 /**

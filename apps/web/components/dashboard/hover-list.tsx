@@ -5,7 +5,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 /** Same near-instant glide as the header logo menu's hover highlight. */
-const HOVER_TRANSITION = { duration: 0.04, ease: "easeOut" } as const;
+const HOVER_TRANSITION = { duration: 0.06, ease: "easeOut" } as const;
 
 /**
  * How the white glide fades: in quickly so it lands with the pointer, out a
@@ -18,18 +18,27 @@ const FADE_OUT = { duration: 0.16, ease: "easeOut" } as const;
 type HoverListContextValue = {
   /** The row under the pointer, or null once the pointer left the list. */
   hovered: string | null;
-  /** The row the glide sits on: the hovered one, or the last one while it fades out. */
-  resting: string | null;
-  enter: (key: string) => void;
-  layoutId: string;
+  enter: (key: string, row: HTMLElement) => void;
 };
 
 const HoverListContext = React.createContext<HoverListContextValue | null>(null);
+
+/** Where the glide sits: the row it is on, in the list's own coordinates. */
+type GlideSpot = { top: number; height: number };
 
 /**
  * List whose rows share a single hover highlight: a rounded, inset pill that
  * glides between rows (logo-menu style) instead of each row lighting up on
  * its own.
+ *
+ * The highlight is one element, the list's first child, under every row. It
+ * used to live inside the hovered row and travel there from the last one: a
+ * row later in the list paints over the rows before it, so gliding down drew
+ * the white over the row being left, on top of its text, for the length of
+ * the glide. Under the rows it can only ever be behind them.
+ *
+ * It is an `<li>` holding a `<span>`, like a row's own layers, so a list that
+ * rounds its rows (`[&>li>span]:rounded-…`) rounds the highlight too.
  */
 export function HoverList({
   className,
@@ -39,26 +48,68 @@ export function HoverList({
   children: React.ReactNode;
 }) {
   const [hovered, setHovered] = React.useState<string | null>(null);
-  const [resting, setResting] = React.useState<string | null>(null);
-  const layoutId = React.useId();
-  const enter = React.useCallback((key: string) => {
-    setHovered(key);
-    setResting(key);
+  // Where the glide rests: the hovered row, or the last one while it fades.
+  const [spot, setSpot] = React.useState<GlideSpot | null>(null);
+  const listRef = React.useRef<HTMLUListElement | null>(null);
+  const restingRow = React.useRef<HTMLElement | null>(null);
+  const measure = React.useCallback(() => {
+    const row = restingRow.current;
+    if (!row || !row.isConnected) return;
+    setSpot((current) => {
+      const next = { top: row.offsetTop, height: row.offsetHeight };
+      return current && current.top === next.top && current.height === next.height
+        ? current
+        : next;
+    });
   }, []);
-  const value = React.useMemo(
-    () => ({ hovered, resting, enter, layoutId }),
-    [hovered, resting, enter, layoutId]
+  const enter = React.useCallback(
+    (key: string, row: HTMLElement) => {
+      setHovered(key);
+      restingRow.current = row;
+      measure();
+    },
+    [measure]
   );
+  // The rows move under the glide when one expands, collapses or loads more
+  // (a See all list's detail rows, "Load more"): the glide follows the row it
+  // rests on rather than staying where that row was when it was entered.
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [measure]);
+  const value = React.useMemo(() => ({ hovered, enter }), [hovered, enter]);
+  const lit = hovered !== null;
   return (
-    <ul className={className} onMouseLeave={() => setHovered(null)}>
-      <HoverListContext.Provider value={value}>
-        {children}
-      </HoverListContext.Provider>
+    <ul
+      className={cn("relative", className)}
+      onMouseLeave={() => setHovered(null)}
+      ref={listRef}
+    >
+      {spot ? (
+        <motion.li
+          animate={{ y: spot.top, height: spot.height, opacity: lit ? 1 : 0 }}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0"
+          data-hover-glide=""
+          initial={{ y: spot.top, height: spot.height, opacity: 0 }}
+          transition={{
+            y: HOVER_TRANSITION,
+            height: HOVER_TRANSITION,
+            opacity: lit ? FADE_IN : FADE_OUT,
+          }}
+        >
+          <span className="absolute inset-x-0 inset-y-px bg-white/90" />
+        </motion.li>
+      ) : null}
+      <HoverListContext.Provider value={value}>{children}</HoverListContext.Provider>
     </ul>
   );
 }
 
-/** Row inside a HoverList; renders the shared highlight when hovered. */
+/** Row inside a HoverList; marks itself hovered for the shared highlight. */
 export function HoverRow({
   className,
   backdrop,
@@ -66,9 +117,8 @@ export function HoverRow({
 }: {
   className?: string;
   /**
-   * Drawn behind the row's content and above the hover glide, as a direct
-   * child of the `<li>` so a list's row rounding reaches it: the breakdown
-   * rows' bar (`RowBar`).
+   * Drawn behind the row's content, as a direct child of the `<li>` so a
+   * list's row rounding reaches it: the breakdown rows' bar (`RowBar`).
    */
   backdrop?: React.ReactNode;
   children: React.ReactNode;
@@ -76,7 +126,7 @@ export function HoverRow({
   const key = React.useId();
   const context = React.useContext(HoverListContext);
   if (!context) throw new Error("HoverRow must be used inside a HoverList");
-  const { hovered, resting, enter, layoutId } = context;
+  const { hovered, enter } = context;
   const isHovered = hovered === key;
 
   // One source of truth for "hovered": this state, not CSS `:hover`. The glide
@@ -86,19 +136,9 @@ export function HoverRow({
   return (
     <li
       data-hovered={isHovered || undefined}
-      onMouseEnter={() => enter(key)}
+      onMouseEnter={(event) => enter(key, event.currentTarget)}
       className={cn("group relative cursor-default select-none", className)}
     >
-      {resting === key && (
-        <motion.span
-          layoutId={layoutId}
-          initial={false}
-          animate={{ opacity: isHovered ? 1 : 0 }}
-          transition={{ layout: HOVER_TRANSITION, opacity: isHovered ? FADE_IN : FADE_OUT }}
-          aria-hidden="true"
-          className="absolute inset-x-0 inset-y-px bg-white/90"
-        />
-      )}
       {backdrop}
       <div className="relative">{children}</div>
     </li>

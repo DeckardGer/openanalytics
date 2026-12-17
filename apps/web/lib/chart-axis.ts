@@ -21,3 +21,19 @@ export function rightAxisMargin(drawn: boolean, widestLabelPx: number | null): n
   const label = widestLabelPx === null ? UNMEASURED_LABEL_PX : Math.ceil(widestLabelPx);
   return RIGHT_AXIS_GAP + label + RIGHT_AXIS_PAD;
 }
+
+/** Between the visitors labels and the plot's left edge. */
+export const LEFT_AXIS_GAP = 8;
+/** Before the labels, after the card's edge. */
+const LEFT_AXIS_PAD = 6;
+
+/**
+ * Room for the overview chart's left-hand axis, the traffic counts ("1.2K"):
+ * the mirror of `rightAxisMargin`, so the labels sit beside the plot rather
+ * than over the series' left end.
+ */
+export function leftAxisMargin(drawn: boolean, widestLabelPx: number | null): number {
+  if (!drawn) return 0;
+  const label = widestLabelPx === null ? UNMEASURED_LABEL_PX : Math.ceil(widestLabelPx);
+  return LEFT_AXIS_PAD + label + LEFT_AXIS_GAP;
+}

@@ -1111,6 +1111,22 @@ Found in review of the release candidate, in features this release adds.
 
 #### Changed
 
+- **The overview chart, reworked after review in the browser.** The revenue
+  bars are one green in both views, round at every corner whatever parts they
+  stack, and fade at the plot's ends like the lines. Hovering dims the lines
+  and bars alike and lights the day under the cursor at full strength, with
+  the days either side halfway, crossfading as the cursor moves; it no longer
+  keeps everything left of the cursor bright. The first and last days sit half
+  a day in from the card's edges, so a day's point, bar and note marker centre
+  on it there too. A left-hand axis gives the traffic counts. The dates have
+  room under the bars, with the hovered day's pill on their line. A note opens
+  on click, not hover, so it no longer fights the chart's tooltip.
+- **A list's hover highlight is one element under every row.** It lived in
+  the hovered row and glided there from the last one, so moving down painted
+  it over the row being left; and once it stayed put it was left behind when
+  a row expanded. It now sits under all the rows and follows its row when the
+  list changes size.
+
 - **The tracker's gzip budget is 10,752 B (10.5 KiB), up from 10,240.** The
   bundle is 10,262 B gzipped on the Node version in `.nvmrc` after the consent
   and scroll fixes below; a newer Node compresses it about 40 bytes smaller,

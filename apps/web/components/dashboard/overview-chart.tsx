@@ -79,7 +79,8 @@ import {
   fillWeeklyZeros,
   type PlotPoint,
 } from "@/lib/chart-fill";
-import { rightAxisMargin } from "@/lib/chart-axis";
+import { TrafficAxis } from "@/components/dashboard/chart-traffic-axis";
+import { leftAxisMargin, rightAxisMargin } from "@/lib/chart-axis";
 import { chartWindow, layerEnd } from "@/lib/chart-window";
 import {
   effectiveChartMetric,
@@ -240,8 +241,12 @@ const SESSION_SERIES: Record<
  * as the pageviews area is the quieter of the two. */
 const PAGEVIEWS_PREVIOUS_FAINT = `color-mix(in srgb, ${PAGEVIEWS_COLOR} 60%, transparent)`;
 
-/** Scrubbing: the series right of the hovered bucket fade to this. */
-const SCRUB_DIM_OPACITY = 0.3;
+/**
+ * Hovering dims each drawn series and the revenue bars to this, and the
+ * stretch under the cursor shows at full strength: one spot lit, wherever the
+ * cursor is. (Not a scrub that keeps everything left of the cursor bright.)
+ */
+const HOVER_DIM_OPACITY = 0.28;
 
 const PLOT_HEIGHT = "h-[344px] w-full sm:h-[376px]";
 
@@ -396,6 +401,12 @@ export function OverviewChart({
   const [rightAxisPx, setRightAxisPx] = React.useState<number | null>(null);
   const reportRightAxis = React.useCallback(
     (px: number) => setRightAxisPx((current) => (current === px ? current : px)),
+    []
+  );
+  // The left-hand axis's widest label: the traffic counts (`leftAxisMargin`).
+  const [leftAxisPx, setLeftAxisPx] = React.useState<number | null>(null);
+  const reportLeftAxis = React.useCallback(
+    (px: number) => setLeftAxisPx((current) => (current === px ? current : px)),
     []
   );
   const siteRole = useSiteSummary().site?.role ?? null;
@@ -884,6 +895,10 @@ export function OverviewChart({
     sessionSeries !== null ||
     revenueMain ||
     (showRevenue && metric === null && revenueVisible);
+  // The traffic counts on the left, whenever visitors or pageviews are the
+  // chart's main series: not under revenue or a session metric, which carry
+  // their own axis on the right.
+  const leftAxisDrawn = !revenueMain && sessionSeries === null;
 
   const chartData = data.map((point, index) => {
     const previous = comparing ? (previousPoints?.[index] ?? null) : null;
@@ -1017,19 +1032,21 @@ export function OverviewChart({
       animationDuration={500}
       yDomainTweenDuration={0}
       enterTransition={{ duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
-      // Zero side margins: the plot fills the card edge-to-edge. The x-axis
-      // labels clamp themselves inside the plot (see XAxisLabel) so they never
-      // spill past the card even though the chart itself is flush. A right
-      // axis (a session metric's values, the revenue bars' money) gets its
-      // own room instead of being laid over the series' right end.
+      // Each axis gets its own room beside the plot rather than being laid
+      // over a series' end: the traffic counts on the left, a session
+      // metric's values or the revenue bars' money on the right. The bottom
+      // leaves the dates a clear gap under the bars, with the hovered day's
+      // pill on the dates' line.
       margin={{
         top: 12,
         right: rightAxisMargin(rightAxisDrawn, rightAxisPx),
-        bottom: 24,
-        left: 0,
+        bottom: 40,
+        left: leftAxisMargin(leftAxisDrawn, leftAxisPx),
       }}
+      // The first and last days sit half a day in from the card's edges, so
+      // a day's point, bar and note marker centre on it there too.
+      insetEdges
       className={PLOT_HEIGHT}
-      scrubDimOpacity={SCRUB_DIM_OPACITY}
       xLabelFormat={xLabelFormat}
       xDomain={
         subDayView
@@ -1038,6 +1055,7 @@ export function OverviewChart({
       }
     >
       <Background pattern="dots" opacity={0.4} />
+      <TrafficAxis onWidth={reportLeftAxis} visible={leftAxisDrawn} />
       {revenueMain ? (
         <RevenueAxis
           model={revenueModel}
@@ -1047,7 +1065,7 @@ export function OverviewChart({
         />
       ) : null}
       {revenueMain ? (
-        <RevenueBars model={revenueModel} placement="primary" visible />
+        <RevenueBars hoverDimOpacity={HOVER_DIM_OPACITY} model={revenueModel} placement="primary" visible />
       ) : null}
       {revenueMain ? (
         // Never drawn: it sizes the chart's primary axis to the bars and
@@ -1071,7 +1089,7 @@ export function OverviewChart({
       {sessionSeries ? (
         <Area
           dataKey={OVERVIEW_SERIES.session}
-          dimOpacity={1}
+          dimOpacity={HOVER_DIM_OPACITY}
           fadeEdges
           fill={sessionSeries.color}
           fillOpacity={0.1}
@@ -1104,7 +1122,7 @@ export function OverviewChart({
         />
       ) : null}
       {showRevenue && metric === null ? (
-        <RevenueBars model={revenueModel} visible={revenueVisible} />
+        <RevenueBars hoverDimOpacity={HOVER_DIM_OPACITY} model={revenueModel} visible={revenueVisible} />
       ) : null}
       {trafficSeries.includes("pageviews") ? (
         <Area
@@ -1115,10 +1133,7 @@ export function OverviewChart({
           fillOpacity={metric === "pageviews" ? 0.16 : 0.08}
           strokeWidth={metric === "pageviews" ? 2 : 1.5}
           strokeOpacity={metric === "pageviews" ? 0.8 : 0.45}
-          // No whole-series dim on hover: scrubbing dims only what lies right
-          // of the cursor (`scrubDimOpacity`), and the highlight still traces
-          // the hovered stretch.
-          dimOpacity={1}
+          dimOpacity={HOVER_DIM_OPACITY}
           fadeEdges
           loadingStyle="sweep"
           // a thin, soft-grey loading line instead of a bold black one
@@ -1134,7 +1149,7 @@ export function OverviewChart({
           fillOpacity={0.14}
           strokeWidth={2}
           strokeOpacity={0.4}
-          dimOpacity={1}
+          dimOpacity={HOVER_DIM_OPACITY}
           fadeEdges
           loadingStyle="sweep"
           loadingStrokeWidth={0.6}
@@ -1239,7 +1254,7 @@ export function OverviewChart({
           // pressed metric's line, or visitors on the default chart.
           anchorKey={markerAnchorKey(metric)}
           bucketLabel={titleFormat}
-          dimOpacity={SCRUB_DIM_OPACITY}
+          dimOpacity={1}
           endMs={layerEndMs}
           highlight={landedRing}
           items={markers}

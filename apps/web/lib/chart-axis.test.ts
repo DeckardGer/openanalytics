@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { RIGHT_AXIS_GAP, rightAxisMargin } from "./chart-axis"
+import { LEFT_AXIS_GAP, leftAxisMargin, RIGHT_AXIS_GAP, rightAxisMargin } from "./chart-axis"
 
 describe("room for the chart's right-hand axis", () => {
   it("is none when no right axis is drawn: the plot stays flush with the card", () => {
@@ -16,5 +16,16 @@ describe("room for the chart's right-hand axis", () => {
 
   it("reserves room for a typical label before the labels have been measured", () => {
     expect(rightAxisMargin(true, null)).toBeGreaterThanOrEqual(RIGHT_AXIS_GAP + 36)
+  })
+})
+
+describe("room for the chart's left-hand traffic axis", () => {
+  it("is none when the traffic counts are not drawn", () => {
+    expect(leftAxisMargin(false, 40)).toBe(0)
+  })
+
+  it("is the widest label plus the gap to the plot and a pad from the card", () => {
+    expect(leftAxisMargin(true, 20)).toBeGreaterThan(20 + LEFT_AXIS_GAP)
+    expect(leftAxisMargin(true, 30.2) - leftAxisMargin(true, 20)).toBe(11)
   })
 })
