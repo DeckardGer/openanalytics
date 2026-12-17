@@ -27,6 +27,10 @@ export interface RedisPurgeClient {
   xdel(key: string, ...ids: string[]): Promise<number>
   /** Remove keys. Variadic, so a chunk is one round trip. */
   del(...keys: string[]): Promise<number>
+  /** Count a HASH's fields: what an inbox held before it was deleted. */
+  hlen(key: string): Promise<number>
+  /** Remove members from a SET: a site's entry in an enumeration. */
+  srem(key: string, ...members: string[]): Promise<number>
 }
 
 /**

@@ -1,0 +1,75 @@
+import { sql } from 'drizzle-orm'
+import { check, index, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
+import { idColumn } from './_shared.ts'
+import { sites } from './sites.ts'
+
+/**
+ * Customer emails (mirror of migration 0064).
+ *
+ * The one place an address of somebody a site measures is kept, and only for
+ * a site with `site_ingest_settings.customer_emails` on. `identityHash` is a
+ * hash the analytics store already holds: the identify() hash for `user`, the
+ * payment customer's hash for `customer`. The rules are in
+ * `packages/domain/src/customer-email.ts`.
+ */
+export const identityEmails = pgTable(
+  'identity_emails',
+  {
+    siteId: idColumn('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['user', 'customer'] }).notNull(),
+    identityHash: text('identity_hash').notNull(),
+    email: text('email').notNull(),
+    source: text('source', { enum: ['identify', 'polar', 'stripe'] }).notNull(),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.siteId, t.kind, t.identityHash] }),
+    index('identity_emails_site_email_idx').on(t.siteId, t.email.op('text_pattern_ops')),
+    check('identity_emails_kind_check', sql`${t.kind} IN ('user', 'customer')`),
+    check('identity_emails_identity_hash_check', sql`${t.identityHash} ~ '^[0-9a-f]{64}$'`),
+    check('identity_emails_source_check', sql`${t.source} IN ('identify', 'polar', 'stripe')`),
+    check('identity_emails_email_length_check', sql`char_length(${t.email}) BETWEEN 3 AND 254`),
+    check(
+      'identity_emails_email_normalized_check',
+      sql`${t.email} = lower(btrim(${t.email})) AND ${t.email} !~ '\\s' AND ${t.email} LIKE '%_@_%'`,
+    ),
+  ],
+)
+
+/**
+ * Addresses a payment provider sent, waiting for the worker to hash them into
+ * `identity_emails` (mirror of migration 0064). A row lives for seconds.
+ */
+export const revenueCustomerEmailInbox = pgTable(
+  'revenue_customer_email_inbox',
+  {
+    siteId: idColumn('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    provider: text('provider', { enum: ['polar', 'stripe'] }).notNull(),
+    customerId: text('customer_id').notNull(),
+    externalId: text('external_id').notNull().default(''),
+    email: text('email').notNull(),
+    observedAt: timestamp('observed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.siteId, t.provider, t.customerId] }),
+    index('revenue_customer_email_inbox_observed_idx').on(t.observedAt),
+    check('revenue_customer_email_inbox_provider_check', sql`${t.provider} IN ('polar', 'stripe')`),
+    check(
+      'revenue_customer_email_inbox_customer_id_check',
+      sql`char_length(${t.customerId}) BETWEEN 1 AND 255`,
+    ),
+    check(
+      'revenue_customer_email_inbox_external_id_check',
+      sql`char_length(${t.externalId}) <= 255`,
+    ),
+    check(
+      'revenue_customer_email_inbox_email_length_check',
+      sql`char_length(${t.email}) BETWEEN 3 AND 254`,
+    ),
+  ],
+)

@@ -177,6 +177,14 @@ function fakeRedis(seed: Record<string, string[]> = {}) {
   const commands: { op: string; key: string; args: string[] }[] = []
   return {
     commands,
+    async hlen(key: string): Promise<number> {
+      commands.push({ op: 'hlen', key, args: [] })
+      return await Promise.resolve((seed[key] ?? []).length)
+    },
+    async srem(key: string, ...members: string[]): Promise<number> {
+      commands.push({ op: 'srem', key, args: members })
+      return await Promise.resolve(members.length)
+    },
     async lrange(key: string, start: number, stop: number): Promise<string[]> {
       commands.push({ op: 'lrange', key, args: [String(start), String(stop)] })
       const list = seed[key] ?? []
@@ -607,6 +615,29 @@ describe('site_deletion executor — redis_purge', () => {
   })
 })
 
+describe('site_deletion executor — the identify() email inbox', () => {
+  it('deletes the site’s pending addresses from the queue store and records how many', async () => {
+    const queue = fakeRedis({ [`identity_email_inbox:${SITE}`]: ['a', 'b', 'c'] })
+    const h = harness({ resources: { ...READY_RESOURCES(), queue } })
+
+    expect(await executeSiteDeletion(h.context)).toBe('succeeded')
+
+    expect(queue.commands).toContainEqual({
+      op: 'del',
+      key: `identity_email_inbox:${SITE}`,
+      args: [],
+    })
+    expect(queue.commands).toContainEqual({
+      op: 'srem',
+      key: 'identity_email_inbox_sites',
+      args: [SITE],
+    })
+    const target = state.targets.find((row) => row.target === 'identity_email_inbox')
+    expect(target?.phase).toBe('completed')
+    expect(target?.verification).toMatchObject({ pending_addresses: 3 })
+  })
+})
+
 describe('site_deletion executor — object_purge', () => {
   /** Point the object target at some keys, as the start transaction would. */
   const withObjectKeys = (keys: string[]): void => {
@@ -987,7 +1018,7 @@ describe('site_deletion executor — a snapshot another release wrote or worked'
   it('stamps every completion with the vocabulary this build knows', async () => {
     const h = harness({ resources: READY_RESOURCES() })
     expect(await executeSiteDeletion(h.context)).toBe('succeeded')
-    expect(state.targets.every((target) => target.verification?.['vocabulary'] === 2)).toBe(true)
+    expect(state.targets.every((target) => target.verification?.['vocabulary'] === 3)).toBe(true)
   })
 
   it('reconciles before any phase, on every claim', async () => {
@@ -1041,7 +1072,7 @@ describe('site_deletion executor — a snapshot another release wrote or worked'
     expect(redone?.verification).toMatchObject({
       count: 0,
       mutation_id: 'mut-visitor_first_seen',
-      vocabulary: 2,
+      vocabulary: 3,
       superseded: { count: 0, retired: 'older worker' },
     })
     expect(h.find('site_deletion_snapshot_reconciled')[0]).toMatchObject({

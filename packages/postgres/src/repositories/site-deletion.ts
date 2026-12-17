@@ -26,6 +26,7 @@ import { eraseSiteRevenueCredentials } from './revenue-credentials.ts'
 import { apiKeys } from '../schema/api-keys.ts'
 import { funnels } from '../schema/funnels.ts'
 import { eventDefinitionVersions, eventDefinitions } from '../schema/event-definitions.ts'
+import { identityEmails, revenueCustomerEmailInbox } from '../schema/customer-emails.ts'
 import { exportRuns } from '../schema/exports.ts'
 import { importRuns, importUploads } from '../schema/imports.ts'
 import { ingestBatchItems, ingestBatchSites } from '../schema/ingest-batches.ts'
@@ -1009,6 +1010,23 @@ export async function purgeSitePostgres(
         .delete(chartNotes)
         .where(eq(chartNotes.siteId, input.siteId))
         .returning({ id: chartNotes.id }),
+    )
+    // Customer emails (migration 0064): the addresses the site kept, and any a
+    // payment provider sent that the worker had not filed yet. Both reference
+    // only `sites`, so the order is free. Counted rather than left to the
+    // cascade, and nothing can add one behind this: every insert takes a share
+    // lock on the site row and refuses a site that is `deleting`.
+    await removeFrom('identity_emails', () =>
+      tx
+        .delete(identityEmails)
+        .where(eq(identityEmails.siteId, input.siteId))
+        .returning({ id: identityEmails.identityHash }),
+    )
+    await removeFrom('revenue_customer_email_inbox', () =>
+      tx
+        .delete(revenueCustomerEmailInbox)
+        .where(eq(revenueCustomerEmailInbox.siteId, input.siteId))
+        .returning({ id: revenueCustomerEmailInbox.customerId }),
     )
     // Meta Ads (migration 0052). Both reference only `sites`, so the order is
     // free. The connection row normally went when the deletion started (its

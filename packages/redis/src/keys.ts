@@ -103,6 +103,19 @@ export function siteQueueIndexKey(siteId: string, day: string): string {
 }
 
 /**
+ * The `identify()` email addresses a site has waiting for the worker
+ * (`identity-email-inbox.ts`). On the queue instance: an evicted key here is a
+ * lost address.
+ */
+export const IDENTITY_EMAIL_INBOX_PREFIX = 'identity_email_inbox'
+/** The sites with a non-empty inbox, so the worker enumerates instead of scanning. */
+export const IDENTITY_EMAIL_INBOX_SITES_KEY = 'identity_email_inbox_sites'
+
+export function identityEmailInboxKey(siteId: string): string {
+  return `${IDENTITY_EMAIL_INBOX_PREFIX}:${assertSafe('siteId', siteId)}`
+}
+
+/**
  * Separator inside a day-bucket entry. It appears in neither of the two ids it
  * joins — a stream id is `<ms>-<seq>` and an event id is a UUID — so the pair
  * never has to be escaped and never parses ambiguously.

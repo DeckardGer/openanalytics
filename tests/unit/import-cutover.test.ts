@@ -299,8 +299,13 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     // not ours — which is why the purge names them instead of leaving them to
     // the `sites` cascade.
     expect(DELETION_POSTGRES_TARGETS).toContain('widgets')
-    expect(DELETION_POSTGRES_TARGETS).toHaveLength(39)
-    expect(SITE_DELETION_TARGETS).toHaveLength(87)
+    // Customer emails (Postgres migration 0064) book the stored addresses, the
+    // provider addresses still waiting, and the collector's per-site inbox in
+    // the queue store: Postgres 39 -> 41, Redis 5 -> 6, the total 87 -> 90.
+    expect(DELETION_POSTGRES_TARGETS).toContain('identity_emails')
+    expect(DELETION_POSTGRES_TARGETS).toContain('revenue_customer_email_inbox')
+    expect(DELETION_POSTGRES_TARGETS).toHaveLength(41)
+    expect(SITE_DELETION_TARGETS).toHaveLength(90)
   })
 })
 

@@ -41,6 +41,11 @@ export const siteIngestSettings = pgTable(
     // keeps: it decides whether the browser sends the `order_id` linking hint,
     // which is why it is the one column here that defaults `false`.
     attributedRevenue: boolean('attributed_revenue').notNull().default(false),
+    // Customer emails (migration 0064). Off by default, like the flag above and
+    // for a stronger reason: on, the site stores people's email addresses
+    // (`identity_emails`). Read by the collector and the api; never projected
+    // into the tracker config.
+    customerEmails: boolean('customer_emails').notNull().default(false),
     // Server-side exclusions (migration 0051). Read by the collector through
     // `resolveIngestConfig` and never projected into the tracker config.
     excludeIpRanges: text('exclude_ip_ranges')

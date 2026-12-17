@@ -326,6 +326,19 @@ export {
 } from './ingest-admission.ts'
 
 export {
+  CUSTOMER_EMAIL_MAX_LENGTH,
+  CUSTOMER_EMAIL_SEARCH_MAX_LENGTH,
+  CUSTOMER_EMAIL_SEARCH_MIN_LENGTH,
+  IDENTITY_EMAIL_KINDS,
+  IDENTITY_EMAIL_SOURCES,
+  identityEmailReplaces,
+  normalizeCustomerEmail,
+  normalizeCustomerEmailSearch,
+  type IdentityEmailKind,
+  type IdentityEmailSource,
+} from './customer-email.ts'
+
+export {
   DEFAULT_TRACKER_SETTINGS,
   InvalidHeartbeatIntervalError,
   isValidHeartbeatIntervalSeconds,

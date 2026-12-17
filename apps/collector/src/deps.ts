@@ -1,6 +1,6 @@
 import type { IdentityKey, Policy } from '@openanalytics/domain'
 import type { Metrics } from '@openanalytics/observability'
-import type { EventStreamQueue, RealtimeCache } from '@openanalytics/redis'
+import type { EventStreamQueue, IdentityEmailInbox, RealtimeCache } from '@openanalytics/redis'
 import type { IngestConfigStore } from './ingest-config-store.ts'
 import type { FallbackLimiter } from './fallback-limiter.ts'
 import type { GeoLookup } from './geoip.ts'
@@ -21,6 +21,16 @@ export interface CollectorDeps {
   readonly configStore: IngestConfigStore
   /** The durable queue. A 202 is only ever answered after this succeeds. */
   readonly queue: EventStreamQueue
+  /**
+   * Where an `identify()` address waits for the worker, for a site that
+   * turned customer emails on (`packages/domain/src/customer-email.ts`).
+   *
+   * On the queue instance and beside the event stream, never in it: the
+   * address is not part of the persisted event, so it cannot reach ClickHouse
+   * or the dead-letter stream. Written after the durable enqueue and inside
+   * its own failure boundary. Absent, no address is kept at all.
+   */
+  readonly identifyInbox?: IdentityEmailInbox
   /** Presence, abuse counters and the D-103 usage counter. Losable state. */
   readonly realtime: RealtimeCache
   readonly policy: Policy
