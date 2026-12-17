@@ -1,5 +1,6 @@
 "use client";
 
+import { familyLabel as techFamilyLabel } from "@/lib/tech-label";
 import {
   ArrowDown01Icon,
   ArrowRight02Icon,
@@ -167,10 +168,9 @@ function clockLabel(atS: number): string {
  * devices report groups by the same values — casing them for display is
  * frontend work, and keeping the wire value untouched keeps the two joinable.
  */
-const FAMILY_LABEL: Record<string, string> = { ios: "iOS", macos: "macOS" };
 function familyLabel(value: string | null): string {
   if (value === null || value === "" || value === "unknown") return "—";
-  return FAMILY_LABEL[value] ?? value.charAt(0).toUpperCase() + value.slice(1);
+  return techFamilyLabel(value);
 }
 
 /* ------------------------------------------------------------------ */

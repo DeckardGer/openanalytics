@@ -1,5 +1,6 @@
 "use client";
 
+import { familyLabel } from "@/lib/tech-label";
 import {
   ArrowLeft01Icon,
   CoinsDollarIcon,
@@ -289,7 +290,7 @@ function ProfileBody({
                   <MarkCircle className="size-6">
                     <BrowserIcon className="size-4" family={identity.browser} />
                   </MarkCircle>
-                  <span className="capitalize">{identity.browser}</span>
+                  <span>{familyLabel(identity.browser)}</span>
                 </>
               ) : null}
               {identity.os !== "" ? (
@@ -297,13 +298,13 @@ function ProfileBody({
                   <MarkCircle className="size-6">
                     <OSIcon className="size-4" family={identity.os} />
                   </MarkCircle>
-                  <span className="capitalize">{identity.os}</span>
+                  <span>{familyLabel(identity.os)}</span>
                 </>
               ) : null}
               <MarkCircle className="size-6">
                 <DeviceGlyph className="size-4" deviceType={identity.device_type || "unknown"} />
               </MarkCircle>
-              <span className="capitalize">{identity.device_type || "unknown"}</span>
+              <span>{familyLabel(identity.device_type || "unknown")}</span>
               <span className="ml-auto">Latest session</span>
             </div>
           </Section>
