@@ -68,6 +68,16 @@ export async function customerEmailsFor(
  * Session-only, like the setting. An OAuth grant is refused by name here as
  * well as by the route allowlist, because deleting a site's stored addresses
  * is not an act to hand to an agent on the strength of a scope.
+ *
+ * The `GET` counts the stored addresses, for the settings panel that shows
+ * the number. A caller that only needs to know whether the setting is on
+ * reads `customer_emails` off the site's ingest settings instead.
+ *
+ * The `DELETE` is one call to the store, which is where the whole of "the
+ * addresses are gone and do not come back" lives (`deleteSiteIdentityEmails`):
+ * the rows, the provider inbox, and a fence against what was still in flight,
+ * the queue store's waiting `identify()` addresses included. This process has
+ * no connection to that store and does not need one.
  */
 export function mountCustomerEmailRoutes(authed: Hono<Env>, db: Database): void {
   const sessionOnly = (c: Context<Env>): void => {

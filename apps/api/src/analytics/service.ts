@@ -2452,14 +2452,23 @@ export class AnalyticsService {
       })
     }
 
-    // The address of the user each visitor most recently identified as, for a
-    // caller who may see one. Without a directory nothing is read.
+    // The user a row's address may be read for: the one user its anonymous id
+    // identified as, and nobody when it identified as more than one. A shared
+    // browser folds its latest user onto the row, and showing that person's
+    // address would label everything the others did there with it; the
+    // visitor search and the profile apply the same rule. Exactly one, not
+    // "at most one": a row whose count did not arrive is not shown either.
+    const emailUserOf = (row: Record<string, unknown>): string =>
+      num(row['user_hashes']) === 1 ? str(row['user_id']) : ''
+
+    // Their addresses, for a caller who may see one. Without a directory
+    // nothing is read.
     const addresses =
       req.emails === undefined
         ? new Map<string, string>()
         : await req.emails.users(
             req.siteId,
-            result.rows.map((row) => str(row['user_id'])).filter((id) => id !== ''),
+            result.rows.map(emailUserOf).filter((id) => id !== ''),
           )
 
     return {
@@ -2479,7 +2488,7 @@ export class AnalyticsService {
           last_seen: bucketToIso(row['last_seen']),
           pageviews: num(row['pageviews']),
         }
-        const email = addresses.get(str(row['user_id']))
+        const email = addresses.get(emailUserOf(row))
         if (email !== undefined) item.email = email
         // A marker, not a column: attached only when the window holds
         // attributed revenue for either of the row's identities. The row key
@@ -3250,7 +3259,14 @@ export class AnalyticsService {
     if (items.length === 0) return
     const identities = await this.#gateway.query<Record<string, unknown>>(
       'analytics.revenue_transaction_identities',
-      { site_id: req.siteId, object_ids: items.map((item) => item.object_id) },
+      {
+        site_id: req.siteId,
+        // The page's own range: the fact table is partitioned by month, and
+        // these are the bounds the page itself was read under.
+        from: req.from,
+        to: req.to,
+        object_ids: items.map((item) => item.object_id),
+      },
       { cacheEpoch: req.cacheEpoch },
     )
     const keyOf = (provider: string, objectId: string): string => `${provider}\n${objectId}`

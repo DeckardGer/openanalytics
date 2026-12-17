@@ -111,6 +111,9 @@ const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
     cursor_occurred_at: '2024-02-02T00:00:00.000Z',
     cursor_object_id: '',
   },
+  // Who paid, for a page of transactions: named by their object ids, inside
+  // the page's own range so the read prunes to that range's partitions.
+  'analytics.revenue_transaction_identities': { object_ids: ['ch_1', 'ch_2'] },
   'analytics.filtered_revenue_events_before_purchase': { window_ms: 86_400_000 },
   'analytics.filtered_revenue_segments': { prior_value_minor: 12.5 },
   ...Object.fromEntries(
@@ -155,8 +158,6 @@ const SUBJECT_ONLY: Readonly<Record<string, Record<string, unknown>>> = {
   'analytics.visitor_payments': { keys: ['v1', 'uh1'] },
   'analytics.visitor_subscriptions': { keys: ['v1', 'uh1'] },
   'analytics.revenue_transaction_journey': { object_id: 'ch_1' },
-  // Who paid, for a page of transactions: named by their object ids, no range.
-  'analytics.revenue_transaction_identities': { object_ids: ['ch_1', 'ch_2'] },
   // Google Search Console (ClickHouse 0032): Pacific days, not instants, and
   // the connection's property. The comparison read names its keys.
   'analytics.search_console_totals': {

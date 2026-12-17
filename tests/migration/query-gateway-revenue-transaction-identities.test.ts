@@ -18,9 +18,14 @@ import { findOperation } from '../../apps/query-gateway/src/operations.ts'
  *
  * 1. Each object answers with the hashes of its newest version.
  * 2. Only the objects named, and only this site's.
- * 3. The shared transactions read still returns neither hash.
- * 4. No address is in ClickHouse to return: the fact table has no such column.
+ * 3. Only inside the page's range, which is what lets ClickHouse skip every
+ *    monthly partition the page is not in.
+ * 4. The shared transactions read still returns neither hash.
+ * 5. No address is in ClickHouse to return: the fact table has no such column.
  */
+
+/** The range of the page every fixture row but one is on. */
+const PAGE = { from: '2026-07-01T00:00:00.000Z', to: '2026-07-08T00:00:00.000Z' }
 
 const URL_ = process.env['TEST_CLICKHOUSE_URL']
 const USERNAME = process.env['TEST_CLICKHOUSE_USER'] ?? 'default'
@@ -116,6 +121,13 @@ describeIfClickHouse('revenue transaction identities: who paid, as hashes', () =
           external_user_hash: 'USER_3',
         }),
         charge({ site_id: site, object_id: 'ord_unasked', customer_hash: 'CUST_4' }),
+        // Named, and in another month: not on the page that is being read.
+        charge({
+          site_id: site,
+          object_id: 'ord_march',
+          occurred_at: '2026-03-03 12:00:00.000',
+          customer_hash: 'CUST_5',
+        }),
         // The same object id on another site is another site's.
         charge({
           site_id: otherSite,
@@ -138,6 +150,7 @@ describeIfClickHouse('revenue transaction identities: who paid, as hashes', () =
     const rows = await run('analytics.revenue_transaction_identities', {
       site_id: site,
       object_ids: ['ord_user', 'ord_guest', 'ord_later', 'ord_missing'],
+      ...PAGE,
     })
     expect(rows).toEqual([
       {
@@ -165,6 +178,7 @@ describeIfClickHouse('revenue transaction identities: who paid, as hashes', () =
     const rows = await run('analytics.revenue_transaction_identities', {
       site_id: otherSite,
       object_ids: ['ord_user', 'ord_guest'],
+      ...PAGE,
     })
     expect(rows).toEqual([
       {
@@ -178,7 +192,35 @@ describeIfClickHouse('revenue transaction identities: who paid, as hashes', () =
 
   it('refuses a page with no object named, rather than reading everything', () => {
     const operation = findOperation('analytics.revenue_transaction_identities')
-    expect(() => operation?.bindParams({ site_id: site, object_ids: [] })).toThrow()
+    expect(() => operation?.bindParams({ site_id: site, object_ids: [], ...PAGE })).toThrow()
+  })
+
+  it('reads only the page’s range, and so only the partitions the page is in', async () => {
+    const named = { site_id: site, object_ids: ['ord_user', 'ord_march'] }
+    const july = await run('analytics.revenue_transaction_identities', { ...named, ...PAGE })
+    expect(july.map((row) => row['object_id'])).toEqual(['ord_user'])
+    const march = await run('analytics.revenue_transaction_identities', {
+      ...named,
+      from: '2026-03-01T00:00:00.000Z',
+      to: '2026-03-08T00:00:00.000Z',
+    })
+    expect(march.map((row) => row['object_id'])).toEqual(['ord_march'])
+
+    // What that buys: the fact table is partitioned by month, and the bound
+    // is on the partition key, so the plan names one part of the two.
+    const operation = findOperation('analytics.revenue_transaction_identities')!
+    const plan = await reader.query({
+      sql: `EXPLAIN indexes = 1 ${operation.sql}`,
+      parameters: operation.bindParams({ ...named, ...PAGE }) as Record<
+        string,
+        QueryParameterValue
+      >,
+      signal: new AbortController().signal,
+      queryId: randomUUID(),
+      settings: { max_execution_time: 20, max_result_rows: 200_000, result_overflow_mode: 'throw' },
+    })
+    const text = plan.rows.map((row) => String(row['explain'])).join('\n')
+    expect(text).toMatch(/MinMax[\s\S]*?Parts: 1\/2/)
   })
 
   it('leaves the shared transactions read without either hash', async () => {

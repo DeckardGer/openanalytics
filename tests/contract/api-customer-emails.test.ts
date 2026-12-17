@@ -493,6 +493,36 @@ describe('where it is shown', () => {
     expect(body.items[0]).not.toHaveProperty('email')
   })
 
+  it('not on a recent-visitor row of an id two users signed in on', async () => {
+    // A shared browser: Ana signed in, then Ben. The row folds the latest
+    // hash on, and labelling the whole row's history with Ben's address would
+    // put his name on what Ana did.
+    overrides['analytics.recent_visitors'] = [
+      visitorRow('v_shared', BEN, '2'),
+      visitorRow('v_cookie123', ANA),
+    ]
+    const { app } = buildApp()
+    const res = await get(app, dashboard('analytics/recent-visitors?timezone=UTC'), asSession)
+    const body = (await res.json()) as { items: Record<string, unknown>[] }
+    expect(body.items[0]).toMatchObject({ visitor: 'v_shared' })
+    expect(body.items[0]).not.toHaveProperty('email')
+    expect(body.items[1]).toMatchObject({ visitor: 'v_cookie123', email: ANA_EMAIL })
+    expect(JSON.stringify(body)).not.toContain(BEN_EMAIL)
+    // And the store is not asked for an address nobody will be shown.
+    expect(calls.finds).toEqual([{ kind: 'user', hashes: [ANA] }])
+  })
+
+  it('not on a recent-visitor row whose count of users the gateway did not send', async () => {
+    // An older gateway beside a newer api, mid-upgrade: "could not tell" is
+    // "do not show".
+    const { user_hashes: _dropped, ...row } = visitorRow('v_cookie123', ANA)
+    overrides['analytics.recent_visitors'] = [row]
+    const { app } = buildApp()
+    const res = await get(app, dashboard('analytics/recent-visitors?timezone=UTC'), asSession)
+    const body = (await res.json()) as { items: Record<string, unknown>[] }
+    expect(body.items[0]).not.toHaveProperty('email')
+  })
+
   it('on a transaction: the identify() address, else the provider’s, else none', async () => {
     const { app } = buildApp()
     const res = await get(app, dashboard(`revenue/transactions?${RANGE}`), asSession)
@@ -503,9 +533,13 @@ describe('where it is shown', () => {
       ['ord_2', BILLING_EMAIL],
       ['ord_3', undefined],
     ])
-    expect(gatewayParams['analytics.revenue_transaction_identities']).toMatchObject({
+    // Bounded by the page's own range, so the store reads the months the
+    // page is in and not every month the site has.
+    expect(gatewayParams['analytics.revenue_transaction_identities']).toEqual({
       site_id: SITE,
       object_ids: ['ord_1', 'ord_2', 'ord_3'],
+      from: '2026-07-23T00:00:00.000Z',
+      to: '2026-07-24T00:00:00.000Z',
     })
     // Neither hash is ever a field.
     expect(JSON.stringify(body)).not.toContain(ANA)

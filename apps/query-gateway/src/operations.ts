@@ -2242,6 +2242,13 @@ const recentVisitorsOperation = defineOperation({
     // fields use server-side, and a pseudonym has no business on a row that
     // already has an identity.
     "  argMaxIf(er.user_id, er.occurred_at, er.user_id != '') AS user_id,",
+    // How many DISTINCT users this id identified as in the window, the count
+    // `visitor_search` and `visitor_identity` carry under the same name. The
+    // fold above keeps the latest only, and on a shared browser the latest is
+    // whoever signed in last: the api shows an email address on the row only
+    // when this is exactly 1, so nobody's name labels what somebody else did.
+    // Not on the response contract either.
+    "  uniqExactIf(er.user_id, er.user_id != '') AS user_hashes,",
     '  min(er.occurred_at) AS first_seen,',
     '  max(er.occurred_at) AS last_seen,',
     "  countIf(er.type = 'page_view') AS pageviews",
@@ -3723,15 +3730,42 @@ export const REVENUE_TRANSACTION_IDENTITIES_MAX = 201
  * `external_user_hash` is the identify() derivation of the site's own id for
  * the customer, '' when the payment carried none. `customer_hash` is the
  * provider customer's pseudonym.
+ *
+ * Bounded by the page's own range, with the predicate the transactions read
+ * puts on the same table. `revenue_events` is partitioned by the month of
+ * `occurred_at` and ordered by object id within a site, so without the bound
+ * a page of ids is looked up in every month the site has ever had; with it,
+ * in the months the page is in. The same bound also means this read sees
+ * exactly the versions the page was built from.
  */
 const revenueTransactionIdentitiesOperation = defineOperation({
   id: 'analytics.revenue_transaction_identities',
   summary: 'The identify() and customer hashes of a page of transactions, for the email join.',
   requiresSiteScope: true,
-  params: z.strictObject({
-    site_id: z.uuid(),
-    object_ids: z.array(z.string().min(1).max(255)).min(1).max(REVENUE_TRANSACTION_IDENTITIES_MAX),
-  }),
+  params: z
+    .strictObject({
+      site_id: z.uuid(),
+      from: utcInstantSchema,
+      to: utcInstantSchema,
+      object_ids: z
+        .array(z.string().min(1).max(255))
+        .min(1)
+        .max(REVENUE_TRANSACTION_IDENTITIES_MAX),
+    })
+    .superRefine((value, ctx) => {
+      const fromMs = Date.parse(value.from)
+      const toMs = Date.parse(value.to)
+      if (fromMs >= toMs) {
+        ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+        return
+      }
+      if (toMs - fromMs > MAX_SPAN_DAY_MS) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `identities range span exceeds the ${MAX_SPAN_DAY_MS}ms maximum`,
+        })
+      }
+    }),
   sql: [
     'SELECT',
     '  re.provider AS provider,',
@@ -3740,6 +3774,8 @@ const revenueTransactionIdentitiesOperation = defineOperation({
     '  argMax(re.customer_hash, re.version) AS customer_hash',
     'FROM revenue_events AS re',
     'WHERE re.site_id = {site_id:UUID}',
+    "  AND re.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "  AND re.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     '  AND re.object_id IN {object_ids:Array(String)}',
     'GROUP BY re.site_id, re.provider, re.object_id',
     'ORDER BY provider ASC, object_id ASC',
@@ -3750,6 +3786,8 @@ const revenueTransactionIdentitiesOperation = defineOperation({
   cacheable: false,
   bind: (params) => ({
     site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
     object_ids: toClickHouseStringArray(params.object_ids),
   }),
 })
