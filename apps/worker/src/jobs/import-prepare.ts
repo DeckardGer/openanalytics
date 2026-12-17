@@ -33,7 +33,12 @@ import {
   type ImportRunRow,
 } from '@openanalytics/postgres'
 import { openZipArchive, writeStreamToFile, type ArchiveEntry } from '../imports/archive.ts'
-import { coversCutover, localArchivePath, removeSnapshot } from '../imports/file-source.ts'
+import {
+  coversCutover,
+  localArchivePath,
+  removeSnapshot,
+  snapshotAliases,
+} from '../imports/file-source.ts'
 import { cleanImportRun } from '../imports/cleanup.ts'
 import type { ImportPolicy } from './resources.ts'
 import type { JobExecutor, JobExecutorContext, JobOutcome, JobRegistration } from './runner.ts'
@@ -318,7 +323,16 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
           : undefined
       let summary: ImportRunSummary
       if (history && review) {
+        const aliases = await snapshotAliases(context.runId, async () => {
+          // A run already partially staged by an older worker has no snapshot
+          // and must finish with the same unjoined identities.
+          if (run.stagingProgress) return new Map()
+          if (!context.writer.readDatafastAliases)
+            throw new ImportRunFailure('adapter_unavailable', 'Missing history alias reader')
+          return context.writer.readDatafastAliases(context.siteId)
+        })
         const result = await stageHistory({
+          aliases,
           job,
           siteId: context.siteId,
           runId: context.runId,

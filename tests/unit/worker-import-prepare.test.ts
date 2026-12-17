@@ -2,7 +2,12 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ImportedInsertError } from '@openanalytics/clickhouse'
-import { createImportAdapterRegistry, umamiImportAdapter } from '@openanalytics/domain'
+import { timeline } from '../../scripts/datafast-history.ts'
+import {
+  createImportAdapterRegistry,
+  datafastImportAdapter,
+  umamiImportAdapter,
+} from '@openanalytics/domain'
 import { ObjectStorageError, type ObjectStorage } from '@openanalytics/integrations'
 import { createRecordingMetrics } from '@openanalytics/observability'
 import type { Database, ImportRunRow, ImportUploadRow } from '@openanalytics/postgres'
@@ -778,6 +783,90 @@ it('prepares a private local snapshot without a bucket or upload and stops for r
       monthly: { '2024-01': { visitors: 21, pageviews: 61 } },
     })
     expect(calls.inserts).toHaveLength(2)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('resumes a local DataFast ZIP with the original aliases and reports each join once', async () => {
+  const directory = join(tmpdir(), 'oa-file-' + RUN)
+  const { events, ...header } = timeline(
+    {
+      visitorId: 'synthetic',
+      identity: {},
+      activity: {
+        visitedPages: [{ timestamp: '2024-01-01T12:00:00Z', url: 'https://example.org/' }],
+        pageViewCount: 1,
+        completedGoals: [],
+      },
+    },
+    {},
+    Date.parse('2024-01-01T00:00Z'),
+    Date.parse('2024-01-03T00:00Z'),
+    'example.org',
+  )
+  const range = { version: 1, zone: 'UTC', from: '2024-01-01', cutover: '2024-01-03' }
+  const content = [range, header, ...events, { events: 1 }]
+    .map((line) => JSON.stringify(line))
+    .join('\n')
+  const live = 'v_' + 'a'.repeat(64)
+  const readDatafastAliases = vi.fn(async (site: string) => {
+    expect(site === SITE).toBe(true)
+    return new Map([[header.id, live]])
+  })
+  const reports: string[] = []
+  const { input } = context()
+  const prepare = () =>
+    executeImportPrepare({
+      ...input,
+      job: {
+        ...input.job,
+        payload: {
+          import_run_id: RUN,
+          local_file: true,
+          cutover: range.cutover,
+          timezone: range.zone,
+        },
+      },
+      resources: {
+        ...input.resources,
+        historyKey: { secret: 'synthetic', keyVersion: 1 },
+        importAdapters: createImportAdapterRegistry([datafastImportAdapter]),
+        importedAggregatesWriter: {
+          ...input.resources!.importedAggregatesWriter!,
+          readDatafastAliases,
+          async insertHistory({ report, rows }) {
+            expect(rows.every((row) => row['anonymous_id'] === live)).toBe(true)
+            if (report === 'sessions' && reports.length === 1) {
+              reports.push('interrupted')
+              throw new Error('interrupted')
+            }
+            reports.push(report)
+            return { rows: rows.length, durationMs: 1 }
+          },
+        },
+      },
+    })
+  await mkdir(directory, { mode: 0o700 })
+  try {
+    await writeFile(
+      join(directory, 'archive.zip'),
+      buildZip([{ name: 'datafast-history.ndjson', content }]),
+    )
+    world.run = runRow({ provider: 'datafast' })
+    await expect(prepare()).rejects.toThrow('interrupted')
+    world.run = runRow({
+      provider: 'datafast',
+      state: 'processing',
+      stagingProgress: { events: 1 },
+    })
+    readDatafastAliases.mockResolvedValue(new Map())
+    expect(await prepare()).toBe('succeeded')
+    expect(readDatafastAliases).toHaveBeenCalledTimes(1)
+    expect(reports).toEqual(['events', 'interrupted', 'sessions'])
+    expect(calls.summaries[0]).toMatchObject({ joined_visitors: 1, total_rows: 2 })
+    expect(JSON.stringify(calls.summaries).includes(header.id)).toBe(false)
+    expect(JSON.stringify(calls.summaries).includes(live)).toBe(false)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

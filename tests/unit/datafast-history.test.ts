@@ -8,6 +8,12 @@ import { timeline, exportHistory } from '../../scripts/datafast-history.ts'
 import { reconstruct, stageHistory } from '../../apps/worker/src/imports/history.ts'
 import { historySql } from '../../apps/query-gateway/src/history.ts'
 import { historyReadPolicy, externalUserIdHash, zonedDateStart } from '@openanalytics/domain'
+import { randomUUID } from 'node:crypto'
+import {
+  snapshotFile,
+  removeSnapshot,
+  snapshotAliases,
+} from '../../apps/worker/src/imports/file-source.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -175,6 +181,7 @@ it('rejects repeated visitors, truncated archives and activity on the cutover', 
         lines: (async function* () {
           for (const line of [range, ...rows]) yield JSON.stringify(line)
         })(),
+        aliases: new Map(),
         siteId: 'site',
         runId: 'run',
         job: { resources: { historyKey: key } } as Parameters<typeof stageHistory>[0]['job'],
@@ -396,5 +403,42 @@ it('classifies every registry operation and covers every traffic reference withi
     )
     if (id === 'analytics.sessions_finalized_day')
       expect(sql).toContain('toStartOfDay(cur.bucket_start) AS bucket')
+  }
+})
+
+it('uses the matched browser on anonymous events and sessions without rekeying sessions or accounts', () => {
+  const row = timeline(profile, {}, start, end, 'example.org')
+  const anonymous = { ...row, user: '' }
+  const live = 'v_' + 'a'.repeat(64)
+  const aliases = new Map([[row.id, live]])
+  const original = reconstruct(anonymous, 'site', 'run', key)
+  const joined = reconstruct(anonymous, 'site', 'run', key, aliases)
+  expect(joined.events.every((e) => e.anonymous_id === live)).toBe(true)
+  expect(joined.sessions.every((s) => s.anonymous_id === live && s.visitor_id === live)).toBe(true)
+  expect(joined.sessions.map((s) => s.session_id)).toEqual(
+    original.sessions.map((s) => s.session_id),
+  )
+  expect(reconstruct(row, 'site', 'run', key, aliases)).toEqual(
+    reconstruct(row, 'site', 'run', key),
+  )
+  expect(reconstruct(anonymous, 'site', 'run', key, new Map())).toEqual(original)
+})
+
+it('freezes aliases with the private archive across retries and picks up late joins on a fresh run', async () => {
+  const first = randomUUID()
+  const next = randomUUID()
+  const file = new URL(import.meta.url).pathname
+  const read = vi.fn(async () => new Map<string, string>())
+  try {
+    await snapshotFile(first, file, 1000000)
+    await snapshotFile(next, file, 1000000)
+    expect((await snapshotAliases(first, read)).size).toBe(0)
+    read.mockResolvedValue(new Map([['a'.repeat(64), 'v_' + 'b'.repeat(64)]]))
+    expect((await snapshotAliases(first, read)).size).toBe(0)
+    expect((await snapshotAliases(next, read)).size).toBe(1)
+    expect(read).toHaveBeenCalledTimes(2)
+  } finally {
+    await removeSnapshot(first)
+    await removeSnapshot(next)
   }
 })

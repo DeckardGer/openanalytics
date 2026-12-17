@@ -475,6 +475,19 @@ describe('where it is shown', () => {
     expect(JSON.stringify(body)).not.toContain(ANA)
   })
 
+  it('withholds the live account address when its cookie also brings in anonymous history', async () => {
+    overrides['analytics.visitor_profile'] = rowsFor('analytics.visitor_profile').map((row) => ({
+      ...row,
+      imported: 1,
+    }))
+    const { app } = buildApp()
+    const res = await get(app, dashboard('analytics/visitor-profile?hash=v_cookie123'), asSession)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { identity: Record<string, unknown> }
+    expect('email' in body.identity).toBe(false)
+    expect(calls.finds).toHaveLength(0)
+  })
+
   it('on the profile, for the user the profile follows', async () => {
     const { app } = buildApp()
     const res = await get(app, dashboard('analytics/visitor-profile?hash=v_cookie123'), asSession)

@@ -3,6 +3,7 @@ import {
   ApiError,
   CHECKOUT_REFERENCE_EVENT,
   CHECKOUT_RETURN_EVENT,
+  DATAFAST_ALIAS_EVENT,
   LINKING_EVENT_NAMES,
   OUTBOUND_LINK_EVENT,
   type components,
@@ -722,8 +723,20 @@ export async function visitorProfile(
   const moneyKeys = { site_id: req.siteId, keys }
   const query = (operation: string, params: Record<string, unknown>) =>
     deps.gateway.query<Record<string, unknown>>(operation, params, scope)
+  const summaryRead = query('analytics.visitor_profile', set)
+  async function profileAddresses() {
+    if (!req.emails || !followed) return null
+    if (
+      identity.rows.some((row) => num(row['imported']) === 1 && ids.includes(str(row['visitor'])))
+    )
+      return null
+    // A cookie can now bring in anonymous history with no imported identify
+    // event. A later login cannot establish who used that browser earlier.
+    if (num((await summaryRead).rows[0]?.['imported']) === 1) return null
+    return req.emails.users(req.siteId, [followed])
+  }
   const [summary, timeline, lifetime, payments, subscriptions, addresses] = await Promise.all([
-    query('analytics.visitor_profile', set),
+    summaryRead,
     query('analytics.visitor_timeline', set),
     req.includeRevenue
       ? query('analytics.visitor_lifetime_revenue', moneyKeys)
@@ -734,13 +747,7 @@ export async function visitorProfile(
     req.includeRevenue && req.includeMoneyRows
       ? query('analytics.visitor_subscriptions', moneyKeys)
       : Promise.resolve(null),
-    // The address of the user the profile follows, and of nobody when it
-    // follows none: a shared id is not one person and shows no one's.
-    req.emails !== undefined &&
-    followed !== undefined &&
-    !identity.rows.some((row) => num(row['imported']) === 1 && ids.includes(str(row['visitor'])))
-      ? req.emails.users(req.siteId, [followed])
-      : Promise.resolve(null),
+    profileAddresses(),
   ])
 
   const row = summary.rows[0] ?? {}
@@ -757,6 +764,7 @@ export async function visitorProfile(
     subscriptions: subscriptions?.meta.truncated ?? false,
   }
 
+  const activity = timeline.rows.filter((entry) => entry['name'] !== DATAFAST_ALIAS_EVENT)
   const response: Schemas['AnalyticsVisitorProfileResponse'] = {
     meta: meta(range, freshness, Object.values(truncation).some(Boolean), deps.now()),
     visitor: req.visitor,
@@ -794,8 +802,8 @@ export async function visitorProfile(
           }),
         }
       : null,
-    sessions: groupTimeline(timeline.rows, req.propertyAllowlists),
-    goals: goalsOf(timeline.rows),
+    sessions: groupTimeline(activity, req.propertyAllowlists),
+    goals: goalsOf(activity),
     truncation,
   }
 

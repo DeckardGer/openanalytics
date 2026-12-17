@@ -1,3 +1,4 @@
+import { DATAFAST_ALIAS_EVENT } from '@openanalytics/contracts'
 import { createClient, type ClickHouseClient } from '@clickhouse/client'
 import { IMPORTED_REPORT_TABLES, type ImportedReport } from '@openanalytics/domain'
 import { EVENTS_RAW_TABLE, toClickHouseDateTime64 } from './events-raw.ts'
@@ -224,6 +225,7 @@ export function createExportReader(options: ExportReaderOptions): ExportReader {
           query: `SELECT DISTINCT toYYYYMM(occurred_at) AS month
                     FROM ${EVENTS_RAW_TABLE}
                    WHERE site_id = {siteId:UUID}
+                     AND name != '${DATAFAST_ALIAS_EVENT}'
                      AND accepted_at <= {cutoff:DateTime64(3, 'UTC')}
                    ORDER BY month`,
           query_params: {
@@ -252,6 +254,7 @@ export function createExportReader(options: ExportReaderOptions): ExportReader {
         `SELECT ${EXPORT_EVENT_COLUMNS.join(', ')}
            FROM ${EVENTS_RAW_TABLE}
           WHERE site_id = {siteId:UUID}
+            AND name != '${DATAFAST_ALIAS_EVENT}'
             AND accepted_at <= {cutoff:DateTime64(3, 'UTC')}
             AND toYYYYMM(occurred_at) = {month:UInt32}
           ORDER BY occurred_at, event_id`,

@@ -18684,6 +18684,8 @@ export interface components {
          *     value `POST .../publish` uses when the request omits one.
          */
         ImportRunSummary: {
+            /** @description Distinct anonymous DataFast visitor IDs joined to live cookie identities during timeline staging. */
+            joined_visitors?: number;
             /** @description Reporting timezone confirmed for a server import. */
             source_timezone?: string;
             /** @description Server import sums of daily metrics before the proposed cutover, keyed by YYYY-MM. */

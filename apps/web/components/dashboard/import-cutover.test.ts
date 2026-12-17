@@ -133,12 +133,15 @@ it("shows reconstructed events and locks the export midnight for DataFast histor
       provider: "datafast",
       summary: {
         ...history.summary!,
+        joined_visitors: 17,
         source_timezone: "Australia/Perth",
         reports: { events: { rows: 100, chunks: 1 }, sessions: { rows: 25, chunks: 1 } },
       },
     },
   }));
   expect(html).toContain("Reconstructed sessions");
+  expect(html).toContain("DataFast visitors joined");
+  expect(html).toContain("17");
   expect(html).toContain("Australia/Perth");
   expect(html).not.toContain('id="cutover"');
   expect(html).not.toContain("Visitor counts add across days");

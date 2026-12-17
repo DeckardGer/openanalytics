@@ -138,6 +138,13 @@ describeIfClickHouse('alerts reader over the rollups', () => {
           type: 'custom_event',
           name: 'oa:outbound_link',
         }),
+        event({
+          site,
+          at: '2026-12-16T10:31:10Z',
+          visitor: 'a',
+          type: 'custom_event',
+          name: 'datafast_alias',
+        }),
         // Another site, busier, in the same hour.
         event({ site: other, at: '2026-12-16T10:15:00Z', visitor: 'x', referrer: 'evil.example' }),
         event({ site: other, at: '2026-12-16T10:16:00Z', visitor: 'y', referrer: 'evil.example' }),
@@ -233,7 +240,8 @@ describeIfClickHouse('alerts reader over the rollups', () => {
       { from: new Date('2026-12-09T10:00:00Z'), to: new Date('2026-12-09T11:00:00Z') },
       { from: new Date('2026-12-02T10:00:00Z'), to: new Date('2026-12-02T11:00:00Z') },
     ])
-    expect(counts.reduce((sum, n) => sum + n, 0)).toBe(8)
+    // The heartbeat includes all ingest traffic, even a migration signal.
+    expect(counts.reduce((sum, n) => sum + n, 0)).toBe(9)
     expect(counts[2]).toBe(0)
     expect(counts[0]).toBeGreaterThan(counts[1] ?? 0)
     expect(await reader.eventsInWindows(site, [])).toEqual([])
@@ -285,14 +293,14 @@ describeIfClickHouse('alerts reader over the rollups', () => {
   it('counts goal events by occurrence and by receipt', async () => {
     const day = await reader.eventCounts(
       site,
-      ['signup', 'oa:outbound_link', 'never'],
+      ['signup', 'oa:outbound_link', 'never', 'datafast_alias'],
       new Date('2026-12-16T00:00:00Z'),
       new Date('2026-12-17T00:00:00Z'),
     )
-    expect(Object.fromEntries(day)).toEqual({ signup: 3, 'oa:outbound_link': 1 })
+    expect.soft(Object.fromEntries(day)).toEqual({ signup: 3, 'oa:outbound_link': 1 })
     // Half-open, on minute edges: what arrived in the window just closed, and
     // what arrived in the stretch before it.
-    const received = await reader.eventsReceived(site, ['signup', 'never'], {
+    const received = await reader.eventsReceived(site, ['signup', 'never', 'datafast_alias'], {
       earlierFrom: new Date('2026-12-16T10:00:00Z'),
       from: new Date('2026-12-16T10:31:00Z'),
       upTo: new Date('2026-12-16T10:32:00Z'),

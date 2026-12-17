@@ -1,8 +1,11 @@
-import { randomUUID } from 'node:crypto'
+import { timeline } from '../../scripts/datafast-history.ts'
+import { stageHistory } from '../../apps/worker/src/imports/history.ts'
+import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@clickhouse/client'
 import {
   createImportedAggregatesWriter,
+  createSessionFactsStore,
   migrateClickHouse,
   toStoredImportedRow,
   type ImportedAggregatesWriter,
@@ -405,6 +408,180 @@ describeIfClickHouse('the imported read path', () => {
       // refuses to call a week over imported days `provider_defined`.
       expect(num(week?.['visitors'])).toBe(17)
     })
+  })
+
+  it('joins anonymous DataFast history across Perth midnight and keeps only real activity visible', async () => {
+    const siteId = randomUUID()
+    const runId = randomUUID()
+    const live = 'v_' + 'a'.repeat(64)
+    const reset = 'v_' + 'b'.repeat(64)
+    const before = '2024-01-31 14:00:00.000'
+    const after = '2024-01-31 17:00:00.000'
+    const cutover = '2024-01-31 16:00:00.000'
+    const digest = (value: string) =>
+      Array.from(createHash('sha256').update(value).digest(), (byte) =>
+        String.fromCharCode(97 + (byte >> 4), 97 + (byte & 15)),
+      ).join('')
+    const raw = decodeURIComponent('synthetic%2Bcookie%3D')
+    const alias = (anonymous_id: string, value = raw, occurred_at = after) => ({
+      site_id: siteId,
+      event_id: randomUUID(),
+      type: 'custom_event',
+      name: 'datafast_alias',
+      origin: 'live',
+      sdk: 'web',
+      anonymous_id,
+      session_id: 'hint',
+      occurred_at,
+      properties: JSON.stringify({ df_sha256: digest(value) }),
+    })
+    await client.insert({
+      table: 'events_raw',
+      format: 'JSONEachRow',
+      values: [
+        { ...alias(live), type: 'page_view', page_path: '/after', name: '', properties: '{}' },
+        alias(live),
+        alias(live),
+        alias(reset, raw, '2024-01-31 17:01:00.000'),
+        // Another digest on this browser, sent during tracker overlap.
+        alias(live, 'older', before),
+        alias(reset, 'older', before),
+        { ...alias(reset, raw, before), site_id: randomUUID() },
+        { ...alias(reset, raw, before), origin: 'server' },
+        { ...alias(reset, raw, before), sdk: 'server' },
+        alias('c'.repeat(64), raw, before),
+        { ...alias(reset, raw, before), properties: JSON.stringify({ df_sha256: '1'.repeat(64) }) },
+      ],
+    })
+    await client.insert({
+      table: 'session_facts_versions',
+      format: 'JSONEachRow',
+      values: [
+        {
+          site_id: siteId,
+          version: 1,
+          session_id: 'live',
+          session_hint: 'hint',
+          session_hints: ['hint'],
+          session_start: after,
+          session_end: after,
+          anonymous_id: live,
+          visitor_id: live,
+          pageviews: 1,
+          finalized: 1,
+        },
+      ],
+    })
+    const store = createSessionFactsStore({ url, database, username: USERNAME, password: PASSWORD })
+    try {
+      const window = await store.readWindowEvents({
+        siteId,
+        fromMs: Date.parse('2024-01-31T16:00Z'),
+        toMs: Date.parse('2024-02-01T00:00Z'),
+      })
+      expect.soft(window.events.length).toBe(1)
+    } finally {
+      await store.close()
+    }
+    const aliases = await writer.readDatafastAliases!(siteId)
+    const range = { version: 1, zone: 'Australia/Perth', from: '2024-01-30', cutover: '2024-02-01' }
+    const lines = [JSON.stringify(range)]
+    for (const visitorId of [raw, 'older', 'unmatched']) {
+      const { events, ...header } = timeline(
+        {
+          visitorId,
+          identity: {},
+          activity: {
+            pageViewCount: 1,
+            completedGoals: [],
+            visitedPages: [
+              { timestamp: '2024-01-30T14:00:00Z', url: 'https://example.org/before' },
+            ],
+          },
+        },
+        {},
+        Date.parse('2024-01-29T16:00Z'),
+        Date.parse('2024-01-31T16:00Z'),
+        'example.org',
+      )
+      lines.push(JSON.stringify(header), JSON.stringify(events[0]))
+    }
+    lines.push(JSON.stringify({ events: 3 }))
+    const summary = await stageHistory({
+      siteId,
+      runId,
+      writer,
+      aliases,
+      cutover: range.cutover,
+      timezone: range.zone,
+      progress: {},
+      chunkBytes: 8388608,
+      lines: (async function* () {
+        yield* lines
+      })(),
+      job: {
+        resources: { historyKey: { secret: 'synthetic', keyVersion: 1 } },
+        extendLease: async () => true,
+        db: { execute: async () => {} },
+      } as unknown as Parameters<typeof stageHistory>[0]['job'],
+    })
+    const read = async (id: string, extra: Record<string, unknown> = {}) => {
+      const op = findOperation('analytics.' + id)!
+      const params = op.bindParams({
+        site_id: siteId,
+        from: '2024-01-30T00:00:00.000Z',
+        to: '2024-02-01T00:00:00.000Z',
+        ...operationParamsFor(op.id, null, 'UTC'),
+        ...extra,
+      })
+      return (
+        await reader.query({
+          sql: historyPlan(op.id)!,
+          parameters: { ...params, history_run: runId, history_cutover: cutover },
+          signal: new AbortController().signal,
+          queryId: randomUUID(),
+          settings: { max_execution_time: 20 },
+        })
+      ).rows
+    }
+    const [overview] = await read('overview_day')
+    expect.soft(num(overview?.['pageviews'])).toBe(4)
+    expect.soft(num(overview?.['visitors'])).toBe(2)
+    expect.soft(summary?.joined_visitors).toBe(2)
+    expect.soft(aliases.size).toBe(2)
+    const [types] = await read('visitor_types', { from: '2024-01-31T16:00:00.000Z' })
+    expect.soft(num(types?.['returning_visitors'])).toBe(1)
+    expect.soft(num(types?.['new_visitors'])).toBe(0)
+    const [profile] = await read('visitor_profile', { visitors: [live] })
+    expect.soft(num(profile?.['imported'])).toBe(1)
+    expect.soft(num(profile?.['events'])).toBe(0)
+    expect.soft(num(profile?.['pageviews'])).toBe(3)
+    expect.soft(num(profile?.['sessions'])).toBe(3)
+    const journey = await read('visitor_timeline', { visitors: [live] })
+    expect.soft(journey.map((row) => row['page_path'])).toEqual(['/after', '/before', '/before'])
+    expect.soft((await read('custom_events_day', { limit: 10 })).length).toBe(0)
+    expect.soft((await read('custom_event_samples_day', { limit: 10 })).length).toBe(0)
+    expect
+      .soft(
+        (
+          await read('custom_event_properties_day', {
+            event_name: 'datafast_alias',
+            all_keys: true,
+            keys: [],
+            limit: 10,
+          })
+        ).length,
+      )
+      .toBe(0)
+    const [filtered] = await read('filtered_overview_hour', {
+      filters: [{ dimension: 'event', operator: 'is', values: ['datafast_alias'] }],
+    })
+    expect.soft(num(filtered?.['pageviews'])).toBe(0)
+    const [funnel] = await read('funnel_visitor', {
+      steps: ['datafast_alias', '/after'],
+      window_ms: 1800000,
+    })
+    expect.soft(num(funnel?.['step_1'])).toBe(0)
   })
 
   it('merges visitor states across days and partitions overlap by the frozen site midnight', async () => {

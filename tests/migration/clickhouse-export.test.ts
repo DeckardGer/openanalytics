@@ -83,6 +83,8 @@ describeIfClickHouse('the export read path', () => {
       occurred_at: string
       accepted_at: string
       page_path?: string
+      type?: string
+      name?: string
     }[],
   ): Promise<void> => {
     await client.insert({
@@ -171,6 +173,13 @@ describeIfClickHouse('the export read path', () => {
     reader = createExportReader({ url, username: USERNAME, password: PASSWORD, database })
 
     await insertRaw('export-a', [
+      ...['05', '06'].map((month) => ({
+        site_id: siteA,
+        occurred_at: `2026-${month}-15 10:00:00.000`,
+        accepted_at: `2026-${month}-15 10:00:01.000`,
+        type: 'custom_event',
+        name: 'datafast_alias',
+      })),
       // Two months, so the month plan has something to split on.
       {
         site_id: siteA,

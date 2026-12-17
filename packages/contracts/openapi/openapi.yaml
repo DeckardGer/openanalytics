@@ -18081,6 +18081,10 @@ components:
         value `POST .../publish` uses when the request omits one.
       required: [reports, date_range, warnings, proposed_cutover_date, total_rows]
       properties:
+        joined_visitors:
+          type: integer
+          minimum: 0
+          description: Distinct anonymous DataFast visitor IDs joined to live cookie identities during timeline staging.
         source_timezone:
           type: string
           description: Reporting timezone confirmed for a server import.

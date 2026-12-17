@@ -668,6 +668,8 @@ for individual lookups. Check provider guidance before a large migration.
 Use a credential with analytics access. Choose the site's **reporting
 timezone** to match DataFast, independently of the tracker settings. Start
 tracking before the first local midnight you want to keep from OpenAnalytics.
+For [anonymous visitor matching](#optional-anonymous-visitor-matching), start
+sending the optional signal while the trackers overlap.
 Wait until that midnight has passed. For example, to import January through
 June and keep live traffic starting July 1, use Node 24 and a private folder
 outside the checkout.
@@ -715,7 +717,7 @@ visitors still sum in the review. The dashboard deduplicates across days.
   dimensions. Region is retained on staged events but has no report.
   Referrer and campaign changes within a journey are unavailable. Channels
   use OpenAnalytics rules. Historical user IDs link to live identify hashes
-  when available. Anonymous cookies cannot be joined across trackers.
+  when available. Anonymous visitors can link through the optional signal below.
   New and returning use earliest known visits and stable identities.
 - DataFast supplies one account per visitor, so a profile cannot rule out
   a shared browser. Even with customer emails enabled, imported rows and
@@ -731,6 +733,74 @@ visitors still sum in the review. The dashboard deduplicates across days.
   Transaction, segment and lifetime value lookups retain the live sessions
   recorded by attribution. Attribution visitor counts and events before
   purchase can include reconstructed traffic.
+
+##### Optional anonymous visitor matching
+
+Enable **First-party cookie** on the destination site. Run the following
+on HTTPS after the tracker has loaded with visitor consent and cookie mode
+active, while the browser still has its DataFast cookie. Only run it for
+visitors who have agreed to this linking. Skip it in cookieless mode.
+Remove the snippet and its local marker when the migration ends, and clear
+the marker on withdrawal.
+
+```js
+async function linkDataFastVisitor() {
+  if (navigator.globalPrivacyControl || !window.oa?.track || !crypto.subtle) return
+  const cookie = document.cookie
+    .split(/;\s*/)
+    .find((part) => part.startsWith('datafast_visitor_id='))
+  if (!cookie) return
+  const value = decodeURIComponent(cookie.slice('datafast_visitor_id='.length))
+  if (!value) return
+  const marker = 'oa_datafast_alias_sent'
+  try {
+    if (localStorage.getItem(marker)) return
+  } catch {
+    // Repeated signals are safe when storage is unavailable.
+  }
+  const bytes = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)),
+  )
+  const alphabet = 'abcdefghijklmnop'
+  const digest = Array.from(bytes, (byte) => alphabet[byte >> 4] + alphabet[byte & 15]).join('')
+  window.oa.track('datafast_alias', { df_sha256: digest })
+  try {
+    localStorage.setItem(marker, '1')
+  } catch {}
+}
+linkDataFastVisitor().catch(() => {})
+```
+
+Send only the digest. Hash the UTF-8 bytes of the cookie value after
+`decodeURIComponent`, without trimming. Encode each byte as two letters
+from `abcdefghijklmnop`, high nibble first, so `df_sha256` matches
+`^[a-p]{64}$`. Ordinary hex can trigger numeric redaction. The worker
+translates the letters to the lowercase hex used by the archive.
+Treat the digest as a pseudonymous identifier. Reserve the exact event
+name `datafast_alias` for this purpose. It stays in raw storage and total
+ingest counts but is hidden from named event reports, property breakdowns,
+filters, funnels, goal alerts, visitor timelines and raw event exports.
+
+At staging, the worker reads this site's live browser aliases from
+`events_raw` on both sides of midnight. Custom grants must allow the
+ingest user SELECT on that table. The earliest alias by event time wins
+for each digest, with the lexicographically smallest stored cookie hash
+breaking ties. Other live IDs remain separate. Multiple DataFast visitors
+share a live ID only if that browser sent each matching digest. Their
+sessions stay distinct. Shared browsers can still mix people's journeys.
+Profiles with a DataFast account keep their identify hashes. Unmatched
+visitors keep their separate history IDs and can count twice across the
+switch.
+
+The worker freezes this mapping beside the private ZIP for retries. Review
+**DataFast visitors joined** in the dashboard or CLI. This counts matched
+anonymous DataFast IDs once each, even when several link to one browser.
+Monthly review counts still describe the source. Publication applies the
+reviewed joins to unique counts, first visits and journeys. Later signals
+do not change a published generation. To pick them up, retain the ZIP
+securely and repeat steps 5–8 with the same file, site, timezone and
+cutover. Review and publish the **new run**. This needs no additional
+DataFast requests and keeps the previous mapping available for rollback.
 
 #### Daily totals
 

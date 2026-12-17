@@ -1,5 +1,10 @@
 import { currentHistory, reconstructedTraffic } from '../gateway-client.ts'
-import { ApiError, LINKING_EVENT_NAMES, buildCursorPage } from '@openanalytics/contracts'
+import {
+  ApiError,
+  DATAFAST_ALIAS_EVENT,
+  LINKING_EVENT_NAMES,
+  buildCursorPage,
+} from '@openanalytics/contracts'
 import type { components } from '@openanalytics/contracts'
 import {
   classifyChannel,
@@ -1728,12 +1733,15 @@ export class AnalyticsService {
       meta,
       items: mergeImportedRows(
         rows
+          .filter((row) => row['event_name'] !== DATAFAST_ALIAS_EVENT)
           .map((row) => decorateCustomEventRow(mapCustomEventRow(row), samples))
           // The tracker's linking events (`oa:purchase`, `oa:checkout`) are
           // stored as conversions and are not ones the site tracked: beside
           // the site's own purchase event they would show every sale twice.
           .filter((row) => !LINKING_EVENT_NAMES.includes(row.event_name)),
-        imported.map(mapImportedCustomEventRow),
+        imported
+          .filter((row) => row['event_name'] !== DATAFAST_ALIAS_EVENT)
+          .map(mapImportedCustomEventRow),
         {
           keyOf: (row) => customEventKey(row.event_name, row.event_type),
           add: (a, b) => ({
@@ -1834,7 +1842,8 @@ export class AnalyticsService {
     // Rows arrive ordered by key, then the kept values by events, then the
     // key's `other` row.
     const byKey = new Map<string, Schemas['CustomEventPropertyBreakdown']>()
-    for (const row of result.rows) {
+    const visibleRows = req.eventName === DATAFAST_ALIAS_EVENT ? [] : result.rows
+    for (const row of visibleRows) {
       const key = str(row['property_key'])
       // The output policy (`propertiesForOutput`'s rule, per row): a linking
       // hint's key is never listed, nor a checkout reference under any key.

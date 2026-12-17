@@ -25,14 +25,23 @@ const stamp = (at: number) => new Date(at).toISOString().slice(0, -1).replace('T
 
 // The provider has no per-visit keys. Give each inferred session its own
 // hint so filtered events and visitor trails have the same owner.
-export function reconstruct(row: HistoryVisitor, siteId: string, runId: string, key: IdentityKey) {
+export function reconstruct(
+  row: HistoryVisitor,
+  siteId: string,
+  runId: string,
+  key: IdentityKey,
+  aliases?: ReadonlyMap<string, string>,
+) {
   const hash = (label: string) =>
     createHmac('sha256', key.secret)
       .update(
         [IDENTITY_DERIVATION_VERSION, 'datafast', key.keyVersion, siteId, row.id, label].join('\n'),
       )
       .digest('hex')
-  const anonymous_id = 'v_' + hash('visitor')
+  // A browser hint cannot assign an account. Preserve the identify path,
+  // and keep all per-visit keys scoped to their original DataFast visitor.
+  const alias = row.user.trim() ? undefined : aliases?.get(row.id)
+  const anonymous_id = alias ?? 'v_' + hash('visitor')
   const user_id = row.user.trim()
     ? externalUserIdHash({ siteId, externalUserId: row.user, key }).userId
     : ''
@@ -140,10 +149,11 @@ export function reconstruct(row: HistoryVisitor, siteId: string, runId: string, 
       events.push(event(e.at, e.goal ? 'custom_event' : 'page_view', e.goal, path, n))
     }
   }
-  return { sessions, events }
+  return { sessions, events, joined: alias !== undefined }
 }
 
 export async function stageHistory(input: {
+  aliases: ReadonlyMap<string, string>
   lines: AsyncIterable<string>
   siteId: string
   runId: string
@@ -167,6 +177,7 @@ export async function stageHistory(input: {
     from = '',
     start = 0,
     total = 0,
+    joined = 0,
     finished = false
   const end = zonedDateStart(cutover, timezone)
   const seen = new Set<string>()
@@ -213,7 +224,8 @@ export async function stageHistory(input: {
       if (!days.has(day)) counts.visitors++
       days.add(day)
     }
-    const data = reconstruct(row, siteId, runId, key!)
+    const data = reconstruct(row, siteId, runId, key!, input.aliases)
+    if (data.joined) joined++
     for (const event of data.events) batch.events.push(event)
     for (const session of data.sessions) batch.sessions.push(session)
     total += row.events.length
@@ -260,6 +272,7 @@ export async function stageHistory(input: {
   return {
     reports,
     monthly,
+    joined_visitors: joined,
     total_rows: reports.events.rows + reports.sessions.rows,
     date_range: { from, to: new Date(Date.parse(cutover) - 86400000).toISOString().slice(0, 10) },
     source_timezone: timezone,

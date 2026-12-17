@@ -131,6 +131,9 @@ export const trackingKeySchema = z.string().min(8).max(EVENT_LIMITS.trackingKeyM
  * a tracker that sends it ships, which is the expand-first order.
  */
 export const OUTBOUND_LINK_EVENT = 'oa:outbound_link'
+// Optional migration hint sent by site code through the ordinary track API.
+// Keep it outside the tracker's reserved oa: namespace and payment conversions.
+export const DATAFAST_ALIAS_EVENT = 'datafast_alias'
 export const SCROLL_DEPTH_MILESTONES = [25, 50, 75, 100] as const
 /**
  * The two linking conversions (Polar linking). `oa:purchase` is sent on a

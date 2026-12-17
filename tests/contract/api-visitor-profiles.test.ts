@@ -873,6 +873,11 @@ describe('order and checkout references never reach a reader', () => {
       properties: JSON.stringify({ order_id: orderId }),
     })
     overrides['analytics.visitor_timeline'] = [
+      {
+        ...linkingRow('e-12', 'datafast_alias', '', '2026-07-24 10:03:00.000'),
+        type: 'custom_event',
+        properties: '{"df_sha256":"masked"}',
+      },
       linkingRow('e-11', 'oa:purchase', polarCheckout, '2026-07-24 10:02:00.000'),
       linkingRow('e-10', 'oa:checkout', checkoutRef, '2026-07-24 10:01:00.000'),
       {

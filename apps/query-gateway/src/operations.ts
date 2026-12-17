@@ -2,6 +2,7 @@ import { historySql } from './history.ts'
 import {
   ApiError,
   LINKING_EVENT_NAMES,
+  DATAFAST_ALIAS_EVENT,
   OUTBOUND_LINK_EVENT,
   propertyKeySchema,
   timezoneSchema,
@@ -897,6 +898,9 @@ function defineReport(definition: {
     `FROM ${definition.table} AS t`,
     RANGE_FILTER,
     ...(definition.withImport ? [`  AND t.bucket_start >= ${cutoverBoundary('{tz:String}')}`] : []),
+    ...(definition.dimensions.includes('event_name')
+      ? [`  AND t.event_name != '${DATAFAST_ALIAS_EVENT}'`]
+      : []),
     `GROUP BY ${definition.dimensions.join(', ')}`,
     `ORDER BY ${definition.orderBy} DESC`,
     'LIMIT {limit:UInt32}',
@@ -1108,6 +1112,7 @@ function defineCustomEventSamples(definition: {
       '  argMaxMerge(t.sample_properties) AS sample_properties',
       `FROM ${definition.table} AS t`,
       RANGE_FILTER,
+      `  AND t.event_name != '${DATAFAST_ALIAS_EVENT}'`,
       'GROUP BY event_name, event_type',
       'ORDER BY events DESC',
       'LIMIT {limit:UInt32}',
@@ -1175,6 +1180,7 @@ function defineCustomEventProperties(definition: {
 }): QueryOperation {
   const keyFilter = [
     '  AND t.event_name = {event_name:String}',
+    `  AND t.event_name != '${DATAFAST_ALIAS_EVENT}'`,
     "  AND ({all_keys:UInt8} = 1 OR has(JSONExtract({keys_json:String}, 'Array(String)'), t.property_key))",
   ]
   return defineOperation({
@@ -2041,6 +2047,7 @@ function defineFunnel(definition: {
     "      AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
     "      AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "      AND er.type IN ('page_view', 'custom_event', 'conversion')",
+    `      AND er.name != '${DATAFAST_ALIAS_EVENT}'`,
     ...(filtered ? ["      AND er.session_id != ''", '      AND own.selected = 1'] : []),
     '    GROUP BY unit',
     '  ) AS units',
@@ -2278,6 +2285,7 @@ const recentVisitorsOperation = defineOperation({
     'WHERE er.site_id = {site_id:UUID}',
     "  AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
     "  AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    `  AND er.name != '${DATAFAST_ALIAS_EVENT}'`,
     'GROUP BY visitor',
     // An event with no resolvable identity is not a visitor to list.
     "HAVING visitor != ''",
@@ -2382,6 +2390,7 @@ const visitorTrailOperation = defineOperation({
     '      AND (er.session_id, toDate(er.occurred_at)) IN (',
     '        SELECT session_id, toDate(occurred_at) FROM events_raw',
     '        WHERE site_id = {site_id:UUID}',
+    `          AND name != '${DATAFAST_ALIAS_EVENT}'`,
     '          AND anonymous_id = {visitor:String}',
     "          AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
     "          AND occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
@@ -2673,6 +2682,7 @@ function profileSpan(value: { from: string; to: string }, ctx: z.core.$Refinemen
 }
 
 const RAW_IN_RANGE = [
+  `  AND er.name != '${DATAFAST_ALIAS_EVENT}'`,
   "  AND er.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
   "  AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
 ].join('\n')
@@ -2691,6 +2701,7 @@ const PROFILE_IDENTITY_PREDICATE = [
   '      AND (er.session_id, toDate(er.occurred_at)) IN (',
   '        SELECT session_id, toDate(occurred_at) FROM events_raw',
   '        WHERE site_id = {site_id:UUID}',
+  `          AND name != '${DATAFAST_ALIAS_EVENT}'`,
   '          AND anonymous_id IN {visitors:Array(String)}',
   "          AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
   "          AND occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
@@ -2985,6 +2996,7 @@ const visitorProfileSummaryOperation = defineOperation({
   sql: [
     'SELECT',
     '  count() AS rows,',
+    "  max(er.origin = 'import') AS imported,",
     '  min(er.occurred_at) AS first_seen,',
     '  max(er.occurred_at) AS last_seen,',
     "  countIf(er.type = 'page_view') AS pageviews,",
@@ -4498,6 +4510,7 @@ function eventsBeforePurchaseSql(filtered: boolean): string {
     "      AND er.occurred_at >= toDateTime64({scan_from:String}, 3, 'UTC')",
     "      AND er.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "      AND er.name != ''",
+    `      AND er.name != '${DATAFAST_ALIAS_EVENT}'`,
     // The tracker's own linking events are not something the visitor did
     // before buying: `oa:purchase` is the success page, and it would lead the
     // list on every site by construction.
@@ -6629,6 +6642,7 @@ function eventSlotConjuncts(alias: string, indent: string): string {
     `${indent}    FROM events_raw AS fe`,
     `${indent}    WHERE fe.site_id = {site_id:UUID}`,
     `${indent}      AND ${gate}`,
+    `${indent}      AND fe.name != '${DATAFAST_ALIAS_EVENT}'`,
     `${indent}      AND fe.occurred_at >= toDateTime64({ev_from:String}, 3, 'UTC')`,
     `${indent}      AND fe.occurred_at <  toDateTime64({ev_to:String}, 3, 'UTC')`,
     `${indent}      AND fe.session_id != ''`,
@@ -7261,7 +7275,7 @@ function filteredEventFilter(population: 'all' | 'page_views' | 'named'): string
     // `WHERE name != ''`), so a filtered row and an unfiltered row of the same
     // report are the same measure.
     ...(population === 'page_views' ? ["  AND er.type = 'page_view'"] : []),
-    ...(population === 'named' ? ["  AND er.name != ''"] : []),
+    ...(population === 'named' ? [`  AND er.name NOT IN ('', '${DATAFAST_ALIAS_EVENT}')`] : []),
     "  AND er.session_id != ''",
     '  AND own.selected = 1',
   ].join('\n')

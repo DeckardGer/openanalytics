@@ -1,3 +1,4 @@
+import { DATAFAST_ALIAS_EVENT } from '@openanalytics/contracts'
 import { createHash } from 'node:crypto'
 import { createClient, type ClickHouseClient } from '@clickhouse/client'
 import type { SessionizerEvent } from '@openanalytics/domain'
@@ -404,6 +405,7 @@ export function createSessionFactsStore(options: SessionFactsStoreOptions): Sess
            JSONExtractInt(properties, 'oa_active_ms') AS active_ms
          FROM events_raw
          WHERE site_id = {siteId:String}
+           AND name != '${DATAFAST_ALIAS_EVENT}'
            AND occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64})
            AND occurred_at < fromUnixTimestamp64Milli({toMs:Int64})
          ORDER BY occurred_at, event_id

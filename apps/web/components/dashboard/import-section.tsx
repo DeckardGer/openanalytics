@@ -1205,6 +1205,9 @@ export function ReviewStep({
           }
         />
         <Figure label="Rows staged" value={count(summary.total_rows)} />
+        {summary.joined_visitors !== undefined && (
+          <Figure label="DataFast visitors joined" value={count(summary.joined_visitors)} />
+        )}
       </div>
 
       <ul className="grid gap-x-6 gap-y-1 sm:grid-cols-2">

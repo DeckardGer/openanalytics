@@ -1,5 +1,6 @@
 import { createReadStream } from 'node:fs'
-import { mkdir, rm, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { link, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ImportRunFailure, defaultCutoverDate, type ImportRunSummary } from '@openanalytics/domain'
@@ -28,6 +29,39 @@ export async function snapshotFile(runId: string, file: string, maxBytes: number
   } catch (error) {
     await removeSnapshot(runId)
     throw error
+  }
+}
+
+// The first staging attempt pins its aliases beside the private worker ZIP.
+// Publish the file atomically without replacing a snapshot a concurrent retry
+// already chose. A lease loss between event and session inserts must never
+// let the two chunks use different identities.
+export async function snapshotAliases(runId: string, load: () => Promise<Map<string, string>>) {
+  const path = join(directory(runId), 'aliases.json')
+  const read = async () => {
+    const data = await readFile(path, 'utf8')
+    try {
+      return new Map<string, string>(JSON.parse(data))
+    } catch {
+      throw new ImportRunFailure('upload_unverifiable', 'Invalid alias snapshot')
+    }
+  }
+  try {
+    return await read()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  const aliases = await load()
+  const temp = path + '.' + randomUUID()
+  try {
+    await writeFile(temp, JSON.stringify([...aliases]), { mode: 0o600, flag: 'wx' })
+    await link(temp, path)
+    return aliases
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    return await read()
+  } finally {
+    await rm(temp, { force: true })
   }
 }
 

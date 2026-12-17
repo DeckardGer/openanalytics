@@ -17,6 +17,12 @@ Releases before 0.6.0 have their notes on the
   the worker file command. It supplies hourly traffic, distinct visitors,
   journeys, filtered reports, reconstructed sessions and funnel inputs.
   Revenue continues to come from live integrations.
+- DataFast timeline imports can join anonymous history to live cookie
+  visitors across cutover. Send the optional [browser signal](SELF-HOSTING.md#optional-anonymous-visitor-matching)
+  and check the join count before publishing. Stage and publish the same
+  ZIP again for later matches. The reserved `datafast_alias` event is hidden
+  from event reports, visitor timelines, filters, funnels, goal alerts and
+  raw event exports.
 - **Upgrade** — Apply Postgres 0065 and ClickHouse 0036. Workers through v0.14.0
   cannot finish site deletions until upgraded. Update the ClickHouse
   image for the two history insert grants. Upgrade the query gateway before

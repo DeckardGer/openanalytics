@@ -189,6 +189,8 @@ function review(run: ImportRunRow, previous: string | null) {
   )
   for (const [report, counts] of Object.entries(summary.reports))
     console.log(`  ${report} ${counts.rows}`)
+  if (summary.joined_visitors !== undefined)
+    console.log(`  DataFast visitors joined to live browsers ${summary.joined_visitors}`)
   if (summary.monthly) {
     console.log(`Daily sums before ${cutover} (first live day)`)
     for (const [month, totals] of Object.entries(summary.monthly).sort()) {

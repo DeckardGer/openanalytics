@@ -1,3 +1,4 @@
+import { DATAFAST_ALIAS_EVENT } from '@openanalytics/contracts'
 import { createClient, type ClickHouseClient } from '@clickhouse/client'
 
 /**
@@ -332,6 +333,7 @@ export function createAlertsReader(options: AlertsReaderOptions): AlertsReader {
           'FROM custom_events_15m',
           'WHERE site_id = {site_id:UUID}',
           '  AND event_name IN {names:Array(String)}',
+          `  AND event_name != '${DATAFAST_ALIAS_EVENT}'`,
           "  AND bucket_start >= toDateTime64({from:String}, 3, 'UTC')",
           "  AND bucket_start < toDateTime64({to:String}, 3, 'UTC')",
           'GROUP BY name',
@@ -354,6 +356,7 @@ export function createAlertsReader(options: AlertsReaderOptions): AlertsReader {
           'FROM events_raw',
           'WHERE site_id = {site_id:UUID}',
           '  AND name IN {names:Array(String)}',
+          `  AND name != '${DATAFAST_ALIAS_EVENT}'`,
           "  AND received_at >= toDateTime64({earlier_from:String}, 3, 'UTC')",
           "  AND received_at < toDateTime64({up_to:String}, 3, 'UTC')",
           // The sort key is (site_id, occurred_at): bounding occurrence too

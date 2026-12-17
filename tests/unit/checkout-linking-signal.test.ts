@@ -79,10 +79,14 @@ describe('the linking events are in no list of conversions', () => {
               ['purchase', '40'],
               ['oa:purchase', '40'],
               ['oa:checkout', '55'],
+              ['datafast_alias', '50'],
               ['oa:outbound_link', '7'],
             ].map(([event_name, events]) => ({
               event_name,
-              event_type: event_name === 'oa:outbound_link' ? 'custom_event' : 'conversion',
+              event_type:
+                event_name === 'oa:outbound_link' || event_name === 'datafast_alias'
+                  ? 'custom_event'
+                  : 'conversion',
               events,
               billable_events: events,
               visitors: events,
