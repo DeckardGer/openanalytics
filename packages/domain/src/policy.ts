@@ -200,6 +200,18 @@ export const policySchema = z
      * waiting for the TTL.
      */
     INGEST_CONFIG_CACHE_TTL_SECONDS: z.coerce.number().int().min(1).max(300).default(30),
+    /**
+     * fork: whether the collector discards a request carrying `Sec-GPC: 1`
+     * and hands that browser a cookieless configuration. On by default, and
+     * it should stay on: GPC is a legally binding opt-out in some places
+     * (California's CCPA among them). An operator who decides otherwise for
+     * their own install sets `false`; sites then also need
+     * `data-respect-gpc="false"` on the snippet for the browser to send.
+     */
+    INGEST_RESPECT_GPC: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
 
     // ---------------------------------------------------------------------
     // Milestone 6 — the batch worker. Docs snapshot 02 §7.5 states the flush

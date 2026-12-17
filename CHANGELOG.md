@@ -10,6 +10,17 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+### Added
+
+- **`INGEST_RESPECT_GPC`, an operator switch for Global Privacy Control.** On
+  by default, as before: the collector discards a request carrying
+  `Sec-GPC: 1` and hands that browser a cookieless configuration. An operator
+  who decides to count GPC visitors on their own install sets it to `false`
+  (`OA_INGEST_RESPECT_GPC` on the Coolify blueprint), and the site adds
+  `data-respect-gpc="false"` to its snippet. GPC is a legally binding opt-out
+  in some places. A GPC browser still never gets a persistent cookie id from
+  the tracker.
+
 ### Changed
 
 - **A refused origin is named in the collector's log.** When a page outside a

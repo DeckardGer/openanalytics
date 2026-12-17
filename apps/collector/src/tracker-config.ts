@@ -69,6 +69,8 @@ export interface TrackerConfigSightings {
 export function createTrackerConfigRoutes(
   store: TrackerConfigStore | undefined,
   sightings?: TrackerConfigSightings,
+  /** `INGEST_RESPECT_GPC`: off, a GPC browser keeps the site's identity mode. */
+  respectGpc = true,
 ) {
   const routes = new Hono()
 
@@ -143,7 +145,7 @@ export function createTrackerConfigRoutes(
 
     // A browser may send the header without exposing the DOM signal.
     // Partition both shared HTTP caches and the tracker's conditional GET.
-    const gpc = c.req.header('sec-gpc') === '1'
+    const gpc = respectGpc && c.req.header('sec-gpc') === '1'
     const etag = etagFor(record, gpc)
     c.header('Vary', 'Sec-GPC')
     c.header('ETag', etag)

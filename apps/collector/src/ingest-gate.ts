@@ -307,7 +307,7 @@ export async function passIngestGate(
   // After the limits for the same reason bots are: a request dropped for GPC
   // has still paid its share of the site's abuse budget. The spec value is
   // exactly `1`; any other value is not a GPC assertion.
-  if (c.req.header('sec-gpc') === '1') {
+  if (deps.policy.INGEST_RESPECT_GPC && c.req.header('sec-gpc') === '1') {
     deps.metrics.increment(COLLECTOR_METRICS.gpcFiltered, {
       site_id: config.siteId,
       endpoint: input.endpoint,

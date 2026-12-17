@@ -133,6 +133,26 @@ describe('tracker config endpoint', () => {
     expect(trackerConfigSchema.parse(await gpc.json()).visitor_identity).toBe('cookieless')
   })
 
+  it('keeps cookie identity for a GPC browser when the operator turned GPC enforcement off', async () => {
+    const captured = createCapturedLogger()
+    const app = createApp({
+      service: createServiceMetadata({ name: 'collector', version: '1.0.0', environment: 'test' }),
+      logger: captured.logger,
+      env: loadServiceEnv('collector', { ...testEnv(), INGEST_RESPECT_GPC: 'false' }),
+      trackerConfigStore: {
+        find: () =>
+          Promise.resolve({
+            ...CONFIG,
+            config: { ...CONFIG.config, visitor_identity: 'cookie' as const },
+          }),
+      },
+    })
+    const gpc = await app.request('/v1/tracker/config?key=oa_pub_live_abcdef123456', {
+      headers: { 'sec-gpc': '1' },
+    })
+    expect(trackerConfigSchema.parse(await gpc.json()).visitor_identity).toBe('cookie')
+  })
+
   it('carries an ETag derived from the config version, and a cache policy', async () => {
     const { app } = buildApp(workingStore)
     const response = await app.request('/v1/tracker/config?key=oa_pub_live_abcdef123456')
