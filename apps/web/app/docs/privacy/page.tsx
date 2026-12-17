@@ -105,7 +105,7 @@ export default function PrivacyDocsPage() {
       <DocSection title="Opt-out signals">
         <DocList
           items={[
-            "Global Privacy Control: a visitor sending GPC is not measured. Honoured in the browser and again at our servers, so no snippet configuration can override it.",
+            "Global Privacy Control: a visitor sending GPC is not measured. Honoured in the browser and again at our servers, so no snippet configuration can override it. Only the install's operator can turn the server half off (INGEST_RESPECT_GPC=false on the collector); a site then also needs data-respect-gpc=\"false\" on the snippet. GPC is a legally binding opt-out in some places, so that is a decision to make on purpose.",
             "Do Not Track: honoured by default; a per-site setting on the snippet.",
             "One consequence worth knowing: privacy-signal visitors are simply absent from your numbers, which is one reason totals can sit below cookie-based tools.",
           ]}

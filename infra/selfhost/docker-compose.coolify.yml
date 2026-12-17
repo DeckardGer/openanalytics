@@ -616,6 +616,10 @@ services:
       EVENT_STREAM_REDIS_URL: redis://:${SERVICE_PASSWORD_VALKEYQUEUE}@valkey-queue:6379
       REALTIME_CACHE_REDIS_URL: redis://:${SERVICE_PASSWORD_VALKEYREALTIME}@valkey-realtime:6379
       ANONYMOUS_IDENTITY_SECRET: ${SERVICE_BASE64_64_ANONIDENTITY}
+      # Discard requests carrying Sec-GPC: 1 (Global Privacy Control). Keep it
+      # on unless you have decided, for your own install, that GPC visitors are
+      # counted; GPC is a legally binding opt-out in some places.
+      INGEST_RESPECT_GPC: ${OA_INGEST_RESPECT_GPC:-true}
       ANONYMOUS_IDENTITY_KEY_VERSION: 1
       # Set, because the `geoip` one-shot above guarantees the file: it is a hard
       # dependency below, so this path names a database or the deploy stopped

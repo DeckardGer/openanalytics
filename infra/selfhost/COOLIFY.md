@@ -166,7 +166,10 @@ wins over anything in the environment. Magic links work regardless of what is
 set here.
 
 The rest are optional, carry a default and need nothing unless you want a
-different one: `OA_ALERTS_ENABLED` (`false` turns alerts off on the api and the
+different one: `OA_INGEST_RESPECT_GPC` (`false` makes the collector count
+visitors whose browser sends Global Privacy Control, a legally binding opt-out
+in some places; sites also need `data-respect-gpc="false"`), `OA_ALERTS_ENABLED`
+(`false` turns alerts off on the api and the
 worker together), `OA_ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS` (`true` lets an
 alert webhook reach a LAN address), `OA_QUERY_VISITOR_LOOKUP_MAX_CONCURRENCY`
 (the gateway's new-vs-returning concurrency, default `2`),

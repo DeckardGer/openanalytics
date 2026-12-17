@@ -98,6 +98,7 @@ export function createApp(deps: AppDeps) {
       deps.ingest
         ? { cache: deps.ingest.realtime, logger: deps.logger, metrics: deps.ingest.metrics }
         : undefined,
+      deps.env.INGEST_RESPECT_GPC,
     ),
   )
 

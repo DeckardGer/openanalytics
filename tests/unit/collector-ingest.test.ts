@@ -367,6 +367,8 @@ function harness(
     cloud?: CollectorCloudExtension
     /** A GeoIP database lookup, for the country-signal tests. */
     geo?: CollectorDeps['geo']
+    /** The install's policy, for the operator-switch tests. */
+    policy?: typeof POLICY
   } = {},
 ): Harness {
   const queue = new FakeQueue()
@@ -397,7 +399,7 @@ function harness(
     queue,
     identifyInbox,
     realtime,
-    policy: POLICY,
+    policy: options.policy ?? POLICY,
     identityKey: { keyVersion: 1, secret: 'identity-secret-for-tests-0000' },
     metrics: metrics as Metrics,
     fallbackLimiter: createFallbackLimiter({ perMinute: 120, maxEntries: 100 }),
@@ -524,6 +526,17 @@ describe('POST /v1/events', () => {
       expect(
         h.metrics.recorded.find((entry) => entry.name === 'collector_gpc_filtered')?.labels,
       ).toMatchObject({ endpoint: 'events' })
+    })
+
+    it('counts a GPC request on an install whose operator turned GPC enforcement off', async () => {
+      // INGEST_RESPECT_GPC=false: the operator's decision for their own install
+      // (and their legal call). The request is then an ordinary one.
+      const h2 = harness({ policy: loadPolicy({ INGEST_RESPECT_GPC: 'false' }) })
+      const response = await h2.post('/v1/events', batchOf([pageView()]), { 'sec-gpc': '1' })
+
+      expect(response.status).toBe(202)
+      expect(await response.json()).toEqual({ accepted: 1, duplicate: 0 })
+      expect(h2.metrics.countOf('collector_gpc_filtered')).toBe(0)
     })
 
     it('honours only the spec value: anything but "1" is not a GPC assertion', async () => {
