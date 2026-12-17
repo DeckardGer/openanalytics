@@ -1126,6 +1126,12 @@ Found in review of the release candidate, in features this release adds.
   it over the row being left; and once it stayed put it was left behind when
   a row expanded. It now sits under all the rows and follows its row when the
   list changes size.
+- **Every list of rows lights up with the same gliding highlight.** The
+  Custom events, Web vitals and Paying visitors "See all" lists, the pages
+  under an expanded source or outbound link, and the Visitors, Realtime and
+  Funnels lists lit each row up on its own, instantly, or not at all. They
+  now share the one highlight that slides between rows and fades, grey on
+  the white pages.
 
 - **The tracker's gzip budget is 10,752 B (10.5 KiB), up from 10,240.** The
   bundle is 10,262 B gzipped on the Node version in `.nvmrc` after the consent
