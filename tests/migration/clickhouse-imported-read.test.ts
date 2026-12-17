@@ -662,7 +662,7 @@ describeIfClickHouse('the imported read path', () => {
     },
   )
 
-  it('marks reconstructed identities and excludes them from email search', async () => {
+  it('marks reconstructed identities and includes them in email search', async () => {
     const generation = randomUUID()
     const params = {
       site_id: site,
@@ -707,13 +707,11 @@ describeIfClickHouse('the imported read path', () => {
       await read('visitor_identity', { visitor: 'v_imported' }),
     ])
       expect.soft(rows[0]).toMatchObject({ imported: 1 })
-    expect(
-      await read('visitor_search', { user_ids: ['user1'], live_identity_only: true }),
-    ).toHaveLength(0)
+    expect(await read('visitor_search', { user_ids: ['user1'], email_search: true })).toHaveLength(
+      1,
+    )
 
-    // The same browser signs in live after the cut-over. An email search over
-    // a range spanning it must still not return the row: its activity includes
-    // imported anonymous history, which may be a shared browser's.
+    // A later live sign-in as the same user keeps the row searchable.
     await client.insert({
       table: 'events_raw',
       format: 'JSONEachRow',
@@ -737,9 +735,9 @@ describeIfClickHouse('the imported read path', () => {
       await read('visitor_search', {
         to: '2024-03-01T00:00:00.000Z',
         user_ids: ['user1'],
-        live_identity_only: true,
+        email_search: true,
       }),
-    ).toHaveLength(0)
+    ).toHaveLength(1)
   })
 
   describe('range totals', () => {

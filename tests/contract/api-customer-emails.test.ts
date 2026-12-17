@@ -447,7 +447,7 @@ describe('who is served an address', () => {
 })
 
 describe('where it is shown', () => {
-  it('withholds stored addresses from inferred DataFast identities, even beside the same live user', async () => {
+  it('shows the same address on imported and live rows for one user', async () => {
     const imported = { ...visitorRow('v_inferred', ANA), imported: 1 }
     overrides['analytics.visitor_search'] = [imported, visitorRow('v_live123', ANA)]
     overrides['analytics.recent_visitors'] = [imported, visitorRow('v_live123', ANA)]
@@ -459,12 +459,14 @@ describe('where it is shown', () => {
     ]) {
       expect(res.status).toBe(200)
       const body = (await res.json()) as { items: Record<string, unknown>[] }
-      expect.soft(body.items[0]).not.toHaveProperty('email')
+      expect.soft(body.items[0]).toHaveProperty('email', ANA_EMAIL)
       expect(body.items[1]).toHaveProperty('email', ANA_EMAIL)
     }
     const res = await get(app, dashboard('analytics/visitor-profile?hash=v_inferred'), asSession)
     expect(res.status).toBe(200)
-    expect.soft(((await res.json()) as { identity: unknown }).identity).not.toHaveProperty('email')
+    expect
+      .soft(((await res.json()) as { identity: unknown }).identity)
+      .toHaveProperty('email', ANA_EMAIL)
   })
   it('on the recent-visitor rows the paying-visitors list is built from', async () => {
     const { app } = buildApp()
@@ -475,7 +477,7 @@ describe('where it is shown', () => {
     expect(JSON.stringify(body)).not.toContain(ANA)
   })
 
-  it('withholds the live account address when its cookie also brings in anonymous history', async () => {
+  it('shows the live account address when its cookie also brings in anonymous history', async () => {
     overrides['analytics.visitor_profile'] = rowsFor('analytics.visitor_profile').map((row) => ({
       ...row,
       imported: 1,
@@ -484,8 +486,7 @@ describe('where it is shown', () => {
     const res = await get(app, dashboard('analytics/visitor-profile?hash=v_cookie123'), asSession)
     expect(res.status).toBe(200)
     const body = (await res.json()) as { identity: Record<string, unknown> }
-    expect('email' in body.identity).toBe(false)
-    expect(calls.finds).toHaveLength(0)
+    expect(body.identity).toHaveProperty('email', ANA_EMAIL)
   })
 
   it('on the profile, for the user the profile follows', async () => {
@@ -608,7 +609,7 @@ describe('search by email', () => {
     // Normalized, and searched in Postgres: the address never reaches the gateway.
     expect(calls.searches).toEqual([{ term: '@example.com', limit: 50 }])
     expect(gatewayParams['analytics.visitor_search']!['user_ids']).toEqual([ANA, BEN])
-    expect(gatewayParams['analytics.visitor_search']!['live_identity_only']).toBe(true)
+    expect(gatewayParams['analytics.visitor_search']!['email_search']).toBe(true)
     const body = (await res.json()) as { items: Record<string, unknown>[] }
     expect(body.items.map((item) => [item['visitor'], item['email']])).toEqual([
       ['v_ana', ANA_EMAIL],

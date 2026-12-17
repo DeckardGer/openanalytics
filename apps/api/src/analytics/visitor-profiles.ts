@@ -404,7 +404,7 @@ export async function searchVisitors(
     ...range,
     kind: req.kind,
     user_ids: userIds,
-    ...(req.email !== undefined && { live_identity_only: true }),
+    ...(req.email !== undefined && { email_search: true }),
     visitor_prefix: req.visitor ?? '',
     ...(cursor === null
       ? {}
@@ -449,10 +449,10 @@ export async function searchVisitors(
     return key === undefined ? null : identityContextOf(key)
   }
 
-  // DataFast reports one account per browser even if it was shared. A
-  // synthetic identify can link a profile, but cannot attest to its owner.
   const emailKeyOf = (row: Record<string, unknown>) =>
-    num(row['imported']) === 0 ? userKeyOf(row) : undefined
+    num(row['user_hashes']) === 1 && str(row['user_id']) === userKeyOf(row)
+      ? userKeyOf(row)
+      : undefined
   // Addresses, for this page's users only, and only for a caller who may see
   // them: without a directory nothing is read.
   const addresses =
@@ -724,17 +724,6 @@ export async function visitorProfile(
   const query = (operation: string, params: Record<string, unknown>) =>
     deps.gateway.query<Record<string, unknown>>(operation, params, scope)
   const summaryRead = query('analytics.visitor_profile', set)
-  async function profileAddresses() {
-    if (!req.emails || !followed) return null
-    if (
-      identity.rows.some((row) => num(row['imported']) === 1 && ids.includes(str(row['visitor'])))
-    )
-      return null
-    // A cookie can now bring in anonymous history with no imported identify
-    // event. A later login cannot establish who used that browser earlier.
-    if (num((await summaryRead).rows[0]?.['imported']) === 1) return null
-    return req.emails.users(req.siteId, [followed])
-  }
   const [summary, timeline, lifetime, payments, subscriptions, addresses] = await Promise.all([
     summaryRead,
     query('analytics.visitor_timeline', set),
@@ -747,7 +736,7 @@ export async function visitorProfile(
     req.includeRevenue && req.includeMoneyRows
       ? query('analytics.visitor_subscriptions', moneyKeys)
       : Promise.resolve(null),
-    profileAddresses(),
+    req.emails && followed && !ambiguous ? req.emails.users(req.siteId, [followed]) : null,
   ])
 
   const row = summary.rows[0] ?? {}

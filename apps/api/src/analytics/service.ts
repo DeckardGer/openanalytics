@@ -2507,7 +2507,7 @@ export class AnalyticsService {
     // visitor search and the profile apply the same rule. Exactly one, not
     // "at most one": a row whose count did not arrive is not shown either.
     const emailUserOf = (row: Record<string, unknown>): string =>
-      num(row['imported']) === 0 && num(row['user_hashes']) === 1 ? str(row['user_id']) : ''
+      num(row['user_hashes']) === 1 ? str(row['user_id']) : ''
 
     // Their addresses, for a caller who may see one. Without a directory
     // nothing is read.

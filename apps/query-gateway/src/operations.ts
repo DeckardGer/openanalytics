@@ -2770,7 +2770,7 @@ function visitorSearchShape() {
     // One for a user-id search; up to fifty for a search by email address,
     // which the api resolves to the hashes of the people who matched.
     user_ids: z.array(z.string().min(1).max(128)).max(VISITOR_SEARCH_USER_IDS_MAX).default([]),
-    live_identity_only: z.boolean().default(false),
+    email_search: z.boolean().default(false),
     /** An anonymous id, or the start of one (at least 6 characters). Empty: no id filter. */
     visitor_prefix: z.union([z.literal(''), z.string().min(6).max(128)]).default(''),
     /** Keyset: the previous page's last row. `to` and '' on the first page. */
@@ -2815,17 +2815,13 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "      AND ix.type = 'identify'",
     '      AND ix.user_id IN {user_ids:Array(String)}',
-    "      AND ({live_identity_only:UInt8} = 0 OR ix.origin != 'import')",
     '  ))',
     // Filtered: only the events of the sessions the filter set selects, so the
     // counts are the filtered sessions' — the rule every filtered read keeps.
     ...(filtered ? ["  AND er.session_id != ''", '  AND own.selected = 1'] : []),
     'GROUP BY visitor',
     "HAVING ({kind:String} != 'identified' OR user_id != '')",
-    // An email search answers only for activity that is all live: a browser
-    // carrying imported anonymous history may be a shared one, so a live
-    // sign-in on it does not tie the searched address to that history.
-    '  AND ({live_identity_only:UInt8} = 0 OR imported = 0)',
+    '  AND ({email_search:UInt8} = 0 OR (user_hashes = 1 AND user_id IN {user_ids:Array(String)}))',
     "  AND ({kind:String} != 'revenue' OR visitor IN (",
     indentSql(REVENUE_VISITOR_KEYS, '    '),
     // Through its identify() user only when it signed in as one: a shared
@@ -2867,7 +2863,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
         to: toClickHouseInstant(p.to),
         kind: p.kind,
         user_ids: toClickHouseStringArray(p.user_ids),
-        live_identity_only: Number(p.live_identity_only),
+        email_search: Number(p.email_search),
         visitor_prefix: p.visitor_prefix,
         cursor_last_seen: toClickHouseInstant(p.cursor_last_seen ?? p.to),
         cursor_visitor: p.cursor_visitor,

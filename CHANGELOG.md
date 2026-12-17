@@ -12,6 +12,9 @@ Releases before 0.6.0 have their notes on the
 
 ### Changed
 
+- Dashboard owners and admins with Customer emails enabled can see and
+  search a single identified user's address across DataFast and live history.
+
 - The DataFast timeline export also keeps each fetched profile whole in its
   private directory (`*.profile.json`, never in the ZIP), so a later import can
   use fields this one does not without fetching every visitor again.

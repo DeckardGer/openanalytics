@@ -730,9 +730,9 @@ visitors still sum in the review. The dashboard deduplicates across days.
   when available. Anonymous visitors can link through the optional signal below.
   New and returning use earliest known visits and stable identities.
 - DataFast supplies one account per visitor, so a profile cannot rule out
-  a shared browser. Even with customer emails enabled, imported rows and
-  profiles containing imported identities show no stored email. Email
-  search requires a live identify event. The archive omits profile emails.
+  a shared browser. With customer emails enabled, an owner or admin can
+  see and search the address of the single user identified on a visitor
+  row or profile, including one with reconstructed history.
 - Publication freezes the boundary at midnight in the export timezone,
   including when viewed from another zone. Events before it and sessions
   starting before it come from the published generation. Later traffic
@@ -2358,10 +2358,10 @@ read. The realtime board shows no addresses; it lists anonymous visitors only.
 in the body of the same `POST` the user-id search uses, so an address is never
 in a URL or an access log. It is matched in Postgres and only hashes go on to
 the query gateway. It follows the 50 most recently seen people that match. It
-does not exist on `/v1/read`. Only a live identify event can match an
-email search. Imported visitor rows and profiles containing reconstructed
-identities omit addresses because a DataFast snapshot cannot rule out a
-shared browser.
+does not exist on `/v1/read`. A DataFast identity can match even before
+a live sign-in. Rows with multiple users omit the address and do not
+match an email search. DataFast reports only one account per browser,
+so earlier activity on a shared browser may belong to someone else.
 
 **Exports contain no addresses.** A raw export is the events, which carry the
 `identify()` hash as before. Joining addresses into it would be a second copy

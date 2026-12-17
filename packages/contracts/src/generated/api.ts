@@ -19136,7 +19136,7 @@ export interface components {
             /**
              * @description An email address, or any part of one (3 or more characters),
              *     matched case-insensitively against the addresses the site keeps
-             *     for its identified visitors. Matches require a live identify event.
+             *     for its identified visitors. Matches include identified DataFast history.
              *     Dashboard only, for an owner or an
              *     admin of a site with `customer_emails` on: `403` otherwise, and
              *     `400` on `/v1/read`. In the request body so that it is never in a
