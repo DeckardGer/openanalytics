@@ -227,7 +227,9 @@ export function BreakdownRow({
   );
 
   // The details are the row's next sibling rather than part of it, so the
-  // row's bar and the list's hover glide stay the height of the row.
+  // row's bar and the list's hover glide stay the height of the row. Rows in
+  // the details that are `HoverRow`s (a See all's referring pages) are rows
+  // of this same list: the glide slides on down into them.
   return onToggle !== undefined && expanded === true ? (
     <>
       {hoverRow}

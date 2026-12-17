@@ -13,7 +13,7 @@ import {
 } from "@/components/dashboard/analytics-card";
 import { useAnalyticsFilters } from "@/components/dashboard/filter-context";
 import type { FilterDimension } from "@/lib/analytics-filters";
-import { HoverList } from "@/components/dashboard/hover-list";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useApiResource } from "@/hooks/use-api-resource";
 import {
@@ -493,28 +493,27 @@ function ReferrerPathList({
   return (
     <ul className="flex flex-col pl-[46px] pr-5">
       {paths.map((path) => (
-        <li
-          className="flex items-baseline justify-between gap-4 py-1"
-          key={path.label}
-        >
-          <a
-            className="line-clamp-2 min-w-0 break-all text-[13px] text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
-            href={`https://${path.label}`}
-            rel="noopener noreferrer"
-            target="_blank"
-            title={path.label}
-          >
-            {path.label}
-          </a>
-          <span className="flex shrink-0 items-baseline gap-2">
-            <span className="text-[13px] tabular-nums text-muted-foreground">
-              {path.visitors.toLocaleString("en-US")}
+        <HoverRow className="select-auto" key={path.label}>
+          <div className="flex items-baseline justify-between gap-4 py-1">
+            <a
+              className="line-clamp-2 min-w-0 break-all text-[13px] text-muted-foreground underline-offset-2 transition-colors duration-100 ease-out hover:underline group-data-[hovered]:text-foreground"
+              href={`https://${path.label}`}
+              rel="noopener noreferrer"
+              target="_blank"
+              title={path.label}
+            >
+              {path.label}
+            </a>
+            <span className="flex shrink-0 items-baseline gap-2">
+              <span className="text-[13px] tabular-nums text-muted-foreground">
+                {path.visitors.toLocaleString("en-US")}
+              </span>
+              {pct ? <span aria-hidden="true" className="w-10" /> : null}
+              {revenue ? <span aria-hidden="true" className="w-14" /> : null}
+              <span aria-hidden="true" className="w-3.5" />
             </span>
-            {pct ? <span aria-hidden="true" className="w-10" /> : null}
-            {revenue ? <span aria-hidden="true" className="w-14" /> : null}
-            <span aria-hidden="true" className="w-3.5" />
-          </span>
-        </li>
+          </div>
+        </HoverRow>
       ))}
     </ul>
   );
