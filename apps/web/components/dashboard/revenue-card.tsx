@@ -11,6 +11,7 @@ import {
   RevenueReadError,
 } from "@/components/dashboard/revenue-filter-note";
 import { anonNames } from "@/components/dashboard/anon-identity";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { useAnalyticsInterval } from "@/components/dashboard/interval-context";
 import { useOverviewRevenueSummary } from "@/components/dashboard/overview-revenue-summary";
 import { relativeTime } from "@/components/dashboard/data-state";
@@ -319,43 +320,43 @@ function PayingVisitorsModal({
           visitor who made it shows up here.
         </p>
       ) : (
-        <ul>
+        // the shared white glide, rounded for the grey band
+        <HoverList className="[&>li>span]:rounded-[10px]">
           {rows.map((visitor) => (
-            <li
-              className="flex items-center gap-2.5 rounded-[10px] px-2.5 py-2"
-              key={visitor.visitor}
-            >
-              <UserAvatar seed={visitor.visitor} size={24} />
-              <span className="min-w-0 shrink-0 text-sm font-medium">
-                {names.get(visitor.visitor)}
-              </span>
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
-                {visitor.pageviews > 0
-                  ? `${visitor.pageviews} ${visitor.pageviews === 1 ? "page" : "pages"}`
-                  : "payment only"}
-              </span>
-              {visitor.revenue ? (
-                <Badge
-                  className="shrink-0 tabular-nums"
-                  icon={<CoinsDollarIcon />}
-                  size="sm"
-                  variant="success"
-                >
-                  {formatMoney(
-                    visitor.revenue.amount_minor,
-                    visitor.revenue.currency
-                  )}
-                </Badge>
-              ) : null}
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">
-                {relativeTime(visitor.last_seen)}
-              </span>
-              <MarkCircle className="size-6">
-                <FlagIcon className="size-4" code={visitor.country} />
-              </MarkCircle>
-            </li>
+            <HoverRow key={visitor.visitor}>
+              <div className="flex items-center gap-2.5 px-2.5 py-2">
+                <UserAvatar seed={visitor.visitor} size={24} />
+                <span className="min-w-0 shrink-0 text-sm font-medium">
+                  {names.get(visitor.visitor)}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+                  {visitor.pageviews > 0
+                    ? `${visitor.pageviews} ${visitor.pageviews === 1 ? "page" : "pages"}`
+                    : "payment only"}
+                </span>
+                {visitor.revenue ? (
+                  <Badge
+                    className="shrink-0 tabular-nums"
+                    icon={<CoinsDollarIcon />}
+                    size="sm"
+                    variant="success"
+                  >
+                    {formatMoney(
+                      visitor.revenue.amount_minor,
+                      visitor.revenue.currency
+                    )}
+                  </Badge>
+                ) : null}
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">
+                  {relativeTime(visitor.last_seen)}
+                </span>
+                <MarkCircle className="size-6">
+                  <FlagIcon className="size-4" code={visitor.country} />
+                </MarkCircle>
+              </div>
+            </HoverRow>
           ))}
-        </ul>
+        </HoverList>
       )}
     </SeeAllModal>
   );

@@ -166,12 +166,13 @@ function WebVitalsModal({
       {items === null ? (
         <SeeAllSkeleton />
       ) : (
-        <div className="flex flex-col gap-1">
+        // the shared white glide, rounded for the grey band
+        <HoverList className="flex flex-col gap-1 [&>li>span]:rounded-[10px]">
           {sortRows(items).map((row) => {
             const share = Math.round(goodShare(row) * 100);
             return (
-              <div
-                className="rounded-[10px] px-3 py-2 transition-colors hover:bg-white/70"
+              <HoverRow
+                className="px-3 py-2"
                 key={`${row.metric}-${row.device_type}`}
               >
                 <div className="flex items-baseline justify-between gap-4">
@@ -224,10 +225,10 @@ function WebVitalsModal({
                     </span>
                   </span>
                 </div>
-              </div>
+              </HoverRow>
             );
           })}
-        </div>
+        </HoverList>
       )}
     </SeeAllModal>
   );
