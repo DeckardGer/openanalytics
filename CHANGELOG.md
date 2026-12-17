@@ -8,6 +8,16 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Changed
+
+- **A refused origin is named in the collector's log.** When a page outside a
+  site's allowed domains sends events or heartbeats, the collector now logs a
+  `collector_origin_rejected` warning with the page's host name (or `missing`,
+  `null`, `unparseable`, `ip-address`), so a steady stream of refusals can be
+  traced to the page sending it. Never a path, a port or an address.
+
 ## [0.14.0] - 2026-12-17
 
 **Upgrade notes.** One Postgres migration (0064), applied by the upgrade as

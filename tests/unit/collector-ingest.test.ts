@@ -860,6 +860,36 @@ describe('POST /v1/events', () => {
       expect(scoped.queue.enqueued).toHaveLength(0)
     })
 
+    it('says which origin it refused, as a host name only', async () => {
+      // A refusal used to log only a counter, so a steady stream of them
+      // could not be traced to a page. The host is the site's, not the
+      // visitor's: nothing personal, and enough to find the page.
+      const scoped = harness({ config: siteConfig({ allowedDomains: ['shop.example.com'] }) })
+
+      await scoped.post('/v1/events', batchOf([pageView()]), {
+        origin: 'https://evil.test:8443',
+      })
+      await scoped.post('/v1/events', batchOf([pageView()]))
+      await scoped.post('/v1/events', batchOf([pageView()]), { origin: 'null' })
+
+      const refused = scoped.logs
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((line) => line['msg'] === 'collector_origin_rejected')
+      expect(refused.map((line) => line['origin'])).toEqual(['evil.test', 'missing', 'null'])
+      expect(refused.every((line) => line['endpoint'] === 'events')).toBe(true)
+    })
+
+    it('never logs an address as the refused origin', async () => {
+      const scoped = harness({ config: siteConfig({ allowedDomains: ['shop.example.com'] }) })
+      await scoped.post('/v1/events', batchOf([pageView()]), { origin: 'http://203.0.113.9' })
+      await scoped.post('/v1/events', batchOf([pageView()]), { origin: 'http://[2001:db8::1]' })
+      const refused = scoped.logs
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((line) => line['msg'] === 'collector_origin_rejected')
+      expect(refused.map((line) => line['origin'])).toEqual(['ip-address', 'ip-address'])
+      expect(scoped.logs.join('\n')).not.toContain('203.0.113.9')
+    })
+
     it('accepts a subdomain of a configured domain', async () => {
       const scoped = harness({ config: siteConfig({ allowedDomains: ['example.com'] }) })
 

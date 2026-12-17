@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import { ApiError } from '@openanalytics/contracts'
 import {
   anonymousIdentityFor,
@@ -206,6 +207,14 @@ export async function passIngestGate(
       site_id: config.siteId,
       endpoint: input.endpoint,
     })
+    // Which page it was, so a steady stream of refusals can be traced: the
+    // host only (the site's, not the visitor's), never a path, and never an
+    // address. Not a metric label: a host is unbounded cardinality.
+    c.get('logger').warn('collector_origin_rejected', {
+      site_id: config.siteId,
+      endpoint: input.endpoint,
+      origin: refusedOriginLabel(origin),
+    })
     // 403 rather than 429: a foreign origin will still be foreign on the next
     // attempt, and the tracker treats a non-429 4xx as final (ADR-0008).
     throw new ApiError('FORBIDDEN', 'This origin is not allowed to send events for this site.', {
@@ -340,4 +349,23 @@ export async function passIngestGate(
     limiterDegraded: limit.degraded,
     excluded,
   }
+}
+
+/**
+ * What a refused `Origin` is called in the log: `missing`, `null` (a sandboxed
+ * frame, a local file, some extensions), `unparseable`, `ip-address`, or the
+ * host name. Never a path, a port or an address.
+ */
+export function refusedOriginLabel(origin: string | null): string {
+  if (origin === null || origin === '') return 'missing'
+  if (origin === 'null') return 'null'
+  let host: string
+  try {
+    host = new URL(origin).hostname.toLowerCase()
+  } catch {
+    return 'unparseable'
+  }
+  if (host === '') return 'unparseable'
+  if (host.startsWith('[') || isIP(host) !== 0) return 'ip-address'
+  return host.slice(0, 253)
 }
