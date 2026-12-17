@@ -56,11 +56,12 @@ import { verifyStandardWebhookSignature } from './standard-webhooks-signature.ts
  * deliveries. The findings that contradict the documentation are the reason this
  * section exists rather than a link:
  *
- * - **The signing secret is not used as the spec says.** Standard Webhooks says
- *   the HMAC key is the base64 *decoded* secret with its `whsec_` prefix
- *   stripped. Polar HMACs under the secret's literal UTF-8 bytes, prefix
- *   included. A faithful implementation of the specification rejects every real
- *   Polar delivery. See `standard-webhooks-signature.ts`.
+ * - **The signing secret is not used only as the spec says.** Standard Webhooks
+ *   says the HMAC key is the base64 *decoded* secret with its `whsec_` prefix
+ *   stripped. In August 2026 Polar HMACed under the secret's literal UTF-8
+ *   bytes, prefix included; in December 2026 real deliveries to a `whsec_`
+ *   endpoint failed under the literal bytes alone. Polar's own SDK tries both,
+ *   and so does this adapter. See `standard-webhooks-signature.ts`.
  * - **The event body carries no id.** The envelope is `{type, timestamp, data}`
  *   and nothing else, so the only stable delivery identity is the `webhook-id`
  *   header (D-P4). Confirmed stable across a forced retry — three attempts, one
@@ -1372,9 +1373,10 @@ export function createPolarRevenueAdapter(
      * Signature verification, delegated to the Standard Webhooks verifier.
      *
      * Three headers, not one — which is why the port hands an adapter the whole
-     * header set (D-P4). `secretEncoding: 'raw'` is the empirically verified
-     * deviation from the specification and is the single most load-bearing line
-     * in this file; the module it calls explains why.
+     * header set (D-P4). `secretEncoding: 'raw-or-base64'` tries the secret's
+     * literal bytes (what sandbox deliveries used in August 2026) and then the
+     * specification's decoded key, exactly as Polar's own SDK does; the module
+     * it calls explains why.
      */
     verifyWebhook(input): RevenueWebhookVerification {
       const headers = input.headers ?? {}
@@ -1384,7 +1386,7 @@ export function createPolarRevenueAdapter(
         webhookTimestamp: headers['webhook-timestamp'],
         signatureHeader: headers['webhook-signature'],
         secret: input.signingSecret,
-        secretEncoding: 'raw',
+        secretEncoding: 'raw-or-base64',
         ...(input.now === undefined ? {} : { now: input.now }),
       })
       return verified.ok ? { ok: true } : { ok: false, reason: verified.reason }

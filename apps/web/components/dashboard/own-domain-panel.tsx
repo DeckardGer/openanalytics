@@ -6,6 +6,7 @@ import { FirstPartyProxySteps } from "@/components/dashboard/first-party-proxy-s
 import { Note } from "@/components/dashboard/install-steps";
 import { SettingsPanel } from "@/components/dashboard/settings-panel";
 import { Badge } from "@/components/ui/badge";
+import { Radio, RadioGroup } from "@/components/ui/radio-group";
 import type { ApiKeySummary } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -80,55 +81,48 @@ export function OwnDomainPanel({
           instead, and they become requests to your own site. Pick one:
         </Note>
 
-        <div
+        {/* The dashboard's standard choice: the shared radio, and the same
+            selected and resting borders as revenue mode and visitor identity. */}
+        <RadioGroup
           aria-label="How to serve from your own domain"
           className="grid gap-2 sm:grid-cols-2"
-          role="radiogroup"
+          onValueChange={(next) => setWay(next as Way)}
+          value={way}
         >
-          {WAYS.map((entry) => {
-            const selected = way === entry.id;
-            return (
-              <button
-                aria-checked={selected}
+          {WAYS.map((entry) => (
+            <label
+              className={cn(
+                "flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors",
+                way === entry.id
+                  ? "border-foreground/24"
+                  : "border-border/60 hover:border-border"
+              )}
+              key={entry.id}
+            >
+              <Radio
                 aria-describedby={`${groupId}-${entry.id}`}
-                className={cn(
-                  "flex cursor-pointer flex-col items-start gap-1.5 rounded-xl border bg-white p-3.5 text-left transition-[border-color,box-shadow] focus-visible:[outline:2px_solid_var(--ring)] focus-visible:[outline-offset:2px]",
-                  selected
-                    ? "border-ring shadow-[0_0_0_1px_var(--ring)]"
-                    : "border-border hover:border-ring/60"
-                )}
-                key={entry.id}
-                onClick={() => setWay(entry.id)}
-                role="radio"
-                type="button"
-              >
-                <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "flex size-3.5 shrink-0 items-center justify-center rounded-full border",
-                      selected ? "border-ring" : "border-input"
-                    )}
-                  >
-                    {selected ? (
-                      <span className="size-1.5 rounded-full bg-foreground" />
-                    ) : null}
+                className="mt-0.5"
+                value={entry.id}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="text-xs font-medium text-foreground">
+                    {entry.title}
                   </span>
-                  <span className="text-sm font-medium">{entry.title}</span>
                   <Badge size="sm" variant="secondary">
                     {entry.badge}
                   </Badge>
                 </span>
                 <span
-                  className="text-xs leading-5 text-muted-foreground"
+                  className="mt-1 block text-xs leading-5 text-muted-foreground"
                   id={`${groupId}-${entry.id}`}
                 >
                   {entry.description}
                 </span>
-              </button>
-            );
-          })}
-        </div>
+              </span>
+            </label>
+          ))}
+        </RadioGroup>
 
         {way === "subdomain" ? (
           <CustomSubdomainSteps siteDomains={siteDomains} siteKey={siteKey} />

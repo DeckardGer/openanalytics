@@ -107,8 +107,8 @@ export function PlatformTabs<T extends string>({
           className={cn(
             "h-7 cursor-pointer rounded-lg border px-2.5 text-xs font-medium transition-colors",
             value === entry.id
-              ? "border-ring bg-secondary/60"
-              : "border-border bg-white text-muted-foreground hover:text-foreground"
+              ? "border-foreground/24 bg-secondary/60 text-foreground"
+              : "border-border/60 bg-white text-muted-foreground hover:border-border hover:text-foreground"
           )}
           key={entry.id}
           onClick={() => onChange(entry.id)}

@@ -29,17 +29,17 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
  * is those base64 bytes **decoded** — the prefix stripped, the rest a 32-byte
  * key.
  *
- * **Polar does not do that.** Verified empirically against sandbox deliveries on
- * 2026-08-27: Polar HMACs under the secret's *literal UTF-8 bytes, `whsec_`
- * prefix included*. A faithful implementation of the spec rejects every genuine
- * Polar delivery, and a verifier that silently accepted either derivation would
- * be a verifier that accepts signatures under two different keys — which is not
- * a compatibility shim, it is a weaker check.
+ * **Polar has not always done that.** Sandbox deliveries on 2026-08-27 were
+ * HMACed under the secret's *literal UTF-8 bytes, `whsec_` prefix included*,
+ * and in December 2026 real deliveries to a `whsec_` endpoint failed under
+ * those bytes alone. Polar's own SDK (`validateEvent`) answers this by trying
+ * both keys, literal then decoded, and `raw-or-base64` does the same. Both
+ * derive from the one stored secret, so nobody without it can sign for either.
  *
- * So the derivation is named at the call site and nowhere else. `raw` is Polar's
- * and is documented as a deviation in ADR-0033; `base64` is the spec's, and is
- * the default so that a future adapter written from the specification is correct
- * by writing nothing.
+ * So the derivation is named at the call site and nowhere else.
+ * `raw-or-base64` is Polar's; `base64` is the spec's, and is the default so
+ * that a future adapter written from the specification is correct by writing
+ * nothing.
  */
 
 export type StandardWebhookFailure =
@@ -59,16 +59,27 @@ export const STANDARD_WEBHOOK_TOLERANCE_SECONDS = 300
  *
  * - `base64` — the specification: strip a `whsec_` prefix if present, base64-decode
  *   the rest.
- * - `raw` — the secret's literal UTF-8 bytes, prefix and all. What Polar does.
+ * - `raw` — the secret's literal UTF-8 bytes, prefix and all. What Polar did.
+ * - `raw-or-base64` — either of the two, tried in that order. What Polar's own
+ *   SDK (`validateEvent`) does.
  */
-export type StandardWebhookSecretEncoding = 'base64' | 'raw'
+export type StandardWebhookSecretEncoding = 'base64' | 'raw' | 'raw-or-base64'
 
 const WHSEC_PREFIX = 'whsec_'
 
-function hmacKey(secret: string, encoding: StandardWebhookSecretEncoding): Buffer {
-  if (encoding === 'raw') return Buffer.from(secret, 'utf8')
+function decodedKey(secret: string): Buffer {
   const body = secret.startsWith(WHSEC_PREFIX) ? secret.slice(WHSEC_PREFIX.length) : secret
   return Buffer.from(body, 'base64')
+}
+
+function hmacKeys(secret: string, encoding: StandardWebhookSecretEncoding): Buffer[] {
+  const raw = Buffer.from(secret, 'utf8')
+  if (encoding === 'raw') return [raw]
+  if (encoding === 'base64') return [decodedKey(secret)]
+  const keys: Buffer[] = [raw]
+  const decoded = decodedKey(secret)
+  if (decoded.length > 0 && !decoded.equals(raw)) keys.push(decoded)
+  return keys
 }
 
 /**
@@ -145,10 +156,13 @@ export function verifyStandardWebhookSignature(input: {
     return { ok: false, reason: 'timestamp_out_of_tolerance' }
   }
 
-  const expected = createHmac('sha256', hmacKey(input.secret, input.secretEncoding ?? 'base64'))
-    .update(`${webhookId}.${webhookTimestamp.trim()}.${rawBody}`)
-    .digest()
+  const signed = `${webhookId}.${webhookTimestamp.trim()}.${rawBody}`
+  const expected = hmacKeys(input.secret, input.secretEncoding ?? 'base64').map((key) =>
+    createHmac('sha256', key).update(signed).digest(),
+  )
 
-  const matches = signatures.some((candidate) => safeEqualBase64(candidate, expected))
+  const matches = signatures.some((candidate) =>
+    expected.some((digest) => safeEqualBase64(candidate, digest)),
+  )
   return matches ? { ok: true } : { ok: false, reason: 'no_matching_signature' }
 }

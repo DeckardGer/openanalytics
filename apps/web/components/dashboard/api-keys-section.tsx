@@ -521,7 +521,7 @@ function CreateKeyFlow({
                     className={cn(
                       "flex flex-col gap-1 rounded-xl border p-3 text-left transition-colors",
                       selected
-                        ? "cursor-pointer border-ring bg-secondary/40"
+                        ? "cursor-pointer border-foreground/24 bg-secondary/40"
                         : "cursor-pointer border-border hover:bg-secondary/30"
                     )}
                     key={entry}

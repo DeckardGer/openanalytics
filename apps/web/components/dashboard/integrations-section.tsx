@@ -814,7 +814,7 @@ const STATUS_COPY: Record<
   disabled: { label: "Disconnected", tone: "text-muted-foreground" },
 };
 
-function ConnectedPanel({
+export function ConnectedPanel({
   connection,
   providers,
   siteId,
@@ -831,6 +831,7 @@ function ConnectedPanel({
   const [rotateKey, setRotateKey] = React.useState("");
   const [confirmingDisconnect, setConfirmingDisconnect] = React.useState(false);
   const [replacingKey, setReplacingKey] = React.useState(false);
+  const [replacingSecret, setReplacingSecret] = React.useState(false);
   const logo = LOGOS[connection.provider];
   const name = nameOf(providers, connection.provider);
   const guide = revenueConnectGuide(connection.provider);
@@ -838,6 +839,7 @@ function ConnectedPanel({
   const saveSecret = useAction(async () => {
     await revenue.rotate(siteId, { webhook_secret: secret.trim() });
     setSecret("");
+    setReplacingSecret(false);
     onChanged();
   });
   const saveKey = useAction(async () => {
@@ -897,7 +899,7 @@ function ConnectedPanel({
       {/* Step two, when it is still owed. Not an error state: the connection
           is active and ingesting on the API key alone — what is missing is the
           low-latency path, which is why `last_webhook_at` is still null. */}
-      {!connection.webhook_secret_set ? (
+      {!connection.webhook_secret_set || replacingSecret ? (
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-[#f6f6f6] p-4">
           <div>
             {/* "Optional, recommended" up front, per the connect guide: a
@@ -977,6 +979,18 @@ function ConnectedPanel({
               >
                 Save
               </SaveButton>
+              {replacingSecret ? (
+                <Button
+                  onClick={() => {
+                    setReplacingSecret(false);
+                    setSecret("");
+                  }}
+                  size="sm"
+                  variant="ghost"
+                >
+                  Cancel
+                </Button>
+              ) : null}
             </div>
           ) : null}
           {saveSecret.error ? (
@@ -1088,6 +1102,15 @@ function ConnectedPanel({
               >
                 Replace API key
               </Button>
+              {connection.webhook_secret_set && !replacingSecret ? (
+                <Button
+                  onClick={() => setReplacingSecret(true)}
+                  size="sm"
+                  variant="secondary"
+                >
+                  Replace signing secret
+                </Button>
+              ) : null}
               <Button
                 onClick={() => setConfirmingDisconnect(true)}
                 size="sm"

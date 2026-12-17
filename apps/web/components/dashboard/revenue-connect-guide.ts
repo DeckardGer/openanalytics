@@ -145,7 +145,7 @@ const GUIDES: Readonly<Record<string, RevenueConnectGuide>> = {
     permissions: POLAR_SCOPES,
     webhookEvents: POLAR_WEBHOOK_EVENTS,
     webhookFormatAdvice: "Choose the Raw format; the Discord and Slack formats are not consumed.",
-    signingSecretPlaceholder: "polar_whs_…",
+    signingSecretPlaceholder: "whsec_…",
   },
 }
 

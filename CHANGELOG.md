@@ -27,6 +27,23 @@ data, including valid addresses for identified users.
 - Visitor profiles can show payments by exact external user hash when a
   charge has no journey.
 
+### Fixed
+
+- Polar webhooks signed under a `whsec_` secret's decoded key are accepted.
+  The verifier tried only the secret's literal bytes, so every delivery to such
+  an endpoint was refused with a 400 and payments arrived only through the
+  scheduled sync. It now tries both keys, as Polar's own SDK does. Nothing to
+  do: redeliver any failed deliveries from Polar's dashboard if you want them
+  sooner than the next sync.
+- A stored webhook signing secret can be replaced from Settings → Integrations
+  (**Replace signing secret**) without disconnecting. Before, a wrong secret
+  could only be corrected by reconnecting, which mints a new webhook address.
+  Polar's placeholder now shows its current `whsec_…` format.
+- Installation → **Serve from your own domain** uses the dashboard's standard
+  radio and selection colours for choosing between a custom subdomain and a
+  path, and for its platform pills, instead of the focus-ring blue. So do the
+  key type cards under API keys and the role cards when inviting a teammate.
+
 ### Changed
 
 - Dashboard owners and admins with Customer emails enabled can see and

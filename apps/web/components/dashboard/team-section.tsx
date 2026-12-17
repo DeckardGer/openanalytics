@@ -672,7 +672,7 @@ function InviteFlow({
                 className={cn(
                   "flex cursor-pointer flex-col gap-1 rounded-xl border p-3 text-left transition-colors",
                   selected
-                    ? "border-ring bg-secondary/40"
+                    ? "border-foreground/24 bg-secondary/40"
                     : "border-border hover:bg-secondary/30"
                 )}
                 key={entry}
