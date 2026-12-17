@@ -24,7 +24,8 @@ Releases before 0.6.0 have their notes on the
   Polar's placeholder now shows its current `whsec_…` format.
 - Installation → **Serve from your own domain** uses the dashboard's standard
   radio and selection colours for choosing between a custom subdomain and a
-  path, and for its platform pills, instead of the focus-ring blue.
+  path, and for its platform pills, instead of the focus-ring blue. So do the
+  key type cards under API keys and the role cards when inviting a teammate.
 
 ### Changed
 
