@@ -680,6 +680,7 @@ export {
   PLAUSIBLE_PROVIDER_ID,
   ROWS_OUTSIDE_RANGE_WARNING,
   parsePlausibleCsvLine,
+  datafastImportAdapter,
   plausibleImportAdapter,
 } from './import-adapters/plausible.ts'
 

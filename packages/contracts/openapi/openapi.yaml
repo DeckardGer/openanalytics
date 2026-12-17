@@ -9820,6 +9820,13 @@ components:
             collector has never heard of a reporting timezone.
           allOf:
             - $ref: '#/components/schemas/Timezone'
+        imported_from:
+          type: [string, 'null']
+          format: date
+          description: |
+            First visible calendar day of the published import, for the dashboard's
+            All time range. Only returned on the single-site GET. Null when no
+            imported days precede the cutover. This does not verify tracker installation.
         tag_sightings:
           description: |
             Where this site's tag has been seen fetching its configuration in the

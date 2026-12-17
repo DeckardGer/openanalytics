@@ -151,6 +151,7 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     }),
     getSiteForUser: async (_db: unknown, input: { userId: string }) => ({
       ...siteRow.value,
+      importedFrom: '2025-09-01',
       role: memberships.get(input.userId)?.role ?? 'viewer',
       isBillingOwner: memberships.get(input.userId)?.isBillingOwner ?? false,
     }),
@@ -634,6 +635,11 @@ describe('GET /v1/sites/{site_id} tag sightings', () => {
 
   beforeEach(() => {
     siteRow.value = { ...siteRow.value, firstEventAt: null }
+  })
+
+  it('returns the start of imported history without marking the live tracker installed', async () => {
+    const res = await get(withCache({ readTagSightings: async () => [] }))
+    expect(await res.json()).toMatchObject({ imported_from: '2025-09-01', first_event_at: null })
   })
 
   it('carries the cached sightings, newest first, while the site is waiting', async () => {

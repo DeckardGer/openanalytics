@@ -8,6 +8,13 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Added
+
+- [Import DataFast history](SELF-HOSTING.md#import-history-from-datafast) from a
+  local export, choose the first live day and see published history in All time.
+
 ## [0.12.1] - 2026-12-17
 
 **Upgrade notes:** none beyond 0.12.0's. Coming from before 0.12.0, take

@@ -637,6 +637,82 @@ the two commands above. The old `minio-data` volume is left where it was and
 nothing reads it; import archives and exports are transient by design, so
 nothing durable lived there.
 
+### Import history from DataFast
+
+Run the exporter on your own machine. It reads the [DataFast Analytics
+API](https://datafa.st/docs/api/website/analytics) and writes a ZIP that the
+DataFast option in Settings accepts. Only the ZIP goes to your bucket. The
+worker stages eight daily CSVs using the same parser as Plausible. The site
+continues to show its current data until you publish.
+
+1. Configure [object storage](#object-storage) and its upload CORS rule.
+   Create the destination site and set its reporting timezone to the DataFast
+   website's timezone. Keep that timezone selected when comparing the two.
+2. Pick the **first calendar day to keep from OpenAnalytics**. Start the live
+   tracker by that midnight and leave DataFast running while you check the
+   switch. If the tracker started partway through a day, you can give that
+   whole day to DataFast if the review allows it. You cannot split one day.
+3. Use Node 24, pnpm and the `zip` command. From the repository checkout run
+   the following commands. This example includes January 1 through June 30.
+   Replace the domain, dates, private output directory and website ID.
+
+   ```sh
+   pnpm install --frozen-lockfile
+   pnpm --filter @openanalytics/contracts build
+   datafast websites list
+   node scripts/datafast-import.ts example.org 2026-01-01 2026-07-01 \
+     "$HOME/datafast-example" WEBSITE_ID
+   ```
+
+   The exporter reads `DATAFAST_API_KEY` or the DataFast CLI login in
+   `~/.config/datafast/config.json`. For an account token with `analytics:read`,
+   pass the website's `_id` as the last argument. For a website key omit that
+   argument and the website list command. Never pass a key on the command line.
+   The exporter checks the domain against the authenticated site's metadata
+   and excludes the cutover day. Only completed days are eligible.
+
+   Allow at least eight GET requests per day plus metadata. The exporter
+   paginates at up to 1,000 rows, backs off on HTTP 429 and retries server
+   errors. If interrupted, repeat the command to reuse completed days.
+   Use a fresh directory to refetch corrected data. Keep it outside your
+   checkout and remove it after verification. The cache and ZIP contain
+   analytics dimensions, including page paths and goal names.
+
+4. As a site owner or admin open **Settings → Import & Export → DataFast**.
+   Upload the resulting ZIP, wait for review, check the dates and counts,
+   then publish with the same cutover. The default is the earlier of the
+   first live event's UTC date and the day after the last imported day.
+   The latest allowed choice is one day after that first live UTC date when
+   one exists. Check this explicitly near midnight in other timezones.
+   An earlier cutover hides imported days from that date onward. A later
+   one can leave a gap. Only one import is published per site, so include
+   the entire history you want to keep in one archive. A new publication
+   replaces the previous one. Use rollback in Settings to undo a publication.
+5. Reload the site, choose **All time** and compare unfiltered daily points.
+   On import-aware reports, the gateway uses imported days strictly before
+   the cutover and live data from that midnight in the viewing timezone.
+   The live tracker can still show as waiting until it receives its first event.
+
+| DataFast measurement                       | Result in OpenAnalytics                                                                                                                                                                                                                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Overview visitors and pageviews            | Daily totals and day/week charts. Multiple days sum daily unique counts, so returning visitors can count more than once. Blends and multi-day totals are estimates.                                                                                                                  |
+| Pages, referrers, countries, devices       | Visitors by path, referring host, ISO country or device class. Query strings and fragments are removed. Known source labels map to representative hosts, and Direct/None maps to direct. DataFast supplies no views per row, so the Views column contributes zero for imported days. |
+| Browsers and operating systems             | Staged separately. The joint device report only merges device class.                                                                                                                                                                                                                 |
+| Goal visitors and completions              | Custom event visitors and occurrences by goal name. No properties or goal definitions.                                                                                                                                                                                               |
+| Sessions, bounce rate and average duration | Staged as visits, rounded bounces and total seconds (assuming milliseconds from the API). Session reports and the bounce and duration tiles still read live tracking only.                                                                                                           |
+
+Minute and hour charts, filtered reports, individual visits, funnels and
+new/returning splits cannot be reconstructed from daily totals. DataFast
+reports campaigns independently of referrers. Combining those lists would
+count traffic twice, so the importer omits UTM, region and city detail.
+It never requests visitor profiles or writes synthetic events.
+
+For payments use [Polar](#revenue-from-polar) separately. DataFast's revenue
+and payment aggregates would duplicate transactions and cannot link a payment
+to a live visit. If you need older orders, set the worker's
+`REVENUE_BACKFILL_DAYS` (default 90) before connecting Polar. The analytics
+cutover does not restrict revenue sync.
+
 ---
 
 ## What stops working when something is missing

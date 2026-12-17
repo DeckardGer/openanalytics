@@ -380,10 +380,8 @@ export interface ImportAdapter {
  *
  * A `Map` rather than a module-level singleton, so a test can compose a registry
  * containing exactly the adapter it means to exercise and the production
- * registry stays the one place a real adapter is switched on. Two adapters ship
- * today — Plausible and Umami — and a run naming any other catalog provider
- * fails `adapter_unavailable`, which is the honest answer for a build with no
- * parser rather than a half-import.
+ * registry stays the one place a real adapter is switched on. A run naming
+ * a catalog provider with no registered adapter fails `adapter_unavailable`.
  */
 export type ImportAdapterRegistry = ReadonlyMap<string, ImportAdapter>
 

@@ -87,6 +87,15 @@ export function zonedDayStart(
     m - 1 + (shift.months ?? 0),
     d + (shift.days ?? 0)
   );
+  return midnight(target, timeZone);
+}
+
+/** Provider dates have no offset. Place the date in the viewing zone. */
+export function importedDayStart(date: string, timeZone: string): Date {
+  return midnight(Date.parse(date), timeZone);
+}
+
+function midnight(target: number, timeZone: string | undefined): Date {
   let instant = target - tzOffsetMs(timeZone, new Date(target));
   instant = target - tzOffsetMs(timeZone, new Date(instant));
   return new Date(instant);

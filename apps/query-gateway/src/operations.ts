@@ -1311,7 +1311,9 @@ function defineImportedReport(definition: {
       .join('\n'),
     importedFilter(definition.table, '{tz:String}'),
     `GROUP BY ${groupBy.join(', ')}`,
-    `ORDER BY ${definition.orderBy} DESC`,
+    // DataFast supplies only visitors per dimension, so every view count
+    // ties at zero. Keep popular rows through the SQL cut before the API merge.
+    `ORDER BY ${definition.orderBy} DESC, visitors DESC`,
     'LIMIT {limit:UInt32}',
   ].join('\n')
 

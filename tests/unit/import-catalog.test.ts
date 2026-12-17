@@ -23,12 +23,12 @@ import { describe, expect, it } from 'vitest'
  */
 
 describe('import provider catalog', () => {
-  it('offers Plausible and Umami in this build, and nothing else', () => {
+  it('offers Plausible, Umami and DataFast', () => {
     // D11's scope cut plus the Umami follow-up. Anything else marked available
     // would promise a parser that does not exist, and the worker's registry is
     // the other half of this pair — the two must ship together.
     const available = IMPORT_PROVIDERS.filter((provider) => provider.available)
-    expect(available.map((provider) => provider.id)).toEqual(['plausible', 'umami'])
+    expect(available.map((provider) => provider.id)).toEqual(['plausible', 'umami', 'datafast'])
   })
 
   it('lists the four follow-up providers rather than hiding them', () => {
@@ -37,6 +37,7 @@ describe('import provider catalog', () => {
     expect(IMPORT_PROVIDERS.map((provider) => provider.id)).toEqual([
       'plausible',
       'umami',
+      'datafast',
       'matomo',
       'fathom',
       'google_analytics',
@@ -49,6 +50,7 @@ describe('import provider catalog', () => {
     // `accuracy` — exists because Plausible's export is `aggregate_only`. If that
     // ever read `event_level` the pipeline would be entitled to assumptions the
     // provider's export cannot support.
+    expect(findImportProvider('datafast')?.capability).toBe('aggregate_only')
     expect(findImportProvider('plausible')?.capability).toBe('aggregate_only')
     // Umami's export *is* event-level, and the field says so because it
     // describes the customer's file rather than what is done with it: the
