@@ -12,12 +12,12 @@ import { cn } from "@/lib/utils";
  * glide slid between rows every translucent bar it crossed changed colour for
  * a frame. Under the row, the line leaves the glide the row's only fill.
  *
- * It deepens on `data-hovered` (a `HoverList` row) or on its own `group/bar`
- * hover, for a row outside a hover list, like the See all modal's.
+ * It deepens on `data-hovered`: every bar is in a `HoverList` row, and the
+ * row's mark is the one thing its glide, its text and its bar all follow.
  */
 const TONE: Record<BarTone, string> = {
-  traffic: "bg-primary/30 group-data-[hovered]:bg-primary/70 group-hover/bar:bg-primary/70",
-  revenue: "bg-success/40 group-data-[hovered]:bg-success/80 group-hover/bar:bg-success/80",
+  traffic: "bg-primary/30 group-data-[hovered]:bg-primary/70",
+  revenue: "bg-success/40 group-data-[hovered]:bg-success/80",
 };
 
 const percent = (fraction: number) => `${Math.round(fraction * 10_000) / 100}%`;

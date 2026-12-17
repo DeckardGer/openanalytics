@@ -29,10 +29,12 @@ describe("the bar behind a breakdown row", () => {
     expect(html).not.toContain("inset-y-px")
   })
 
-  it("deepens with the row's hover, in a hover list or a See all row", () => {
+  it("deepens with the hover list's row, and only with it", () => {
+    // Every bar is in a hover list now, the Custom events See all's too: a
+    // bar that also deepened on CSS :hover could disagree with the glide.
     const html = render([{ tone: "traffic", fraction: 0.5 }])
     expect(html).toContain("group-data-[hovered]:bg-primary/70")
-    expect(html).toContain("group-hover/bar:bg-primary/70")
+    expect(html).not.toContain("group-hover")
   })
 
   it("draws the revenue segment in the success green, in the order given", () => {
