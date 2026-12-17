@@ -162,3 +162,39 @@ describe("a hover list's glide colour", () => {
     expect(fill).not.toContain("bg-white/90")
   })
 })
+
+describe("a hover list whose rows re-order", () => {
+  it("keeps the glide on the hovered row when it moves without the list changing size", async () => {
+    // The Realtime board re-orders its visitors as events arrive: the same
+    // rows, the same height, and no resize for the observer to see.
+    host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+    const render = (order: string[]) =>
+      act(() =>
+        root!.render(
+          createElement(
+            HoverList,
+            null,
+            ...order.map((label) =>
+              createElement(Row, { key: label }, createElement("span", null, label))
+            )
+          )
+        )
+      )
+    render(["ada", "bob"])
+    const list = host.querySelector("ul")!
+    const [ada, bob] = [...list.querySelectorAll<HTMLElement>(":scope > li:not([data-hover-glide])")]
+    place(ada!, list, 0)
+    place(bob!, list, 20)
+    enter(bob!)
+    place(bob!, list, 0)
+    place(ada!, list, 20)
+    render(["bob", "ada"])
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    })
+    const glideEl = list.querySelector<HTMLElement>(":scope > [data-hover-glide]")!
+    expect(glideEl.style.transform).toMatch(/^(none|translateY\(0px\))$/)
+  })
+})

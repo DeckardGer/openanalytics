@@ -111,6 +111,12 @@ export function HoverList({
     observer.observe(list);
     return () => observer.disconnect();
   }, [measure]);
+  // A list can re-order without changing size (the Realtime board's
+  // visitors as events arrive), which the observer never sees: every render
+  // checks the row the glide rests on, and keeps the spot when it is unmoved.
+  React.useLayoutEffect(() => {
+    measure();
+  });
   const value = React.useMemo(() => ({ hovered, enter }), [hovered, enter]);
   const lit = hovered !== null;
   return (
