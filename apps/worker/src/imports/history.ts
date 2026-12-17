@@ -327,7 +327,8 @@ export async function stageHistory(input: {
       if (payment.at < start || payment.at >= end) invalid()
       if (payment.provider !== 'polar') continue
       const digest = createHash('sha256').update(payment.providerRefId).digest('hex')
-      if (seenOrders.has(digest)) invalid()
+      // Match the exporter even when a repeated order spans flushes or a retry.
+      if (seenOrders.has(digest)) continue
       seenOrders.add(digest)
       orders.set(digest, data.sessions)
     }

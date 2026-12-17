@@ -609,7 +609,8 @@ describe('search by email', () => {
     // Normalized, and searched in Postgres: the address never reaches the gateway.
     expect(calls.searches).toEqual([{ term: '@example.com', limit: 50 }])
     expect(gatewayParams['analytics.visitor_search']!['user_ids']).toEqual([ANA, BEN])
-    expect(gatewayParams['analytics.visitor_search']!['email_search']).toBe(true)
+    expect(gatewayParams['analytics.visitor_search']!['live_identity_only']).toBe(true)
+    expect(gatewayParams['analytics.visitor_search']).not.toHaveProperty('email_search')
     const body = (await res.json()) as { items: Record<string, unknown>[] }
     expect(body.items.map((item) => [item['visitor'], item['email']])).toEqual([
       ['v_ana', ANA_EMAIL],

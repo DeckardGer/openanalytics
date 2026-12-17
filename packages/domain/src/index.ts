@@ -1312,5 +1312,5 @@ export {
   type TrackingStoppedAlertSettings,
   type TrafficAnomalyAlertSettings,
 } from './alerts.ts'
-export { historyVisitor, type HistoryVisitor } from './datafast-history.ts'
+export { historyPayment, historyVisitor, type HistoryVisitor } from './datafast-history.ts'
 export { historyReadPolicy } from './history-reads.ts'

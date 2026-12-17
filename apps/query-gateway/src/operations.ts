@@ -157,6 +157,9 @@ function placeholdersOf(sql: string): Set<string> {
 // partitioning. Money may name a live session before cutover or an
 // imported journey, even when the traffic denominator hides overlap.
 const LIVE_PAYMENTS = '__LIVE_SELECTED_PAYMENTS__'
+// Segment queries always need the payment plan, even for a post-cutover
+// range. Expand their traffic denominator separately from the purchase joins.
+const SEGMENT_VISITS = '__SEGMENT_VISITS__'
 const historyPlans = new Map<string, string>()
 function defineOperation<TSchema extends z.ZodType>(definition: {
   id: string
@@ -185,11 +188,18 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
 }): QueryOperation {
   const policy = historyReadPolicy(definition.id)
   const template = definition.sql
-  const expand = (sql: string) => sql.replaceAll(LIVE_PAYMENTS, () => revenueSelectedPaymentsSql())
-  const sql = expand(template)
+  const expanded = template.replaceAll(LIVE_PAYMENTS, () => revenueSelectedPaymentsSql())
+  const expandVisits = (statement: string, history: boolean) =>
+    statement.replaceAll(SEGMENT_VISITS, () => {
+      const visits = definition.id.startsWith('analytics.filtered_')
+        ? filteredSegmentSessionsSql()
+        : SEGMENT_SESSIONS
+      return history ? historySql(visits) : visits
+    })
+  const sql = expandVisits(expanded, false)
   const historical =
     policy === 'payments'
-      ? paymentSessionsSql(sql)
+      ? expandVisits(paymentSessionsSql(expanded), true)
       : policy === 'range' || policy === 'lookback'
         ? historySql(template).replaceAll(LIVE_PAYMENTS, () =>
             paymentSessionsSql(revenueSelectedPaymentsSql()),
@@ -2725,32 +2735,32 @@ const profileSetSchema = z
   })
   .superRefine(profileSpan)
 
+const PROFILE_BUYER = "if(att.visitor_id='',cur.external_user_hash,att.visitor_id)"
+
 /**
- * Attributed, eligible charges' identity keys over the site's whole history —
- * the "with revenue" browse's membership test. Not range-bound: a visitor seen
- * in the range who paid before it still has revenue. Constant-false (and so
- * never read) unless the browse asked for it.
+ * Use the same owner as the lifetime marker, including a buyer known only
+ * by external user hash. A visitor seen in range may have paid before it.
  */
 const REVENUE_VISITOR_KEYS = [
-  'SELECT att.visitor_id',
+  `SELECT ${PROFILE_BUYER} AS buyer`,
   'FROM (',
-  '  SELECT ra.object_id AS object_id, argMax(ra.visitor_id, ra.version) AS visitor_id',
-  '  FROM revenue_attributions AS ra',
-  "  WHERE ra.site_id = {site_id:UUID} AND {kind:String} = 'revenue'",
-  '  GROUP BY ra.site_id, ra.provider, ra.object_id',
-  ') AS att',
-  'INNER JOIN (',
-  '  SELECT',
-  '    re.object_id AS object_id,',
+  '  SELECT re.provider AS provider, re.object_id AS object_id,',
+  '    argMax(re.external_user_hash, re.version) AS external_user_hash,',
   '    argMax(re.object_kind, re.version) AS object_kind,',
   '    argMax(re.status, re.version) AS status',
   '  FROM revenue_events AS re',
   "  WHERE re.site_id = {site_id:UUID} AND {kind:String} = 'revenue'",
   '  GROUP BY re.site_id, re.provider, re.object_id',
-  ') AS cur ON cur.object_id = att.object_id',
+  ') AS cur',
+  'LEFT JOIN (',
+  '  SELECT ra.provider AS provider, ra.object_id AS object_id, argMax(ra.visitor_id, ra.version) AS visitor_id',
+  '  FROM revenue_attributions AS ra',
+  "  WHERE ra.site_id = {site_id:UUID} AND {kind:String} = 'revenue'",
+  '  GROUP BY ra.site_id, ra.provider, ra.object_id',
+  ') AS att ON att.provider = cur.provider AND att.object_id = cur.object_id',
   "WHERE cur.object_kind = 'charge'",
   "  AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
-  "  AND att.visitor_id != ''",
+  "  AND buyer != ''",
 ].join('\n')
 
 /**
@@ -2776,6 +2786,8 @@ function visitorSearchShape() {
     // which the api resolves to the hashes of the people who matched.
     user_ids: z.array(z.string().min(1).max(128)).max(VISITOR_SEARCH_USER_IDS_MAX).default([]),
     email_search: z.boolean().default(false),
+    // Deprecated in 0.16. Pre-upgrade APIs still send this spelling.
+    live_identity_only: z.boolean().default(false),
     /** An anonymous id, or the start of one (at least 6 characters). Empty: no id filter. */
     visitor_prefix: z.union([z.literal(''), z.string().min(6).max(128)]).default(''),
     /** Keyset: the previous page's last row. `to` and '' on the first page. */
@@ -2868,7 +2880,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
         to: toClickHouseInstant(p.to),
         kind: p.kind,
         user_ids: toClickHouseStringArray(p.user_ids),
-        email_search: Number(p.email_search),
+        email_search: Number(p.email_search || p.live_identity_only),
         visitor_prefix: p.visitor_prefix,
         cursor_last_seen: toClickHouseInstant(p.cursor_last_seen ?? p.to),
         cursor_visitor: p.cursor_visitor,
@@ -3102,7 +3114,6 @@ const KEYED_ATTRIBUTIONS = `
   FROM revenue_attributions AS ra
   WHERE ra.site_id={site_id:UUID} AND (ra.provider,ra.object_id) IN (${KEYED_IDS})
   GROUP BY ra.site_id,ra.provider,ra.object_id`
-const PROFILE_BUYER = "if(att.visitor_id='',cur.external_user_hash,att.visitor_id)"
 
 const KEYED_FACTS = [
   '  SELECT',
@@ -4764,7 +4775,7 @@ function segmentCountsSql(filtered: boolean): string {
     '      toUInt64(0) AS buyers_before_range,',
     '      toUInt64(0) AS buyers_missing',
     '    FROM (',
-    filtered ? filteredSegmentSessionsSql() : SEGMENT_SESSIONS,
+    SEGMENT_VISITS,
     '    ) AS s',
     '    WHERE s.retracted = 0',
     '    GROUP BY GROUPING SETS ((src, ctry, dev), ())',

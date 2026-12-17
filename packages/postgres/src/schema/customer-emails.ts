@@ -97,5 +97,9 @@ export const historyEmails = pgTable(
     email: text('email').notNull(),
     observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
   },
-  (t) => [primaryKey({ columns: [t.siteId, t.importRunId, t.identityHash] })],
+  (t) => [
+    primaryKey({ columns: [t.siteId, t.importRunId, t.identityHash] }),
+    check('history_emails_identity_hash_check', sql`${t.identityHash} ~ '^[0-9a-f]{64}$'`),
+    check('history_emails_email_check', sql`char_length(${t.email}) BETWEEN 3 AND 254`),
+  ],
 )

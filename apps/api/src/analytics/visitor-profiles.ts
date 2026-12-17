@@ -404,7 +404,8 @@ export async function searchVisitors(
     ...range,
     kind: req.kind,
     user_ids: userIds,
-    ...(req.email !== undefined && { email_search: true }),
+    // Use the spelling understood by pre-0.16 gateways for one release.
+    ...(req.email !== undefined && { live_identity_only: true }),
     visitor_prefix: req.visitor ?? '',
     ...(cursor === null
       ? {}

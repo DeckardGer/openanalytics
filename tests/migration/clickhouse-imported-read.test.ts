@@ -662,6 +662,100 @@ describeIfClickHouse('the imported read path', () => {
     },
   )
 
+  it('partitions overlapping segment visitors but still attributes a live purchase before cutover', async () => {
+    const site_id = randomUUID(),
+      import_run_id = randomUUID()
+    const session = {
+      site_id,
+      version: 1,
+      session_start: '2024-01-31 07:30:00.000',
+      country: 'AU',
+      device_type: 'desktop',
+      finalized: 1,
+    }
+    await client.insert({
+      table: 'history_sessions',
+      format: 'JSONEachRow',
+      values: Array.from({ length: 20 }, (_, i) => ({
+        ...session,
+        import_run_id,
+        session_id: 'history-' + i,
+        visitor_id: 'visitor-' + i,
+      })),
+    })
+    await client.insert({
+      table: 'session_facts_versions',
+      format: 'JSONEachRow',
+      values: [
+        { ...session, session_id: 'overlap', visitor_id: 'live-before' },
+        {
+          ...session,
+          session_id: 'after',
+          visitor_id: 'live-after',
+          session_start: '2024-02-01 00:00:00.000',
+        },
+      ],
+    })
+    const charge = {
+      site_id,
+      provider: 'polar',
+      object_id: 'paid',
+      version: 1,
+      occurred_at: '2024-01-31 08:00:00.000',
+    }
+    await client.insert({
+      table: 'revenue_events',
+      format: 'JSONEachRow',
+      values: [
+        {
+          ...charge,
+          object_kind: 'charge',
+          status: 'succeeded',
+          conversion_source: 'native',
+          reporting_gross_minor: 500,
+        },
+      ],
+    })
+    await client.insert({
+      table: 'revenue_attributions',
+      format: 'JSONEachRow',
+      values: [
+        {
+          ...charge,
+          matched_via: 'client_reference',
+          visitor_id: 'live-before',
+          lt_session_id: 'overlap',
+          lt_session_start: session.session_start,
+        },
+      ],
+    })
+    for (const prefix of ['', 'filtered_'])
+      for (const name of ['revenue_segments', 'revenue_segment_totals']) {
+        const op = findOperation('analytics.' + prefix + name)!
+        const result = await reader.query({
+          sql: historyPlan(op.id)!,
+          parameters: {
+            ...op.bindParams({
+              site_id,
+              from: '2024-01-31T00:00:00.000Z',
+              to: '2024-02-02T00:00:00.000Z',
+              ...(prefix && {
+                filters: [{ dimension: 'country', operator: 'is', values: ['AU'] }],
+              }),
+              ...(name === 'revenue_segments' && { prior_value_minor: 0, limit: 10 }),
+            }),
+            history_run: import_run_id,
+            history_cutover: '2024-02-01 00:00:00.000',
+          },
+          signal: new AbortController().signal,
+          queryId: randomUUID(),
+          settings: { max_execution_time: 20 },
+        })
+        expect.soft(num(result.rows[0]?.['visitors']), op.id).toBe(21)
+        expect.soft(num(result.rows[0]?.['orders']), op.id).toBe(1)
+      }
+  })
+
   it('credits only unmatched Polar orders, inherits renewals and drops the generation on rollback', async () => {
     const siteId = randomUUID(),
       runId = randomUUID()
@@ -805,6 +899,45 @@ describeIfClickHouse('the imported read path', () => {
     expect(Number(campaigns.find((r) => r['value'] === 'winter')?.['revenue_minor'])).toBe(1000)
     const sources = await read('revenue_attribution_first_utm_source', dates)
     expect(Number(sources.find((r) => r['value'] === 'newsletter')?.['revenue_minor'])).toBe(1000)
+    for (const status of ['failed', 'cancelled']) {
+      await client.insert({
+        table: 'revenue_events',
+        format: 'JSONEachRow',
+        values: [{ ...facts[0], version: status === 'failed' ? 2 : 3, status }],
+      })
+      expect(await journey('order')).toMatchObject({ matched_via: 'none' })
+      expect(await journey('renewal')).toMatchObject({ matched_via: 'none' })
+    }
+    await client.insert({
+      table: 'revenue_events',
+      format: 'JSONEachRow',
+      values: [{ ...facts[0], version: 4 }],
+    })
+    const earlier = {
+      object_id: 'earlier',
+      occurred_at: '2024-01-01 00:00:00.000',
+      subscription_id: 'sub',
+    }
+    await client.insert({
+      table: 'revenue_events',
+      format: 'JSONEachRow',
+      values: [{ ...facts[1], ...earlier }],
+    })
+    await client.insert({
+      table: 'revenue_attributions',
+      format: 'JSONEachRow',
+      values: [{ ...attrs[1], ...earlier }],
+    })
+    expect(await journey('earlier')).toMatchObject({ matched_via: 'client_reference' })
+    expect.soft(await journey('renewal')).toMatchObject({ matched_via: 'none' })
+    expect(await journey('order')).toMatchObject({ matched_via: 'import' })
+    // Remove the earlier anchor to isolate the effect of re-matching the imported order.
+    await client.insert({
+      table: 'revenue_events',
+      format: 'JSONEachRow',
+      values: [{ ...facts[1], ...earlier, version: 2, status: 'failed' }],
+    })
+    expect(await journey('renewal')).toMatchObject({ matched_via: 'subscription' })
     await client.insert({
       table: 'revenue_attributions',
       format: 'JSONEachRow',
@@ -812,6 +945,14 @@ describeIfClickHouse('the imported read path', () => {
     })
     expect(await journey('order')).toMatchObject({ matched_via: 'customer_identity' })
     expect(await journey('renewal')).toMatchObject({ matched_via: 'none' })
+    // No attributed charge remains for this user, only the exact hash fallback.
+    expect.soft(await read('visitor_search', { ...dates, kind: 'revenue' })).toHaveLength(1)
+    for (const table of ['history_attributions', 'revenue_attributions']) {
+      await client.command({
+        query: 'ALTER TABLE ' + table + ' ADD COLUMN future_' + table + ' String',
+      })
+      expect(await journey('live')).toMatchObject({ matched_via: 'client_reference' })
+    }
   })
   it('marks reconstructed identities and includes them in email search', async () => {
     const generation = randomUUID()
@@ -889,6 +1030,30 @@ describeIfClickHouse('the imported read path', () => {
         email_search: true,
       }),
     ).toHaveLength(1)
+    await client.insert({
+      table: 'events_raw',
+      format: 'JSONEachRow',
+      values: [
+        {
+          site_id: site,
+          event_id: randomUUID(),
+          type: 'identify',
+          origin: 'live',
+          sdk: 'web',
+          anonymous_id: 'v_imported',
+          user_id: 'user2',
+          session_id: 'another',
+          occurred_at: '2024-02-03 12:00:00.000',
+          properties: '{}',
+        },
+      ],
+    })
+    const shared = { to: '2024-03-01T00:00:00.000Z', user_ids: ['user1'] }
+    expect(Number((await read('visitor_search', shared))[0]?.['user_hashes'])).toBe(2)
+    for (const flag of ['email_search', 'live_identity_only']) {
+      expect(await read('visitor_search', { ...shared, [flag]: true })).toHaveLength(0)
+      expect(await read('visitor_search', { user_ids: ['user1'], [flag]: true })).toHaveLength(1)
+    }
   })
 
   describe('range totals', () => {

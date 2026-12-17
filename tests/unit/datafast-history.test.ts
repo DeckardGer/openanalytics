@@ -148,6 +148,99 @@ it('keeps private fields out of staged analytics, summaries and errors', async (
   header.payments[0]!.at = end
   await expect(run()).rejects.toThrow(/^Invalid DataFast history$/)
 })
+it('normalizes Polar and stages a reference once across chunks, within the charge and touch windows', async () => {
+  const { events, ...header } = timeline(profile, {}, start, end, 'example.org')
+  const cutover = zonedDateStart('2025-03-01', 'Australia/Perth')
+  // The out-of-range charge has an otherwise valid touch right before cutover.
+  events.push({ ...events[0]!, at: cutover - 1000 })
+  const at = start + 8000
+  const payment = { provider: 'Polar', providerRefId: 'valid', at }
+  const payments = [
+    payment,
+    { ...payment, provider: 'polar' },
+    { ...payment, provider: 'polar' },
+    { ...payment, provider: 'other', providerRefId: 'ignore' },
+    { ...payment, providerRefId: 'outside' },
+    { ...payment, providerRefId: 'stale' },
+  ]
+  const lines = [
+    { version: 1, zone: 'Australia/Perth', from: '2025-01-01', cutover: '2025-03-01' },
+    { ...header, payments },
+    ...events,
+    { ...header, id: 'b'.repeat(64), payments: [payment] },
+    ...events,
+    { events: events.length * 2 },
+  ]
+  const digest = (id: string) => createHash('sha256').update(id).digest('hex')
+  const readHistoryOrders = vi.fn(
+    async () =>
+      new Map([
+        [digest('valid'), { object_id: 'current', paid: String(at) }],
+        [digest('outside'), { object_id: 'outside', paid: String(cutover) }],
+        [digest('stale'), { object_id: 'stale', paid: String(start + 32 * 86400000) }],
+      ]),
+  )
+  const credits: unknown[] = []
+  await stageHistory({
+    siteId: 'site',
+    runId: 'run',
+    cutover: '2025-03-01',
+    timezone: 'Australia/Perth',
+    progress: {},
+    aliases: new Map(),
+    chunkBytes: 1,
+    lines: (async function* () {
+      for (const line of lines) yield JSON.stringify(line)
+    })(),
+    job: {
+      resources: { historyKey: key },
+      extendLease: async () => true,
+      db: { execute: async () => ({ rows: [] }) },
+    } as unknown as Parameters<typeof stageHistory>[0]['job'],
+    writer: {
+      insertRows: vi.fn(),
+      ping: vi.fn(),
+      close: vi.fn(),
+      readHistoryOrders,
+      countHistoryCredits: async () => 1,
+      async insertHistory(input) {
+        if (input.report === 'attributions') credits.push(...input.rows)
+        return { rows: input.rows.length, durationMs: 0 }
+      },
+    },
+  })
+  expect(readHistoryOrders).toHaveBeenCalledExactlyOnceWith(
+    'site',
+    ['valid', 'outside', 'stale'].map(digest),
+  )
+  expect(credits).toMatchObject([
+    {
+      object_id: 'current',
+      ft_session_id: reconstruct({ ...header, events }, 'site', 'run', key).sessions[0]!.session_id,
+    },
+  ])
+})
+
+it('accepts either email flag on both visitor search operations during a rolling upgrade', () => {
+  for (const suffix of ['', '_filtered']) {
+    const op = QUERY_OPERATIONS.get('analytics.visitor_search' + suffix)!
+    for (const flags of [
+      { live_identity_only: true },
+      { email_search: true },
+      { live_identity_only: true, email_search: false },
+    ]) {
+      const bound = op.bindParams({
+        site_id: randomUUID(),
+        from: '2024-01-01T00:00:00.000Z',
+        to: '2024-01-02T00:00:00.000Z',
+        ...(suffix && { filters: [{ dimension: 'country', operator: 'is', values: ['AU'] }] }),
+        ...flags,
+      })
+      expect(bound['email_search']).toBe(1)
+    }
+  }
+})
+
 it('partitions raw, stable identity, rollup and session reads, leaving money alone', () => {
   for (const table of [
     'events_raw',
@@ -581,6 +674,60 @@ it('marks the named goals in the archive it writes, from cache, without refetchi
       .map((line) => JSON.parse(line) as Record<string, unknown>)
     const signup = lines.find((line) => line['goal'] === 'signup')
     expect(signup).toMatchObject({ conversion: true })
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('exports only valid, provider-scoped payment references once across profiles', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const path = url.pathname.split('/').at(-1)
+    const result = (data: unknown, total = 1) =>
+      Response.json({ status: 'success', data, pagination: { total, offset: 0, hasMore: false } })
+    if (path === 'metadata') return result([{ domain: 'example.org', timezone: 'Australia/Perth' }])
+    if (path === 'goals') return result([], 0)
+    if (path === 'visitors') return result([{ visitorId }, { visitorId: 'second' }], 2)
+    const goal = profile.activity.completedGoals[1]!
+    return result({
+      ...profile,
+      visitorId: path,
+      activity: {
+        ...profile.activity,
+        completedGoals: [
+          { ...goal, provider: 'Polar' },
+          goal,
+          { ...goal, provider: 'Other' },
+          { ...goal, provider: 'invalid provider' },
+          { ...goal, providerRefId: 'x'.repeat(256) },
+          { ...goal, providerRefId: '  ' },
+        ],
+      },
+    })
+  })
+  try {
+    const zip = await exportHistory(
+      {
+        domain: 'example.org',
+        from: '2025-01-01',
+        cutover: '2025-01-02',
+        token: 'synthetic',
+        directory,
+      },
+      async () => {},
+    )
+    const payments = execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+      .trim()
+      .split('\n')
+      .flatMap((line) => JSON.parse(line).payments ?? [])
+    expect(payments).toEqual(
+      ['polar', 'other'].map((provider) => ({
+        provider,
+        providerRefId: 'order-1',
+        at: start + 8000,
+      })),
+    )
   } finally {
     vi.unstubAllGlobals()
     rmSync(directory, { recursive: true, force: true })

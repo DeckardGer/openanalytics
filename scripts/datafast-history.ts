@@ -19,6 +19,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import {
   normalizeCustomerEmail,
   historyVisitor,
+  historyPayment,
   type HistoryVisitor,
   isCalendarDate,
   zonedDateStart,
@@ -283,6 +284,9 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
     writeFileSync(output, JSON.stringify({ version: 1, from, cutover, zone, domain }) + '\n', {
       mode: 0o600,
     })
+    // Discovery order is frozen on disk. Keep the first valid reference
+    // across profiles, just as the streaming worker does on older archives.
+    const seenPayments = new Set<string>()
     let done = 0,
       events = 0
     for (const [id, a] of visitors) {
@@ -318,9 +322,14 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
           if (row.user && email) header.email = email
           const payments = profile.activity.completedGoals.flatMap((goal) => {
             const { provider, providerRefId } = goal
-            if (goal.type !== 'payment' || !provider || !providerRefId) return []
-            const at = instant(goal.timestamp)
-            return at >= start && at < end ? [{ provider, providerRefId, at }] : []
+            if (goal.type !== 'payment') return []
+            const at = Date.parse(goal.timestamp)
+            const result = historyPayment.safeParse({ provider, providerRefId, at })
+            if (!result.success || at < start || at >= end) return []
+            const ref = result.data.provider + ':' + result.data.providerRefId
+            if (seenPayments.has(ref)) return []
+            seenPayments.add(ref)
+            return [result.data]
           })
           if (payments.length) header.payments = payments
         }

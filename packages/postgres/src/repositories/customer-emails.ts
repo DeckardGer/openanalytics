@@ -600,17 +600,17 @@ export async function countHistoryEmails(db: Executor, siteId: string, runId: st
     SELECT count(*)::int AS n FROM history_emails h
     JOIN site_ingest_settings s USING(site_id)
     WHERE h.site_id=${siteId} AND h.import_run_id=${runId} AND s.customer_emails
+      AND (s.customer_emails_cleared_at IS NULL OR h.observed_at>s.customer_emails_cleared_at)
       AND NOT EXISTS (SELECT 1 FROM identity_emails i WHERE i.site_id=h.site_id
         AND i.kind='user' AND i.identity_hash=h.identity_hash AND i.source<>'datafast')
   `)
   return rowsOf<{ n: number }>(result)[0]!.n
 }
 
-/** Called only while holding the publication lock on the site. A conflict
+/** Called only while holding the site and settings locks. A conflict
  * here is always a live source and belongs to it regardless of timestamp. */
 export async function swapHistoryEmails(db: Executor, siteId: string, runId: string | null) {
   await withoutParameters('publish history', async () => {
-    await db.execute(sql`SELECT 1 FROM site_ingest_settings WHERE site_id=${siteId} FOR SHARE`)
     await db.execute(sql`DELETE FROM identity_emails WHERE site_id=${siteId} AND source='datafast'`)
     if (!runId) return
     await db.execute(sql`

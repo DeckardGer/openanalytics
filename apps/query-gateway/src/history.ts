@@ -157,12 +157,19 @@ export function paymentSessionsSql(sql: string) {
   )
 }
 
+const attributionColumns = `site_id,provider,object_id,version,occurred_at,model_version,window_days,
+ matched_via,confidence,identity_scope,visitor_id,user_id,subscription_id,
+ ft_session_id,ft_session_start,ft_referrer_domain,ft_utm_source,ft_utm_medium,ft_utm_campaign,
+ ft_utm_content,ft_utm_term,ft_entry_page,lt_session_id,lt_session_start,lt_referrer_domain,
+ lt_utm_source,lt_utm_medium,lt_utm_campaign,lt_utm_content,lt_utm_term,lt_entry_page,
+ touchpoint_count,journey_truncated,journey,computed_at`
+
 // The view returns a higher version only for a currently unmatched charge.
 // Every money read collapses versions before counting or filtering a match.
 export function paymentCreditsSql(sql: string) {
   return sql.replaceAll(
     'FROM revenue_attributions',
-    `FROM (SELECT * FROM revenue_attributions WHERE ${scope}
-    UNION ALL SELECT * FROM history_payment_credits(site={site_id:UUID},run={history_run:UUID},boundary=${boundary}))`,
+    `FROM (SELECT ${attributionColumns} FROM revenue_attributions WHERE ${scope}
+    UNION ALL SELECT ${attributionColumns} FROM history_payment_credits(site={site_id:UUID},run={history_run:UUID},boundary=${boundary}))`,
   )
 }

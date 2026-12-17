@@ -646,11 +646,16 @@ publication replaces the previous import in full. Do not combine the ZIPs.
 
 #### Visitor timelines (worker file only)
 
-Apply migrations through Postgres 0066 and ClickHouse 0037. Recreate the
-ClickHouse container with the matching image to load the new grants, then
-upgrade the gateway, API and worker before staging or publishing. Older
-workers retry site deletions until a current worker can purge all history
-tables. On custom ClickHouse installations, grant the ingest user INSERT on
+**Upgrading to 0.16.0 (minor).** Back up and apply migrations through
+Postgres 0066 and ClickHouse 0037. Recreate the ClickHouse container with
+the matching image so `oa-entrypoint.sh` renders the new grants. In the
+updated Compose installation, run `docker compose up -d --force-recreate clickhouse`
+if the upgrade did not already recreate it. A restart uses the old image
+and environment. Postgres 0066 raises the site-deletion vocabulary to 5.
+Older workers retry site deletions until upgraded. Upgrade the gateway,
+API and workers before staging or publishing.
+
+On custom ClickHouse installations, grant the ingest user INSERT on
 `history_events`, `history_sessions` and `history_attributions`, the reader
 SELECT on all three, and maintenance SELECT and ALTER DELETE on all three.
 Ingest and reader also need SELECT on `history_payment_credits`,
@@ -713,12 +718,17 @@ to include these fields without fetching profiles again. Older cache entries
 without a profile file contribute neither field. Delete private copies,
 including the ZIP, when you finish checking the import.
 
-Before staging, let Polar finish syncing the historical orders and enable
-**Show customer emails** if you want the addresses. Keep it enabled through
-publication. Review shows eligible user and payment counts, including
-subscription payments. Run `--review` again to refresh the counts after
-changes to live matches, addresses or settings. Restage if the original
-orders arrived after staging.
+For historical Polar credit, enable **Attributed revenue** before syncing
+the orders. Wait for the sync and the live attribution worker to process
+them before staging. Each charge needs a live attribution row, even when
+the worker found no match. Sync alone cannot supply that row. Turning the
+setting on later does not itself backfill skipped orders.
+
+Enable **Show customer emails** before staging if you want the addresses.
+Keep it enabled through publication. Review shows eligible user and payment
+counts, including subscription payments. Run `--review` again to refresh
+the counts after changes to live matches, addresses or settings. Restage if
+the original orders arrived after staging.
 
 Continue with **steps 5–8 below** using the same site and cutover as above.
 The worker reads one `datafast-history.ndjson` ZIP member with a versioned
@@ -748,15 +758,20 @@ visitors still sum in the review. The dashboard deduplicates across days.
 - Publication freezes the boundary at midnight in the export timezone,
   including when viewed from another zone. Events before it and sessions
   starting before it come from the published generation. Later traffic
-  comes from live tracking. A visit crossing midnight can be split.
+  comes from live tracking. Revenue segments use the same boundary for
+  visitor counts. A live purchase can still refer to a visit before it.
+  A visit crossing midnight can be split.
   Reports using reconstruction are estimates. Live performance, realtime,
   crawler hits and payment records continue independently.
 - Only a matching Polar order can credit an existing charge. The DataFast
-  payment reference links the visitor's reconstructed sessions in the 30
+  export skips invalid payment references and lowercases provider names.
+  For a repeated order, export and staging keep the first valid reference
+  in archive order, even across visitors. The reference links sessions in the 30
   days up to and including the charge. The first and last visits supply
   acquisition and the journey. An unmatched renewal or plan change inherits
-  the subscription's earliest credited journey, even after cutover. Live
-  matches always win. An exact external user hash can show an unmatched
+  the subscription's earliest credited journey, even after cutover. An
+  earlier live match prevents a later import from taking over renewals.
+  Live matches always win. An exact external user hash can show an unmatched
   payment on the buyer's profile without assigning a traffic source.
 - Imports never create charges or billable events. Publishing switches
   journey credit and imported addresses with the visitor history. Replacing

@@ -10,13 +10,20 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
-**Upgrade notes** — Apply Postgres 0066 and ClickHouse 0037. Recreate
-ClickHouse for the new history grants and upgrade the gateway, API and
-worker together before importing. See [DataFast history](SELF-HOSTING.md#import-history-from-datafast)
-for manual grants. Rerun the export from the private profile cache and
-restage after Polar sync. Enable Customer emails before staging and keep
-it on through publish to import addresses. The ZIP now contains personal
-data, including valid addresses for identified users.
+**Upgrade notes for 0.16.0 (minor)** — Back up first. Apply Postgres 0066
+and ClickHouse 0037. Recreate the ClickHouse container with the new image so
+`oa-entrypoint.sh` renders the new grants. A restart keeps the old image.
+Postgres 0066 raises the site-deletion vocabulary to 5, so older workers
+retry site deletions until upgraded. Upgrade the gateway, API and workers
+before importing. See [DataFast history](SELF-HOSTING.md#import-history-from-datafast)
+for custom grants.
+
+For historical Polar credit, enable **Attributed revenue** before syncing
+the orders and wait for the live attribution worker to process them. Rerun
+the export from the private profile cache and restage. To import addresses,
+enable **Show customer emails** before staging and through publication.
+Protect the ZIP as personal data. It now includes identified visitors'
+valid addresses and payment references.
 
 ### Added
 
@@ -24,11 +31,13 @@ data, including valid addresses for identified users.
   unmatched Polar charges and their renewals to historical journeys.
   Review shows counts. Live matches and addresses take precedence.
   Rollback and replacement switch the imported data together.
-- Visitor profiles can show payments by exact external user hash when a
-  charge has no journey.
+- Visitor profiles and **With revenue** include buyers identified by an
+  exact external user hash when a charge has no journey.
 
 ### Fixed
 
+- Revenue segments count pre-cutover visits from the published history once,
+  while purchases can still use a live session from the overlap.
 - Polar webhooks signed under a `whsec_` secret's decoded key are accepted.
   The verifier tried only the secret's literal bytes, so every delivery to such
   an endpoint was refused with a 400 and payments arrived only through the
@@ -48,7 +57,8 @@ data, including valid addresses for identified users.
 
 - Dashboard owners and admins with Customer emails enabled can see and
   search a single identified user's address across DataFast and live history.
-
+- The timeline export validates payment references and normalizes provider
+  names. Export and staging keep the first valid occurrence of each order.
 - The DataFast timeline export also keeps each fetched profile whole in its
   private directory (`*.profile.json`, never in the ZIP), so a later import can
   use fields this one does not without fetching every visitor again.
