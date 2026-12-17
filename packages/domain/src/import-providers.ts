@@ -50,6 +50,7 @@ export interface ImportProviderDescriptor {
 export const IMPORT_PROVIDERS: readonly ImportProviderDescriptor[] = [
   { id: 'plausible', displayName: 'Plausible', capability: 'aggregate_only', available: true },
   { id: 'umami', displayName: 'Umami', capability: 'event_level', available: true },
+  { id: 'datafast', displayName: 'DataFast', capability: 'aggregate_only', available: true },
   { id: 'matomo', displayName: 'Matomo', capability: 'event_level', available: false },
   { id: 'fathom', displayName: 'Fathom', capability: 'aggregate_only', available: false },
   {

@@ -13479,6 +13479,13 @@ export interface components {
              */
             reporting_timezone: components["schemas"]["Timezone"];
             /**
+             * Format: date
+             * @description First visible calendar day of the published import, for the dashboard's
+             *     All time range. Only returned on the single-site GET. Null when no
+             *     imported days precede the cutover. This does not verify tracker installation.
+             */
+            imported_from?: string | null;
+            /**
              * @description Where this site's tag has been seen fetching its configuration in the
              *     last 24 hours, newest first (ADR-0081, D3). The second, weaker
              *     install signal, and it exists precisely when `first_event_at` cannot:

@@ -14,6 +14,7 @@ import {
 import {
   createImportAdapterRegistry,
   createRevenueAdapterRegistry,
+  datafastImportAdapter,
   plausibleImportAdapter,
   umamiImportAdapter,
 } from '@openanalytics/domain'
@@ -288,7 +289,11 @@ if (env.DATABASE_URL) {
   // The registry is composed at startup rather than read from a module singleton
   // so that a test drives the pipeline with exactly the adapter it means to
   // exercise.
-  const importAdapters = createImportAdapterRegistry([plausibleImportAdapter, umamiImportAdapter])
+  const importAdapters = createImportAdapterRegistry([
+    plausibleImportAdapter,
+    umamiImportAdapter,
+    datafastImportAdapter,
+  ])
 
   /**
    * The revenue sync wiring (ADR-0033, D3/D4).

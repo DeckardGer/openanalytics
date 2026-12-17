@@ -1440,6 +1440,14 @@ describe('the import partition (ADR-0032, D2b/D4)', () => {
     }
   })
 
+  it('breaks imported view ties by visitors before the top-N cut', () => {
+    for (const report of ['pages', 'sources', 'devices', 'geography', 'browsers', 'os']) {
+      expect(findOperation('analytics.imported_' + report)?.sql).toContain(
+        'ORDER BY views DESC, visitors DESC',
+      )
+    }
+  })
+
   it('projects the live report’s own column names on every imported breakdown', () => {
     // The merge is keyed on them, and the response schema must not change: a
     // caller cannot tell a merged row from a live one.

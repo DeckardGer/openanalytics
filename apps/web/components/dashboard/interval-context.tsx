@@ -16,7 +16,7 @@ import {
   resolveViewingTimezone,
   sessionTimezone,
 } from "@/lib/timezone";
-import { zonedDayStart } from "@/lib/zoned-day";
+import { importedDayStart, zonedDayStart } from "@/lib/zoned-day";
 
 /**
  * A screen's shared time range: every analytics panel reads the same
@@ -33,7 +33,7 @@ import { zonedDayStart } from "@/lib/zoned-day";
  * rule and the header pill is how somebody asks — the pick moves this view for
  * this visit and never writes the site's column.
  *
- * "All time" anchors on `min(created_at, first_event_at)`: `first_event_at`
+ * "All time" includes earlier published history. On the live side, `first_event_at`
  * can precede `created_at` by up to 24 hours (a client-stamped event the
  * collector accepted late), and anchoring on `created_at` alone could exclude
  * the very first event.
@@ -353,7 +353,7 @@ export function IntervalProvider({
     timezoneProp === undefined && siteSummary.phase === "loading";
 
   /**
-   * The "All time" anchor: `min(created_at, first_event_at)`, fetched from
+   * The live and imported starts for "All time", fetched from
    * the site read the first time the interval is chosen. Keyed by slug so a
    * site switch cannot serve another site's birthday.
    */
@@ -361,6 +361,7 @@ export function IntervalProvider({
     slug: string;
     /** Null is *resolved without an anchor* — the fallback range is final. */
     fromMs: number | null;
+    importedFrom?: string | null;
   } | null>(null);
   React.useEffect(() => {
     // A supplied anchor makes the fetch moot — and on a slug-less surface
@@ -391,6 +392,7 @@ export function IntervalProvider({
           setAllAnchor({
             slug,
             fromMs: Number.isNaN(fromMs) ? null : fromMs,
+            importedFrom: site.imported_from ?? null,
           });
         }
       } catch {
@@ -427,12 +429,13 @@ export function IntervalProvider({
 
   // One range per (interval, zone, anchor) — recomputing per render would
   // move the endpoints between renders and refire every panel's request.
-  const allFromMs =
-    allAnchorMs !== undefined
-      ? allAnchorMs
-      : allAnchor !== null && allAnchor.slug === slug
-        ? allAnchor.fromMs
-        : null;
+  const allFromMs = React.useMemo(() => {
+    if (allAnchorMs !== undefined) return allAnchorMs;
+    if (allAnchor?.slug !== slug) return null;
+    if (!allAnchor.importedFrom) return allAnchor.fromMs;
+    const imported = importedDayStart(allAnchor.importedFrom, timezone).getTime();
+    return Math.min(allAnchor.fromMs ?? imported, imported);
+  }, [allAnchorMs, allAnchor, slug, timezone]);
   const range = React.useMemo(
     () => rangeForInterval(interval, timezone, allFromMs),
     [interval, timezone, allFromMs]

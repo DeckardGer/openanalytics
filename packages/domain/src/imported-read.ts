@@ -289,6 +289,8 @@ export interface MergeImportedRowsOptions<T> {
   /** The measure the report is ranked by, so the merged list is re-cut on the
    * same axis the gateway ordered each side by. */
   readonly rank: (row: T) => number
+  /** Mirrors the gateway’s secondary order for visitor-only breakdowns. */
+  readonly tieBreak?: (row: T) => number
   readonly limit: number
 }
 
@@ -334,11 +336,15 @@ export function mergeImportedRows<T>(
   }
 
   const merged = order.map((key) => byKey.get(key) as T)
-  // Ties break on the key so two rows with equal counts come out in a stable
+  // Remaining ties break on the key so two rows with equal counts come out in a stable
   // order rather than in whichever list happened to be walked first.
   merged.sort((a, b) => {
     const difference = options.rank(b) - options.rank(a)
     if (difference !== 0) return difference
+    if (options.tieBreak) {
+      const secondary = options.tieBreak(b) - options.tieBreak(a)
+      if (secondary !== 0) return secondary
+    }
     const left = options.keyOf(a)
     const right = options.keyOf(b)
     return left < right ? -1 : left > right ? 1 : 0

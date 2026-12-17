@@ -1047,15 +1047,30 @@ export async function listSitesForUser(db: Database, userId: string): Promise<Si
 export async function getSiteForUser(
   db: Database,
   params: { siteId: string; userId: string },
-): Promise<SiteForUser | null> {
+): Promise<(SiteForUser & { importedFrom: string | null }) | null> {
+  // Project just the published range start. The tracker installation signal
+  // remains independent, and rolling back the pointer changes both reads.
   const [row] = await db
-    .select(siteForUserColumns)
+    .select({
+      ...siteForUserColumns,
+      importedFrom: sql<string | null>`${importRuns.summary} #>> '{date_range,from}'`,
+      cutover: importRuns.cutoverDate,
+    })
     .from(siteMembers)
     .innerJoin(sites, eq(siteMembers.siteId, sites.id))
+    .leftJoin(
+      importRuns,
+      and(eq(importRuns.id, sites.publishedImportRunId), eq(importRuns.siteId, sites.id)),
+    )
     .where(
       and(eq(siteMembers.userId, params.userId), eq(siteMembers.siteId, params.siteId), notDeleted),
     )
-  return row ? toSiteForUser(row, params.userId) : null
+  if (!row) return null
+  return {
+    ...toSiteForUser(row, params.userId),
+    importedFrom:
+      row.importedFrom && row.cutover && row.importedFrom < row.cutover ? row.importedFrom : null,
+  }
 }
 
 /** The membership check the HTTP middleware runs — role and billing-owner flag,

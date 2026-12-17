@@ -1028,6 +1028,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
     // screens poll, and the list is loaded on every screen of the product.
     return c.json({
       ...siteJson(site),
+      imported_from: site.importedFrom,
       tag_sightings: await tagSightingsFor(deps.realtime?.cache, site, c.get('logger')),
     })
   })

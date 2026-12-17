@@ -421,6 +421,19 @@ describe('the api merge', () => {
     ).toBe(500)
   })
 
+  it('keeps popular visitor-only imports when the views sort ties at zero', async () => {
+    const { service } = serviceWith((op, params) =>
+      op === 'analytics.imported_pages'
+        ? [
+            { page_path: '/a', views: 0, visitors: 1 },
+            { page_path: '/z', views: 0, visitors: 90 },
+          ]
+        : EMPTY(op, params),
+    )
+    const result = await service.pages({ ...pagesRequest, ...IMPORTED_RANGE, limit: 1 })
+    expect(result.items[0]).toMatchObject({ page_path: '/z', views: 0, visitors: 90 })
+  })
+
   it('sums equal page paths across the seam and re-ranks', async () => {
     const { service, gateway } = serviceWith((operation) => {
       if (operation === 'analytics.freshness') return FRESH

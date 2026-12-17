@@ -701,3 +701,10 @@ function rowFor(
     }
   }
 }
+
+// scripts/datafast-import.ts writes this same daily CSV dialect. Keep a distinct
+// run identity so the review can explain which measurements are missing.
+export const datafastImportAdapter: ImportAdapter = {
+  ...plausibleImportAdapter,
+  providerId: 'datafast',
+}

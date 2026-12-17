@@ -55,7 +55,13 @@ vi.mock("@/lib/api", () => ({
   },
   presentError: () => world.refusal,
   resolveSiteSlugCached: async () => ({ site_id: "site_1" }),
-  sites: { get: async () => ({}) },
+  sites: {
+    get: async () => ({
+      created_at: "2026-01-01T12:00:00Z",
+      first_event_at: null,
+      imported_from: "2025-07-01",
+    }),
+  },
   funnels: { list: async () => ({ items: [] }) },
   getAnalyticsPages: async () => ({ items: [] }),
   getAnalyticsCustomEvents: async () => ({ items: [] }),
@@ -192,6 +198,16 @@ afterEach(() => {
 });
 
 describe("a funnel's date range", () => {
+  it("includes earlier published history in All time on the viewing calendar", async () => {
+    await navigate("/dashboard/example.com", overview);
+    act(() => {
+      handle.interval!.setTimezone("America/Los_Angeles");
+      handle.interval!.setInterval("all");
+    });
+    await flush();
+    expect(handle.interval!.range.from).toBe("2025-07-01T07:00:00.000Z");
+  });
+
   it("is the range picked on the overview, after moving to the funnels", async () => {
     await navigate("/dashboard/example.com", overview);
     act(() => handle.interval!.setInterval("7d"));

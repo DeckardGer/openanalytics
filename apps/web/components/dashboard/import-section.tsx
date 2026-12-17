@@ -105,7 +105,7 @@ const ARTWORK: Record<string, Artwork> = {
   },
   datafast: {
     logo: "/images/datafast.avif",
-    brings: "Pageviews, goals and revenue attribution by day.",
+    brings: "Daily visitors, pageviews, visitor breakdowns and goal completions.",
   },
   rybbit: {
     logo: "/images/rybbit.avif",
@@ -617,7 +617,7 @@ function ProviderList({
 
       {providers.length > 0 && !unsupported ? (
         <p className="border-t border-border px-5 py-3 text-xs leading-5 text-muted-foreground">
-          Upload the provider&apos;s own export, as one ZIP archive. Nothing
+          Upload one ZIP archive for the selected provider. Nothing
           reaches the dashboard until you have reviewed what it contains.
         </p>
       ) : null}
@@ -792,9 +792,19 @@ function ImportStartFlow({
         <div className="flex flex-col gap-3 p-4">
           {identity}
           <p className="text-xs leading-5 text-muted-foreground">
-            In {provider.display_name}, export your site&apos;s data and keep
-            the download exactly as it arrives: one ZIP archive, unmodified.
-            The next step hands it over.
+            {provider.id === "datafast" ? (
+              <>
+                Run <code>node scripts/datafast-import.ts</code> from your
+                OpenAnalytics checkout using the instructions in SELF-HOSTING.md.
+                Upload the resulting ZIP here. Keep your DataFast key local.
+              </>
+            ) : (
+              <>
+                In {provider.display_name}, export your site&apos;s data and keep
+                the download exactly as it arrives: one ZIP archive, unmodified.
+                The next step hands it over.
+              </>
+            )}
           </p>
           <p className="text-xs leading-5 text-muted-foreground">
             Nothing reaches the dashboard until you have reviewed what it
@@ -1222,6 +1232,15 @@ export function ReviewStep({
           );
         })}
       </ul>
+
+      {run.provider === "datafast" ? (
+        <p className="text-xs leading-5 text-muted-foreground">
+          DataFast supplies views only for daily totals. Breakdown views show
+          zero for imported days. Visitor counts add across days. Sessions
+          and revenue reports use your live integrations. Check that the
+          cutover is the first day you want to keep from the live tracker.
+        </p>
+      ) : null}
 
       {summary.warnings.length > 0 ? (
         <div className="rounded-xl border border-border bg-card p-3">

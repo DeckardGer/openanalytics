@@ -1350,6 +1350,7 @@ export class AnalyticsService {
       keyOf: (row) => row.page_path,
       add: (a, b) => ({ ...a, views: a.views + b.views, visitors: a.visitors + b.visitors }),
       rank: (row) => row.views,
+      tieBreak: (row) => row.visitors,
       // Deepened only when a later cut on another measure still has to happen.
       // A `views` sort takes the caller's own limit here, so its statement, its
       // row count and its answer are byte-identical to the pre-D-E2 read.
@@ -1486,6 +1487,7 @@ export class AnalyticsService {
         [row.referrer_domain, row.utm_source, row.utm_medium, row.utm_campaign].join('\u0000'),
       add: (a, b) => ({ ...a, views: a.views + b.views, visitors: a.visitors + b.visitors }),
       rank: (row) => row.views,
+      tieBreak: (row) => row.visitors,
       limit: byChannel ? rows.length + imported.length : limit,
     }) as Schemas['SourceRow'][]
     if (!byChannel) return { meta, items }
@@ -1633,6 +1635,7 @@ export class AnalyticsService {
       keyOf: (row) => `${row.country}\u0000${row.city}`,
       add: (a, b) => ({ ...a, views: a.views + b.views, visitors: a.visitors + b.visitors }),
       rank: (row) => row.views,
+      tieBreak: (row) => row.visitors,
       limit,
     }) as DomainGeographyRow[]
   }
@@ -1651,6 +1654,7 @@ export class AnalyticsService {
         keyOf: (row) => [row.device_type, row.browser, row.os].join('\u0000'),
         add: (a, b) => ({ ...a, views: a.views + b.views, visitors: a.visitors + b.visitors }),
         rank: (row) => row.views,
+        tieBreak: (row) => row.visitors,
         limit: req.limit,
       }) as Schemas['AnalyticsDevicesResponse']['items'],
     }
