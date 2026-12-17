@@ -22,6 +22,9 @@ Releases before 0.6.0 have their notes on the
   (**Replace signing secret**) without disconnecting. Before, a wrong secret
   could only be corrected by reconnecting, which mints a new webhook address.
   Polar's placeholder now shows its current `whsec_…` format.
+- Installation → **Serve from your own domain** uses the dashboard's standard
+  radio and selection colours for choosing between a custom subdomain and a
+  path, and for its platform pills, instead of the focus-ring blue.
 
 ### Changed
 
