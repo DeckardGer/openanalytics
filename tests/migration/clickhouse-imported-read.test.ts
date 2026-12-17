@@ -710,6 +710,36 @@ describeIfClickHouse('the imported read path', () => {
     expect(
       await read('visitor_search', { user_ids: ['user1'], live_identity_only: true }),
     ).toHaveLength(0)
+
+    // The same browser signs in live after the cut-over. An email search over
+    // a range spanning it must still not return the row: its activity includes
+    // imported anonymous history, which may be a shared browser's.
+    await client.insert({
+      table: 'events_raw',
+      format: 'JSONEachRow',
+      values: [
+        {
+          site_id: site,
+          event_id: randomUUID(),
+          type: 'identify',
+          name: '',
+          origin: 'live',
+          sdk: 'web',
+          anonymous_id: 'v_imported',
+          user_id: 'user1',
+          session_id: 'live-hint',
+          occurred_at: '2024-02-02 12:00:00.000',
+          properties: '{}',
+        },
+      ],
+    })
+    expect(
+      await read('visitor_search', {
+        to: '2024-03-01T00:00:00.000Z',
+        user_ids: ['user1'],
+        live_identity_only: true,
+      }),
+    ).toHaveLength(0)
   })
 
   describe('range totals', () => {

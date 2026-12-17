@@ -2822,6 +2822,10 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     ...(filtered ? ["  AND er.session_id != ''", '  AND own.selected = 1'] : []),
     'GROUP BY visitor',
     "HAVING ({kind:String} != 'identified' OR user_id != '')",
+    // An email search answers only for activity that is all live: a browser
+    // carrying imported anonymous history may be a shared one, so a live
+    // sign-in on it does not tie the searched address to that history.
+    '  AND ({live_identity_only:UInt8} = 0 OR imported = 0)',
     "  AND ({kind:String} != 'revenue' OR visitor IN (",
     indentSql(REVENUE_VISITOR_KEYS, '    '),
     // Through its identify() user only when it signed in as one: a shared

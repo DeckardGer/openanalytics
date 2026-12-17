@@ -667,10 +667,14 @@ Confirm you can retain visitor history under your privacy policy. The
 for individual lookups. Check provider guidance before a large migration.
 Use a credential with analytics access. Choose the site's **reporting
 timezone** to match DataFast, independently of the tracker settings. Start
-tracking before the first local midnight you want to keep from OpenAnalytics.
-For [anonymous visitor matching](#optional-anonymous-visitor-matching), start
-sending the optional signal while the trackers overlap.
-Wait until that midnight has passed. For example, to import January through
+tracking before the first local midnight you want to keep from OpenAnalytics,
+but no earlier than the UTC day before it: the cut-over can be at most one day
+after the UTC date of the site's first live event, so tracking started two or
+more days early makes the import refuse that cut-over (`too_late`). Keep
+DataFast installed after the cut-over too: most
+[anonymous visitor matching](#optional-anonymous-visitor-matching) signals
+arrive while both trackers run after it, and staging the same ZIP again picks
+them up. Wait until that midnight has passed. For example, to import January through
 June and keep live traffic starting July 1, use Node 24 and a private folder
 outside the checkout.
 
