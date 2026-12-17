@@ -17,6 +17,7 @@ import { useParams } from "next/navigation";
 import * as React from "react";
 import { Favicon } from "@/components/dashboard/site-favicon";
 import { anonName, anonNames } from "@/components/dashboard/anon-identity";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
 import { timeAgo, useClockBucket } from "@/components/dashboard/realtime-clock";
 import { RealtimeConnectionBanner } from "@/components/dashboard/realtime-status";
 import { JourneyEntryRow } from "@/components/dashboard/revenue-transactions";
@@ -607,71 +608,72 @@ export function RealtimeBoard() {
   const renderRow = (visitor: AnonVisitor) => {
     const revenue = revenueByHash.get(visitor.hash) ?? null;
     return (
-    <button
-      key={visitor.hash}
-      type="button"
-      onClick={() => setActiveHash(visitor.hash)}
-      className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      {/* online marker — transparent placeholder keeps offline rows aligned */}
-      <span
-        aria-hidden="true"
-        className={
-          "size-1.5 shrink-0 rounded-full " +
-          (visitor.online ? "bg-primary" : "bg-transparent")
-        }
-      />
-      <UserAvatar seed={visitor.hash} size={24} />
-      <span className="min-w-0 shrink-0 text-sm font-medium">
-        {visitor.name}
-      </span>
-      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
-        {visitor.events[0]?.path ??
-          visitor.currentPath ??
-          (visitor.pageviews !== null
-            ? `${visitor.pageviews} ${visitor.pageviews === 1 ? "page" : "pages"}`
-            : "")}
-      </span>
-      {/* a marker, not a column: the pill exists only on rows the wire gave
-          money to, so nothing shifts for anyone else. A `pageviews: 0` row
-          with a pill is the window rule working — their payment is inside
-          the window, their browsing is not. */}
-      {revenue !== null ? (
-        <Badge
-          className="shrink-0 tabular-nums"
-          icon={<CoinsDollarIcon />}
-          size="sm"
-          variant="success"
+      <HoverRow key={visitor.hash}>
+        <button
+          type="button"
+          onClick={() => setActiveHash(visitor.hash)}
+          className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {formatMoney(revenue.amount_minor, revenue.currency)}
-        </Badge>
-      ) : null}
-      <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">
-        {timeAgo(visitor.secondsAgo)}
-      </span>
-      <span className="flex items-center gap-1.5">
-        <MarkCircle className="size-6">
-          <FlagIcon code={visitor.country} className="size-4" />
-        </MarkCircle>
-        {visitor.browser !== null && (
-          <MarkCircle className="size-6">
-            <BrowserIcon family={visitor.browser} className="size-4" />
-          </MarkCircle>
-        )}
-        {/* OS carries the row's third mark; the device glyph only stands in
-            when the feed didn't record one */}
-        <MarkCircle className="size-6">
-          {visitor.os !== null ? (
-            <OSIcon family={visitor.os} className="size-4" />
-          ) : (
-            <DeviceGlyph
-              deviceType={visitor.deviceType}
-              className="size-4"
-            />
-          )}
-        </MarkCircle>
-      </span>
-    </button>
+          {/* online marker — transparent placeholder keeps offline rows aligned */}
+          <span
+            aria-hidden="true"
+            className={
+              "size-1.5 shrink-0 rounded-full " +
+              (visitor.online ? "bg-primary" : "bg-transparent")
+            }
+          />
+          <UserAvatar seed={visitor.hash} size={24} />
+          <span className="min-w-0 shrink-0 text-sm font-medium">
+            {visitor.name}
+          </span>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+            {visitor.events[0]?.path ??
+              visitor.currentPath ??
+              (visitor.pageviews !== null
+                ? `${visitor.pageviews} ${visitor.pageviews === 1 ? "page" : "pages"}`
+                : "")}
+          </span>
+          {/* a marker, not a column: the pill exists only on rows the wire gave
+              money to, so nothing shifts for anyone else. A `pageviews: 0` row
+              with a pill is the window rule working — their payment is inside
+              the window, their browsing is not. */}
+          {revenue !== null ? (
+            <Badge
+              className="shrink-0 tabular-nums"
+              icon={<CoinsDollarIcon />}
+              size="sm"
+              variant="success"
+            >
+              {formatMoney(revenue.amount_minor, revenue.currency)}
+            </Badge>
+          ) : null}
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">
+            {timeAgo(visitor.secondsAgo)}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <MarkCircle className="size-6">
+              <FlagIcon code={visitor.country} className="size-4" />
+            </MarkCircle>
+            {visitor.browser !== null && (
+              <MarkCircle className="size-6">
+                <BrowserIcon family={visitor.browser} className="size-4" />
+              </MarkCircle>
+            )}
+            {/* OS carries the row's third mark; the device glyph only stands in
+                when the feed didn't record one */}
+            <MarkCircle className="size-6">
+              {visitor.os !== null ? (
+                <OSIcon family={visitor.os} className="size-4" />
+              ) : (
+                <DeviceGlyph
+                  deviceType={visitor.deviceType}
+                  className="size-4"
+                />
+              )}
+            </MarkCircle>
+          </span>
+        </button>
+      </HoverRow>
     );
   };
 
@@ -1008,7 +1010,16 @@ export function RealtimeBoard() {
                     Online · {onlineCount}
                   </p>
                 ) : null}
-                {online.map(renderRow)}
+                {/* Online and Earlier are a list each, under the
+                    dashboard's one gliding highlight, in the grey the rows
+                    lit up in on their own: white would not show on the
+                    white page. */}
+                <HoverList
+                  className="[&>li>span]:rounded-[10px]"
+                  glideClassName="bg-accent/60"
+                >
+                  {online.map(renderRow)}
+                </HoverList>
                 {hiddenOnline > 0 ? (
                   // More people are here than the snapshot names individually
                   // (its `present` list is bounded at 50). No row can be drawn
@@ -1026,7 +1037,12 @@ export function RealtimeBoard() {
                     Earlier · last 24 hours
                   </p>
                 ) : null}
-                {earlier.map(renderRow)}
+                <HoverList
+                  className="[&>li>span]:rounded-[10px]"
+                  glideClassName="bg-accent/60"
+                >
+                  {earlier.map(renderRow)}
+                </HoverList>
               </div>
             )
           ) : null}
