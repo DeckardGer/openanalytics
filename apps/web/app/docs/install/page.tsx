@@ -111,9 +111,11 @@ export default function InstallOverviewPage() {
         <p>
           Content blockers stop requests to analytics hosts and to paths
           that look like tracking. To keep those visits, serve the script and
-          its requests from a path on your own site through a small proxy:{" "}
+          its requests from your own domain: a subdomain pointed at the
+          collector by DNS, or a path on your site through a small proxy.{" "}
           <DocLink slug="proxy">Serve OpenAnalytics through your own domain</DocLink>{" "}
-          has the code for Next.js, Cloudflare Workers, nginx and Caddy.
+          has both, with the proxy code for Next.js, Cloudflare Workers, nginx
+          and Caddy.
         </p>
       </DocSection>
 

@@ -106,6 +106,26 @@ records that were right. Verify it yourself and continue:
 dig +short app.<domain> A
 ```
 
+### A site's own subdomain for the tracker
+
+Settings › Installation can serve the tracker from a subdomain of a site's own
+domain (`o.example.com`) instead of `c.<domain>`. The name goes on the same
+`collector` row, **after** the existing domain, comma-separated:
+
+```
+https://c.<domain>,https://o.example.com
+```
+
+Keep `c.<domain>` first. Coolify sets `SERVICE_URL_COLLECTOR` from the first
+domain in the list (`applicationParser` in its source), and this compose file
+passes that on as the api's `COLLECTOR_BASE_URL` and the dashboard's
+`NEXT_PUBLIC_COLLECTOR_URL`; with the new name first, every snippet the
+dashboard prints would move to it. Redeploy afterwards. Coolify attaches the
+`oa-client-identity` middleware to the router of every domain on the row, so
+the new name gets the same header hygiene as the first. The site's DNS record
+must be DNS only (Cloudflare's grey cloud), or Traefik sees the CDN's address
+for every visitor and cannot get the certificate.
+
 ## 3. Environment variables
 
 **Environment Variables** in the left menu. Most of them are already filled:

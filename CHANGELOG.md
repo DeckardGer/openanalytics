@@ -12,6 +12,10 @@ Releases before 0.6.0 have their notes on the
 
 ### Added
 
+- [Serve the tracker from a subdomain](SELF-HOSTING.md#serving-the-tracker-through-a-sites-own-domain)
+  of your site, such as `o.example.com`, set up from Settings › Installation.
+  On Docker Compose, list the names in the new `OA_COLLECTOR_EXTRA_HOSTS`.
+
 - [Import a ZIP in the worker](SELF-HOSTING.md#import-history-from-datafast)
   without object storage. Review, publish and roll back from the command line or Settings.
 - [Import DataFast history](SELF-HOSTING.md#import-history-from-datafast) from a
