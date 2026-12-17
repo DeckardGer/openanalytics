@@ -29,7 +29,9 @@
 # container not starting is a legible failure; the alternative is not.
 set -eu
 
-APP_DIR=/repo/apps/web
+# Overridable so the substitution can be run against a stand-in build in a
+# test (tests/unit/web-entrypoint-origins.test.ts); the image never sets it.
+APP_DIR="${OA_WEB_APP_DIR:-/repo/apps/web}"
 STASH="$APP_DIR/.next-urls"
 SENTINEL_HOST='oa-runtime-url.invalid'
 
@@ -82,6 +84,12 @@ for name in NEXT_PUBLIC_API_URL NEXT_PUBLIC_REALTIME_URL NEXT_PUBLIC_COLLECTOR_U
 		;;
 	esac
 	eval "${name}_VALUE=\$value"
+	# The host name alone, for a placeholder the build printed without its
+	# scheme: the first-party proxy docs write the collector's host into nginx's
+	# `proxy_ssl_name` and `Host`. No port — `proxy_ssl_name` is the name the
+	# certificate is checked against.
+	host="${value#*://}"
+	eval "${name}_HOST=\${host%%:*}"
 done
 
 # The stash is written by the build. Its absence means this image was not built
@@ -95,12 +103,16 @@ fi
 count=0
 while IFS= read -r file; do
 	[ -n "$file" ] || continue
-	cp "$STASH/$file" "$file"
-	sed -i \
+	# Written from the stash rather than edited in place: the same on GNU,
+	# busybox and BSD sed, whose `-i` disagree.
+	sed \
 		-e "s|$(sentinel_for NEXT_PUBLIC_API_URL)|$NEXT_PUBLIC_API_URL_VALUE|g" \
 		-e "s|$(sentinel_for NEXT_PUBLIC_REALTIME_URL)|$NEXT_PUBLIC_REALTIME_URL_VALUE|g" \
 		-e "s|$(sentinel_for NEXT_PUBLIC_COLLECTOR_URL)|$NEXT_PUBLIC_COLLECTOR_URL_VALUE|g" \
-		"$file"
+		-e "s|api\.$SENTINEL_HOST|$NEXT_PUBLIC_API_URL_HOST|g" \
+		-e "s|rt\.$SENTINEL_HOST|$NEXT_PUBLIC_REALTIME_URL_HOST|g" \
+		-e "s|c\.$SENTINEL_HOST|$NEXT_PUBLIC_COLLECTOR_URL_HOST|g" \
+		"$STASH/$file" >"$file"
 	count=$((count + 1))
 done <"$STASH/FILES"
 

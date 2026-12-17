@@ -8,6 +8,21 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [0.12.1] - 2026-12-17
+
+**Upgrade notes:** none beyond 0.12.0's. Coming from before 0.12.0, take
+0.12.0's notes below and install this version instead: 0.12.0's dashboard
+image does not start.
+
+### Fixed
+
+- **The 0.12.0 dashboard image starts.** The published image is built against
+  placeholder origins and swaps this deployment's in at start. The
+  first-party proxy docs page also prints the collector's bare host, for
+  nginx's `proxy_ssl_name` and `Host`, and the swap only replaced whole
+  origins, so the image's own check found a placeholder left and refused to
+  start. Bare hosts are now swapped too, for the host name without its port.
+
 ## [0.12.0] - 2026-12-16
 
 The first release of `DeckardGer/openanalytics` on its own line: upstream
