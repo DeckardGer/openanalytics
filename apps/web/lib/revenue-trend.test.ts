@@ -39,3 +39,12 @@ it("keeps mock sales on the same grid as a rolling 24-hour chart", () => {
   vi.useRealTimers();
   expect(revenueTrend(trend).reduce((sum, p) => sum + p.net, 0)).toBe(summary.totals.net_minor);
 });
+
+it("asks for days over a month, as the overview chart does, and hours over a day", async () => {
+  // Left to the server, a 30-day read came back hourly: 720 hour buckets,
+  // labelled as times of day.
+  const { revenueReportResolution } = await import("./revenue-trend");
+  expect(revenueReportResolution({ from: "2026-11-17T16:00:00Z", to: "2026-12-17T16:00:00Z" })).toBe("day");
+  expect(revenueReportResolution({ from: "2026-12-16T12:18:00Z", to: "2026-12-17T12:18:00Z" })).toBe("hour");
+  expect(revenueReportResolution({ from: "2026-12-15T16:00:00Z", to: "2026-12-17T16:00:00Z" })).toBe("day");
+});

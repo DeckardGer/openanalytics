@@ -35,6 +35,18 @@ export function revenueTrend({ meta, series }: RevenueTimeseriesResponse) {
   return points;
 }
 
+/**
+ * The grain the revenue report asks for. Left to the server, a 30-day range
+ * came back hourly, 720 buckets labelled as times of day. The overview chart
+ * draws its sub-day intervals (today, yesterday, the last 24 hours) by the
+ * hour and everything longer by the day; this matches it. A day is 23 to 25
+ * hours across a clock change, so anything up to 26 hours is one day.
+ */
+export function revenueReportResolution(range: { from: string; to: string }): "hour" | "day" {
+  const span = Date.parse(range.to) - Date.parse(range.from);
+  return span <= 26 * HOUR ? "hour" : "day";
+}
+
 export function revenueDateFormat(timeZone: string, hourly: boolean) {
   const day = { day: "numeric", month: "short" } as const;
   const time = { hour: "numeric", minute: "2-digit" } as const;

@@ -21,7 +21,7 @@ import {
 } from "@/lib/api";
 import { formatMoney, formatMoneyCompact } from "@/lib/currencies";
 import { mockRevenueReport } from "@/lib/mock";
-import { revenueDateFormat, revenueTrend } from "@/lib/revenue-trend";
+import { revenueDateFormat, revenueReportResolution, revenueTrend } from "@/lib/revenue-trend";
 import { cn } from "@/lib/utils";
 
 const NET = "#296FF0";
@@ -40,7 +40,7 @@ export function RevenueOverview({ siteId }: { siteId: string }) {
       const options = { signal, ...(filtersParam !== undefined ? { filters: filtersParam } : {}) };
       return Promise.all([
         revenue.summary(siteId, range, { ...options, compare: true }),
-        revenue.timeseries(siteId, range, options),
+        revenue.timeseries(siteId, range, { ...options, resolution: revenueReportResolution(range) }),
       ]);
     },
     [siteId, range, rangePending, filtersParam]
