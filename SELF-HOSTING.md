@@ -779,7 +779,8 @@ It never requests visitor profiles or writes synthetic events.
 For payments use [Polar](#revenue-from-polar) separately. DataFast's revenue
 and payment aggregates would duplicate transactions and cannot link a payment
 to a live visit. If you need older orders, set the worker's
-`REVENUE_BACKFILL_DAYS` (default 90) before connecting Polar. The analytics
+`REVENUE_BACKFILL_DAYS` (default 90; `OA_REVENUE_BACKFILL_DAYS` on the
+Coolify blueprint) before connecting Polar. The analytics
 cutover does not restrict revenue sync.
 
 ---

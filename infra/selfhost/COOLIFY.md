@@ -147,6 +147,9 @@ default `2`) and the per-read ClickHouse ceilings
 (`600000000` bytes) and `OA_CLICKHOUSE_READ_SPILL_BYTES` (`250000000`), which
 are sized for the 2 GB ClickHouse container and worth raising only with it;
 see "What they cost" under Visitor search and profiles in SELF-HOSTING.md.
+`OA_REVENUE_BACKFILL_DAYS` (default `90`) is how far back the worker fetches
+orders when a Polar account is connected; set it before connecting, or
+disconnect and reconnect to walk the history again.
 Email alerts need
 the mail relay above; without one, Telegram and webhook alerts still go out and
 email alerts are recorded as failed, never as sent.

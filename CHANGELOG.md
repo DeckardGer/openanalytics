@@ -16,6 +16,9 @@ Releases before 0.6.0 have their notes on the
   without object storage. Review, publish and roll back from the command line or Settings.
 - [Import DataFast history](SELF-HOSTING.md#import-history-from-datafast) from a
   local export, choose the first live day and see published history in All time.
+- `OA_REVENUE_BACKFILL_DAYS` on the Coolify blueprint sets how far back a newly
+  connected Polar account's orders are fetched (default 90 days). The worker
+  read `REVENUE_BACKFILL_DAYS` already; the blueprint never passed it.
 
 ## [0.12.1] - 2026-12-17
 

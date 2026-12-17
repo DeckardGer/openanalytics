@@ -736,6 +736,9 @@ services:
       ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS: ${OA_ALERTS_WEBHOOK_ALLOW_PRIVATE_NETWORKS:-false}
       # Alerts link to the dashboard with it (the api's APP_BASE_URL).
       APP_BASE_URL: ${SERVICE_URL_WEB}
+      # How many days of orders a newly connected Polar account is walked back
+      # over. Read on connect: set it first, or reconnect to walk again.
+      REVENUE_BACKFILL_DAYS: ${OA_REVENUE_BACKFILL_DAYS:-90}
       ANONYMOUS_IDENTITY_SECRET: ${SERVICE_BASE64_64_ANONIDENTITY}
       ANONYMOUS_IDENTITY_KEY_VERSION: 1
       # A path rather than the value: no Coolify generator makes the 32 bytes
