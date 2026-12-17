@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ROUTE_SETTLE_MS } from '../../apps/tracker/src/constants.ts'
 import { resetBrowser } from './harness.ts'
 
 /**
@@ -63,6 +64,13 @@ async function boot(): Promise<void> {
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
+/**
+ * An SPA route-change pageview — and the config revalidation behind it — waits
+ * `ROUTE_SETTLE_MS` for the new route's title, on the bundle's real timers.
+ */
+const routeSettled = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ROUTE_SETTLE_MS + 10))
+
 const batches = (): { url: string }[] =>
   sent.filter((request) => request.url.endsWith('/v1/events'))
 
@@ -109,7 +117,7 @@ describe('boot on a host the allowlist excludes (ADR-0081 D1)', () => {
     // A route change re-applies configuration (ADR-0034 D4). The patch is
     // applied again; the line is not written again.
     window.history.pushState(null, '', '/pricing/teams')
-    await settle()
+    await routeSettled()
 
     expect(warn).toHaveBeenCalledTimes(1)
     expect(batches()).toHaveLength(1)
@@ -126,7 +134,7 @@ describe('boot on a host the allowlist excludes (ADR-0081 D1)', () => {
     expect(warn).not.toHaveBeenCalled()
 
     window.history.pushState(null, '', '/pricing/teams')
-    await settle()
+    await routeSettled()
 
     expect(batches()).toHaveLength(2)
   })
@@ -156,7 +164,7 @@ describe('boot on a host the allowlist excludes (ADR-0081 D1)', () => {
     expect(warn).not.toHaveBeenCalled()
 
     window.history.pushState(null, '', '/pricing/teams')
-    await settle()
+    await routeSettled()
 
     expect(batches()).toHaveLength(2)
   })

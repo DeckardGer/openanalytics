@@ -8,6 +8,19 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- **SPA pageviews carry their own page's title.** After an in-app navigation
+  the tracker recorded the new URL with the previous page's `document.title`,
+  because a router sets the title only after it renders the new route. A
+  route-change pageview now takes the URL and time at the route change and
+  reads the title 500 ms later. A page left sooner — the next navigation, a
+  redirect, `pagehide`, the tab hidden — is still recorded with its own URL
+  straight away, with its title only if it had set one by then. Full page
+  loads are unchanged.
+
 ## [0.13.1] - 2026-12-17
 
 **Upgrade notes:** no migrations. If your Polar webhook was created with API

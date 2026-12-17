@@ -58,6 +58,8 @@ describe('tracker performance budget', () => {
       window.history.pushState(null, '', `/route-${index}`)
     }
 
+    harness.runTimers()
+
     window.addEventListener = original
     expect(added).toHaveLength(0)
     expect(harness.eventsOfType('page_view')).toHaveLength(21)

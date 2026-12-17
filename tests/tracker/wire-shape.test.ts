@@ -51,6 +51,7 @@ describe('the keys on the wire', () => {
   it('a pageview after a route change carries the previous page as referrer', () => {
     harness = createHarness()
     window.history.pushState(null, '', '/next')
+    harness.runTimers()
     const pageview = harness.eventsOfType('page_view').at(-1)
     expect(keysOf(pageview)).toEqual([...EVENT_BASE, 'referrer'])
   })

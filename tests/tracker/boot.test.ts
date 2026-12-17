@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { runInThisContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONFIG_CACHE_TTL_MS } from '../../apps/tracker/src/config.ts'
+import { ROUTE_SETTLE_MS } from '../../apps/tracker/src/constants.ts'
 import type { Tracker } from '../../apps/tracker/src/core.ts'
 import { INGEST_CONTENT_TYPE } from '../../apps/tracker/src/transport.ts'
 import { resetBrowser } from './harness.ts'
@@ -145,6 +146,13 @@ const eventTypes = (request: Sent): string[] => {
 /** A failed send only reaches the retry queue after its response resolves. */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
+/**
+ * An SPA route-change pageview — and the config revalidation behind it — waits
+ * `ROUTE_SETTLE_MS` for the new route's title, on the bundle's real timers.
+ */
+const routeSettled = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ROUTE_SETTLE_MS + 10))
+
 beforeEach(() => {
   resetBrowser()
   sent = []
@@ -256,14 +264,14 @@ describe('tracker boot path', () => {
     // Inside the TTL a route change costs nothing: the cache answers without
     // touching the network, which is what makes this affordable at all.
     window.history.pushState({}, '', '/inside-the-ttl')
-    await settle()
+    await routeSettled()
     expect(configRequests()).toHaveLength(1)
 
     // Past it, the next route change revalidates. In production that request is
     // conditional and the common answer is a bodyless 304.
     clock.mockReturnValue(startedAt + CONFIG_CACHE_TTL_MS + 1)
     window.history.pushState({}, '', '/past-the-ttl')
-    await settle()
+    await routeSettled()
     expect(configRequests()).toHaveLength(2)
 
     clock.mockRestore()
@@ -423,6 +431,7 @@ describe('checkout consent in the minified browser bundle', () => {
     const tracker = bootBundle(explicit)
     const ref = tracker.checkoutRef()
     window.history.pushState(null, '', '/account')
+    await routeSettled()
     tracker.consent('granted')
     await settle()
     // A reference is stable for the page, even when its first use made it
@@ -447,6 +456,7 @@ describe('checkout consent in the minified browser bundle', () => {
       expect(conversions()).toEqual([])
       window.history.pushState(null, '', '/account')
       window.history.pushState(null, '', confirmation)
+      await routeSettled()
       expect(conversions()).toMatchObject([{ name: 'oa:purchase', properties: { order_id: id } }])
     },
   )
@@ -459,6 +469,7 @@ describe('checkout consent in the minified browser bundle', () => {
       const ref = tracker.checkoutRef()
       tracker.consent(state)
       window.history.pushState(null, '', '/account')
+      await routeSettled()
       tracker.consent('granted')
       await settle()
       expect(tracker.checkoutRef()).toBe(ref)
@@ -472,6 +483,7 @@ describe('checkout consent in the minified browser bundle', () => {
     tracker.applyConfig({ disabled: true })
     tracker.checkoutRef()
     window.history.pushState(null, '', '/account')
+    await routeSettled()
     // The initial config re-enables collection and turns attribution on.
     await settle()
     tracker.flush()
@@ -486,8 +498,10 @@ describe('checkout consent in the minified browser bundle', () => {
     expect(conversions()).toHaveLength(1)
     tracker.consent('denied')
     window.history.pushState(null, '', '/account')
+    await routeSettled()
     tracker.consent('granted')
     window.history.pushState(null, '', confirmation)
+    await routeSettled()
     expect(conversions()).toHaveLength(1)
   })
 })
