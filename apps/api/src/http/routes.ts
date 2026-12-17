@@ -65,6 +65,7 @@ import {
   updatePublicDashboardSettings,
   updateSiteSettings,
   upsertSiteIngestSettings,
+  writeAudit,
   type ApiKeySummary,
   type ApiKeyType,
   type Database,
@@ -107,6 +108,7 @@ import { createAssistantClientResolver } from './assistant-provider.ts'
 import { requireCapability, siteMembership, type ApiVariables } from './middleware.ts'
 import { createSiteToApiError, ownershipToApiError } from './ownership-errors.ts'
 import { principalAuth } from './grant-arm.ts'
+import { mountCustomerEmailRoutes } from './customer-emails.ts'
 import type { CredentialUseRecorder } from './credential-events.ts'
 import type { SiteCardStatsReader, SiteCardSubject } from '../analytics/site-cards.ts'
 import type { ApiCloudExtension } from '../cloud-extension.ts'
@@ -1598,7 +1600,9 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
    * `site:settings` (owner + admin), matching `PATCH /v1/sites/:site_id`: this
    * is the same class of administrative act as replacing the origin allowlist —
    * it configures how the site is measured, exposes no customer data and is not
-   * destructive. Reading is gated the same way rather than left to any member,
+   * destructive. (`customer_emails` is the exception in kind: turning it on
+   * starts keeping people's addresses. It stays with the same two roles, which
+   * are also the two that may then see them, and a change to it is audited.) Reading is gated the same way rather than left to any member,
    * because the read is the write's own form state and a viewer has nothing to
    * do with it.
    *
@@ -1623,6 +1627,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
     features: { ...result.settings.features },
     visitor_identity: result.settings.visitorIdentity,
     attributed_revenue: result.settings.attributedRevenue,
+    customer_emails: result.settings.customerEmails,
     exclusions: {
       ip_ranges: [...result.exclusions.ipRanges],
       paths: [...result.exclusions.paths],
@@ -1695,9 +1700,34 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
         )
       }
 
+      // Customer emails is the one setting here that decides whether personal
+      // data is kept, so a change to it is audited: who started or stopped
+      // keeping addresses, and when. Read before the write, so a save that
+      // repeats the stored value records nothing.
+      const customerEmailsBefore =
+        normalized.patch.customerEmails === undefined
+          ? undefined
+          : (await readSiteIngestSettings(db, siteId))?.settings.customerEmails
+
       // The bump is inside this call, in the same transaction as the write
       // (ADR-0008). Nothing here has to remember it, which is the point.
       await upsertSiteIngestSettings(db, { siteId, ...normalized.patch })
+
+      if (
+        normalized.patch.customerEmails !== undefined &&
+        normalized.patch.customerEmails !== customerEmailsBefore
+      ) {
+        await writeAudit(db, {
+          action: normalized.patch.customerEmails
+            ? 'site.customer_emails_enabled'
+            : 'site.customer_emails_disabled',
+          actorUserId: c.get('user').id,
+          siteId,
+          targetType: 'site',
+          targetId: siteId,
+          requestId: c.get('requestId') ?? null,
+        })
+      }
 
       const current = await readSiteIngestSettings(db, siteId)
       if (!current) throw new ApiError('SITE_NOT_FOUND', 'No such site')
@@ -1706,6 +1736,10 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
       )
     },
   )
+
+  // Customer emails: whether the site keeps addresses, how many, and the
+  // owner's delete (`./customer-emails.ts`).
+  mountCustomerEmailRoutes(authed, db)
 
   // Public-dashboard sharing config. Reading the settings is any member's right;
   // changing them mints/rotates a public share credential and exposes analytics

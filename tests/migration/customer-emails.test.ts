@@ -328,6 +328,10 @@ describeIfPostgres('customer emails (migration 0064)', () => {
     expect(await search('%')).toEqual([])
     expect(await search('a!b')).toEqual([])
     expect(await search('nobody@')).toEqual([])
+    // Narrowed to the people identify() named, when asked.
+    expect(
+      await searchIdentityEmails(db, { siteId, term: 'ada@', limit: 10, kind: 'user' }),
+    ).toEqual([{ kind: 'user', identityHash: hashes[0] }])
     // One more than asked, so the caller can tell there is more.
     expect(await search('example', 2)).toHaveLength(3)
   })

@@ -191,7 +191,13 @@ export interface IdentityEmailMatch {
  */
 export async function searchIdentityEmails(
   db: Executor,
-  input: { readonly siteId: string; readonly term: string; readonly limit: number },
+  input: {
+    readonly siteId: string
+    readonly term: string
+    readonly limit: number
+    /** Only identities of this kind. Absent: both. */
+    readonly kind?: IdentityEmailKind
+  },
 ): Promise<IdentityEmailMatch[]> {
   const pattern = `%${input.term.replace(/[!%_]/g, (char) => `!${char}`)}%`
   const result = await withoutParameters('search', () =>
@@ -200,6 +206,7 @@ export async function searchIdentityEmails(
       FROM identity_emails
      WHERE site_id = ${input.siteId}
        AND email LIKE ${pattern} ESCAPE '!'
+       AND (${input.kind ?? null}::text IS NULL OR kind = ${input.kind ?? null})
      ORDER BY last_seen_at DESC, identity_hash
      LIMIT ${input.limit + 1}
   `),

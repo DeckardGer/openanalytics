@@ -494,7 +494,7 @@ describe('visitor search on the dashboard', () => {
     const { app } = buildApp()
     for (const body of [
       { user_id: RAW_USER_ID, visitor: 'v_cookie123' },
-      { email: RAW_USER_ID },
+      { name: RAW_USER_ID },
       { days: 93 },
       { kind: 'everyone' },
       { visitor: 'v_' },

@@ -155,6 +155,8 @@ const SUBJECT_ONLY: Readonly<Record<string, Record<string, unknown>>> = {
   'analytics.visitor_payments': { keys: ['v1', 'uh1'] },
   'analytics.visitor_subscriptions': { keys: ['v1', 'uh1'] },
   'analytics.revenue_transaction_journey': { object_id: 'ch_1' },
+  // Who paid, for a page of transactions: named by their object ids, no range.
+  'analytics.revenue_transaction_identities': { object_ids: ['ch_1', 'ch_2'] },
   // Google Search Console (ClickHouse 0032): Pacific days, not instants, and
   // the connection's property. The comparison read names its keys.
   'analytics.search_console_totals': {
