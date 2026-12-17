@@ -502,6 +502,23 @@ export {
 } from './repositories/mentions.ts'
 
 export {
+  CustomerEmailStoreError,
+  countSiteIdentityEmails,
+  deleteSiteIdentityEmails,
+  drainRevenueCustomerEmailInbox,
+  findIdentityEmails,
+  queueRevenueCustomerContacts,
+  queueRevenueCustomerEmail,
+  queueRevenueCustomerEmails,
+  searchIdentityEmails,
+  upsertIdentityEmails,
+  type IdentityEmailInput,
+  type IdentityEmailMatch,
+  type QueuedRevenueCustomerEmail,
+  type RevenueCustomerEmailInput,
+} from './repositories/customer-emails.ts'
+
+export {
   createChartNote,
   deleteChartNote,
   listChartNotes,

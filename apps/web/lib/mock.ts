@@ -874,6 +874,7 @@ export function mockIngestSettings(): SiteIngestSettings {
     },
     visitor_identity: "cookieless",
     attributed_revenue: false,
+    customer_emails: true,
     exclusions: {
       ip_ranges: ["203.0.113.0/24", "2001:db8:85a3::/48"],
       paths: ["/admin/*", "/preview"],
@@ -1041,6 +1042,8 @@ export function mockPayingVisitors(): RecentVisitor[] {
   return [
     {
       visitor: "v_mock_payer_one",
+      // An owner on a site with customer emails on sees who paid.
+      email: "lena@example.com",
       country: "DE",
       device_type: "desktop",
       browser: "chrome",
@@ -1103,8 +1106,17 @@ const mockSale = (
  * otherwise, and one that matched no visitor.
  */
 const MOCK_SALES: RevenueTransaction[] = [
-  mockSale(1, 28, 10, 4_900, { purchase_kind: "renewal", visitor: "v_mock_payer_one" }),
-  mockSale(2, 22, 13, 19_900, { product_name: "Team", visitor: "v_mock_payer_two" }),
+  mockSale(1, 28, 10, 4_900, {
+    purchase_kind: "renewal",
+    visitor: "v_mock_payer_one",
+    // Customer emails on, and the viewer an owner: who paid.
+    email: "lena@example.com",
+  }),
+  mockSale(2, 22, 13, 19_900, {
+    product_name: "Team",
+    visitor: "v_mock_payer_two",
+    email: "billing@example.org",
+  }),
   // An upgrade the same day: new and recurring revenue in one bar.
   mockSale(8, 22, 9, 10_000, { purchase_kind: "plan_change", product_name: "Team" }),
   mockSale(3, 21, 19, 4_900, { visitor: "v_mock_buyer_june21_a" }),

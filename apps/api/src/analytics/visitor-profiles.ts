@@ -9,6 +9,9 @@ import {
 } from '@openanalytics/contracts'
 import {
   classifyChannel,
+  CUSTOMER_EMAIL_SEARCH_MAX_LENGTH,
+  CUSTOMER_EMAIL_SEARCH_MIN_LENGTH,
+  normalizeCustomerEmailSearch,
   propertiesForOutput,
   STABLE_VISITOR_PREFIX,
   type AnalyticsFilter,
@@ -17,6 +20,7 @@ import {
 } from '@openanalytics/domain'
 import { reconstructedTraffic, type AnalyticsGateway } from '../gateway-client.ts'
 import { identifyLookupUnavailable, type IdentifyHasher } from '../identify-lookup.ts'
+import { EMAIL_SEARCH_MAX_USERS, type CustomerEmailDirectory } from './customer-emails.ts'
 import { purchaseKindOrNull } from './subscriptions.ts'
 
 /**
@@ -39,6 +43,11 @@ import { purchaseKindOrNull } from './subscriptions.ts'
  *   address), not a person. A profile never expands through such an id, and
  *   never folds one account's money into it — unless it was opened from a
  *   user-id search, whose rows carry an identity context naming the user.
+ * - **who sees an email address.** A read is handed a `CustomerEmailDirectory`
+ *   only when its caller may see addresses (`./customer-emails.ts`); without
+ *   one nothing is joined, and a search by address is refused. The address
+ *   follows the same rule as the money: it is the searched user's, or the
+ *   id's only user, never the latest sign-in of a shared id.
  * - **what of an event is shown.** Every property bag goes through the one
  *   output policy (`propertiesForOutput`): linking hints such as `order_id`
  *   and checkout references are never returned, and an event definition's
@@ -103,6 +112,10 @@ export interface VisitorSearchInput {
   readonly kind: VisitorSearchKind
   /** The site's own user id, raw. Hashed here and dropped. */
   readonly userId?: string | undefined
+  /** An address or part of one, normalized. Resolved to hashes here and dropped. */
+  readonly email?: string | undefined
+  /** Present only for a caller who may see addresses. */
+  readonly emails?: CustomerEmailDirectory | undefined
   readonly visitor?: string | undefined
   readonly filters: readonly AnalyticsFilter[]
   readonly cursor?: string | undefined
@@ -124,6 +137,8 @@ export interface VisitorProfileInput {
   readonly includeRevenue: boolean
   /** Payments and subscriptions — the dashboard's, never `/v1/read`'s. */
   readonly includeMoneyRows: boolean
+  /** Present only for a caller who may see addresses. */
+  readonly emails?: CustomerEmailDirectory | undefined
 }
 
 // ---- Parsing -------------------------------------------------------------
@@ -154,6 +169,7 @@ export function parseProfileDays(raw: string | undefined): number {
 /** The search body, validated field by field. Unknown fields are refused. */
 export interface ParsedSearchBody {
   readonly userId?: string
+  readonly email?: string
   readonly visitor?: string
   readonly kind: VisitorSearchKind
   readonly days: number
@@ -163,16 +179,25 @@ export interface ParsedSearchBody {
 }
 
 const SEARCH_FIELDS = new Set(['user_id', 'visitor', 'kind', 'days', 'filters', 'cursor', 'limit'])
+/** The dashboard's: a search by email address does not exist on `/v1/read`. */
+const DASHBOARD_SEARCH_FIELDS = new Set([...SEARCH_FIELDS, 'email'])
 
-export function parseSearchBody(body: unknown): ParsedSearchBody {
+export function parseSearchBody(
+  body: unknown,
+  options: { readonly allowEmail?: boolean } = {},
+): ParsedSearchBody {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     throw invalid('(root)', 'the body must be a JSON object')
   }
   const record = body as Record<string, unknown>
+  // `email` is a field only where it may be searched. Anywhere else it is an
+  // unknown key and is refused as one, so an API key or an agent cannot probe
+  // for it.
+  const fields = options.allowEmail === true ? DASHBOARD_SEARCH_FIELDS : SEARCH_FIELDS
   // Never the field's name: an unknown key is caller input like any value, and
   // a client that put an address where a key goes would find it in our logs.
-  if (Object.keys(record).some((key) => !SEARCH_FIELDS.has(key))) {
-    throw invalid('(root)', `the body may carry only ${[...SEARCH_FIELDS].join(', ')}`)
+  if (Object.keys(record).some((key) => !fields.has(key))) {
+    throw invalid('(root)', `the body may carry only ${[...fields].join(', ')}`)
   }
   /** Trimmed first, then measured: padding never turns a value into another. */
   const optionalString = (key: string, min: number, max: number): string | undefined => {
@@ -196,8 +221,25 @@ export function parseSearchBody(body: unknown): ParsedSearchBody {
 
   const userId = optionalString('user_id', 1, VISITOR_USER_ID_MAX_LENGTH)
   const visitor = optionalString('visitor', 6, 128)
-  if (userId !== undefined && visitor !== undefined) {
-    throw invalid('user_id', 'search by user_id or by visitor, not both')
+  let email: string | undefined
+  if (record['email'] !== undefined) {
+    const term = normalizeCustomerEmailSearch(record['email'])
+    if (term === null) {
+      // Never the value itself: it is somebody's address, or the start of one.
+      throw invalid(
+        'email',
+        `email must be ${CUSTOMER_EMAIL_SEARCH_MIN_LENGTH}–${CUSTOMER_EMAIL_SEARCH_MAX_LENGTH} characters with no spaces`,
+      )
+    }
+    email = term
+  }
+  if ([userId, visitor, email].filter((value) => value !== undefined).length > 1) {
+    throw invalid(
+      userId !== undefined ? 'user_id' : 'email',
+      options.allowEmail === true
+        ? 'search by user_id, by email or by visitor, only one of them'
+        : 'search by user_id or by visitor, not both',
+    )
   }
   const kindRaw = record['kind'] ?? 'recent'
   if (kindRaw !== 'recent' && kindRaw !== 'identified' && kindRaw !== 'revenue') {
@@ -207,6 +249,7 @@ export function parseSearchBody(body: unknown): ParsedSearchBody {
   const cursor = optionalString('cursor', 1, 512)
   return {
     ...(userId === undefined ? {} : { userId }),
+    ...(email === undefined ? {} : { email }),
     ...(visitor === undefined ? {} : { visitor }),
     kind: kindRaw,
     days: integer('days', 1, VISITOR_SEARCH_MAX_DAYS, VISITOR_SEARCH_DEFAULT_DAYS),
@@ -331,14 +374,36 @@ export async function searchVisitors(
     if (deps.identifyHasher === undefined) throw identifyLookupUnavailable()
     userIds = [await deps.identifyHasher.hash(req.siteId, req.userId)]
   }
-
   const range = { from: req.from, to: req.to }
+  if (req.email !== undefined) {
+    if (req.emails === undefined) {
+      // One answer for a viewer and for a site with the setting off, and never
+      // the term: it is somebody's address.
+      throw new ApiError(
+        'FORBIDDEN',
+        'Searching by email is available to an owner or admin of a site with customer emails on',
+      )
+    }
+    // Resolved in Postgres, where the addresses are. Only the hashes go on.
+    userIds = await req.emails.searchUsers(req.siteId, req.email, EMAIL_SEARCH_MAX_USERS)
+    if (userIds.length === 0) {
+      // Nobody matched, so there is nobody to list. An empty `user_ids` means
+      // "no user filter" to the gateway, which would browse everyone.
+      return {
+        meta: meta(range, await deps.freshness(req.siteId, req.cacheEpoch), false, deps.now()),
+        items: [],
+        next_cursor: null,
+      }
+    }
+  }
+
   const filtered = req.filters.length > 0
   const params: Record<string, unknown> = {
     site_id: req.siteId,
     ...range,
     kind: req.kind,
     user_ids: userIds,
+    ...(req.email !== undefined && { live_identity_only: true }),
     visitor_prefix: req.visitor ?? '',
     ...(cursor === null
       ? {}
@@ -358,21 +423,44 @@ export async function searchVisitors(
     deps.freshness(req.siteId, req.cacheEpoch),
   ])
   const rows = result.rows
-  // A user-id search names the user every row is about; each row carries that
-  // as an opaque context to open it with. No other search names anyone.
-  const searchedHash = userIds[0]
-  const context = searchedHash === undefined ? null : identityContextOf(searchedHash)
+  // A search by user id or by email names the user a row is about; the row
+  // carries that as an opaque context to open it with. No other search names
+  // anyone.
+  const searched = new Set(userIds)
 
   /**
-   * The identify() hash whose money a row's marker may include: the searched
-   * user's, or else the row's own — but only when the row signed in as one
-   * user. A shared id's latest sign-in is not who the id is.
+   * The identify() hash a row stands for, whose money its marker may include
+   * and whose address it may show: the searched user's, or else the row's
+   * own — but only when the row signed in as one user. A shared id's latest
+   * sign-in is not who the id is.
+   *
+   * A search that named several users (an email search can) knows which of
+   * them a row is only when the row's latest sign-in is one of them.
    */
   const userKeyOf = (row: Record<string, unknown>): string | undefined => {
-    if (searchedHash !== undefined) return searchedHash
     const userId = str(row['user_id'])
+    if (searched.size === 1) return userIds[0]
+    if (searched.size > 1) return searched.has(userId) ? userId : undefined
     return userId !== '' && num(row['user_hashes']) <= 1 ? userId : undefined
   }
+  const contextOf = (row: Record<string, unknown>): string | null => {
+    const key = searched.size === 0 ? undefined : userKeyOf(row)
+    return key === undefined ? null : identityContextOf(key)
+  }
+
+  // DataFast reports one account per browser even if it was shared. A
+  // synthetic identify can link a profile, but cannot attest to its owner.
+  const emailKeyOf = (row: Record<string, unknown>) =>
+    num(row['imported']) === 0 ? userKeyOf(row) : undefined
+  // Addresses, for this page's users only, and only for a caller who may see
+  // them: without a directory nothing is read.
+  const addresses =
+    req.emails === undefined
+      ? new Map<string, string>()
+      : await req.emails.users(
+          req.siteId,
+          rows.flatMap((row) => emailKeyOf(row) ?? []),
+        )
 
   // Lifetime markers for this page only: its ids and their identify() folds.
   const markers = new Map<string, Schemas['VisitorRevenue']>()
@@ -414,9 +502,12 @@ export async function searchVisitors(
       sessions: num(row['sessions']),
       events: num(row['events']),
       conversions: num(row['conversions']),
-      identity_context: context,
+      identity_context: contextOf(row),
     }
     const userKey = userKeyOf(row)
+    const emailKey = emailKeyOf(row)
+    const email = emailKey === undefined ? undefined : addresses.get(emailKey)
+    if (email !== undefined) item.email = email
     const revenue = sumMarkers([
       markers.get(visitor),
       userKey === undefined ? undefined : markers.get(userKey),
@@ -631,7 +722,7 @@ export async function visitorProfile(
   const moneyKeys = { site_id: req.siteId, keys }
   const query = (operation: string, params: Record<string, unknown>) =>
     deps.gateway.query<Record<string, unknown>>(operation, params, scope)
-  const [summary, timeline, lifetime, payments, subscriptions] = await Promise.all([
+  const [summary, timeline, lifetime, payments, subscriptions, addresses] = await Promise.all([
     query('analytics.visitor_profile', set),
     query('analytics.visitor_timeline', set),
     req.includeRevenue
@@ -642,6 +733,13 @@ export async function visitorProfile(
       : Promise.resolve(null),
     req.includeRevenue && req.includeMoneyRows
       ? query('analytics.visitor_subscriptions', moneyKeys)
+      : Promise.resolve(null),
+    // The address of the user the profile follows, and of nobody when it
+    // follows none: a shared id is not one person and shows no one's.
+    req.emails !== undefined &&
+    followed !== undefined &&
+    !identity.rows.some((row) => num(row['imported']) === 1 && ids.includes(str(row['visitor'])))
+      ? req.emails.users(req.siteId, [followed])
       : Promise.resolve(null),
   ])
 
@@ -700,6 +798,9 @@ export async function visitorProfile(
     goals: goalsOf(timeline.rows),
     truncation,
   }
+
+  const email = followed === undefined ? undefined : addresses?.get(followed)
+  if (email !== undefined) response.identity.email = email
 
   if (lifetime !== null) {
     // The lifetime read's totals, one row per key: every eligible, converted

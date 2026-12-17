@@ -8997,6 +8997,12 @@ export interface paths {
          *
          *     **Finding someone.** At most one of:
          *
+         *     - `email` — an email address or part of one, for an owner or an admin
+         *       of a site with `customer_emails` on. Matches the addresses the site
+         *       keeps for its identified visitors and returns every anonymous id
+         *       that identified as one of those people in the range (the 50 most
+         *       recently seen people, when more match). `403` for anyone else and
+         *       for a site with the setting off.
          *     - `user_id` — the site's own identifier for a person, exactly as the
          *       site passed it to `identify()`. It is hashed with the same site-scoped
          *       derivation the collector stored it under, and only the hash is ever
@@ -9756,7 +9762,8 @@ export interface paths {
          * What the site's browsers are configured to do (owner or admin).
          * @description The stored half of `GET /v1/tracker/config`: the site timezone, the
          *     query keys stripped in the browser, the heatmap sampling fraction, the
-         *     realtime interval, the signal feature flags, `visitor_identity` and `attributed_revenue`.
+         *     realtime interval, the signal feature flags, `visitor_identity`,
+         *     `attributed_revenue` and `customer_emails`.
          *
          *     It also carries the site's server-side `exclusions`, which are never
          *     part of the tracker config: the collector reads them, no browser does.
@@ -9798,6 +9805,47 @@ export interface paths {
          *     `exclusions.ip_ranges.2`.
          */
         patch: operations["updateSiteIngestSettings"];
+        trace?: never;
+    };
+    "/v1/sites/{site_id}/customer-emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether the site keeps customer emails, and how many (owner or admin).
+         * @description The state behind the "Show customer emails" setting: whether it is on
+         *     and how many identities the site holds an address for. No address is
+         *     returned here.
+         *
+         *     Session only, like the setting itself.
+         */
+        get: operations["getSiteCustomerEmails"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete every email address the site has stored (owner or admin).
+         * @description Deletes every stored address of the site, and any a payment provider
+         *     sent that was still waiting to be filed. An `identify()` address that
+         *     was still on its way in when this was called is discarded by the
+         *     worker instead of filed, so it does not appear afterwards. Nothing
+         *     else changes: the visitors, their history and their payments stay,
+         *     under the same pseudonyms as before.
+         *
+         *     The setting is not changed. While `customer_emails` stays on, the next
+         *     `identify()` or payment event stores that person's address again; to
+         *     stop keeping addresses, turn the setting off first.
+         *
+         *     Not undoable.
+         */
+        delete: operations["deleteSiteCustomerEmails"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/sites/{site_id}/widgets": {
@@ -18452,6 +18500,13 @@ export interface components {
              *     visitor. Never the identify() hash.
              */
             visitor: string | null;
+            /**
+             * @description The buyer's address: the one kept for the site's own user when the
+             *     payment's customer carries the site's id for them, else the one the
+             *     payment provider sent for the customer. See `CustomerEmail` for who
+             *     is served it.
+             */
+            email?: components["schemas"]["CustomerEmail"];
         };
         /**
          * @description Which exact signal matched this transaction to a visitor (ADR-0033, D6),
@@ -18934,6 +18989,12 @@ export interface components {
              *     the customer's hashed user id is never a row identity here.
              */
             visitor: string;
+            /**
+             * @description The address kept for the user this visitor most recently
+             *     identified as in the window. See `CustomerEmail` for who is served
+             *     it.
+             */
+            email?: components["schemas"]["CustomerEmail"];
             /** @description Two-letter country code, or empty when geo is unknown. */
             country: string;
             device_type: string;
@@ -19009,8 +19070,40 @@ export interface components {
             revenue_events?: components["schemas"]["RevenueJourneyEntry"][];
         };
         /**
-         * @description At most one of `user_id` and `visitor`; neither browses. `kind`
-         *     narrows either. See `POST /v1/sites/{site_id}/analytics/visitors/search`.
+         * @description A person's email address, lowercased, as the site passed it to
+         *     `oa.identify(id, { email })` or as a payment provider sent it for a
+         *     customer. When the two differ for one person, the `identify()` address
+         *     is the one kept.
+         *
+         *     Served only when all of these hold, and absent (never null, never
+         *     empty) otherwise:
+         *
+         *     - the site has `customer_emails` on;
+         *     - the request is a dashboard session, not an API key, an OAuth grant,
+         *       the assistant or a public share;
+         *     - the caller is an owner or an admin of the site.
+         */
+        CustomerEmail: string;
+        CustomerEmailsStatus: {
+            /** @description The site's `customer_emails` setting. */
+            enabled: boolean;
+            /**
+             * @description How many identities the site holds an address for. Can be above
+             *     zero with `enabled` false: turning the setting off stops capture
+             *     and display, and deleting is its own action.
+             */
+            stored: number;
+        };
+        CustomerEmailsDeleted: {
+            /**
+             * @description How many stored addresses were deleted. Addresses that were still
+             *     waiting to be filed are discarded too and are not in this count.
+             */
+            deleted: number;
+        };
+        /**
+         * @description At most one of `user_id`, `email` and `visitor`; none browses. `kind`
+         *     narrows any. See `POST /v1/sites/{site_id}/analytics/visitors/search`.
          */
         VisitorSearchRequest: {
             /**
@@ -19021,6 +19114,15 @@ export interface components {
              *     logged or returned.
              */
             user_id?: string;
+            /**
+             * @description An email address, or any part of one (3 or more characters),
+             *     matched case-insensitively against the addresses the site keeps
+             *     for its identified visitors. Dashboard only, for an owner or an
+             *     admin of a site with `customer_emails` on: `403` otherwise, and
+             *     `400` on `/v1/read`. In the request body so that it is never in a
+             *     URL; never logged.
+             */
+            email?: string;
             /**
              * @description An anonymous visitor id, or its first 6 or more characters,
              *     counted after trimming surrounding whitespace.
@@ -19091,6 +19193,12 @@ export interface components {
              *     itself, raw or hashed, is never returned.
              */
             identified: boolean;
+            /**
+             * @description The address kept for this id's `identify()` user: the user only
+             *     when the id signed in as one (or the searched user, on a `user_id`
+             *     or `email` search). See `CustomerEmail` for who is served it.
+             */
+            email?: components["schemas"]["CustomerEmail"];
             /** @description Two-letter country code, or empty when geo is unknown. */
             country: string;
             device_type: string;
@@ -19130,6 +19238,12 @@ export interface components {
             id_kind: components["schemas"]["VisitorIdKind"];
             /** @description Whether any of the profile's ids called `identify()` in the range. */
             identified: boolean;
+            /**
+             * @description The address kept for the `identify()` user this profile follows.
+             *     Absent for an `ambiguous` id that no `context` named a user for.
+             *     See `CustomerEmail` for who is served it.
+             */
+            email?: components["schemas"]["CustomerEmail"];
             /**
              * @description The other anonymous ids the same `identify()` user was seen under in
              *     the range, newest first. Their activity is part of this profile.
@@ -19468,6 +19582,18 @@ export interface components {
              *     that comes with linking a visitor to an order is the site's.
              */
             attributed_revenue: boolean;
+            /**
+             * @description Whether this site keeps and shows identified people's email
+             *     addresses. Off by default. On, the address passed to
+             *     `oa.identify(id, { email })` and the customer address a payment
+             *     provider sends are stored, and an owner or an admin sees them in
+             *     the dashboard (`CustomerEmail`). Off, both are dropped on arrival
+             *     and none is shown; addresses stored earlier stay until
+             *     `DELETE /v1/sites/{site_id}/customer-emails` or the site's
+             *     deletion. Turning this on means storing personal data, which the
+             *     site's privacy notice has to say.
+             */
+            customer_emails: boolean;
             exclusions: components["schemas"]["IngestExclusions"];
             /**
              * @description Whether country exclusions can take effect on this install: `true`
@@ -19573,6 +19699,7 @@ export interface components {
             };
             visitor_identity?: components["schemas"]["VisitorIdentity"];
             attributed_revenue?: boolean;
+            customer_emails?: boolean;
             exclusions?: components["schemas"]["IngestExclusions"];
         };
         /** @description A site's public-dashboard sharing configuration (docs snapshot 02 §20). */
@@ -30930,6 +31057,56 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    getSiteCustomerEmails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting and the count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerEmailsStatus"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SiteNotFound"];
+        };
+    };
+    deleteSiteCustomerEmails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: components["parameters"]["SiteIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The addresses are gone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerEmailsDeleted"];
+                };
+            };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["SiteNotFound"];

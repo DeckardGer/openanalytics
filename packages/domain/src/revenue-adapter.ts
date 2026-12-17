@@ -121,6 +121,47 @@ export type RevenueIgnoreReason =
    * rate means the provider changed a payload and the adapter has not caught up. */
   | 'unsupported_object_shape'
 
+/**
+ * The email address a provider sent with an order, a checkout or a charge,
+ * beside the customer it belongs to (`customer-email.ts`).
+ *
+ * In flight only. An adapter lifts it out of the payload into this list and
+ * nowhere else: not into the normalized snapshot, which is stored and hashed,
+ * and not into a match hint or a subscription head. The caller hands it to
+ * `queueRevenueCustomerEmail`, which keeps it for a site that turned customer
+ * emails on and drops it for every other site.
+ *
+ * Raw, as the provider sent it; the queueing side normalizes.
+ */
+export interface RevenueCustomerContact {
+  /** The provider's opaque customer id. Never empty: it is the key. */
+  readonly customerId: string
+  /**
+   * The id the site knows this customer by, when the provider carries one in
+   * a field that means exactly that (Polar's `customer.external_id`, Stripe
+   * Checkout's `client_reference_id`), else ''. It is hashed the way
+   * `identify()` hashes it, so the address joins the signed-in visitor.
+   * Free-form metadata is never used here: a campaign tag hashed as a person
+   * would put one buyer's address on every order that carries the tag.
+   */
+  readonly externalId: string
+  readonly email: string
+  /**
+   * When the provider's record says this was the customer's address, or
+   * `null` when the read itself is the observation.
+   *
+   * It decides which of two addresses for one customer is kept
+   * (`identitySightingReplaces`), so it has to be the provider's time and
+   * never ours: a backfill hands over a customer's newest charge and then an
+   * older page, and a webhook can be redelivered days late. Stripe: the
+   * charge's or the Checkout Session's own `created`, because the address on
+   * it is what was typed for that payment. Polar: the event's `timestamp` on
+   * a webhook, and `null` on a listed page, because Polar embeds the customer
+   * record as it is now and not as it was when the order was placed.
+   */
+  readonly observedAt: Date | null
+}
+
 export interface RevenueEventNormalization {
   /** The provider's own delivery id — the ledger's uniqueness key. */
   readonly eventId: string
@@ -151,6 +192,12 @@ export interface RevenueEventNormalization {
   readonly subscriptions?: readonly RevenueSubscriptionObservation[]
   readonly subscriptionChanges?: readonly RevenueSubscriptionChange[]
   readonly invoiceHints?: readonly RevenueInvoiceHint[]
+  /**
+   * The customer's email address, when the payload carried one. Not an output
+   * in the sense the lists above are: it never decides `ignored`, and an event
+   * that produced nothing else is still ignored.
+   */
+  readonly customerContacts?: readonly RevenueCustomerContact[]
   /** Present exactly when `observations`, `hints` and the three lifecycle lists
    * are all empty. */
   readonly ignored?: RevenueIgnoreReason
@@ -173,6 +220,8 @@ export interface RevenueListPage {
    * invoices are their own resource (Stripe: `listLifecycle('invoices')`).
    */
   readonly invoiceHints?: readonly RevenueInvoiceHint[]
+  /** The customers' email addresses the same rows carried, one per customer. */
+  readonly customerContacts?: readonly RevenueCustomerContact[]
   /** The provider's own pagination cursor for the next page, or null at the end.
    * Persisted verbatim in `revenue_sync_state.cursor`; the pipeline never
    * interprets it. */

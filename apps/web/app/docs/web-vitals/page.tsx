@@ -41,6 +41,11 @@ export default function WebVitalsPage() {
           shows the distribution per page, so a slow route stands out
           instead of drowning in a site-wide average.
         </p>
+        <p>
+          Vitals are on by default. To stop collecting them for a site, switch
+          off Web vitals under Settings › General › Tracking features; the
+          Web vitals card keeps what was already recorded.
+        </p>
       </DocSection>
 
       <DocSection title="Reading it">

@@ -1,8 +1,10 @@
 import {
   ACTION_ID_MAX_LENGTH,
+  EMAIL_MAX_LENGTH,
   EXTERNAL_USER_ID_MAX_LENGTH,
   HEARTBEAT_INTERVAL_SECONDS,
   PAGE_TITLE_MAX_LENGTH,
+  ROUTE_SETTLE_MS,
   TRACKER_SDK,
   TRACKER_VERSION,
 } from './constants.ts'
@@ -18,7 +20,7 @@ import {
   stripLinkingHints,
   type PrivacyPolicy,
 } from './privacy.ts'
-import { createRules, type NoCodeRule } from './rules.ts'
+import { createRules, type NoCodeRule, type Spot } from './rules.ts'
 import {
   isValidEventName,
   sanitizeProperties,
@@ -55,7 +57,9 @@ import { createWebVitals, type ObserverHost } from './vitals.ts'
  *   linking hint additionally passes the site's own switch (ADR-0064);
  * - an SPA route change ends the previous route's engagement, resets the
  *   interaction ceiling and starts a new pageview — but not a new session
- *   (§10);
+ *   (§10). The pageview takes the URL at the route change and the title
+ *   `ROUTE_SETTLE_MS` later, because a router renders the new route — and only
+ *   then sets its title — after the URL has changed;
  * - the way out (`pagehide`, first `hidden`) reports vitals, collects final
  *   engagement and flushes with `sendBeacon`.
  */
@@ -192,11 +196,15 @@ export interface Tracker {
   /**
    * `oa.identify("customer-internal-id")` — hashed site-scoped by the server.
    *
+   * `oa.identify("customer-internal-id", { email })` also sends the user's
+   * email address. The server keeps it only for a site that turned "Show
+   * customer emails" on, and drops it otherwise; the id is hashed either way.
+   *
    * Sends whenever collection is allowed at all. It carries a consent obligation
    * for the site that calls it, which the documentation states and the tracker
    * does not enforce (ADR-0064).
    */
-  identify(externalUserId: string): void
+  identify(externalUserId: string, traits?: { email?: string }): void
   /**
    * `oa.conversion("purchase", { order_id, value, currency })`
    *
@@ -214,7 +222,11 @@ export interface Tracker {
    * on, once its configuration says so; the reference is returned either way.
    */
   checkoutRef(): string
-  /** Manual pageview, for frameworks that route in ways history patching misses. */
+  /**
+   * Manual pageview, for frameworks that route in ways history patching misses.
+   * Handled exactly like a patched route change: the URL now, the title once
+   * the route has had `ROUTE_SETTLE_MS` to set it.
+   */
   pageview(): void
   consent(state: 'granted' | 'denied' | 'unknown'): void
   /** Page-scoped permission for a persistent visitor id only. */
@@ -287,19 +299,22 @@ export function createTracker(options: TrackerOptions): Tracker {
       : {}),
   })
 
-  const currentPage = (): TrackerPage | undefined => {
-    const url = sanitizeUrl(win.location?.href ?? '', config.redactQueryKeys)
-    if (url === '') return undefined
-    const title = doc?.title ?? ''
-    return title === '' ? { url } : { url, title: truncate(title, PAGE_TITLE_MAX_LENGTH) }
-  }
+  const pageOf = (url: string, title: string): TrackerPage | undefined =>
+    url === ''
+      ? undefined
+      : title === ''
+        ? { url }
+        : { url, title: truncate(title, PAGE_TITLE_MAX_LENGTH) }
+  const urlOf = (spot: Spot): string => sanitizeUrl(spot.href, config.redactQueryKeys)
+  const here = (): Spot => win.location ?? { href: '', pathname: '', search: '' }
+  const currentPage = (): TrackerPage | undefined => pageOf(urlOf(here()), doc?.title ?? '')
 
   let lastPage: TrackerPage | undefined
 
   const emit = (
     type: TrackerEventType,
     extras: Partial<TrackerEvent> = {},
-    options_: { immediate?: boolean } = {},
+    options_: { immediate?: boolean; at?: number | undefined } = {},
   ): void => {
     // A gone site sends nothing at all — not to the network and not to the
     // retry queue, where a refused event would only wait to be refused again.
@@ -322,13 +337,14 @@ export function createTracker(options: TrackerOptions): Tracker {
     const withoutHints = stripLinkingHints(extras, config.attributedRevenue)
 
     const page = withoutHints.page ?? currentPage()
+    const at = options_.at ?? now()
     const event: TrackerEvent = {
       // Minted before the first attempt: a retry after a lost response must
       // carry the same id or the collector cannot deduplicate it (§7.1).
       event_id: uuidV7(),
       type,
-      occurred_at: new Date(now()).toISOString(),
-      client_session_id: session.current(now()),
+      occurred_at: new Date(at).toISOString(),
+      client_session_id: session.current(at),
       page,
       ...withoutHints,
     }
@@ -365,8 +381,18 @@ export function createTracker(options: TrackerOptions): Tracker {
   }
   let ref = ''
 
-  const emitPageview = (referrer: string): void => {
-    const page = currentPage()
+  /**
+   * A pageview for `spot` — a location captured when the page became current,
+   * which on an SPA is not necessarily the one the browser shows now.
+   */
+  const emitPageview = (
+    referrer: string,
+    spot: Spot = here(),
+    title = doc?.title ?? '',
+    at?: number,
+    immediate = true,
+  ): void => {
+    const page = pageOf(urlOf(spot), title)
     if (!page) return
     lastPage = page
     // Polar's success page: `checkout_id={CHECKOUT_ID}` on the URL.
@@ -374,21 +400,21 @@ export function createTracker(options: TrackerOptions): Tracker {
     const checkout =
       options.autoPurchase !== false &&
       !blocked() &&
-      /[?&]checkout_id=([\da-f-]{36})(&|$)/.exec(win.location?.search ?? '')
+      /[?&]checkout_id=([\da-f-]{36})(&|$)/.exec(spot.search)
     if (checkout) link('oa:purchase', checkout[1] as string)
 
     emit(
       'page_view',
       { page, referrer: referrer || undefined },
       // Docs snapshot 02 §7.3: the critical pageview leaves at the first
-      // opportunity instead of waiting for a batching window.
-      { immediate: true },
+      // opportunity instead of waiting for a batching window — unless the page
+      // is being left, when the unload beacon right behind it carries it.
+      { immediate, at },
     )
 
     // After the pageview, so a `url_pattern` rule and the pageview it
-    // accompanies describe the same URL in the same order every time.
-    rules.onPageView()
-    scroll.onPageView()
+    // accompanies describe the same page in the same order every time.
+    rules.onPageView(spot, title)
   }
 
   const engagement = createEngagement({ document: doc, window: win, now })
@@ -416,7 +442,7 @@ export function createTracker(options: TrackerOptions): Tracker {
    */
   const rules = createRules({
     document: doc,
-    location: () => win.location ?? { href: '', pathname: '', search: '' },
+    location: here,
     rules: () => config.noCodeRules,
     redactQueryKeys: () => config.redactQueryKeys,
     // `performance.now()` in production -- monotonic and sub-millisecond, which
@@ -469,27 +495,64 @@ export function createTracker(options: TrackerOptions): Tracker {
     clearIntervalImpl: options.clearIntervalImpl,
   })
 
-  const collectEngagement = (page?: TrackerPage): void => {
+  const collectEngagement = (): void => {
     if (!config.features.engagement) return
     const payload: EngagementPayload | null = engagement.collect()
-    if (payload) emit('engagement', { page: page ?? currentPage(), engagement: payload })
+    if (payload) emit('engagement', { page: lastPage, engagement: payload })
   }
 
-  const onRouteChange = (): void => {
-    const page = currentPage()
-    if (!page || page.url === lastPage?.url) return
+  /**
+   * The route-change pageview waiting for its title.
+   *
+   * An SPA router changes the URL first and sets `document.title` once the new
+   * route has rendered, so a pageview read at the route change carries the
+   * previous page's title. The pageview therefore keeps what the route change
+   * knew — the location, the time and the referrer — and reads the title
+   * `ROUTE_SETTLE_MS` later, when `settle` sends it. Only one is ever pending.
+   *
+   * It is sent early, never dropped, when the page is left first: on the next
+   * route change (A → B → C quickly records B and C, each with its own URL),
+   * and on `pagehide` or the first `hidden`. A page left early sends the title
+   * only if it changed since the route change — otherwise the title is still
+   * the previous page's, and no title is better than a wrong one. A redirect
+   * that replaces the URL before the route ever renders is that case.
+   */
+  let pending: { s: Spot; t: string; at: number; r: string } | undefined
+  const schedule = options.schedule ?? ((task: () => void, ms: number) => win.setTimeout(task, ms))
 
-    // Duration belongs to the route it was spent on, so the previous route's
-    // engagement closes before the new pageview opens.
-    collectEngagement(lastPage)
-    interactions.onRouteChange()
-
-    const previous = lastPage?.url ?? ''
-    emitPageview(previous)
+  const settle = (early?: boolean): void => {
+    const p = pending
+    if (!p) return
+    pending = undefined
+    const title = doc?.title ?? ''
+    emitPageview(p.r, p.s, early && title === p.t ? '' : title, p.at, !early)
 
     // After the pageview, never before it: a revalidation that arrived first
     // could apply a new rule set to a route the visitor has already left.
     options.onRouteChange?.()
+  }
+
+  const onRouteChange = (): void => {
+    const l = here()
+    const s: Spot = { href: l.href, pathname: l.pathname, search: l.search }
+    const url = urlOf(s)
+    if (url === '' || url === (pending ? urlOf(pending.s) : lastPage?.url)) return
+
+    // The page being left, if it is still waiting for its title.
+    settle(true)
+
+    // Duration belongs to the route it was spent on, so the previous route's
+    // engagement closes before the new pageview opens.
+    collectEngagement()
+    interactions.onRouteChange()
+    // Scroll goals and depth re-arm with the route, not with its title: what the
+    // visitor scrolls from here on is the new page's, pageview sent or not.
+    scroll.onPageView()
+
+    const p = (pending = { s, t: doc?.title ?? '', at: now(), r: lastPage?.url ?? '' })
+    schedule(() => {
+      if (pending === p) settle()
+    }, ROUTE_SETTLE_MS)
   }
 
   const cleanups: (() => void)[] = []
@@ -541,7 +604,15 @@ export function createTracker(options: TrackerOptions): Tracker {
    */
   let left = false
   const leave = (): void => {
-    if (left) return
+    // A route-change pageview still waiting for its title goes now, on every
+    // way out — including one after the latch below has closed, or a visitor
+    // who switched tabs once would lose the pageview of the last page they saw.
+    const p = pending
+    settle(true)
+    if (left) {
+      if (p) transport.flush({ beacon: true })
+      return
+    }
     left = true
 
     if (config.features.web_vitals) vitals.report()
@@ -589,6 +660,7 @@ export function createTracker(options: TrackerOptions): Tracker {
   )
 
   emitPageview(sanitizeReferrer(doc?.referrer ?? '', config.redactQueryKeys))
+  scroll.onPageView()
 
   if (config.features.heartbeat) heartbeat.start()
 
@@ -613,10 +685,15 @@ export function createTracker(options: TrackerOptions): Tracker {
       })
     },
 
-    identify(externalUserId) {
+    identify(externalUserId, traits) {
       if (typeof externalUserId !== 'string' || externalUserId === '') return
+      // Sent as given, or not at all: an address that is not a string or is
+      // longer than one can be is left out rather than cut, and the server
+      // drops it unless the site turned customer emails on.
+      const email = traits?.email
       emit('identify', {
         external_user_id: truncate(externalUserId, EXTERNAL_USER_ID_MAX_LENGTH),
+        email: typeof email === 'string' && email.length <= EMAIL_MAX_LENGTH ? email : undefined,
       })
     },
 
@@ -667,6 +744,9 @@ export function createTracker(options: TrackerOptions): Tracker {
 
     stop() {
       waiting = false
+      // A stopped tracker sends nothing more, so a pageview still waiting for
+      // its title is dropped with it.
+      pending = undefined
       engagement.stop()
       vitals.stop()
       interactions.stop()

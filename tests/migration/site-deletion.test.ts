@@ -253,12 +253,12 @@ describeIfPostgres('site deletion', () => {
       // again (migration 0022 drops it), the first shrink: **62**.
       // Still no `stripe` row: a site deletion cancels no subscription, because
       // the site is one of several a payer may fund.
-      // 87, not 88 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050, the two Meta Ads tables of Postgres 0052, the Search Console tables of Postgres 0053 and ClickHouse 0032, the two AI crawler tables of ClickHouse 0033, the six alerts tables of Postgres 0057, the visitor first-seen table of ClickHouse 0035 and the alert emails in the outbox): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
-      expect(targets).toHaveLength(89)
+      // Includes the three customer email targets and both history tables.
+      expect(targets).toHaveLength(92)
       const byStore = (store: string) => targets.filter((t) => t.store === store).length
       expect(byStore('clickhouse')).toBe(44)
-      expect(byStore('redis')).toBe(5)
-      expect(byStore('postgres')).toBe(39)
+      expect(byStore('redis')).toBe(6)
+      expect(byStore('postgres')).toBe(41)
       expect(byStore('stripe')).toBe(0)
       expect(byStore('object')).toBe(1)
 

@@ -196,8 +196,8 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     }
   })
 
-  it('has settled on the 64-target snapshot', () => {
-    // 30 ClickHouse + 5 Redis + 19 Postgres + 1 object. The number changed on
+  it('has settled on the 92-target snapshot', () => {
+    // 44 ClickHouse + 6 Redis + 41 Postgres + 1 object. The number changed on
     // purpose — 35 before M11, 38 after its CP1, 46 after CP2, 47 once CP4 added
     // `export_runs` (ADR-0032, D9), 48 once M12 CP1 added `revenue_credentials`,
     // 51 once CP2 added the three ingest tables, 53 once CP3 added
@@ -302,8 +302,13 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     // not ours — which is why the purge names them instead of leaving them to
     // the `sites` cascade.
     expect(DELETION_POSTGRES_TARGETS).toContain('widgets')
-    expect(DELETION_POSTGRES_TARGETS).toHaveLength(39)
-    expect(SITE_DELETION_TARGETS).toHaveLength(89)
+    // Customer emails (Postgres migration 0064) book the stored addresses, the
+    // provider addresses still waiting, and the collector's per-site inbox in
+    // the queue store: Postgres 39 -> 41, Redis 5 -> 6, the total 87 -> 90.
+    expect(DELETION_POSTGRES_TARGETS).toContain('identity_emails')
+    expect(DELETION_POSTGRES_TARGETS).toContain('revenue_customer_email_inbox')
+    expect(DELETION_POSTGRES_TARGETS).toHaveLength(41)
+    expect(SITE_DELETION_TARGETS).toHaveLength(92)
   })
 })
 

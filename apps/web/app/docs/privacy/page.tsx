@@ -70,6 +70,38 @@ export default function PrivacyDocsPage() {
         </DocNote>
       </DocSection>
 
+      <DocSection title="Customer emails">
+        <p>
+          By default no email address of anyone your site measures is stored.{" "}
+          <Code>oa.identify()</Code> keeps a hash of your user ID, and a
+          payment is kept under a hash of the provider&apos;s customer ID.
+        </p>
+        <p>
+          An owner or admin can turn on Show customer emails in Settings →
+          General. From then on the address your site passes to{" "}
+          <Code>oa.identify(id, {"{"} email {"}"})</Code> and the customer
+          email your payment provider sends are stored, and owners and admins
+          see them in the dashboard. See{" "}
+          <DocLink slug="identify">identify</DocLink> for the details.
+        </p>
+        <DocNote>
+          Turning this on means storing personal data. Your privacy notice has
+          to say that you keep your users&apos; and customers&apos; email
+          addresses in your analytics, why, for how long, and how to have them
+          removed. Check whether you need consent or another legal basis
+          where you operate.
+        </DocNote>
+        <DocList
+          items={[
+            "Where it is stored: one Postgres table of your install, keyed by the hash the analytics store already holds. Not in ClickHouse, not in the event stream, not in an export, not in a log.",
+            "Who sees it: owners and admins signed in to the dashboard. Not viewers, public dashboards, API keys, OAuth applications, the MCP tools or the assistant.",
+            "How long: until an owner or admin deletes the stored emails, or the site is deleted. Turning the setting off stops storing and showing them and deletes nothing.",
+            "Opt-out signals still apply: a visitor who sends Global Privacy Control, or who denied consent, is not measured, so no identify and no address from their browser is stored. A payment provider's address for a paying customer does not come from the browser and is stored while the setting is on.",
+            "Your backups contain what your database contains. An address deleted here stays in a backup taken before until that backup expires.",
+          ]}
+        />
+      </DocSection>
+
       <DocSection title="Opt-out signals">
         <DocList
           items={[

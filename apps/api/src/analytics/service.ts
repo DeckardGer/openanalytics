@@ -125,6 +125,7 @@ function byAttributionRank(
   )
 }
 import type { IdentifyHasher } from '../identify-lookup.ts'
+import type { CustomerEmailDirectory } from './customer-emails.ts'
 import {
   searchVisitors,
   visitorProfile,
@@ -364,6 +365,12 @@ export interface RevenueTransactionsRequest extends RevenueRequest {
   /** Decoded keyset position, or null for the first page. */
   readonly cursor: RevenueCursor | null
   readonly limit: number
+  /**
+   * Present only for a caller who may see addresses (`./customer-emails.ts`):
+   * the dashboard's owner on a site with customer emails on. `/v1/read`
+   * passes none, and then the buyers' hashes are not even read.
+   */
+  readonly emails?: CustomerEmailDirectory | undefined
 }
 
 export interface RevenueJourneyRequest extends RevenueRequest {
@@ -2448,7 +2455,12 @@ export class AnalyticsService {
   // ---- Recent visitors (event facts at the leading edge, ADR-0024) ------
 
   async recentVisitors(
-    req: AnalyticsRecentRequest & { limit: number; includeRevenue: boolean },
+    req: AnalyticsRecentRequest & {
+      limit: number
+      includeRevenue: boolean
+      /** Present only for a caller who may see addresses (`./customer-emails.ts`). */
+      emails?: CustomerEmailDirectory | undefined
+    },
   ): Promise<Schemas['AnalyticsRecentVisitorsResponse']> {
     const [result, freshness, revenue] = await Promise.all([
       this.#gateway.query<Record<string, unknown>>(
@@ -2479,6 +2491,25 @@ export class AnalyticsService {
       })
     }
 
+    // The user a row's address may be read for: the one user its anonymous id
+    // identified as, and nobody when it identified as more than one. A shared
+    // browser folds its latest user onto the row, and showing that person's
+    // address would label everything the others did there with it; the
+    // visitor search and the profile apply the same rule. Exactly one, not
+    // "at most one": a row whose count did not arrive is not shown either.
+    const emailUserOf = (row: Record<string, unknown>): string =>
+      num(row['imported']) === 0 && num(row['user_hashes']) === 1 ? str(row['user_id']) : ''
+
+    // Their addresses, for a caller who may see one. Without a directory
+    // nothing is read.
+    const addresses =
+      req.emails === undefined
+        ? new Map<string, string>()
+        : await req.emails.users(
+            req.siteId,
+            result.rows.map(emailUserOf).filter((id) => id !== ''),
+          )
+
     return {
       // The gateway's own `truncated` cannot fire here — its row cap is the
       // parameter's own maximum, so a bound query never exceeds it. A full page
@@ -2496,6 +2527,8 @@ export class AnalyticsService {
           last_seen: bucketToIso(row['last_seen']),
           pageviews: num(row['pageviews']),
         }
+        const email = addresses.get(emailUserOf(row))
+        if (email !== undefined) item.email = email
         // A marker, not a column: attached only when the window holds
         // attributed revenue for either of the row's identities. The row key
         // is the anonymous id; `user_id` is the CP3 fold the response never
@@ -3212,6 +3245,9 @@ export class AnalyticsService {
         objectId: row.object_id,
       }),
     )
+    if (req.emails !== undefined) {
+      await this.#attachBuyerEmails(req, req.emails, page.items)
+    }
 
     return {
       meta: {
@@ -3235,6 +3271,68 @@ export class AnalyticsService {
       items: page.items,
       next_cursor: page.next_cursor,
       has_more: page.has_more,
+    }
+  }
+
+  /**
+   * The buyer's address on each transaction of a page, for a caller who may
+   * see one.
+   *
+   * The transactions read does not return who paid, on purpose: it is shared
+   * with `/v1/read`, and a hash that was never read cannot leak. So this asks
+   * the gateway for the two hashes of exactly this page's objects, and joins
+   * them here:
+   *
+   * 1. the `identify()` address, when the payment's customer carries the
+   *    site's own id for the person (`external_user_hash`);
+   * 2. else the address the payment provider sent for the customer
+   *    (`customer_hash`).
+   *
+   * That order is the precedence rule again (`identityEmailReplaces`): what
+   * the site says about its own user wins. Neither hash is put on the row.
+   */
+  async #attachBuyerEmails(
+    req: RevenueTransactionsRequest,
+    emails: CustomerEmailDirectory,
+    items: Schemas['RevenueTransaction'][],
+  ): Promise<void> {
+    if (items.length === 0) return
+    const identities = await this.#gateway.query<Record<string, unknown>>(
+      'analytics.revenue_transaction_identities',
+      {
+        site_id: req.siteId,
+        // The page's own range: the fact table is partitioned by month, and
+        // these are the bounds the page itself was read under.
+        from: req.from,
+        to: req.to,
+        object_ids: items.map((item) => item.object_id),
+      },
+      { cacheEpoch: req.cacheEpoch },
+    )
+    const keyOf = (provider: string, objectId: string): string => `${provider}\n${objectId}`
+    const byObject = new Map<string, { user: string; customer: string }>()
+    for (const row of identities.rows) {
+      byObject.set(keyOf(str(row['provider']), str(row['object_id'])), {
+        user: str(row['external_user_hash']),
+        customer: str(row['customer_hash']),
+      })
+    }
+    const known = [...byObject.values()]
+    const [users, customers] = await Promise.all([
+      emails.users(
+        req.siteId,
+        known.map((identity) => identity.user),
+      ),
+      emails.customers(
+        req.siteId,
+        known.map((identity) => identity.customer),
+      ),
+    ])
+    for (const item of items) {
+      const identity = byObject.get(keyOf(item.provider, item.object_id))
+      if (identity === undefined) continue
+      const email = users.get(identity.user) ?? customers.get(identity.customer)
+      if (email !== undefined) item.email = email
     }
   }
 

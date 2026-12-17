@@ -309,7 +309,11 @@ jobs:
           [ -n "$file" ] || { echo "::error::no static asset contains the api origin"; exit 1; }
           url="/_next/${file#.next/}"
           echo "checking ${url}"
-          curl -fsS "http://localhost:3000${url}" | grep -q 'api.runtime-check.example' \
+          # Fetched to a file, then searched: `curl | grep -q` under pipefail
+          # fails when grep finds the origin early and exits, and curl dies
+          # writing the rest of a large chunk (v0.14.0's first run).
+          curl -fsS -o /tmp/oa-chunk.js "http://localhost:3000${url}"
+          grep -q 'api.runtime-check.example' /tmp/oa-chunk.js \
             || { echo "::error::${url} is served without the api origin in it"; exit 1; }
 
           echo "the dashboard serves this deployment's origins, and no placeholder survives"

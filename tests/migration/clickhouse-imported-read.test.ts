@@ -485,6 +485,56 @@ describeIfClickHouse('the imported read path', () => {
     },
   )
 
+  it('marks reconstructed identities and excludes them from email search', async () => {
+    const generation = randomUUID()
+    const params = {
+      site_id: site,
+      from: '2024-01-01T00:00:00.000Z',
+      to: '2024-01-02T00:00:00.000Z',
+    }
+    await writer.insertHistory!({
+      report: 'events',
+      rows: [
+        {
+          site_id: site,
+          import_run_id: generation,
+          event_id: randomUUID(),
+          occurred_at: '2024-01-01 12:00:00.000',
+          anonymous_id: 'v_imported',
+          user_id: 'user1',
+          type: 'identify',
+          origin: 'import',
+        },
+      ],
+      insertDeduplicationToken: generation + ':events:0',
+    })
+    const read = async (name: string, extra: Record<string, unknown> = {}) => {
+      const op = findOperation('analytics.' + name)!
+      return (
+        await reader.query({
+          sql: historyPlan(op.id)!,
+          parameters: {
+            ...op.bindParams({ ...params, ...extra }),
+            history_run: generation,
+            history_cutover: '2024-02-01 05:00:00.000',
+          },
+          signal: new AbortController().signal,
+          queryId: randomUUID(),
+          settings: { max_execution_time: 20 },
+        })
+      ).rows
+    }
+    for (const rows of [
+      await read('recent_visitors', { limit: 5 }),
+      await read('visitor_search'),
+      await read('visitor_identity', { visitor: 'v_imported' }),
+    ])
+      expect.soft(rows[0]).toMatchObject({ imported: 1 })
+    expect(
+      await read('visitor_search', { user_ids: ['user1'], live_identity_only: true }),
+    ).toHaveLength(0)
+  })
+
   describe('range totals', () => {
     it('adds both sides and counts only live events as billable', async () => {
       const rows = await run_(

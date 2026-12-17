@@ -61,6 +61,7 @@ const live = new Set([
   ...grains(['revenue_recurring'], sessionGrains),
   'revenue_filter_left_out',
   'revenue_transaction_journey',
+  'revenue_transaction_identities',
   'revenue_order_objects',
   'revenue_purchase_kinds',
   'visitor_revenue',

@@ -249,6 +249,24 @@ location.href = \`/api/checkout?products=<product id>&metadata=\${metadata}\`;`}
           API by the site owner; individual transactions never leave the
           dashboard.
         </DocNote>
+        <p>
+          The customer&apos;s email address is not stored either, unless you
+          ask for it. With Show customer emails on (Settings → General), the
+          address Polar or Stripe sends with an order, a checkout or a charge
+          is kept, and each transaction, its journey and the paying-visitors
+          list name the buyer by it. Turning it on means storing personal
+          data, which your privacy notice has to say. See{" "}
+          <DocLink slug="identify">identify</DocLink> for who sees an address
+          and how to delete them.
+        </p>
+        <DocList
+          items={[
+            "Polar: the address comes from the order, the subscription or the confirmed checkout. If the Polar customer carries your user ID as its external ID, the buyer and the signed-in visitor are the same person in the dashboard.",
+            "Stripe: the address comes from the completed Checkout Session or the charge's billing details. A guest checkout has no Stripe customer to file it under, so it shows no address.",
+            "When the provider's address and the one your site passes to identify() differ for the same person, the identify() address is shown.",
+            "Customers you had before turning it on get their address at their next payment event, or all at once when the provider is reconnected or backfilled.",
+          ]}
+        />
       </DocSection>
     </DocArticle>
   );

@@ -14,12 +14,17 @@ import { CHANNEL_LABELS } from "@/lib/source-rows";
  * who may see money, how a user id is hashed — and this only words it.
  */
 
-export type SearchMode = "user" | "visitor";
+export type SearchMode = "user" | "email" | "visitor";
 
 /** Visitor ids are searched by their start; shorter than this matches noise. */
 const MIN_VISITOR_PREFIX = 6;
 /** The tracker sends at most this much of an `identify()` id; the server refuses longer. */
 const MAX_USER_ID_LENGTH = 128;
+
+/** A search by email matches any part of an address; shorter matches too much. */
+const MIN_EMAIL_TERM = 3;
+/** An address is at most this long, so a search for one is too. */
+const MAX_EMAIL_LENGTH = 254;
 
 /** One page of the list. */
 export const VISITOR_PAGE_SIZE = 50;
@@ -48,6 +53,16 @@ export function searchBodyFor(input: {
       return { ok: false, message: "Type at least 6 characters of a visitor ID." };
     }
     return { ok: true, body: { visitor: query, ...base } };
+  }
+  if (input.mode === "email") {
+    if (query.length < MIN_EMAIL_TERM) {
+      return { ok: false, message: "Type at least 3 characters of an email." };
+    }
+    if (query.length > MAX_EMAIL_LENGTH || /\s/.test(query)) {
+      return { ok: false, message: "That is not part of an email address." };
+    }
+    // In the POST body, like a user ID, so that an address is never in a URL.
+    return { ok: true, body: { email: query, ...base } };
   }
   if (query.length > MAX_USER_ID_LENGTH) {
     return { ok: false, message: `A user ID is at most ${MAX_USER_ID_LENGTH} characters.` };
@@ -86,6 +101,28 @@ export function sessionSummary(session: VisitorProfileSession): string {
   );
   if (Number.isFinite(minutes) && minutes > 0) parts.push(`${minutes} min`);
   return parts.join(" · ");
+}
+
+/**
+ * A session's rows as the timeline shows them: every stored entry, except that
+ * a sign-in appears once, at the first `identify` of the session.
+ *
+ * A site that calls `identify()` on each full page load — the usual way to
+ * wire it — stores one identify event per page, and the response never says
+ * which user signed in, so every one of them reads the same "Signed in". The
+ * repeats say nothing the first did not. Presentation only: the events are
+ * stored, exported and counted as they arrived.
+ */
+export function timelineEntries(
+  session: VisitorProfileSession
+): VisitorProfileSession["entries"] {
+  let signedIn = false;
+  return session.entries.filter((entry) => {
+    if (entry.type !== "identify") return true;
+    if (signedIn) return false;
+    signedIn = true;
+    return true;
+  });
 }
 
 export function acquisitionLabel(
@@ -133,6 +170,9 @@ export const MOCK_VISITOR_SEARCH: VisitorSearchResponse = {
       visitor: "v_8f3a2c71d0e94b5a",
       id_kind: "stable",
       identified: true,
+      // Customer emails on, and the viewer an owner or admin: the address
+      // the site passed to identify().
+      email: "ana@example.com",
       country: "NL",
       device_type: "desktop",
       browser: "firefox",
@@ -174,6 +214,7 @@ export const MOCK_VISITOR_PROFILE: VisitorProfile = {
   identity: {
     id_kind: "stable",
     identified: true,
+    email: "ana@example.com",
     linked_visitors: [],
     ambiguous: false,
     first_seen: "2026-07-02T09:14:00.000Z",

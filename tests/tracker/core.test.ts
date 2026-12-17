@@ -82,13 +82,18 @@ describe('pageviews', () => {
     const harness = createHarness()
     expect(harness.eventsOfType('page_view')).toHaveLength(1)
 
+    // The route-change pageview waits for the new route's title
+    // (spa-titles.test.ts), so each step lets that wait run out.
     window.history.pushState(null, '', '/features')
+    harness.runTimers()
     expect(harness.eventsOfType('page_view')).toHaveLength(2)
 
     window.history.replaceState(null, '', '/features/compare')
+    harness.runTimers()
     expect(harness.eventsOfType('page_view')).toHaveLength(3)
 
     window.dispatchEvent(new PopStateEvent('popstate'))
+    harness.runTimers()
     // popstate without a URL change is not a new pageview.
     expect(harness.eventsOfType('page_view')).toHaveLength(3)
     harness.stop()
@@ -99,6 +104,7 @@ describe('pageviews', () => {
     // session.
     const harness = createHarness()
     window.history.pushState(null, '', '/features')
+    harness.runTimers()
 
     const sessions = harness.eventsOfType('page_view').map((event) => event['client_session_id'])
     expect(new Set(sessions).size).toBe(1)
@@ -111,6 +117,7 @@ describe('pageviews', () => {
 
     harness.advance(31 * 60 * 1_000)
     window.history.pushState(null, '', '/later')
+    harness.runTimers()
 
     const second = harness.eventsOfType('page_view').at(-1)?.['client_session_id']
     expect(second).not.toBe(first)
@@ -149,6 +156,29 @@ describe('public API', () => {
     const conversion = harness.eventsOfType('conversion')[0]
     expect(conversion?.['name']).toBe('purchase')
     expect(conversion?.['properties']).toEqual({ order_id: 'o_123', value: 49, currency: 'USD' })
+    harness.stop()
+  })
+
+  it('sends an email with identify only when the site passes one', () => {
+    const harness = createHarness()
+
+    harness.tracker.identify('u_1')
+    harness.tracker.identify('u_1', { email: 'a@example.com' })
+    // Not a string, or longer than an address can be: the id is still sent,
+    // and the batch is never refused over the optional half.
+    harness.tracker.identify('u_2', { email: 42 as unknown as string })
+    harness.tracker.identify('u_3', { email: `${'a'.repeat(250)}@example.com` })
+    harness.runTimers()
+
+    const sent = harness.eventsOfType('identify')
+    expect(sent.map((event) => event['external_user_id'])).toEqual(['u_1', 'u_1', 'u_2', 'u_3'])
+    expect(sent.map((event) => event['email'])).toEqual([
+      undefined,
+      'a@example.com',
+      undefined,
+      undefined,
+    ])
+    expect('email' in sent[0]!).toBe(false)
     harness.stop()
   })
 

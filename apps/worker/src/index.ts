@@ -1,5 +1,14 @@
 export { createApp, type AppDeps } from './app.ts'
 export {
+  CUSTOMER_EMAIL_METRICS,
+  drainCustomerEmails,
+  identityEmailsOf,
+  startCustomerEmailDrain,
+  type CustomerEmailDrain,
+  type CustomerEmailDrainDeps,
+  type CustomerEmailDrainResult,
+} from './customer-email-drain.ts'
+export {
   createEmailOutboxStore,
   startEmailDrain,
   type EmailDrain,

@@ -187,11 +187,18 @@ function propertiesFor(
   return any ? out : undefined
 }
 
+/** The parts of a `Location` a rule reads, as a value that does not move. */
+export interface Spot {
+  readonly href: string
+  readonly pathname: string
+  readonly search: string
+}
+
 export interface RulesDeps {
   readonly document: Pick<Document, 'addEventListener' | 'removeEventListener'> & {
     title?: string
   }
-  readonly location: () => { href: string; pathname: string; search: string }
+  readonly location: () => Spot
   readonly rules: () => readonly NoCodeRule[]
   /** The site's own extra redaction keys, for attribute properties and element text. */
   readonly redactQueryKeys: () => readonly string[]
@@ -217,8 +224,7 @@ export function createRules(deps: RulesDeps) {
   /** Set once a click has blown the budget; cleared on the next pageview. */
   let disabled = false
 
-  const contextFor = (): ExtractContext => {
-    const location = deps.location()
+  const contextFor = (location = deps.location(), title = deps.document.title): ExtractContext => {
     let search: URLSearchParams | null = null
     try {
       search = new URLSearchParams(location.search)
@@ -229,7 +235,7 @@ export function createRules(deps: RulesDeps) {
     return [
       location.pathname,
       sanitizeUrl(location.href, queryKeys),
-      deps.document.title ?? '',
+      title ?? '',
       search,
       queryKeys,
     ]
@@ -363,16 +369,18 @@ export function createRules(deps: RulesDeps) {
     /**
      * Evaluates `url_pattern` rules for the page that just became current.
      *
-     * Called from the same place the pageview is emitted, so a rule and the
-     * pageview it accompanies describe the same URL. The budget resets here:
-     * a heavy page must not permanently disable rules for a session.
+     * Called from the same place the pageview is emitted, with the location and
+     * title that pageview carries, so a rule and the pageview it accompanies
+     * describe the same page — even when an SPA has already moved on to the
+     * next route by the time a deferred pageview is sent. The budget resets
+     * here: a heavy page must not permanently disable rules for a session.
      */
-    onPageView(): void {
+    onPageView(location?: Spot, title?: string): void {
       disabled = false
       const rules = deps.rules()
       if (rules.length === 0) return
 
-      const context = contextFor()
+      const context = contextFor(location, title)
       for (const rule of rules) {
         if (rule.trigger !== 'url_pattern' || !rule.url_pattern) continue
         if (!matchesPattern(rule.url_pattern, context[0])) continue

@@ -2263,6 +2263,14 @@ const recentVisitorsOperation = defineOperation({
     // fields use server-side, and a pseudonym has no business on a row that
     // already has an identity.
     "  argMaxIf(er.user_id, er.occurred_at, er.user_id != '') AS user_id,",
+    // How many DISTINCT users this id identified as in the window, the count
+    // `visitor_search` and `visitor_identity` carry under the same name. The
+    // fold above keeps the latest only, and on a shared browser the latest is
+    // whoever signed in last: the api shows an email address on the row only
+    // when this is exactly 1, so nobody's name labels what somebody else did.
+    // Not on the response contract either.
+    "  uniqExactIf(er.user_id, er.user_id != '') AS user_hashes,",
+    "  max(er.origin = 'import') AS imported,",
     '  min(er.occurred_at) AS first_seen,',
     '  max(er.occurred_at) AS last_seen,',
     "  countIf(er.type = 'page_view') AS pageviews",
@@ -2738,6 +2746,9 @@ const REVENUE_VISITOR_KEYS = [
  */
 const VISITOR_CONVERSIONS_EXPR = `countIf(er.type = 'conversion' AND er.name NOT IN (${LINKING_EVENT_NAMES.map((name) => `'${name}'`).join(', ')}))`
 
+/** The identify() hashes one visitor search may name (`EMAIL_SEARCH_MAX_USERS` in the api). */
+export const VISITOR_SEARCH_USER_IDS_MAX = 50
+
 function visitorSearchShape() {
   return {
     site_id: z.uuid(),
@@ -2745,7 +2756,10 @@ function visitorSearchShape() {
     to: utcInstantSchema,
     kind: z.enum(VISITOR_SEARCH_KINDS).default('recent'),
     /** identify() hashes to match — already derived by the collector. Empty: no user filter. */
-    user_ids: z.array(z.string().min(1).max(128)).max(4).default([]),
+    // One for a user-id search; up to fifty for a search by email address,
+    // which the api resolves to the hashes of the people who matched.
+    user_ids: z.array(z.string().min(1).max(128)).max(VISITOR_SEARCH_USER_IDS_MAX).default([]),
+    live_identity_only: z.boolean().default(false),
     /** An anonymous id, or the start of one (at least 6 characters). Empty: no id filter. */
     visitor_prefix: z.union([z.literal(''), z.string().min(6).max(128)]).default(''),
     /** Keyset: the previous page's last row. `to` and '' on the first page. */
@@ -2770,6 +2784,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     // How many distinct users this id signed in as: more than one is a shared
     // device, and the api will not fold its revenue into any one of them.
     "  uniqExactIf(er.user_id, er.user_id != '') AS user_hashes,",
+    "  max(er.origin = 'import') AS imported,",
     '  min(er.occurred_at) AS first_seen,',
     '  max(er.occurred_at) AS last_seen,',
     "  countIf(er.type = 'page_view') AS pageviews,",
@@ -2789,6 +2804,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "      AND ix.type = 'identify'",
     '      AND ix.user_id IN {user_ids:Array(String)}',
+    "      AND ({live_identity_only:UInt8} = 0 OR ix.origin != 'import')",
     '  ))',
     // Filtered: only the events of the sessions the filter set selects, so the
     // counts are the filtered sessions' — the rule every filtered read keeps.
@@ -2836,6 +2852,7 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
         to: toClickHouseInstant(p.to),
         kind: p.kind,
         user_ids: toClickHouseStringArray(p.user_ids),
+        live_identity_only: Number(p.live_identity_only),
         visitor_prefix: p.visitor_prefix,
         cursor_last_seen: toClickHouseInstant(p.cursor_last_seen ?? p.to),
         cursor_visitor: p.cursor_visitor,
@@ -2906,12 +2923,14 @@ const visitorIdentityOperation = defineOperation({
     '  p.visitor AS visitor,',
     '  p.user_id AS user_id,',
     '  p.last_identified AS last_identified,',
+    '  p.imported AS imported,',
     '  p.user_hashes AS user_hashes',
     'FROM (',
     '  SELECT',
     '    g.visitor AS visitor,',
     '    g.user_id AS user_id,',
     '    g.last_identified AS last_identified,',
+    '    g.imported AS imported,',
     '    count() OVER (PARTITION BY g.visitor) AS user_hashes,',
     '    max(g.own) OVER (PARTITION BY g.user_id) AS own',
     '  FROM (',
@@ -2919,6 +2938,7 @@ const visitorIdentityOperation = defineOperation({
     '      ix.anonymous_id AS visitor,',
     '      ix.user_id AS user_id,',
     '      max(ix.occurred_at) AS last_identified,',
+    "      max(ix.origin = 'import') AS imported,",
     '      toUInt8(ix.anonymous_id = {visitor:String}',
     "        AND ({context:String} = ''",
     `          OR lower(hex(SHA256(concat('${IDENTITY_CONTEXT_PREFIX}', ix.user_id)))) = {context:String})) AS own`,
@@ -3723,6 +3743,84 @@ const revenueTransactionsOperation = defineOperation({
  * authorization boundary at this layer — a caller who guessed another site's
  * charge id gets nothing rather than somebody else's buyer journey.
  */
+/** The object ids one identities read may name: a transactions page, plus its lookahead row. */
+export const REVENUE_TRANSACTION_IDENTITIES_MAX = 201
+
+/**
+ * Who paid, as the two hashes the fact carries, for a page of transactions.
+ *
+ * Its own read rather than two more columns on `analytics.revenue_transactions`
+ * on purpose. That read is shared with `/v1/read`, where nobody may learn who a
+ * buyer is, and a hash that is never selected cannot be passed on by mistake.
+ * The api calls this one only for a dashboard owner on a site that turned
+ * customer emails on, to join the buyer's address from Postgres; the hashes go
+ * no further than that join.
+ *
+ * `external_user_hash` is the identify() derivation of the site's own id for
+ * the customer, '' when the payment carried none. `customer_hash` is the
+ * provider customer's pseudonym.
+ *
+ * Bounded by the page's own range, with the predicate the transactions read
+ * puts on the same table. `revenue_events` is partitioned by the month of
+ * `occurred_at` and ordered by object id within a site, so without the bound
+ * a page of ids is looked up in every month the site has ever had; with it,
+ * in the months the page is in. The same bound also means this read sees
+ * exactly the versions the page was built from.
+ */
+const revenueTransactionIdentitiesOperation = defineOperation({
+  id: 'analytics.revenue_transaction_identities',
+  summary: 'The identify() and customer hashes of a page of transactions, for the email join.',
+  requiresSiteScope: true,
+  params: z
+    .strictObject({
+      site_id: z.uuid(),
+      from: utcInstantSchema,
+      to: utcInstantSchema,
+      object_ids: z
+        .array(z.string().min(1).max(255))
+        .min(1)
+        .max(REVENUE_TRANSACTION_IDENTITIES_MAX),
+    })
+    .superRefine((value, ctx) => {
+      const fromMs = Date.parse(value.from)
+      const toMs = Date.parse(value.to)
+      if (fromMs >= toMs) {
+        ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+        return
+      }
+      if (toMs - fromMs > MAX_SPAN_DAY_MS) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `identities range span exceeds the ${MAX_SPAN_DAY_MS}ms maximum`,
+        })
+      }
+    }),
+  sql: [
+    'SELECT',
+    '  re.provider AS provider,',
+    '  re.object_id AS object_id,',
+    '  argMax(re.external_user_hash, re.version) AS external_user_hash,',
+    '  argMax(re.customer_hash, re.version) AS customer_hash',
+    'FROM revenue_events AS re',
+    'WHERE re.site_id = {site_id:UUID}',
+    "  AND re.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "  AND re.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+    '  AND re.object_id IN {object_ids:Array(String)}',
+    'GROUP BY re.site_id, re.provider, re.object_id',
+    'ORDER BY provider ASC, object_id ASC',
+    `LIMIT ${REVENUE_TRANSACTION_IDENTITIES_MAX}`,
+  ].join('\n'),
+  maxRows: REVENUE_TRANSACTION_IDENTITIES_MAX,
+  // Person-level, and read for one caller's page: nothing to share.
+  cacheable: false,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    object_ids: toClickHouseStringArray(params.object_ids),
+  }),
+})
+
 const revenueTransactionJourneyOperation = defineOperation({
   id: 'analytics.revenue_transaction_journey',
   summary: "One charge's current attribution row, including its bounded journey snapshot.",
@@ -3921,6 +4019,7 @@ const revenueOperations: readonly QueryOperation[] = [
   }),
   revenueUnconvertedOperation,
   revenueTransactionsOperation,
+  revenueTransactionIdentitiesOperation,
   revenueTransactionJourneyOperation,
   revenueOrderObjectsOperation,
 ]

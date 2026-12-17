@@ -3,6 +3,7 @@ import {
   REALTIME_ACCESS_REVOKED_TOPIC,
   REALTIME_SITE_SUBJECT,
   DELETION_CLICKHOUSE_TARGETS,
+  DELETION_REDIS_TARGETS_SINCE,
   SITE_DELETION_TARGETS,
   SITE_DELETION_VOCABULARY,
   type DeletionStore,
@@ -26,6 +27,7 @@ import { eraseSiteRevenueCredentials } from './revenue-credentials.ts'
 import { apiKeys } from '../schema/api-keys.ts'
 import { funnels } from '../schema/funnels.ts'
 import { eventDefinitionVersions, eventDefinitions } from '../schema/event-definitions.ts'
+import { identityEmails, revenueCustomerEmailInbox } from '../schema/customer-emails.ts'
 import { exportRuns } from '../schema/exports.ts'
 import { importRuns, importUploads } from '../schema/imports.ts'
 import { ingestBatchItems, ingestBatchSites } from '../schema/ingest-batches.ts'
@@ -679,6 +681,11 @@ export interface ReconcileSiteDeletionTargetsResult {
  *   names it.** "Retired" is what a worker writes for a target outside its
  *   own vocabulary: correct for a table a migration dropped, and wrong for
  *   one a later migration created.
+ * - **A Redis completion older than its target is reopened.** A worker that
+ *   predates a Redis target has no purge for it and completes it having
+ *   deleted nothing (`DELETION_REDIS_TARGETS_SINCE`). The five original
+ *   targets are never reopened: every worker knows them, and one of their
+ *   walks (the epochs) reads rows the Postgres purge has since deleted.
  *
  * What the other build recorded is kept under `superseded` on the reopened
  * target: it is evidence of what happened, and for Postgres it holds the row
@@ -758,6 +765,18 @@ export async function reconcileSiteDeletionTargets(
             AND target IN (${sql.join(
               DELETION_CLICKHOUSE_TARGETS.map((target) => sql`${target}`),
               sql`, `,
+            )}))
+           OR
+           (store = 'redis'
+            AND (${sql.join(
+              Object.entries(DELETION_REDIS_TARGETS_SINCE).map(
+                ([target, since]) => sql`(target = ${target}
+                  AND COALESCE(
+                        CASE WHEN verification ->> 'vocabulary' ~ '^[0-9]{1,9}$'
+                             THEN (verification ->> 'vocabulary')::integer END,
+                        0) < ${since})`,
+              ),
+              sql` OR `,
             )}))
          )
       RETURNING store, target
@@ -1009,6 +1028,23 @@ export async function purgeSitePostgres(
         .delete(chartNotes)
         .where(eq(chartNotes.siteId, input.siteId))
         .returning({ id: chartNotes.id }),
+    )
+    // Customer emails (migration 0064): the addresses the site kept, and any a
+    // payment provider sent that the worker had not filed yet. Both reference
+    // only `sites`, so the order is free. Counted rather than left to the
+    // cascade, and nothing can add one behind this: every insert takes a share
+    // lock on the site row and refuses a site that is `deleting`.
+    await removeFrom('identity_emails', () =>
+      tx
+        .delete(identityEmails)
+        .where(eq(identityEmails.siteId, input.siteId))
+        .returning({ id: identityEmails.identityHash }),
+    )
+    await removeFrom('revenue_customer_email_inbox', () =>
+      tx
+        .delete(revenueCustomerEmailInbox)
+        .where(eq(revenueCustomerEmailInbox.siteId, input.siteId))
+        .returning({ id: revenueCustomerEmailInbox.customerId }),
     )
     // Meta Ads (migration 0052). Both reference only `sites`, so the order is
     // free. The connection row normally went when the deletion started (its

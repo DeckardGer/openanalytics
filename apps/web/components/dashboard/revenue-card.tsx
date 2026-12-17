@@ -39,6 +39,7 @@ import {
   type RevenueTotals,
 } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
+import { personLabel } from "@/lib/customer-emails";
 import { mockPayingVisitors } from "@/lib/mock";
 
 /**
@@ -315,8 +316,13 @@ function PayingVisitorsModal({
             <HoverRow key={visitor.visitor}>
               <div className="flex items-center gap-2.5 px-2.5 py-2">
                 <UserAvatar seed={visitor.visitor} size={24} />
-                <span className="min-w-0 truncate text-sm font-medium">
-                  {names.get(visitor.visitor)}
+                {/* Who paid, by address, for an owner of a site that keeps
+                    addresses; the generated name otherwise. */}
+                <span
+                  className="min-w-0 truncate text-sm font-medium"
+                  title={visitor.email ? names.get(visitor.visitor) : undefined}
+                >
+                  {personLabel(visitor.email, names.get(visitor.visitor) ?? "")}
                 </span>
                 <span className="hidden min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground sm:block">
                   {visitor.pageviews > 0

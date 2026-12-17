@@ -32,6 +32,7 @@ import {
   type VisitorTimelineEntry,
 } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
+import { personLabel } from "@/lib/customer-emails";
 import { useApi } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
 import {
@@ -41,6 +42,7 @@ import {
   identityContextFrom,
   profileHref,
   sessionSummary,
+  timelineEntries,
 } from "@/lib/visitor-profile";
 
 /**
@@ -208,7 +210,15 @@ function ProfileBody({
       <div className="flex flex-col items-center gap-3 py-4 text-center">
         <UserAvatar seed={profile.visitor} size={64} />
         <div className="flex flex-col items-center gap-1">
-          <h1 className="text-xl font-medium tracking-tight">{anonName(profile.visitor)}</h1>
+          {/* The address, for a caller the server sent one to: an owner or
+              admin of a site with customer emails on. The generated name
+              then moves down a line, so the two lists still read alike. */}
+          <h1 className="max-w-full truncate text-xl font-medium tracking-tight">
+            {personLabel(identity.email, anonName(profile.visitor))}
+          </h1>
+          {identity.email ? (
+            <p className="text-xs text-muted-foreground">{anonName(profile.visitor)}</p>
+          ) : null}
           <p className="max-w-full truncate font-mono text-xs text-muted-foreground">
             {profile.visitor}
           </p>
@@ -407,7 +417,7 @@ function SessionCard({ session }: { session: VisitorProfileSession }) {
         <span>{sessionSummary(session)}</span>
       </p>
       <ol className="mt-2 flex flex-col">
-        {session.entries.map((entry) => (
+        {timelineEntries(session).map((entry) => (
           <TimelineRow entry={entry} key={entry.event_id} />
         ))}
       </ol>

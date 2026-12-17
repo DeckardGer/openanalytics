@@ -90,8 +90,9 @@ import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
  *
  * **Signal 3 is effectively empty in CP4 and that is recorded, not hidden.** CP3
  * documented why: `oa_external_id` lives on the Stripe *Customer*, which the
- * sync walk never lists, and an email is never at rest in any form (D-102 and
- * the api's lack of the secret between them make it unreachable). The input
+ * sync walk never lists, and an email is not available to match on: one is at
+ * rest only for a site that turned customer emails on (`customer-email.ts`),
+ * for display, and a matching signal cannot depend on that. The input
  * field exists so a later checkpoint that fetches a Customer in flight supplies
  * it without a caller or a test changing shape.
  *

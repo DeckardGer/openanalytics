@@ -24,11 +24,13 @@ import {
 } from '@openanalytics/postgres'
 import {
   EVENT_STREAM_KEY,
+  IDENTITY_EMAIL_INBOX_SITES_KEY,
   REALTIME_SITE_EPOCH_SUBJECT,
   dailyBillableKey,
   dailyCeilingKey,
   decodeSiteQueueIndexEntry,
   dedupKey,
+  identityEmailInboxKey,
   realtimeEpochKey,
   realtimeFeedKey,
   siteQueueIndexKey,
@@ -593,6 +595,17 @@ async function purgeRedisTarget(
         subjects.map((subject) => realtimeEpochKey(siteId, subject)),
       )
       return { subjects: subjects.length, epoch_keys_deleted: removed }
+    }
+
+    case 'identity_email_inbox': {
+      // One HASH named by the site, and the site's member of the pending SET.
+      // The collector stopped writing it when the fence went up, and the drain
+      // only ever removes, so what is deleted here stays deleted.
+      const key = identityEmailInboxKey(siteId)
+      const pending = await queue.hlen(key)
+      const removed = await queue.del(key)
+      await queue.srem(IDENTITY_EMAIL_INBOX_SITES_KEY, siteId)
+      return { pending_addresses: pending, inboxes_deleted: removed }
     }
 
     case 'day_counters': {

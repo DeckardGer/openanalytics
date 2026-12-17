@@ -71,6 +71,8 @@ function credential(overrides: Partial<RevenueCredentialRow> = {}): RevenueCrede
 
 /** What the repository answers and what it was asked, per test. */
 const world = {
+  /** What `queueRevenueCustomerContacts` does: null answers, an error throws. */
+  contactsFail: null as Error | null,
   credential: null as RevenueCredentialRow | null,
   ledgerFirstSeen: true,
   ledgerStatus: 'received' as 'received' | 'processed' | 'ignored' | 'failed',
@@ -84,6 +86,7 @@ const calls = {
   credentialUpdates: [] as Record<string, unknown>[],
   fetches: [] as string[],
   disabledNotes: [] as Record<string, unknown>[],
+  contacts: [] as Record<string, unknown>[],
 }
 
 /** Never dereferenced: every repository call is stubbed below. */
@@ -226,6 +229,11 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     updateRevenueCredentialState: async (_db: unknown, input: Record<string, unknown>) => {
       calls.credentialUpdates.push(input)
     },
+    queueRevenueCustomerContacts: async (_db: unknown, input: Record<string, unknown>) => {
+      if (world.contactsFail) throw world.contactsFail
+      calls.contacts.push(input)
+      return (input['contacts'] as unknown[]).length
+    },
   }
 })
 
@@ -247,6 +255,8 @@ beforeEach(() => {
   calls.credentialUpdates.length = 0
   calls.fetches.length = 0
   calls.disabledNotes.length = 0
+  calls.contacts.length = 0
+  world.contactsFail = null
 })
 
 describe('processRevenueWebhook — resolution', () => {
@@ -626,5 +636,92 @@ describe('processRevenueWebhook — undecryptable secret', () => {
     })
     expect(result).toMatchObject({ status: 'error', reason: 'credential_undecryptable' })
     expect(calls.credentialUpdates).toHaveLength(0)
+  })
+})
+
+/**
+ * Customer emails (`packages/domain/src/customer-email.ts`). The route hands
+ * what the adapter lifted to the repository, which keeps it only for a site
+ * with the setting on; what is the route's own is when it does so and what
+ * happens when that write fails.
+ */
+describe('processRevenueWebhook — the customer contact', () => {
+  // With the provider's own time for it, which the store orders addresses by
+  // and which has to arrive there untouched.
+  const CONTACT = {
+    customerId: 'cus_test_1',
+    externalId: 'u_1',
+    email: 'buyer@example.com',
+    observedAt: new Date('2026-07-01T09:00:00.000Z'),
+  }
+
+  const withContact = (logger?: RevenueWebhookDeps['logger']): RevenueWebhookDeps =>
+    deps({
+      ...(logger === undefined ? {} : { logger }),
+      adapters: createRevenueAdapterRegistry([
+        fakeRevenueAdapter({
+          verifyWebhook: ({ signatureHeader }) =>
+            signatureHeader === 'good' ? { ok: true } : { ok: false, reason: 'malformed_header' },
+          normalizeEvent: (parsed) => ({
+            ok: true,
+            event: {
+              eventId: String((parsed as Record<string, unknown>)['id']),
+              eventType: 'charge.succeeded',
+              eventAt: new Date(1_000_000),
+              observations: [observation()],
+              customerContacts: [CONTACT],
+            },
+          }),
+        }),
+      ]),
+    })
+
+  const deliver = (d: RevenueWebhookDeps, signatureHeader = 'good') =>
+    processRevenueWebhook(d, {
+      provider: 'stripe',
+      webhookToken: TOKEN,
+      rawBody: BODY,
+      signatureHeader,
+    })
+
+  it('hands the contact to the store, under the credential’s site and provider', async () => {
+    const result = await deliver(withContact())
+    expect(result.status).toBe('ok')
+    expect(calls.contacts).toHaveLength(1)
+    expect(calls.contacts[0]).toMatchObject({
+      siteId: SITE,
+      provider: 'stripe',
+      contacts: [CONTACT],
+    })
+  })
+
+  it('hands over nothing from a body whose signature did not verify', async () => {
+    const result = await deliver(withContact(), 'bad')
+    expect(result.status).toBe('invalid_signature')
+    expect(calls.contacts).toEqual([])
+  })
+
+  it('does not hand it over again for a redelivery already processed', async () => {
+    world.ledgerFirstSeen = false
+    world.ledgerStatus = 'processed'
+    await deliver(withContact())
+    expect(calls.contacts).toEqual([])
+  })
+
+  it('still books the money when the contact cannot be kept, and logs no address', async () => {
+    world.contactsFail = new Error('insert failed: buyer@example.com')
+    const lines: string[] = []
+    const logger = {
+      warn: (message: string, fields?: unknown) => lines.push(message + JSON.stringify(fields)),
+      info: () => undefined,
+      error: (message: string, fields?: unknown) => lines.push(message + JSON.stringify(fields)),
+      debug: () => undefined,
+    } as unknown as NonNullable<RevenueWebhookDeps['logger']>
+
+    const result = await deliver(withContact(logger))
+    expect(result.status).toBe('ok')
+    expect(calls.applies).toHaveLength(1)
+    expect(lines.join('\n')).toContain('revenue_customer_email_not_kept')
+    expect(lines.join('\n')).not.toContain('buyer@example.com')
   })
 })
