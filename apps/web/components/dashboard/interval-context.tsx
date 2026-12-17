@@ -21,9 +21,9 @@ import { zonedDayStart } from "@/lib/zoned-day";
 /**
  * A screen's shared time range: every analytics panel reads the same
  * `range`, so picking an interval refetches them all together instead of
- * each panel keeping its own idea of "now". The overview and the funnels
+ * each panel keeping its own idea of "now". The overview, Revenue and the funnels
  * share one provider, mounted in the site layout, so a range picked on one
- * is the range of the other; revenue and mentions mount their own.
+ * is the range of the other; Mentions mounts its own.
  *
  * Calendar boundaries are cut in the *viewing* timezone and the same zone is
  * sent as the `timezone` parameter. Since ADR-0079 D5 that zone is the

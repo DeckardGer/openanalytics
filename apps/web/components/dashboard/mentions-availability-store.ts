@@ -7,9 +7,8 @@ import * as React from "react";
  *
  * The api reports it as `available` on the mention settings: `false` when the
  * operator set `MENTIONS_ENABLED=false`. The floating tab bar needs it to drop
- * its Mentions tab, but it sits outside the lifecycle gate that knows the
- * site, so — like the globe's selection — it travels through a tiny external
- * store: a probe inside the gate reads it and writes it here.
+ * its Mentions tab. A probe on the unblocked screens writes availability
+ * here so the bar can also read it when the gate replaces those screens.
  *
  * `null` means "not known yet". The tab stays until a read says otherwise, so
  * the bar never shows a tab, hides it and shows it again on a slow read.
@@ -44,12 +43,14 @@ export function useMentionsAvailable(): boolean | null {
   );
 }
 
-/** The tabs to draw: everything, minus Mentions once it is known to be off. */
+/** Revenue requires a confirmed owner. Mentions stays until known off. */
 export function visibleTabs<T extends { segment: string }>(
   tabs: readonly T[],
-  mentionsAvailable: boolean | null
+  mentionsAvailable: boolean | null,
+  owner = false
 ): readonly T[] {
-  if (mentionsAvailable !== false) return tabs;
-  return tabs.filter((tab) => tab.segment !== "/mentions");
+  const allowed = owner ? tabs : tabs.filter((tab) => tab.segment !== "/revenue");
+  if (mentionsAvailable === false) return allowed.filter((tab) => tab.segment !== "/mentions");
+  return allowed.length === tabs.length ? tabs : allowed;
 }
 

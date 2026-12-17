@@ -134,6 +134,11 @@ describe("a trial's start in the transaction list", () => {
     expect(row?.textContent?.toLowerCase()).not.toContain("paid");
   });
 
+  it("distinguishes a renewal from a new purchase", async () => {
+    const [row] = await show([charge("renewal", { purchase_kind: "renewal" })]);
+    expect(row?.textContent).toContain("Renewal");
+  });
+
   it("leaves a paid charge as it was", async () => {
     const [row] = await show([charge("order-1")]);
     expect(row?.textContent).toContain("89.00");

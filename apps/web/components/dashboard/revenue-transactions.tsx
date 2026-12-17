@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { SquircleSurface } from "@/components/ui/squircle-card";
 import {
   ApiError,
+  LIVE_API,
   presentError,
   revenue,
   type AnalyticsRange,
@@ -26,6 +27,9 @@ import {
   type RevenueFilterMeta,
 } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
+import { createPortal } from "react-dom";
+import { HoverList, HoverRow } from "@/components/dashboard/hover-list";
+import { mockJourney, mockRevenueTransactions } from "@/lib/mock";
 import { cn } from "@/lib/utils";
 import { profileHref } from "@/lib/visitor-profile";
 
@@ -202,7 +206,7 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
       const current = () => inFlight.current === controller;
       setBusy(true);
       try {
-        const response = await revenue.transactions(siteId, range, {
+        const response = !LIVE_API ? mockRevenueTransactions(range, filtersParam, cursor) : await revenue.transactions(siteId, range, {
           signal: controller.signal,
           ...(cursor ? { cursor } : {}),
           ...(filtersParam !== undefined ? { filters: filtersParam } : {}),
@@ -260,6 +264,8 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
     inFlight.current = null;
     if (rangePending) return;
     const timer = setTimeout(() => {
+      setActive(null);
+      setFilterMeta(null);
       setStatus("loading");
       setPage({ cursor: null, hasMore: false, items: [] });
       void load(null);
@@ -286,6 +292,10 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
     [page.items]
   );
 
+  if (status === "loading") {
+    return <p className="py-8 text-center text-sm text-muted-foreground">Loading transactions…</p>;
+  }
+
   if (status === "error" && error) {
     return (
       <RevenueReadError error={error} onRetry={() => void load(null)} />
@@ -306,7 +316,7 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
   return (
     <div className="flex flex-col gap-3">
       <RevenueFilterNote className="pt-1" filter={filterMeta} />
-      <ul className="flex flex-col divide-y divide-border">
+      <HoverList glideClassName="rounded-xl">
         {page.items.map((row) => (
           <TransactionRow
             key={`${row.object_id}-${row.object_kind}`}
@@ -315,7 +325,7 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
             title={rowTitle(row, charges)}
           />
         ))}
-      </ul>
+      </HoverList>
 
       {page.hasMore ? (
         <Button
@@ -330,12 +340,15 @@ export function RevenueTransactions({ siteId }: { siteId: string }) {
       ) : null}
 
       {active ? (
-        <JourneyDialog
-          onClose={() => setActive(null)}
-          range={range}
-          siteId={siteId}
-          transaction={active}
-        />
+        createPortal(
+          <JourneyDialog
+            onClose={() => setActive(null)}
+            range={range}
+            siteId={siteId}
+            transaction={active}
+          />,
+          document.body
+        )
       ) : null}
     </div>
   );
@@ -356,59 +369,66 @@ function TransactionRow({
   // total. It simply has no journey to open, because no exact signal tied the
   // payment to a visit and no IP or time-proximity guess exists by policy.
   const hasJourney = row.confidence !== "none";
+  const { range } = useAnalyticsInterval();
+  const kind = row.purchase_kind === "renewal" ? "Renewal"
+    : row.purchase_kind === "plan_change" ? "Plan change"
+    : row.purchase_kind === "new" ? "New subscription"
+    : KIND_COPY[row.object_kind];
 
   return (
-    <li className="flex items-center gap-3 py-2.5">
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          {trial ? (
-            <span className="text-sm font-medium">Trial started</span>
-          ) : (
-            <>
-              <span className="text-sm font-medium tabular-nums">
-                {formatMoney(money.amount_minor, money.currency)}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {KIND_COPY[row.object_kind]} · {statusLabel(row.status)}
-              </span>
-            </>
-          )}
-          {/* A provider test-mode object must never read as real money. */}
-          {!row.livemode ? (
-            <Badge size="sm" variant="warning">
-              Test mode
-            </Badge>
-          ) : null}
-          {/* `reporting` and `conversion` are null together when no usable
-              rate existed. Null, not zero — these are exactly the rows behind
-              the summary's unconverted remainder, so they are badged rather
-              than left blank or shown as 0. */}
-          {row.reporting === null ? (
-            <Badge icon={<CircleDashedIcon />} size="sm" variant="secondary">
-              Not converted
-            </Badge>
-          ) : null}
+    <HoverRow>
+      <div className="flex items-center gap-2 px-2 py-2.5">
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {trial ? (
+              <span className="text-sm font-medium">Trial started</span>
+            ) : (
+              <>
+                <span className="text-sm font-medium tabular-nums">
+                  {formatMoney(money.amount_minor, money.currency)}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {kind} · {statusLabel(row.status)}
+                </span>
+              </>
+            )}
+            {/* A provider test-mode object must never read as real money. */}
+            {!row.livemode ? (
+              <Badge size="sm" variant="warning">
+                Test mode
+              </Badge>
+            ) : null}
+            {/* `reporting` and `conversion` are null together when no usable
+                rate existed. Null, not zero — these are exactly the rows behind
+                the summary's unconverted remainder, so they are badged rather
+                than left blank or shown as 0. */}
+            {row.reporting === null ? (
+              <Badge icon={<CircleDashedIcon />} size="sm" variant="secondary">
+                Not converted
+              </Badge>
+            ) : null}
+          </span>
+          <span
+            className="mt-0.5 block truncate text-xs text-muted-foreground"
+            title={row.object_id}
+          >
+            {title}
+            {" · "}
+            {new Date(row.occurred_at).toLocaleString("en-US", { timeZone: range.timezone, dateStyle: "medium", timeStyle: "short" })}
+          </span>
         </span>
-        <span
-          className="mt-0.5 block truncate text-xs text-muted-foreground"
-          title={row.object_id}
-        >
-          {title}
-          {" · "}
-          {new Date(row.occurred_at).toLocaleString()}
-        </span>
-      </span>
 
-      {hasJourney ? (
-        <Button onClick={onOpen} size="xs" variant="secondary">
-          Journey
-        </Button>
-      ) : (
-        <span className="text-[11px] text-muted-foreground/70">
-          No visit matched
-        </span>
-      )}
-    </li>
+        {hasJourney ? (
+          <Button onClick={onOpen} size="xs" variant="secondary">
+            Journey
+          </Button>
+        ) : (
+          <span className="text-[11px] text-muted-foreground/70">
+            No visit matched
+          </span>
+        )}
+      </div>
+    </HoverRow>
   );
 }
 
@@ -446,8 +466,7 @@ function JourneyDialog({
     // The range is load-bearing rather than decorative: it bounds which
     // partitions are read, so the journey is asked for with exactly the range
     // the list was showing. A charge from outside it answers 404.
-    revenue
-      .journey(siteId, transaction.object_id, range)
+    (LIVE_API ? revenue.journey(siteId, transaction.object_id, range) : Promise.resolve(mockJourney(transaction)))
       .then(
         (response) => {
           if (!cancelled) setData(response);
@@ -459,7 +478,7 @@ function JourneyDialog({
     return () => {
       cancelled = true;
     };
-  }, [siteId, transaction.object_id, range]);
+  }, [siteId, transaction, range]);
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -497,7 +516,7 @@ function JourneyDialog({
                   ? "Trial"
                   : KIND_COPY[transaction.object_kind]}{" "}
                 ·{" "}
-                {new Date(transaction.occurred_at).toLocaleString()}
+                {new Date(transaction.occurred_at).toLocaleString("en-US", { timeZone: range.timezone })}
               </p>
               {/* The buyer's profile, when the charge matched a visitor:
                   every session and payment of theirs, not just this one. */}
@@ -528,7 +547,7 @@ function JourneyDialog({
             ) : data === null ? (
               <p className="text-sm text-muted-foreground">Loading…</p>
             ) : (
-              <JourneyBody data={data} />
+              <JourneyBody data={data} timezone={range.timezone} />
             )}
           </div>
         </SquircleSurface>
@@ -537,7 +556,7 @@ function JourneyDialog({
   );
 }
 
-function JourneyBody({ data }: { data: RevenueJourneyResponse }) {
+function JourneyBody({ data, timezone }: { data: RevenueJourneyResponse; timezone: string }) {
   // An unmatched transaction is a 200, not a 404: "we could not tie this
   // payment to a visit" is a real screen, and a 404 would mean no such
   // transaction on this site at all.
@@ -591,6 +610,7 @@ function JourneyBody({ data }: { data: RevenueJourneyResponse }) {
         {data.entries.map((entry) => (
           <JourneyEntryRow
             entry={entry}
+            timezone={timezone}
             key={`${entry.event_id}-${entry.occurred_at}`}
           />
         ))}
@@ -605,7 +625,7 @@ function JourneyBody({ data }: { data: RevenueJourneyResponse }) {
  * (ADR-0036 CP7) and the contract says to reuse this renderer rather than
  * invent a second money sentence.
  */
-export function JourneyEntryRow({ entry }: { entry: RevenueJourneyEntry }) {
+export function JourneyEntryRow({ entry, timezone }: { entry: RevenueJourneyEntry; timezone?: string }) {
   return (
     <li className="flex gap-3">
       <span
@@ -629,7 +649,7 @@ export function JourneyEntryRow({ entry }: { entry: RevenueJourneyEntry }) {
           <EntryAmount properties={entry.properties} />
         </span>
         <span className="block text-xs text-muted-foreground">
-          {new Date(entry.occurred_at).toLocaleString()}
+          {new Date(entry.occurred_at).toLocaleString(timezone ? "en-US" : undefined, { timeZone: timezone })}
         </span>
       </span>
     </li>

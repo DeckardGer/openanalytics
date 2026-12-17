@@ -1111,6 +1111,11 @@ Found in review of the release candidate, in features this release adds.
 
 #### Changed
 
+- **The Revenue tab is back for site owners.** “See all” on the overview
+  Revenue card opens it with the same date range and filters. Gross and net
+  revenue share a chart above subscriptions, with separate views for sources,
+  visitor segments, customer lifetime value and transactions. The last 24
+  hours of paying visitors are under Transactions.
 - **The overview chart, reworked after review in the browser.** The revenue
   bars are one green in both views, round at every corner whatever parts they
   stack, and fade at the plot's ends like the lines. Hovering dims the lines

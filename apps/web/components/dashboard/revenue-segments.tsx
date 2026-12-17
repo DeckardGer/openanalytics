@@ -39,8 +39,11 @@ import {
 import {
   MOCK_REVENUE_SEGMENTS,
   MOCK_REVENUE_SEGMENTS_INSUFFICIENT,
+  mockRevenueReport,
 } from "@/lib/mock";
+import { formatAverageMoney } from "@/lib/lifetime-value";
 import {
+  formatRate,
   SEGMENTS_FETCH_LIMIT,
   SEGMENTS_MAX_SPAN_DAYS,
   SEGMENTS_SUBTITLE,
@@ -76,10 +79,24 @@ import {
 const CARD_ROWS = 5;
 
 /** Mock mode: a short range has too few sales, as a real site's would. */
-function mockSegments(range: AnalyticsRange): RevenueSegmentsResponse {
-  return Date.parse(range.to) - Date.parse(range.from) < 2 * 86_400_000
-    ? MOCK_REVENUE_SEGMENTS_INSUFFICIENT
-    : MOCK_REVENUE_SEGMENTS;
+function mockSegments(range: AnalyticsRange, filters?: string): RevenueSegmentsResponse {
+  const { quiet, summary } = mockRevenueReport(range, filters);
+  if (!quiet && !filters && Date.parse(range.to) - Date.parse(range.from) >= 2 * 86_400_000) {
+    return MOCK_REVENUE_SEGMENTS;
+  }
+  const buyers = quiet ? 0 : filters ? 1 : 4;
+  const revenue = quiet ? 0 : filters ? 19900 : 39600;
+  const visitors = filters ? 2655 : 5600;
+  return {
+    ...MOCK_REVENUE_SEGMENTS_INSUFFICIENT,
+    meta: summary.meta,
+    site: {
+      ...MOCK_REVENUE_SEGMENTS_INSUFFICIENT.site,
+      buyers, visitors, orders: buyers, revenue_minor: revenue,
+      conversion_rate: buyers / visitors, value_per_visitor_minor: revenue / visitors,
+      buyers_last_visit_before_range: 0,
+    },
+  };
 }
 
 /**
@@ -104,7 +121,7 @@ function useRevenueSegments(
       // Held, never resolved: the range is pending or past the cap, and the
       // surface draws its own sentence for the second case.
       if (rangePending || tooLong) return new Promise(() => {});
-      if (!LIVE_API) return mockSegments(range);
+      if (!LIVE_API) return mockSegments(range, filters);
       const id = siteId ?? (await resolveSiteSlugCached(slug)).site_id;
       return revenue.segments(id, range, {
         limit: SEGMENTS_FETCH_LIMIT,
@@ -339,6 +356,13 @@ export function RevenueSegments({ siteId }: { siteId: string }) {
           >
             {(data) => (
               <>
+                <p className="px-1 pb-3 text-sm text-muted-foreground">
+                  <strong className="font-medium text-foreground">
+                    {formatAverageMoney(data.site.value_per_visitor_minor, data.currency)}
+                  </strong>{" "}new revenue per visitor · {formatRate(data.site.conversion_rate)} conversion
+                  {" "}({data.site.buyers.toLocaleString("en-US")} {data.site.buyers === 1 ? "buyer" : "buyers"} from{" "}
+                  {data.site.visitors.toLocaleString("en-US")} visitors)
+                </p>
                 {data.status === "insufficient_data" ? (
                   <SegmentsInsufficient className="px-1 py-6" data={data} />
                 ) : (

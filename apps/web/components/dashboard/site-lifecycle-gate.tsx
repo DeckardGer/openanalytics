@@ -61,7 +61,10 @@ const readDeletingServer = () => EMPTY_DELETING;
 
 export function SiteLifecycleGate({
   children,
+  navigation,
 }: {
+  /** Reads the same role, and stays available on a blocked screen. */
+  navigation?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const params = useParams<{ site?: string }>();
@@ -102,6 +105,7 @@ export function SiteLifecycleGate({
       >
         {children}
       </LifecycleScreen>
+      {navigation}
     </SiteSummaryProvider>
   );
 }

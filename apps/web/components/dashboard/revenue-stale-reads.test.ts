@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Call = {
   kind: string;
-  options: { filters?: string; cursor?: string; signal?: AbortSignal } | undefined;
+  options: { touch?: string; filters?: string; cursor?: string; signal?: AbortSignal } | undefined;
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
 };
@@ -56,6 +56,7 @@ vi.mock("@/lib/api", async () => {
       retryable: false,
     }),
     revenue: {
+      attribution: call("attribution"),
       summary: call("summary"),
       timeseries: call("timeseries"),
       subscriptionSummary: call("subscriptionSummary"),
@@ -92,6 +93,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => NAVIGATION.router,
 }));
 
+const { RevenueBySource } = await import("./revenue-by-source");
 const { RevenueOverview } = await import("./revenue-overview");
 const { SubscriptionOverview } = await import("./subscription-overview");
 const { RevenueTransactions } = await import("./revenue-transactions");
@@ -216,6 +218,50 @@ async function changeRange(): Promise<void> {
 }
 
 describe("the money card", () => {
+  it("shows a reinstated dispute as a credit even when raised outside this range", async () => {
+    await render(RevenueOverview);
+    await settle(last("summary"), {
+      ...summary(12_000),
+      totals: { ...totals(12_000), charge_gross_minor: 10_000, dispute_reinstated_minor: 2_000 },
+    });
+    await settle(last("timeseries"), { series: [] });
+    expect(container.textContent).toContain("+€20.00");
+  });
+
+  it("splits gross only when all buckets have a known recurring amount", async () => {
+    await render(RevenueOverview);
+    await settle(last("summary"), summary(12_000));
+    const meta = { effective_range: world.range, resolution: "day", timezone: "UTC" };
+    const bucket = { ...totals(12_000), bucket: world.range.from, recurring_gross_minor: 3000 };
+    await settle(last("timeseries"), { meta, series: [bucket] });
+    expect(container.textContent).toContain("€90.00 new");
+    expect(container.textContent).toContain("€30.00 recurring");
+    await changeRange();
+    await render(RevenueOverview);
+    await settle(last("summary"), summary(12_000));
+    await settle(last("timeseries"), { meta, series: [{ ...bucket, recurring_gross_minor: null }] });
+    expect(container.textContent).not.toContain("recurring");
+  });
+
+  it("never declares a quiet range while the revenue pipeline is stale", async () => {
+    await render(RevenueOverview);
+    await settle(last("summary"), {
+      ...summary(0),
+      totals: { ...totals(0), charge_count: 0 },
+      meta: { freshness: { state: "stale", watermark: null } },
+    });
+    await settle(last("timeseries"), { series: [] });
+    expect(container.textContent).toContain("Catching up");
+    expect(container.textContent).not.toContain("€0.00");
+  });
+
+  it("distinguishes a quiet range from a failed read", async () => {
+    await render(RevenueOverview);
+    await settle(last("summary"), { ...summary(0), totals: { ...totals(0), charge_count: 0 } });
+    await settle(last("timeseries"), { series: [] });
+    expect(container.textContent).toContain("No payments or adjustments");
+  });
+
   it("drops the previous range's figures when the new range's read fails", async () => {
     await render(RevenueOverview);
     await settle(last("summary"), summary(123_456));
@@ -290,5 +336,20 @@ describe("the transaction list", () => {
     expect(container.textContent).toContain("product ch_de_1");
     expect(container.textContent).not.toContain("product ch_nl_2");
     expect(container.textContent).not.toContain("product ch_nl_1");
+  });
+});
+
+describe("source attribution", () => {
+  it("opens on the overview's last touch with the same filters", async () => {
+    world.filtersParam = "country==US";
+    await render(RevenueBySource);
+    expect(last("attribution").options).toMatchObject({ filters: "country==US", touch: "last" });
+  });
+
+  it("explains the 400-day limit before making a refused request", async () => {
+    world.range = { ...world.range, from: "2024-11-01T00:00:00Z" };
+    await render(RevenueBySource);
+    expect(pending("attribution")).toHaveLength(0);
+    expect(container.textContent).toContain("400 days");
   });
 });

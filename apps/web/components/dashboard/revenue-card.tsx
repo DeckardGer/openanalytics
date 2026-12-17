@@ -6,6 +6,7 @@ import { AnimatePresence } from "motion/react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import * as React from "react";
+import { createPortal } from "react-dom";
 import {
   RevenueFilterNote,
   RevenueReadError,
@@ -38,7 +39,7 @@ import {
   type RevenueTotals,
 } from "@/lib/api";
 import { formatMoney } from "@/lib/currencies";
-import { MOCK_PAYING_VISITORS } from "@/lib/mock";
+import { mockPayingVisitors } from "@/lib/mock";
 
 /**
  * Revenue on the overview grid (M12, ADR-0033; frontend_tasks §23).
@@ -157,11 +158,6 @@ export function RevenueCard() {
   const rangeKey = `${range.from}|${range.to}`;
   const seenRangeKey = React.useRef<string | null>(null);
   const [pulsing, setPulsing] = React.useState(false);
-  // The /revenue page's fate is undecided (2026-08-09), so nothing links to
-  // it any more: "See all" opens the paying-visitors modal instead — the
-  // realtime board's people, filtered to the rows the wire gave money to.
-  // Declared here, above the owner gate's early return, as hooks must be.
-  const [listOpen, setListOpen] = React.useState(false);
   React.useEffect(() => {
     if (seenRangeKey.current === null) {
       // First render is the real load — the race and the summary own it.
@@ -204,11 +200,10 @@ export function RevenueCard() {
   const settled = !pulsing && (fastDoor || summary.status !== "loading");
 
   return (
-    <>
     <SquircleCard
       title="Revenue"
       icon={<DollarCircleIcon aria-hidden="true" />}
-      onSeeAll={() => setListOpen(true)}
+      seeAllHref={`/dashboard/${encodeURIComponent(slug)}/revenue`}
     >
       <SkeletonReveal
         className="h-full [&>div]:h-full"
@@ -230,33 +225,26 @@ export function RevenueCard() {
         )}
       </SkeletonReveal>
     </SquircleCard>
+  );
+}
 
-    <AnimatePresence>
-      {listOpen ? (
-        <PayingVisitorsModal onClose={() => setListOpen(false)} slug={slug} />
-      ) : null}
-    </AnimatePresence>
+/** Keep recent payers available separately from the range-based ledger. */
+export function PayingVisitorsButton({ slug }: { slug: string }) {
+  const [listOpen, setListOpen] = React.useState(false);
+  return (
+    <>
+      <Button onClick={() => setListOpen(true)} size="xs" variant="secondary">
+        Paying visitors · 24h
+      </Button>
+      <AnimatePresence>
+        {listOpen ? (
+          <PayingVisitorsModal onClose={() => setListOpen(false)} slug={slug} />
+        ) : null}
+      </AnimatePresence>
     </>
   );
 }
 
-/**
- * The card's "See all": the realtime board's visitor list, filtered to the
- * rows that carry a revenue marker — trailing 24 hours, the same window and
- * the same read (`recent-visitors`) the realtime board runs on, so a person
- * seen here is the same row there.
- *
- * It is NOT a drill-down of the card above it: the card follows the
- * overview's range and filter chips, and this list is the whole site over a
- * fixed 24 hours. The subtitle says so in words (`PAYING_VISITORS_SCOPE`), so
- * a filtered card never opens onto an unfiltered list that looks like its
- * detail.
- *
- * A list and nothing else, on purpose: rows do not open the journey modal
- * or anywhere else. The one modal answers "who paid recently"; the click
- * would start a second navigation inside a dialog, which is the pattern the
- * house keeps refusing.
- */
 function PayingVisitorsModal({
   slug,
   onClose,
@@ -273,7 +261,7 @@ function PayingVisitorsModal({
     void Promise.resolve().then(async () => {
       if (cancelled) return;
       if (!LIVE_API) {
-        setRows(MOCK_PAYING_VISITORS);
+        setRows(mockPayingVisitors());
         return;
       }
       try {
@@ -302,7 +290,8 @@ function PayingVisitorsModal({
     [rows]
   );
 
-  return (
+  // The transaction card clips all descendants to its squircle.
+  return createPortal(
     <SeeAllModal
       onClose={onClose}
       subtitle={`Visitors whose payments landed. ${PAYING_VISITORS_SCOPE}`}
@@ -326,17 +315,17 @@ function PayingVisitorsModal({
             <HoverRow key={visitor.visitor}>
               <div className="flex items-center gap-2.5 px-2.5 py-2">
                 <UserAvatar seed={visitor.visitor} size={24} />
-                <span className="min-w-0 shrink-0 text-sm font-medium">
+                <span className="min-w-0 truncate text-sm font-medium">
                   {names.get(visitor.visitor)}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+                <span className="hidden min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground sm:block">
                   {visitor.pageviews > 0
                     ? `${visitor.pageviews} ${visitor.pageviews === 1 ? "page" : "pages"}`
                     : "payment only"}
                 </span>
                 {visitor.revenue ? (
                   <Badge
-                    className="shrink-0 tabular-nums"
+                    className="ml-auto shrink-0 tabular-nums"
                     icon={<CoinsDollarIcon />}
                     size="sm"
                     variant="success"
@@ -358,17 +347,17 @@ function PayingVisitorsModal({
           ))}
         </HoverList>
       )}
-    </SeeAllModal>
+    </SeeAllModal>,
+    document.body
   );
 }
 
 /** The not-connected state: a door to integrations, never a `0`. */
-function ConnectDoor({ slug }: { slug: string }) {
+export function ConnectDoor({ slug }: { slug: string }) {
   return (
     <div className="flex h-full flex-col items-start justify-center gap-2 px-4">
       <p className="text-sm leading-6 text-muted-foreground">
-        Connect Stripe and the money lands beside the traffic that earned it,
-        no numbers here until it does.
+        Connect Polar or Stripe to see payments alongside the visits that led to them.
       </p>
       <Button
         render={
