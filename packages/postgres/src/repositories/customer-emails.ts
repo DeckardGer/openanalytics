@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import {
-  identityEmailReplaces,
+  identitySightingReplaces,
   normalizeCustomerEmail,
   type IdentityEmailKind,
   type IdentityEmailSource,
@@ -12,7 +12,7 @@ import { identityEmails, revenueCustomerEmailInbox } from '../schema/customer-em
 /**
  * Customer emails (migration 0064).
  *
- * Three rules hold for everything in this module:
+ * Four rules hold for everything in this module:
  *
  * - **The site's switch is checked by the statement that writes.** Every
  *   insert joins `site_ingest_settings.customer_emails`, so an address that
@@ -21,6 +21,20 @@ import { identityEmails, revenueCustomerEmailInbox } from '../schema/customer-em
  *   the insert takes a share lock on the site row, which `startSiteDeletion`
  *   holds exclusively while it marks the site `deleting`, so a write either
  *   commits before the deletion starts or sees it.
+ * - **A delete is a fence, not only a `DELETE`.** When the owner deletes the
+ *   site's addresses some are not in a table yet: an identify() address is
+ *   waiting in the queue store, which the api cannot reach, and a batch a
+ *   worker already took is about to be written. `deleteSiteIdentityEmails`
+ *   stamps `site_ingest_settings.customer_emails_cleared_at` in the
+ *   transaction that removes the rows, and every insert here locks that
+ *   settings row `FOR SHARE` and refuses an address received at or before the
+ *   stamp. The row lock is what closes the race: the delete takes it
+ *   exclusively first, so a write either committed before the delete (and is
+ *   deleted by it) or waits, re-reads the row and sees the stamp. The stamp
+ *   is the database's clock. A provider's address is compared by the same
+ *   clock (`received_at`); an identify() address by the collector's, so the
+ *   two have to agree, which they do on one host and to within NTP across
+ *   several.
  * - **Every read and delete is by `site_id`.** A hash is site-scoped by
  *   construction, and the query says so too.
  * - **Nothing here logs, and no error carries an address.** Callers log
@@ -74,7 +88,19 @@ export interface IdentityEmailInput {
   readonly identityHash: string
   readonly email: string
   readonly source: IdentityEmailSource
+  /**
+   * When the address was received: the collector's acceptance of the
+   * identify(), or the moment a provider's address reached the inbox. It is
+   * what a delete's fence is compared with, and the row's first and last seen.
+   */
   readonly seenAt: Date
+  /**
+   * When the source says this was the person's address, which for a
+   * provider is the charge's or checkout's own time and can be years before
+   * `seenAt` in a backfill. It orders two sightings from the same kind of
+   * source. Absent: `seenAt`.
+   */
+  readonly observedAt?: Date
 }
 
 /**
@@ -90,24 +116,32 @@ const rowsOf = <T>(result: unknown): T[] => (result as { rows: T[] }).rows
 /**
  * File addresses, for sites that have customer emails on.
  *
- * Which source may overwrite which is `identityEmailReplaces`, written out in
- * the `WHERE` of the conflict branch: identify() replaces anything, a payment
- * provider replaces only another provider's. Returns the rows written, which
- * is fewer than the input whenever a site has the setting off, an address is
- * unchanged, or identify() already named the person.
+ * Which sighting may overwrite which is `identitySightingReplaces`, written
+ * out in the `WHERE` of the conflict branch: identify() replaces a provider's
+ * whatever the times, a provider never replaces identify()'s, and between two
+ * of the same kind the newer observation wins, so an old charge read late
+ * does not put an old address back. Returns the rows written, which is fewer
+ * than the input whenever a site has the setting off, an address is unchanged
+ * or older than what is held, identify() already named the person, or the
+ * address was received before the owner's last delete.
  */
 export async function upsertIdentityEmails(
   db: Executor,
   inputs: readonly IdentityEmailInput[],
 ): Promise<number> {
   // One row per key: `ON CONFLICT DO UPDATE` refuses to touch a row twice in
-  // one statement. Within a batch the precedence rule decides, then the later
-  // sighting.
+  // one statement. Within a batch the same rule decides.
   const byKey = new Map<string, IdentityEmailInput>()
   for (const input of inputs) {
     const key = `${input.siteId}\n${input.kind}\n${input.identityHash}`
     const held = byKey.get(key)
-    if (held === undefined || identityEmailReplaces(input.source, held.source)) {
+    if (
+      held === undefined ||
+      identitySightingReplaces(
+        { source: input.source, observedAt: input.observedAt ?? input.seenAt },
+        { source: held.source, observedAt: held.observedAt ?? held.seenAt },
+      )
+    ) {
       byKey.set(key, input)
     }
   }
@@ -121,29 +155,44 @@ export async function upsertIdentityEmails(
       email: input.email,
       source: input.source,
       seen_at: input.seenAt.toISOString(),
+      observed_at: (input.observedAt ?? input.seenAt).toISOString(),
     })),
   )
 
+  // The last branch of the `WHERE` is the write that is not a change of
+  // address: an unchanged identify() address is rewritten once an hour and no
+  // more, and a provider's newer sighting of the same address always advances
+  // `observed_at`, because that column is what holds an older charge off. A
+  // provider speaks once per payment, so that write is rare by nature.
   const result = await withoutParameters('upsert', () =>
     db.execute(sql`
     INSERT INTO identity_emails
-      (site_id, kind, identity_hash, email, source, first_seen_at, last_seen_at)
-    SELECT v.site_id, v.kind, v.identity_hash, v.email, v.source, v.seen_at, v.seen_at
+      (site_id, kind, identity_hash, email, source, observed_at, first_seen_at, last_seen_at)
+    SELECT v.site_id, v.kind, v.identity_hash, v.email, v.source, v.observed_at,
+           v.seen_at, v.seen_at
       FROM jsonb_to_recordset(${payload}::jsonb) AS v(
              site_id uuid, kind text, identity_hash text, email text, source text,
-             seen_at timestamptz)
+             seen_at timestamptz, observed_at timestamptz)
       JOIN sites ON sites.id = v.site_id AND sites.status NOT IN ('deleting', 'deleted')
       JOIN site_ingest_settings settings
-        ON settings.site_id = v.site_id AND settings.customer_emails
-       FOR SHARE OF sites
+        ON settings.site_id = v.site_id
+       AND settings.customer_emails
+       AND (settings.customer_emails_cleared_at IS NULL
+            OR v.seen_at > settings.customer_emails_cleared_at)
+       FOR SHARE OF sites, settings
     ON CONFLICT (site_id, kind, identity_hash) DO UPDATE
        SET email = EXCLUDED.email,
            source = EXCLUDED.source,
+           observed_at = EXCLUDED.observed_at,
            last_seen_at = greatest(identity_emails.last_seen_at, EXCLUDED.last_seen_at)
-     WHERE (EXCLUDED.source = 'identify' OR identity_emails.source <> 'identify')
+     WHERE ((EXCLUDED.source = 'identify' AND identity_emails.source <> 'identify')
+            OR ((EXCLUDED.source = 'identify') = (identity_emails.source = 'identify')
+                AND EXCLUDED.observed_at >= identity_emails.observed_at))
        AND (identity_emails.email <> EXCLUDED.email
             OR identity_emails.source <> EXCLUDED.source
-            OR identity_emails.last_seen_at < EXCLUDED.last_seen_at - ${LAST_SEEN_RESOLUTION})
+            OR identity_emails.last_seen_at < EXCLUDED.last_seen_at - ${LAST_SEEN_RESOLUTION}
+            OR (EXCLUDED.source <> 'identify'
+                AND identity_emails.observed_at < EXCLUDED.observed_at))
     RETURNING 1 AS written
   `),
   )
@@ -226,21 +275,60 @@ export async function countSiteIdentityEmails(db: Executor, siteId: string): Pro
 }
 
 /**
- * Delete every address a site holds, filed or waiting. The owner's "delete
- * stored emails" and the site purge both end here. Returns the rows removed
- * from each table.
+ * The owner's "delete stored emails": every address the site holds, filed or
+ * waiting, and a fence behind them so that none comes back. Returns the rows
+ * removed from each table.
+ *
+ * One transaction, in an order that matters:
+ *
+ * 1. **Lock the site's settings row.** Every write of an address holds it
+ *    `FOR SHARE`, so this waits for the ones in flight and makes the ones
+ *    behind it wait.
+ * 2. **Stamp `customer_emails_cleared_at`**, after the lock, so nothing that
+ *    committed ahead of step 1 is newer than the stamp.
+ * 3. **Delete the filed addresses**, which now include whatever the writes
+ *    step 1 waited for put there.
+ * 4. **Delete the waiting ones**, skipping a row another transaction holds.
+ *    That holder is a worker's drain mid-batch: it is blocked on the lock
+ *    from step 1 or about to be, its write will see the stamp and file
+ *    nothing, and it removes the row itself. Waiting for it instead would be
+ *    a deadlock, since it holds the row and wants the lock this holds.
+ *
+ * What it cannot reach is the queue store, where the collector leaves
+ * identify() addresses for the worker; the api has no connection to it by
+ * design. Those are taken by the worker's next pass and refused by the stamp
+ * (`upsertIdentityEmails`), which is the same outcome one pass later.
+ *
+ * A site with no settings row has never had the setting on and holds
+ * nothing, so there is nothing to stamp and the deletes find nothing.
  */
 export async function deleteSiteIdentityEmails(
-  db: Executor,
+  db: Pick<Database, 'transaction'>,
   siteId: string,
 ): Promise<{ readonly stored: number; readonly waiting: number }> {
-  const stored = await db.execute(sql`
-    DELETE FROM identity_emails WHERE site_id = ${siteId} RETURNING 1 AS gone
-  `)
-  const waiting = await db.execute(sql`
-    DELETE FROM revenue_customer_email_inbox WHERE site_id = ${siteId} RETURNING 1 AS gone
-  `)
-  return { stored: rowsOf(stored).length, waiting: rowsOf(waiting).length }
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`
+      SELECT 1 FROM site_ingest_settings WHERE site_id = ${siteId} FOR UPDATE
+    `)
+    await tx.execute(sql`
+      UPDATE site_ingest_settings
+         SET customer_emails_cleared_at = clock_timestamp()
+       WHERE site_id = ${siteId}
+    `)
+    const stored = await tx.execute(sql`
+      DELETE FROM identity_emails WHERE site_id = ${siteId} RETURNING 1 AS gone
+    `)
+    const waiting = await tx.execute(sql`
+      DELETE FROM revenue_customer_email_inbox
+       WHERE (site_id, provider, customer_id) IN (
+               SELECT site_id, provider, customer_id
+                 FROM revenue_customer_email_inbox
+                WHERE site_id = ${siteId}
+                  FOR UPDATE SKIP LOCKED)
+      RETURNING 1 AS gone
+    `)
+    return { stored: rowsOf(stored).length, waiting: rowsOf(waiting).length }
+  })
 }
 
 /** An address a payment provider sent with an order, a checkout or a charge. */
@@ -253,43 +341,92 @@ export interface RevenueCustomerEmailInput {
   readonly externalId: string
   /** Already normalized. */
   readonly email: string
+  /** The provider's own time for what the address came with. */
   readonly observedAt: Date
 }
 
 /**
- * Queue a provider's address for the worker, for a site that has customer
- * emails on. `false` when the site has it off (nothing was kept).
+ * Queue providers' addresses for the worker, in one statement, for sites that
+ * have customer emails on. Returns how many rows were written: none for a
+ * site with the setting off.
  *
- * One row per customer. A later event replaces the address, and keeps an
- * `external_id` an earlier one carried when it carries none itself: a
+ * One row per customer, and the newer observation keeps it whichever arrived
+ * first: a backfill reads a customer's newest charge and then older ones, and
+ * a webhook can be redelivered long after the event. The `external_id` is
+ * the newer one's when it carries one and otherwise whatever is known: a
  * checkout names the site's user, the order that follows may not.
+ *
+ * `received_at` is the database's clock and is not moved by a later event.
+ * A statement that started before the owner's delete and waited for it is
+ * refused like any other write: `now()` is when it started.
  */
+export async function queueRevenueCustomerEmails(
+  db: Executor,
+  inputs: readonly RevenueCustomerEmailInput[],
+): Promise<number> {
+  // One row per key, for the reason `upsertIdentityEmails` gives, merged the
+  // way the conflict branch below merges.
+  const byKey = new Map<string, RevenueCustomerEmailInput>()
+  for (const input of inputs) {
+    const key = `${input.siteId}\n${input.provider}\n${input.customerId}`
+    const held = byKey.get(key)
+    if (held === undefined) {
+      byKey.set(key, input)
+    } else if (input.observedAt.getTime() >= held.observedAt.getTime()) {
+      byKey.set(key, { ...input, externalId: input.externalId || held.externalId })
+    } else if (held.externalId === '' && input.externalId !== '') {
+      byKey.set(key, { ...held, externalId: input.externalId })
+    }
+  }
+  if (byKey.size === 0) return 0
+
+  const payload = JSON.stringify(
+    [...byKey.values()].map((input) => ({
+      site_id: input.siteId,
+      provider: input.provider,
+      customer_id: input.customerId,
+      external_id: input.externalId,
+      email: input.email,
+      observed_at: input.observedAt.toISOString(),
+    })),
+  )
+
+  const result = await withoutParameters('queue', () =>
+    db.execute(sql`
+    INSERT INTO revenue_customer_email_inbox AS held
+      (site_id, provider, customer_id, external_id, email, observed_at)
+    SELECT v.site_id, v.provider, v.customer_id, v.external_id, v.email, v.observed_at
+      FROM jsonb_to_recordset(${payload}::jsonb) AS v(
+             site_id uuid, provider text, customer_id text, external_id text, email text,
+             observed_at timestamptz)
+      JOIN sites ON sites.id = v.site_id AND sites.status NOT IN ('deleting', 'deleted')
+      JOIN site_ingest_settings settings
+        ON settings.site_id = v.site_id
+       AND settings.customer_emails
+       AND (settings.customer_emails_cleared_at IS NULL
+            OR now() > settings.customer_emails_cleared_at)
+       FOR SHARE OF sites, settings
+    ON CONFLICT (site_id, provider, customer_id) DO UPDATE
+       SET email = CASE WHEN EXCLUDED.observed_at >= held.observed_at
+                        THEN EXCLUDED.email ELSE held.email END,
+           external_id = CASE
+             WHEN EXCLUDED.external_id = '' THEN held.external_id
+             WHEN held.external_id = '' OR EXCLUDED.observed_at >= held.observed_at
+               THEN EXCLUDED.external_id
+             ELSE held.external_id END,
+           observed_at = greatest(held.observed_at, EXCLUDED.observed_at)
+    RETURNING 1 AS queued
+  `),
+  )
+  return rowsOf(result).length
+}
+
+/** One address: `queueRevenueCustomerEmails`. `false` when nothing was kept. */
 export async function queueRevenueCustomerEmail(
   db: Executor,
   input: RevenueCustomerEmailInput,
 ): Promise<boolean> {
-  const result = await withoutParameters('queue', () =>
-    db.execute(sql`
-    INSERT INTO revenue_customer_email_inbox
-      (site_id, provider, customer_id, external_id, email, observed_at)
-    SELECT sites.id, ${input.provider}, ${input.customerId}, ${input.externalId},
-           ${input.email}, ${input.observedAt.toISOString()}::timestamptz
-      FROM sites
-      JOIN site_ingest_settings settings
-        ON settings.site_id = sites.id AND settings.customer_emails
-     WHERE sites.id = ${input.siteId}
-       AND sites.status NOT IN ('deleting', 'deleted')
-       FOR SHARE OF sites
-    ON CONFLICT (site_id, provider, customer_id) DO UPDATE
-       SET email = EXCLUDED.email,
-           external_id = CASE WHEN EXCLUDED.external_id = ''
-                              THEN revenue_customer_email_inbox.external_id
-                              ELSE EXCLUDED.external_id END,
-           observed_at = EXCLUDED.observed_at
-    RETURNING 1 AS queued
-  `),
-  )
-  return rowsOf(result).length > 0
+  return (await queueRevenueCustomerEmails(db, [input])) > 0
 }
 
 /** The providers an address is accepted from (`IDENTITY_EMAIL_SOURCES`). */
@@ -301,11 +438,13 @@ const PROVIDER_ID_MAX_LENGTH = 255
 
 /**
  * Queue the contacts an adapter lifted out of a webhook or a backfilled page
- * (`RevenueCustomerContact`). Returns how many were kept: none for a site
- * with customer emails off, and none for what is not an address.
+ * (`RevenueCustomerContact`), in one statement however many there are.
+ * Returns how many customers were kept: none for a site with customer emails
+ * off, and none for what is not an address.
  *
  * The one entry point the webhook and the sync both use, so that "what a
- * provider's address has to look like to be kept" is decided once.
+ * provider's address has to look like to be kept" is decided once. `now`
+ * stands in for a contact whose provider gave it no time of its own.
  */
 export async function queueRevenueCustomerContacts(
   db: Executor,
@@ -318,13 +457,13 @@ export async function queueRevenueCustomerContacts(
 ): Promise<number> {
   const provider = input.provider
   if (!isEmailProvider(provider)) return 0
-  let queued = 0
+  const inputs: RevenueCustomerEmailInput[] = []
   for (const contact of input.contacts) {
     const email = normalizeCustomerEmail(contact.email)
     const customerId = contact.customerId.trim()
     if (email === null || customerId === '' || customerId.length > PROVIDER_ID_MAX_LENGTH) continue
     const externalId = contact.externalId.trim()
-    const kept = await queueRevenueCustomerEmail(db, {
+    inputs.push({
       siteId: input.siteId,
       provider,
       customerId,
@@ -332,11 +471,10 @@ export async function queueRevenueCustomerContacts(
       // truncated id would hash to somebody else or to nobody.
       externalId: externalId.length > PROVIDER_ID_MAX_LENGTH ? '' : externalId,
       email,
-      observedAt: input.now,
+      observedAt: contact.observedAt ?? input.now,
     })
-    if (kept) queued += 1
   }
-  return queued
+  return queueRevenueCustomerEmails(db, inputs)
 }
 
 export interface QueuedRevenueCustomerEmail {
@@ -345,12 +483,15 @@ export interface QueuedRevenueCustomerEmail {
   readonly customerId: string
   readonly externalId: string
   readonly email: string
+  /** The provider's own time for what the address came with. */
   readonly observedAt: Date
+  /** When the inbox first received an address for this customer. */
+  readonly receivedAt: Date
 }
 
 /**
  * Take a batch off the provider inbox, file what `resolve` makes of it and
- * delete the batch, in one transaction.
+ * delete the batch, in one transaction and three statements.
  *
  * `resolve` is the worker's: it holds the identity secret and turns a
  * provider customer id and a site user id into the two hashes. Rows are
@@ -369,7 +510,7 @@ export async function drainRevenueCustomerEmailInbox(
       const taken = await tx
         .select()
         .from(revenueCustomerEmailInbox)
-        .orderBy(revenueCustomerEmailInbox.observedAt)
+        .orderBy(revenueCustomerEmailInbox.receivedAt)
         .limit(input.limit)
         .for('update', { skipLocked: true })
       if (taken.length === 0) return { taken: 0, written: 0 }
@@ -379,17 +520,23 @@ export async function drainRevenueCustomerEmailInbox(
         taken.flatMap((row) => input.resolve(row)),
       )
 
-      for (const row of taken) {
-        await tx
-          .delete(revenueCustomerEmailInbox)
-          .where(
-            and(
-              eq(revenueCustomerEmailInbox.siteId, row.siteId),
-              eq(revenueCustomerEmailInbox.provider, row.provider),
-              eq(revenueCustomerEmailInbox.customerId, row.customerId),
-            ),
-          )
-      }
+      // The rows are locked by this transaction, so the keys name exactly
+      // what was taken and nothing that arrived since.
+      const keys = JSON.stringify(
+        taken.map((row) => ({
+          site_id: row.siteId,
+          provider: row.provider,
+          customer_id: row.customerId,
+        })),
+      )
+      await tx.execute(sql`
+        DELETE FROM revenue_customer_email_inbox AS held
+         USING jsonb_to_recordset(${keys}::jsonb) AS taken(
+                 site_id uuid, provider text, customer_id text)
+         WHERE held.site_id = taken.site_id
+           AND held.provider = taken.provider
+           AND held.customer_id = taken.customer_id
+      `)
       return { taken: taken.length, written }
     }),
   )

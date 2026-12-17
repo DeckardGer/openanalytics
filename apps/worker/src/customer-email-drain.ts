@@ -30,7 +30,10 @@ import type { IdentityEmailInbox } from '@openanalytics/redis'
  *
  * The site's switch is checked by the statement that writes
  * (`upsertIdentityEmails`), so an address that was in flight when the owner
- * turned the setting off is dropped here, not stored.
+ * turned the setting off is dropped here, not stored. The same statement
+ * refuses an address received before the owner's last "delete stored emails":
+ * the api cannot reach the queue store, so this loop taking what waited there
+ * and filing none of it is how that inbox is emptied by a delete.
  *
  * **Nothing in this file logs an address, and nothing logs an error object.**
  * A driver error quotes its parameters, and the parameters are addresses. A
@@ -45,8 +48,8 @@ export const CUSTOMER_EMAIL_METRICS = {
   /** Addresses taken off an inbox, by `source` (`identify` or `provider`). */
   taken: 'worker_customer_emails_taken',
   /** Rows written to `identity_emails`. Fewer than taken whenever an address
-   * is unchanged, the site has the setting off, or identify() already named
-   * the person. */
+   * is unchanged, the site has the setting off, identify() already named the
+   * person, or the address was waiting when the owner deleted the site's. */
   written: 'worker_customer_emails_written',
   /** A batch that could not be filed. An identify() batch is gone (the
    * address returns with the next identify()); a provider batch stays queued. */
@@ -85,7 +88,16 @@ export function identityEmailsOf(
 ): IdentityEmailInput[] {
   const email = normalizeCustomerEmail(row.email)
   if (email === null) return []
-  const base = { siteId: row.siteId, email, source: row.provider, seenAt: row.observedAt }
+  // Received when the inbox got it, which is what a delete's fence is
+  // compared with; observed when the provider says, which is what orders it
+  // against another address for the same person.
+  const base = {
+    siteId: row.siteId,
+    email,
+    source: row.provider,
+    seenAt: row.receivedAt,
+    observedAt: row.observedAt,
+  }
   const entries: IdentityEmailInput[] = [
     {
       ...base,

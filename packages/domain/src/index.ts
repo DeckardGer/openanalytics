@@ -332,9 +332,11 @@ export {
   IDENTITY_EMAIL_KINDS,
   IDENTITY_EMAIL_SOURCES,
   identityEmailReplaces,
+  identitySightingReplaces,
   normalizeCustomerEmail,
   normalizeCustomerEmailSearch,
   type IdentityEmailKind,
+  type IdentityEmailSighting,
   type IdentityEmailSource,
 } from './customer-email.ts'
 

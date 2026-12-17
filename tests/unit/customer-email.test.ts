@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   identityEmailReplaces,
+  identitySightingReplaces,
   normalizeCustomerEmail,
   normalizeCustomerEmailSearch,
 } from '@openanalytics/domain'
@@ -45,6 +46,42 @@ describe('identityEmailReplaces', () => {
     expect(identityEmailReplaces('stripe', 'identify')).toBe(false)
     expect(identityEmailReplaces('polar', 'stripe')).toBe(true)
     expect(identityEmailReplaces('polar', 'polar')).toBe(true)
+  })
+})
+
+describe('identitySightingReplaces', () => {
+  const older = new Date('2026-01-01T00:00:00.000Z')
+  const newer = new Date('2026-06-01T00:00:00.000Z')
+  const sighting = (source: 'identify' | 'polar' | 'stripe', observedAt: Date) => ({
+    source,
+    observedAt,
+  })
+
+  it('lets the source decide between identify() and a provider, whatever the times', () => {
+    expect(identitySightingReplaces(sighting('identify', older), sighting('stripe', newer))).toBe(
+      true,
+    )
+    expect(identitySightingReplaces(sighting('stripe', newer), sighting('identify', older))).toBe(
+      false,
+    )
+  })
+
+  it('lets the newer observation win between two of a kind, and an equal one too', () => {
+    // A backfill's older page, read after the newest charge.
+    expect(identitySightingReplaces(sighting('stripe', older), sighting('stripe', newer))).toBe(
+      false,
+    )
+    expect(identitySightingReplaces(sighting('stripe', newer), sighting('stripe', older))).toBe(
+      true,
+    )
+    expect(identitySightingReplaces(sighting('polar', older), sighting('stripe', newer))).toBe(
+      false,
+    )
+    expect(identitySightingReplaces(sighting('identify', older), sighting('identify', newer))).toBe(
+      false,
+    )
+    // A redelivery is idempotent.
+    expect(identitySightingReplaces(sighting('polar', newer), sighting('polar', newer))).toBe(true)
   })
 })
 

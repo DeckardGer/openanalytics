@@ -90,6 +90,39 @@ export function identityEmailReplaces(
   return incoming === 'identify' || stored !== 'identify'
 }
 
+/** One source saying, at one time, that this is a person's address. */
+export interface IdentityEmailSighting {
+  readonly source: IdentityEmailSource
+  /**
+   * When the source says the address was the person's: the collector's
+   * acceptance of an `identify()`, or the charge's or checkout's own time at
+   * the provider. Not when it reached us; a backfill reads a year-old charge
+   * today.
+   */
+  readonly observedAt: Date
+}
+
+/**
+ * Whether one sighting may replace another: `identityEmailReplaces`, and then
+ * time.
+ *
+ * Between `identify` and a provider the source decides and time does not:
+ * `identify` replaces a provider's address however old its own sighting is,
+ * and a provider never replaces `identify`'s. Between two of the same kind
+ * the newer observation wins, and an equal one too, so a redelivery is
+ * idempotent. That is what keeps a backfill, which reads a customer's newest
+ * charge first and an older page afterwards, from ending on the oldest
+ * address the customer ever paid with.
+ */
+export function identitySightingReplaces(
+  incoming: IdentityEmailSighting,
+  stored: IdentityEmailSighting,
+): boolean {
+  const incomingIdentify = incoming.source === 'identify'
+  if (incomingIdentify !== (stored.source === 'identify')) return incomingIdentify
+  return incoming.observedAt.getTime() >= stored.observedAt.getTime()
+}
+
 /** The longest search term. An address cannot be longer. */
 export const CUSTOMER_EMAIL_SEARCH_MAX_LENGTH = CUSTOMER_EMAIL_MAX_LENGTH
 /** The shortest: fewer characters match too much of a customer list to be a search. */

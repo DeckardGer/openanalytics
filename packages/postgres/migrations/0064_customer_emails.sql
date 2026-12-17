@@ -1,8 +1,8 @@
 -- Customer emails: an opt-in store of identified people's email addresses.
 --
--- Rollout note: additive, forward-only. One column with a default on an
--- existing optional settings row, two new tables, and a raised deletion
--- vocabulary; no existing table is rewritten and nothing is backfilled. It
+-- Rollout note: additive, forward-only. Two columns on an existing optional
+-- settings row (one with a default, one nullable), two new tables, and a
+-- raised deletion vocabulary; no existing table is rewritten and nothing is backfilled. It
 -- applies to a live database ahead of the code that uses it, and nothing
 -- behaves differently until a site owner turns `customer_emails` on: with it
 -- off (the default, and what every existing site has) the collector drops an
@@ -14,6 +14,7 @@
 -- already declared stays valid.
 --   DROP TABLE revenue_customer_email_inbox;
 --   DROP TABLE identity_emails;
+--   ALTER TABLE site_ingest_settings DROP COLUMN customer_emails_cleared_at;
 --   ALTER TABLE site_ingest_settings DROP COLUMN customer_emails;
 --
 -- Why it exists. Until now the product held no address of anybody a site
@@ -32,6 +33,20 @@
 -- for it.
 ALTER TABLE site_ingest_settings
   ADD COLUMN customer_emails boolean NOT NULL DEFAULT false;
+
+-- The fence the owner's "delete stored emails" leaves behind: the database's
+-- own clock at the moment of the delete, NULL for a site that never deleted.
+--
+-- A delete has to mean the addresses are gone, and when it runs some are not
+-- in a table yet: an identify() address waits in the queue store, which the
+-- api cannot reach, and a batch the worker already took is about to be
+-- written. So the delete stamps this in the transaction that removes the
+-- rows, and every statement that writes an address locks this row FOR SHARE
+-- and refuses one that was received at or before the stamp. A write is then
+-- either committed before the delete (and deleted by it) or sees the stamp.
+-- Never read by the collector and never projected into the tracker config.
+ALTER TABLE site_ingest_settings
+  ADD COLUMN customer_emails_cleared_at timestamptz;
 
 -- One address per person per site.
 --
@@ -55,6 +70,13 @@ CREATE TABLE identity_emails (
   -- CHECKs below are its floor.
   email          text NOT NULL,
   source         text NOT NULL,
+  -- When `source` says this was the person's address: the moment the
+  -- collector accepted the identify(), or the charge's or checkout's own
+  -- time at the provider. It orders two sightings from the same kind of
+  -- source, so that a backfill reading an old charge after a new one does
+  -- not put the old address back. The two columns below are when this
+  -- database received a sighting, which is a different question.
+  observed_at    timestamptz NOT NULL DEFAULT now(),
   first_seen_at  timestamptz NOT NULL DEFAULT now(),
   last_seen_at   timestamptz NOT NULL DEFAULT now(),
 
@@ -67,12 +89,15 @@ CREATE TABLE identity_emails (
     CHECK (email = lower(btrim(email)) AND email !~ '\s' AND email LIKE '%_@_%')
 );
 
--- Search by email: a site's addresses, matched on any part. `text_pattern_ops`
--- so a prefix match is an index range whatever the database's collation; a
--- match inside the address reads the site's entries of this index and no
--- other site's.
-CREATE INDEX identity_emails_site_email_idx
-  ON identity_emails (site_id, email text_pattern_ops);
+-- Search by email (`searchIdentityEmails`) matches any part of an address:
+-- `LIKE '%term%'`. No b-tree can seek to a match that starts anywhere in the
+-- string, whatever its operator class, so there is deliberately no index on
+-- `email`: the search reads one site's rows through the primary key's
+-- `site_id` prefix and filters them, which is a scan of that site's customer
+-- list per search and nothing wider. An index here would be a second copy of
+-- every address and a write on every upsert, serving no query. If a site ever
+-- outgrows the scan, the index that helps is a trigram one (`pg_trgm`), which
+-- is an extension to decide on then, not a default to carry now.
 
 -- Addresses a payment provider sent, waiting to be filed.
 --
@@ -93,7 +118,14 @@ CREATE TABLE revenue_customer_email_inbox (
   -- the way identify() hashes it, so the address joins the same person.
   external_id  text NOT NULL DEFAULT '',
   email        text NOT NULL,
+  -- The provider's own time for the charge, order or checkout the address
+  -- came with (`identity_emails.observed_at`): the newer observation keeps
+  -- the row, whichever arrived first.
   observed_at  timestamptz NOT NULL DEFAULT now(),
+  -- When this database first received an address for the customer, by its
+  -- own clock. It is what the drain orders by and what the delete's fence
+  -- (`site_ingest_settings.customer_emails_cleared_at`) is compared with.
+  received_at  timestamptz NOT NULL DEFAULT now(),
 
   PRIMARY KEY (site_id, provider, customer_id),
   CONSTRAINT revenue_customer_email_inbox_provider_check CHECK (provider IN ('polar', 'stripe')),
@@ -106,8 +138,8 @@ CREATE TABLE revenue_customer_email_inbox (
 );
 
 -- The drain reads oldest first.
-CREATE INDEX revenue_customer_email_inbox_observed_idx
-  ON revenue_customer_email_inbox (observed_at);
+CREATE INDEX revenue_customer_email_inbox_received_idx
+  ON revenue_customer_email_inbox (received_at);
 
 -- Three new site deletion targets: the two tables above, and the collector's
 -- per-site list of identify() addresses waiting in the queue store

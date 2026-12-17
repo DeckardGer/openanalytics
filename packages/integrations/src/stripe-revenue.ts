@@ -521,14 +521,26 @@ const NORMALIZERS: Readonly<
  * In flight only: this is the one function in the file that reads an address,
  * and what it returns goes into `customerContacts` and no other output.
  */
-function customerContact(object: Record<string, unknown>): RevenueCustomerContact | null {
+function customerContact(
+  object: Record<string, unknown>,
+  eventAt: Date | null,
+): RevenueCustomerContact | null {
   const customerId = referenceId(object['customer'])
   if (customerId === '') return null
   const details = asRecord(object['customer_details']) ?? asRecord(object['billing_details'])
   const email = (details ? asString(details['email']) : null) ?? asString(object['receipt_email'])
   if (email === null || email === '') return null
-  // Only a Checkout Session has a `client_reference_id`; on a charge this is ''.
-  return { customerId, externalId: asString(object['client_reference_id']) ?? '', email }
+  return {
+    customerId,
+    // Only a Checkout Session has a `client_reference_id`; on a charge this is ''.
+    externalId: asString(object['client_reference_id']) ?? '',
+    email,
+    // The object's own `created`, on a webhook as on a listed page: the
+    // address on a charge is the one typed for that payment, so a refund
+    // event today for last year's charge is still last year's address. The
+    // event's time only for an object that somehow carries none.
+    observedAt: unixToDate(object['created']) ?? eventAt,
+  }
 }
 
 function normalizeCheckoutHint(
@@ -1098,7 +1110,7 @@ export function createStripeRevenueAdapter(
           const session = asRecord(asRecord(event['data'])?.['object'])
           const hint = session === null ? null : normalizeCheckoutHint(session, eventAt)
           if (hint) {
-            const contact = session === null ? null : customerContact(session)
+            const contact = session === null ? null : customerContact(session, eventAt)
             return {
               ok: true,
               event: {
@@ -1120,7 +1132,7 @@ export function createStripeRevenueAdapter(
       const observation = NORMALIZERS[kind](object)
       if (!observation) return ignored(base, 'unsupported_object_shape')
       // A charge names its payer; a refund and a dispute do not.
-      const contact = kind === 'charge' ? customerContact(object) : null
+      const contact = kind === 'charge' ? customerContact(object, eventAt) : null
 
       return {
         ok: true,
@@ -1219,10 +1231,17 @@ export function createStripeRevenueAdapter(
         // outrank a newer webhook for the same object.
         if (observation) observations.push(observation)
         if (observation && kind === 'charge') {
-          // Newest first, so the first address seen for a customer is the
-          // latest and a later row does not replace it.
-          const contact = customerContact(object)
-          if (contact && !contacts.has(contact.customerId)) {
+          // One per customer, the newest charge's. Stripe lists newest first,
+          // but the charge's own time decides and not its place on the page,
+          // and the same time decides again against the pages before and
+          // after this one (`RevenueCustomerContact.observedAt`).
+          const contact = customerContact(object, null)
+          const held = contact ? contacts.get(contact.customerId) : undefined
+          if (
+            contact &&
+            (held === undefined ||
+              (contact.observedAt?.getTime() ?? 0) > (held.observedAt?.getTime() ?? 0))
+          ) {
             contacts.set(contact.customerId, contact)
           }
         }

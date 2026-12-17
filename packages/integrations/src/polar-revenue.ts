@@ -360,10 +360,19 @@ function siteReference(object: Record<string, unknown>): string {
  * hint (a wrong one matches nothing) and wrong here: an address filed under a
  * campaign tag's hash would be shown for every order carrying the tag.
  *
+ * `observedAt` is the caller's, and never the order's own `created_at`: the
+ * `customer` Polar embeds is the customer record as it is when the payload is
+ * written (it has its own `modified_at`), not as it was when the order was
+ * placed. So a webhook's address is as of the event's `timestamp`, and a
+ * listed page's is as of the read (`null`), whichever order the page is of.
+ *
  * In flight only: this is the one function in the file that reads an address,
  * and what it returns goes into `customerContacts` and no other output.
  */
-function customerContact(object: Record<string, unknown>): RevenueCustomerContact | null {
+function customerContact(
+  object: Record<string, unknown>,
+  observedAt: Date | null,
+): RevenueCustomerContact | null {
   const customer = asRecord(object['customer'])
   const email =
     (customer ? asString(customer['email']) : null) ?? asString(object['customer_email'])
@@ -373,14 +382,17 @@ function customerContact(object: Record<string, unknown>): RevenueCustomerContac
     (customer ? asString(customer['external_id']) : null) ??
     asString(object['customer_external_id']) ??
     ''
-  return { customerId, externalId, email }
+  return { customerId, externalId, email, observedAt }
 }
 
 /** `{ customerContacts: [contact] }` when the object carried one, else nothing. */
-function contactsOf(object: Record<string, unknown>): {
+function contactsOf(
+  object: Record<string, unknown>,
+  observedAt: Date,
+): {
   readonly customerContacts?: readonly RevenueCustomerContact[]
 } {
-  const contact = customerContact(object)
+  const contact = customerContact(object, observedAt)
   return contact === null ? {} : { customerContacts: [contact] }
 }
 
@@ -1395,7 +1407,7 @@ export function createPolarRevenueAdapter(
         if (hint) {
           return {
             ok: true,
-            event: { ...base, observations: [], hints: [hint], ...contactsOf(object) },
+            event: { ...base, observations: [], hints: [hint], ...contactsOf(object, eventAt) },
           }
         }
         return ignored(base, 'no_observations')
@@ -1413,7 +1425,7 @@ export function createPolarRevenueAdapter(
             ...base,
             observations: [],
             subscriptions: [{ ...subscription, changesEventId: eventId }],
-            ...contactsOf(object),
+            ...contactsOf(object, eventAt),
           },
         }
       }
@@ -1443,7 +1455,7 @@ export function createPolarRevenueAdapter(
           observations: [{ ...observation, snapshotAt: eventAt }],
           ...(hint === null ? {} : { invoiceHints: [hint] }),
           // An order carries the customer; a refund carries only their id.
-          ...(kind === 'order' ? contactsOf(object) : {}),
+          ...(kind === 'order' ? contactsOf(object, eventAt) : {}),
         },
       }
     },
@@ -1544,8 +1556,9 @@ export function createPolarRevenueAdapter(
       // and labelling costs no second walk of `/v1/orders/`.
       const invoiceHints: RevenueInvoiceHint[] = []
       // One per customer: a backfilled page is mostly renewals of the same
-      // few customers, and the page is walked oldest first, so the last
-      // address seen for a customer is the newest.
+      // few customers, and every order of one customer embeds the same
+      // record, the customer as they are at this read. So which row it is
+      // taken from does not matter, and its time is the read's (`null`).
       const contacts = new Map<string, RevenueCustomerContact>()
       // Only meaningful for a resource whose window this module has to apply
       // itself; see `SERVER_SIDE_WINDOW`.
@@ -1576,7 +1589,7 @@ export function createPolarRevenueAdapter(
           if (hint) invoiceHints.push(hint)
         }
         if (resource === 'charges') {
-          const contact = customerContact(object)
+          const contact = customerContact(object, null)
           if (contact) contacts.set(contact.customerId, contact)
         }
       }

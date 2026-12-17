@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, integer, pgTable, real, text } from 'drizzle-orm/pg-core'
+import { boolean, check, integer, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core'
 import { createdAt, idColumn, updatedAt } from './_shared.ts'
 import { sites } from './sites.ts'
 
@@ -46,6 +46,10 @@ export const siteIngestSettings = pgTable(
     // (`identity_emails`). Read by the collector and the api; never projected
     // into the tracker config.
     customerEmails: boolean('customer_emails').notNull().default(false),
+    // When the owner last deleted the site's stored addresses, by the
+    // database's clock; null if never. Every write of an address refuses one
+    // received at or before it (`repositories/customer-emails.ts`).
+    customerEmailsClearedAt: timestamp('customer_emails_cleared_at', { withTimezone: true }),
     // Server-side exclusions (migration 0051). Read by the collector through
     // `resolveIngestConfig` and never projected into the tracker config.
     excludeIpRanges: text('exclude_ip_ranges')

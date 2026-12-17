@@ -508,6 +508,7 @@ export {
   findIdentityEmails,
   queueRevenueCustomerContacts,
   queueRevenueCustomerEmail,
+  queueRevenueCustomerEmails,
   searchIdentityEmails,
   upsertIdentityEmails,
   type IdentityEmailInput,

@@ -22,12 +22,14 @@ export const identityEmails = pgTable(
     identityHash: text('identity_hash').notNull(),
     email: text('email').notNull(),
     source: text('source', { enum: ['identify', 'polar', 'stripe'] }).notNull(),
+    // When the source says this was the person's address; orders two
+    // sightings from the same kind of source.
+    observedAt: timestamp('observed_at', { withTimezone: true }).notNull().defaultNow(),
     firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ columns: [t.siteId, t.kind, t.identityHash] }),
-    index('identity_emails_site_email_idx').on(t.siteId, t.email.op('text_pattern_ops')),
     check('identity_emails_kind_check', sql`${t.kind} IN ('user', 'customer')`),
     check('identity_emails_identity_hash_check', sql`${t.identityHash} ~ '^[0-9a-f]{64}$'`),
     check('identity_emails_source_check', sql`${t.source} IN ('identify', 'polar', 'stripe')`),
@@ -53,11 +55,15 @@ export const revenueCustomerEmailInbox = pgTable(
     customerId: text('customer_id').notNull(),
     externalId: text('external_id').notNull().default(''),
     email: text('email').notNull(),
+    // The provider's own time for what the address came with.
     observedAt: timestamp('observed_at', { withTimezone: true }).notNull().defaultNow(),
+    // When this database first received it: the drain's order and what the
+    // delete's fence is compared with.
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ columns: [t.siteId, t.provider, t.customerId] }),
-    index('revenue_customer_email_inbox_observed_idx').on(t.observedAt),
+    index('revenue_customer_email_inbox_received_idx').on(t.receivedAt),
     check('revenue_customer_email_inbox_provider_check', sql`${t.provider} IN ('polar', 'stripe')`),
     check(
       'revenue_customer_email_inbox_customer_id_check',

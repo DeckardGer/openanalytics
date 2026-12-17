@@ -146,6 +146,20 @@ export interface RevenueCustomerContact {
    */
   readonly externalId: string
   readonly email: string
+  /**
+   * When the provider's record says this was the customer's address, or
+   * `null` when the read itself is the observation.
+   *
+   * It decides which of two addresses for one customer is kept
+   * (`identitySightingReplaces`), so it has to be the provider's time and
+   * never ours: a backfill hands over a customer's newest charge and then an
+   * older page, and a webhook can be redelivered days late. Stripe: the
+   * charge's or the Checkout Session's own `created`, because the address on
+   * it is what was typed for that payment. Polar: the event's `timestamp` on
+   * a webhook, and `null` on a listed page, because Polar embeds the customer
+   * record as it is now and not as it was when the order was placed.
+   */
+  readonly observedAt: Date | null
 }
 
 export interface RevenueEventNormalization {

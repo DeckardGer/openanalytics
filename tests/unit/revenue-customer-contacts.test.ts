@@ -45,6 +45,10 @@ const jsonResponse = (body: unknown) =>
     headers: { 'content-type': 'application/json' },
   })
 
+/** The fixtures' own times: a Polar event's `timestamp`, a Stripe object's `created`. */
+const POLAR_EVENT_AT = new Date(polarEvent('order.paid', {})['timestamp'] as string)
+const STRIPE_OBJECT_AT = new Date((stripeCharge()['created'] as number) * 1000)
+
 const WINDOW = {
   pageSize: 100,
   windowStart: new Date('2026-07-01T00:00:00.000Z'),
@@ -57,7 +61,12 @@ describe('Polar', () => {
   it('reads the customer, the site’s id for them and the address off a paid order', () => {
     const event = polarNormalize(polarEvent('order.paid', polarOrder({ customer })))
     expect(event.customerContacts).toEqual([
-      { customerId: 'cust_test_1', externalId: 'site_user_1', email: 'Buyer@Example.com' },
+      {
+        customerId: 'cust_test_1',
+        externalId: 'site_user_1',
+        email: 'Buyer@Example.com',
+        observedAt: POLAR_EVENT_AT,
+      },
     ])
     // Beside the charge, never inside it: the stored snapshot has no address.
     expect(JSON.stringify(event.observations).toLowerCase()).not.toContain('example.com')
@@ -67,7 +76,12 @@ describe('Polar', () => {
   it('reads it off a subscription, and keeps it out of the subscription head', () => {
     const event = polarNormalize(polarEvent('subscription.active', polarSubscription()))
     expect(event.customerContacts).toEqual([
-      { customerId: 'cust_test_1', externalId: 'site_user_1', email: 'buyer@example.com' },
+      {
+        customerId: 'cust_test_1',
+        externalId: 'site_user_1',
+        email: 'buyer@example.com',
+        observedAt: POLAR_EVENT_AT,
+      },
     ])
     expect(JSON.stringify(event.subscriptions)).not.toContain('example.com')
   })
@@ -80,7 +94,12 @@ describe('Polar', () => {
       ),
     )
     expect(event.customerContacts).toEqual([
-      { customerId: 'cust_test_1', externalId: 'site_user_1', email: 'buyer@example.com' },
+      {
+        customerId: 'cust_test_1',
+        externalId: 'site_user_1',
+        email: 'buyer@example.com',
+        observedAt: POLAR_EVENT_AT,
+      },
     ])
     expect(JSON.stringify(event.hints)).not.toContain('example.com')
   })
@@ -109,7 +128,12 @@ describe('Polar', () => {
       ),
     )
     expect(event.customerContacts).toEqual([
-      { customerId: 'cust_test_1', externalId: '', email: 'buyer@example.com' },
+      {
+        customerId: 'cust_test_1',
+        externalId: '',
+        email: 'buyer@example.com',
+        observedAt: POLAR_EVENT_AT,
+      },
     ])
   })
 
@@ -131,7 +155,14 @@ describe('Polar', () => {
       ...WINDOW,
     })
     expect(outcome.ok && outcome.page.customerContacts).toEqual([
-      { customerId: 'cust_test_1', externalId: 'site_user_1', email: 'Buyer@Example.com' },
+      {
+        customerId: 'cust_test_1',
+        externalId: 'site_user_1',
+        email: 'Buyer@Example.com',
+        // A listed order embeds the customer as they are at the read, so the
+        // read is the observation and the order's own age says nothing.
+        observedAt: null,
+      },
     ])
   })
 })
@@ -147,7 +178,12 @@ describe('Stripe', () => {
       }),
     )
     expect(event.customerContacts).toEqual([
-      { customerId: 'cus_test_1', externalId: 'site_user_1', email: 'buyer@example.com' },
+      {
+        customerId: 'cus_test_1',
+        externalId: 'site_user_1',
+        email: 'buyer@example.com',
+        observedAt: STRIPE_OBJECT_AT,
+      },
     ])
     expect(JSON.stringify(event.hints)).not.toContain('example.com')
     expect(JSON.stringify(event)).not.toContain('A Buyer')
@@ -161,7 +197,12 @@ describe('Stripe', () => {
       ),
     )
     expect(event.customerContacts).toEqual([
-      { customerId: 'cus_test_1', externalId: '', email: 'buyer@example.com' },
+      {
+        customerId: 'cus_test_1',
+        externalId: '',
+        email: 'buyer@example.com',
+        observedAt: STRIPE_OBJECT_AT,
+      },
     ])
     expect(JSON.stringify(event.observations)).not.toContain('example.com')
   })
@@ -175,5 +216,53 @@ describe('Stripe', () => {
       }),
     )
     expect(event.customerContacts).toBeUndefined()
+  })
+
+  it('dates a charge’s address by the charge, not by the event that carried it', () => {
+    // A refund today re-sends last year's charge, with last year's address.
+    const event = stripeNormalize(
+      stripeEvent(
+        'charge.refunded',
+        stripeCharge({
+          created: 1_700_000_000,
+          billing_details: { email: 'old@example.com' },
+        }),
+        { created: 1_780_000_000 },
+      ),
+    )
+    expect(event.customerContacts).toEqual([
+      {
+        customerId: 'cus_test_1',
+        externalId: '',
+        email: 'old@example.com',
+        observedAt: new Date(1_700_000_000_000),
+      },
+    ])
+  })
+
+  it('keeps one contact per customer on a listed page: the newest charge’s, with its time', async () => {
+    const charge = (id: string, created: number, email: string) =>
+      stripeCharge({ id, created, billing_details: { email } })
+    const client = createStripeRevenueAdapter(async () =>
+      jsonResponse({
+        object: 'list',
+        has_more: false,
+        // Not in Stripe's order on purpose: the charge's time decides.
+        data: [
+          charge('ch_mid', 1_751_500_000, 'mid@example.com'),
+          charge('ch_new', 1_751_600_000, 'new@example.com'),
+          charge('ch_old', 1_751_400_000, 'old@example.com'),
+        ],
+      }),
+    )
+    const outcome = await client.listObjects('rk_test_key', 'charges', { cursor: null, ...WINDOW })
+    expect(outcome.ok && outcome.page.customerContacts).toEqual([
+      {
+        customerId: 'cus_test_1',
+        externalId: '',
+        email: 'new@example.com',
+        observedAt: new Date(1_751_600_000_000),
+      },
+    ])
   })
 })

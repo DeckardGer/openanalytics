@@ -400,7 +400,14 @@ describe('syncRevenueResource — resume', () => {
 })
 
 describe('syncRevenueResource — the customers’ email addresses', () => {
-  const CONTACT = { customerId: 'cus_test_1', externalId: 'u_1', email: 'buyer@example.com' }
+  // With the provider's own time for it, which the store orders addresses by
+  // and which has to arrive there untouched.
+  const CONTACT = {
+    customerId: 'cus_test_1',
+    externalId: 'u_1',
+    email: 'buyer@example.com',
+    observedAt: new Date('2026-07-01T09:00:00.000Z'),
+  }
 
   function contactAdapter() {
     return fakeRevenueAdapter({

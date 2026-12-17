@@ -10,6 +10,7 @@ import {
   findIdentityEmails,
   newId,
   purgeSitePostgres,
+  queueRevenueCustomerContacts,
   queueRevenueCustomerEmail,
   readSiteIngestSettings,
   searchIdentityEmails,
@@ -68,6 +69,29 @@ function fakeInbox(entries: PendingIdentityEmail[]): IdentityEmailInbox {
       return 0
     },
   }
+}
+
+/** A database that counts the statements sent through it, transactions included. */
+function countingDatabase(inner: Database): { db: Database; statements: () => number } {
+  let statements = 0
+  const counted = new Set(['execute', 'select', 'insert', 'update', 'delete'])
+  const wrap = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get(subject, property) {
+        const value: unknown = Reflect.get(subject, property, subject)
+        if (typeof value !== 'function') return value
+        const call = value as (...args: unknown[]) => unknown
+        if (property === 'transaction') {
+          return (run: (tx: object) => unknown, ...rest: unknown[]) =>
+            call.call(subject, (tx: object) => run(wrap(tx)), ...rest)
+        }
+        return (...args: unknown[]) => {
+          if (typeof property === 'string' && counted.has(property)) statements += 1
+          return call.apply(subject, args)
+        }
+      },
+    })
+  return { db: wrap(inner), statements: () => statements }
 }
 
 describeIfPostgres('customer emails (migration 0064)', () => {
@@ -242,6 +266,134 @@ describeIfPostgres('customer emails (migration 0064)', () => {
     expect(await stored(siteId)).toEqual([
       { kind: 'customer', email: 'new@example.com', source: 'polar' },
     ])
+  })
+
+  it('does not let an older provider sighting replace a newer one', async () => {
+    const siteId = await makeSite(true)
+    const customer = {
+      kind: 'customer' as const,
+      identityHash: 'c'.repeat(64),
+      source: 'stripe' as const,
+    }
+    const sighting = (email: string, observedAt: Date, seenAt: Date) =>
+      upsertIdentityEmails(db, [input(siteId, { ...customer, email, observedAt, seenAt })])
+
+    // A backfill reads the newest charge first and an older page after it:
+    // the older address arrives later and is the older observation.
+    await sighting('new@example.com', at(30), at(40))
+    expect(await sighting('old@example.com', at(1), at(41))).toBe(0)
+    expect(await stored(siteId)).toEqual([
+      { kind: 'customer', email: 'new@example.com', source: 'stripe' },
+    ])
+
+    // Inside one batch too, whichever comes first.
+    const other = { ...customer, identityHash: 'd'.repeat(64) }
+    await upsertIdentityEmails(db, [
+      input(siteId, { ...other, email: 'new@example.com', observedAt: at(30), seenAt: at(40) }),
+      input(siteId, { ...other, email: 'old@example.com', observedAt: at(1), seenAt: at(40) }),
+    ])
+    expect(
+      await findIdentityEmails(db, { siteId, kind: 'customer', hashes: [other.identityHash] }),
+    ).toEqual(new Map([[other.identityHash, 'new@example.com']]))
+
+    // identify() still wins, however old its sighting is.
+    const person = { kind: 'user' as const, identityHash: userHash(siteId, 'u_7') }
+    await upsertIdentityEmails(db, [
+      input(siteId, { ...person, source: 'stripe', email: 'billing@example.com', seenAt: at(30) }),
+    ])
+    expect(
+      await upsertIdentityEmails(db, [
+        input(siteId, { ...person, source: 'identify', email: 'me@example.com', seenAt: at(2) }),
+      ]),
+    ).toBe(1)
+    expect(
+      await findIdentityEmails(db, { siteId, kind: 'user', hashes: [person.identityHash] }),
+    ).toEqual(new Map([[person.identityHash, 'me@example.com']]))
+  })
+
+  it('keeps the newest charge’s address when a backfill hands over an older page later', async () => {
+    const siteId = await makeSite(true)
+    await emptyProviderInbox()
+    const { logger } = createCapturedLogger()
+    const page = (email: string, observedAt: Date) =>
+      queueRevenueCustomerContacts(db, {
+        siteId,
+        provider: 'stripe',
+        contacts: [{ customerId: 'cus_1', externalId: '', email, observedAt }],
+        now: new Date(),
+      })
+    const waitingEmail = async () =>
+      (
+        await pool.query<{ email: string }>(
+          `SELECT email FROM revenue_customer_email_inbox WHERE site_id = $1`,
+          [siteId],
+        )
+      ).rows.map((row) => row.email)
+
+    // Both pages before the worker runs: the inbox keeps the newer.
+    await page('new@example.com', at(30))
+    await page('old@example.com', at(1))
+    expect(await waitingEmail()).toEqual(['new@example.com'])
+    await drainCustomerEmails({ db, identityKey: KEY, logger })
+    expect(await stored(siteId)).toEqual([
+      { kind: 'customer', email: 'new@example.com', source: 'stripe' },
+    ])
+
+    // And the older page after it: filed already, and not replaced.
+    await page('old@example.com', at(1))
+    await drainCustomerEmails({ db, identityKey: KEY, logger })
+    expect(await stored(siteId)).toEqual([
+      { kind: 'customer', email: 'new@example.com', source: 'stripe' },
+    ])
+  })
+
+  it('queues a page of contacts in one statement, and files and clears a batch in three', async () => {
+    const off = await makeSite(false)
+    const on = await makeSite(true)
+    await emptyProviderInbox()
+    const contacts = Array.from({ length: 100 }, (_, index) => ({
+      // One customer appears twice on the page: one row, the newer address.
+      customerId: `cus_${index === 99 ? 0 : index}`,
+      externalId: '',
+      email: `buyer${index}@example.com`,
+      observedAt: at(index % 60),
+    }))
+
+    const offCount = countingDatabase(db)
+    expect(
+      await queueRevenueCustomerContacts(offCount.db, {
+        siteId: off,
+        provider: 'stripe',
+        contacts,
+        now: new Date(),
+      }),
+    ).toBe(0)
+    expect(offCount.statements()).toBeLessThanOrEqual(1)
+
+    const onCount = countingDatabase(db)
+    expect(
+      await queueRevenueCustomerContacts(onCount.db, {
+        siteId: on,
+        provider: 'stripe',
+        contacts,
+        now: new Date(),
+      }),
+    ).toBe(99)
+    expect(onCount.statements()).toBe(1)
+    const first = await pool.query<{ email: string }>(
+      `SELECT email FROM revenue_customer_email_inbox WHERE site_id = $1 AND customer_id = 'cus_0'`,
+      [on],
+    )
+    expect(first.rows).toEqual([{ email: 'buyer99@example.com' }])
+
+    const drainCount = countingDatabase(db)
+    const { logger } = createCapturedLogger()
+    const drained = await drainCustomerEmails({ db: drainCount.db, identityKey: KEY, logger })
+    expect(drained.provider).toEqual({ taken: 99, written: 99 })
+    // Take, file, clear.
+    expect(drainCount.statements()).toBe(3)
+    const waiting = await pool.query(`SELECT 1 FROM revenue_customer_email_inbox`)
+    expect(waiting.rowCount).toBe(0)
   })
 
   it('applies the precedence inside one batch too', async () => {
@@ -500,6 +652,149 @@ describeIfPostgres('customer emails (migration 0064)', () => {
     expect(await deleteSiteIdentityEmails(db, siteId)).toEqual({ stored: 0, waiting: 0 })
   })
 
+  // The owner's delete against everything that can be in flight around it.
+  // Times here are the database's own clock, because the fence the delete
+  // leaves (`customer_emails_cleared_at`) is.
+  const databaseNow = async (): Promise<Date> =>
+    (await pool.query<{ now: Date }>(`SELECT clock_timestamp() AS now`)).rows[0]!.now
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  it('does not file an address that was waiting when the owner deleted', async () => {
+    const siteId = await makeSite(true)
+    await emptyProviderInbox()
+    const { logger } = createCapturedLogger()
+
+    // T1: the collector has handed alice@ over; the worker has not run yet.
+    const inbox = fakeInbox([
+      {
+        siteId,
+        userHash: userHash(siteId, 'u_1'),
+        email: 'alice@example.com',
+        seenAt: await databaseNow(),
+      },
+    ])
+    // T2: the owner deletes. Nothing is filed yet, so nothing is counted.
+    expect(await deleteSiteIdentityEmails(db, siteId)).toMatchObject({ stored: 0, waiting: 0 })
+    // T3: the worker drains what was waiting. It must not come back.
+    expect((await drainCustomerEmails({ db, inbox, identityKey: KEY, logger })).identify).toEqual({
+      taken: 1,
+      written: 0,
+    })
+    expect(await stored(siteId)).toEqual([])
+
+    // The setting is still on: what the person says after the delete is kept.
+    await inbox.push({
+      siteId,
+      userHash: userHash(siteId, 'u_1'),
+      email: 'alice@example.com',
+      seenAt: await databaseNow(),
+    })
+    expect((await drainCustomerEmails({ db, inbox, identityKey: KEY, logger })).identify).toEqual({
+      taken: 1,
+      written: 1,
+    })
+  })
+
+  it('waits for a write that is in flight, and deletes what it wrote', async () => {
+    const siteId = await makeSite(true)
+    let commit!: () => void
+    const held = new Promise<void>((resolve) => (commit = resolve))
+    let wrote!: () => void
+    const written = new Promise<void>((resolve) => (wrote = resolve))
+
+    // The worker took a batch before the delete and has not committed it.
+    const inFlight = db.transaction(async (tx) => {
+      await upsertIdentityEmails(tx, [input(siteId, { seenAt: await databaseNow() })])
+      wrote()
+      await held
+    })
+    await written
+    const deleting = deleteSiteIdentityEmails(db, siteId)
+    await pause(300)
+    commit()
+    await inFlight
+    expect(await deleting).toMatchObject({ stored: 1 })
+    expect(await stored(siteId)).toEqual([])
+  })
+
+  it('refuses a write that started behind a delete still in progress', async () => {
+    const siteId = await makeSite(true)
+    await upsertIdentityEmails(db, [input(siteId, { seenAt: at(0) })])
+    const before = await databaseNow()
+
+    // Hold the delete open part-way: it cannot remove a row somebody has locked.
+    const blocker = await pool.connect()
+    try {
+      await blocker.query('BEGIN')
+      await blocker.query(`SELECT 1 FROM identity_emails WHERE site_id = $1 FOR UPDATE`, [siteId])
+      const deleting = deleteSiteIdentityEmails(db, siteId)
+      await pause(300)
+      // An address seen before the delete, written while the delete is open.
+      const late = upsertIdentityEmails(db, [
+        input(siteId, {
+          identityHash: userHash(siteId, 'u_2'),
+          email: 'late@example.com',
+          seenAt: before,
+        }),
+      ])
+      await pause(300)
+      await blocker.query('ROLLBACK')
+      await deleting
+      expect(await late).toBe(0)
+    } finally {
+      blocker.release()
+    }
+    expect(await stored(siteId)).toEqual([])
+  })
+
+  it('leaves nothing for a provider drain to file around it', async () => {
+    const siteId = await makeSite(true)
+    await emptyProviderInbox()
+    for (const [customerId, email] of [
+      ['cus_1', 'a@example.com'],
+      ['cus_2', 'b@example.com'],
+    ] as const) {
+      await queueRevenueCustomerEmail(db, {
+        siteId,
+        provider: 'stripe',
+        customerId,
+        externalId: '',
+        email,
+        observedAt: at(1),
+      })
+    }
+    const { logger } = createCapturedLogger()
+
+    // Another worker holds the first waiting row, the way a drain mid-batch
+    // does. A delete that waits for it has not reached the second row yet.
+    const holder = await pool.connect()
+    try {
+      await holder.query('BEGIN')
+      await holder.query(
+        `SELECT 1 FROM revenue_customer_email_inbox
+          WHERE site_id = $1 AND customer_id = 'cus_1' FOR UPDATE`,
+        [siteId],
+      )
+      const deleting = deleteSiteIdentityEmails(db, siteId)
+      await pause(300)
+      // A drain that runs while the delete is anywhere between its statements.
+      await drainCustomerEmails({ db, identityKey: KEY, logger })
+      await holder.query('ROLLBACK')
+      await deleting
+    } finally {
+      holder.release()
+    }
+    // And the row that was held is dropped by the next drain, not filed.
+    await drainCustomerEmails({ db, identityKey: KEY, logger })
+
+    expect(await stored(siteId)).toEqual([])
+    const waiting = await pool.query(
+      `SELECT 1 FROM revenue_customer_email_inbox WHERE site_id = $1`,
+      [siteId],
+    )
+    expect(waiting.rowCount).toBe(0)
+  })
+
   it('goes with the site: counted by the purge, and nothing lands behind it', async () => {
     const siteId = await makeSite(true)
     const sibling = await makeSite(true)
@@ -556,6 +851,27 @@ describeIfPostgres('customer emails (migration 0064)', () => {
           AND contype = 'f'`,
     )
     expect(fk.rows.map((row) => row.confdeltype)).toEqual(['c', 'c'])
+  })
+
+  it('keeps no index over the addresses, and has the delete’s fence where writes look', async () => {
+    // A search matches any part of an address, which no b-tree can seek to;
+    // an index on `email` would be a second copy of every address for nothing.
+    const indexes = await pool.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes
+        WHERE schemaname = current_schema() AND tablename = 'identity_emails'`,
+    )
+    expect(indexes.rows.map((row) => row.indexname)).toEqual(['identity_emails_pkey'])
+    expect(JSON.stringify(indexes.rows)).not.toContain('email text_pattern_ops')
+
+    const fence = await pool.query<{ data_type: string; is_nullable: string }>(
+      `SELECT data_type, is_nullable FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'site_ingest_settings'
+          AND column_name = 'customer_emails_cleared_at'`,
+    )
+    expect(fence.rows).toEqual([{ data_type: 'timestamp with time zone', is_nullable: 'YES' }])
+    // Never deleted: a site with no settings row has had nothing to clear.
+    const siteId = await makeSite(false)
+    expect(await deleteSiteIdentityEmails(db, siteId)).toEqual({ stored: 0, waiting: 0 })
   })
 
   it('refuses a row the domain would never write', async () => {
