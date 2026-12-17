@@ -1,0 +1,292 @@
+/** Private, resumable export of DataFast visitor timelines. No payment imports. */
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import {
+  historyVisitor,
+  type HistoryVisitor,
+  isCalendarDate,
+  zonedDateStart,
+} from '@openanalytics/domain'
+import { referrer } from './datafast-import.ts'
+
+interface Profile {
+  visitorId: string
+  identity: {
+    countryCode?: string
+    region?: string
+    city?: string
+    browser?: { name?: string }
+    os?: { name?: string }
+    device?: { type?: string }
+    params?: Record<string, string>
+  }
+  profile?: { userId?: string }
+  activity: {
+    pageViewCount: number
+    visitorFirstSeenAt?: string
+    firstVisitAt?: string
+    visitedPages: { timestamp: string; url: string }[]
+    completedGoals: { timestamp: string; name: string; type: string }[]
+  }
+}
+type Acquisition = Record<string, string | null>
+type Visitor = { visitorId: string; acquisition?: Acquisition }
+const digest = (id: string) => createHash('sha256').update(id).digest('hex')
+class ExportError extends Error {}
+function instant(value: string) {
+  const at = Date.parse(value)
+  if (!Number.isFinite(at)) throw new ExportError('Invalid activity timestamp')
+  return at
+}
+export function timeline(p: Profile, a: Acquisition, start: number, end: number): HistoryVisitor {
+  const { identity: i, activity: h } = p
+  if (h.pageViewCount !== h.visitedPages.length) throw new ExportError('Incomplete page timeline')
+  const events: HistoryVisitor['events'] = []
+  for (const page of h.visitedPages) {
+    const at = instant(page.timestamp)
+    if (at < start || at >= end) continue
+    const url = new URL(/^https?:\/\//i.test(page.url) ? page.url : 'https://' + page.url)
+    events.push({ at, path: url.pathname, host: url.hostname, goal: '' })
+  }
+  for (const g of h.completedGoals) {
+    if (g.type !== 'custom') continue
+    const at = instant(g.timestamp)
+    if (at >= start && at < end) events.push({ at, path: '', host: '', goal: g.name })
+  }
+  events.sort((x, y) => x.at - y.at)
+  const param = (key: string) => a[key] || i.params?.[key] || ''
+  const first = h.visitorFirstSeenAt || h.firstVisitAt
+  return historyVisitor.parse({
+    id: digest(p.visitorId),
+    user: p.profile?.userId ?? '',
+    first: first ? instant(first) : 0,
+    country: i.countryCode?.toUpperCase() ?? '',
+    region: i.region ?? '',
+    city: i.city ?? '',
+    browser: i.browser?.name ?? '',
+    os: i.os?.name ?? '',
+    device: i.device?.type ?? '',
+    referrer: referrer(a['referrer'] || ''),
+    source: param('utm_source'),
+    medium: param('utm_medium'),
+    campaign: param('utm_campaign'),
+    content: param('utm_content'),
+    term: param('utm_term'),
+    ref: param('ref') || param('source') || param('via'),
+    events,
+  })
+}
+
+interface Options {
+  domain: string
+  from: string
+  cutover: string
+  directory: string
+  websiteId?: string | undefined
+  token: string
+}
+interface Page<T> {
+  data: T
+  pagination?: { total: number; offset: number; hasMore?: boolean }
+}
+export async function exportHistory(opts: Options, pause: (ms: number) => Promise<void> = sleep) {
+  const { domain, from, cutover, directory, websiteId, token } = opts
+  if (!isCalendarDate(from) || !isCalendarDate(cutover) || from >= cutover || from < '1970-01-02')
+    throw new ExportError('Expected FROM before CUTOVER, both YYYY-MM-DD.')
+  if (!token || token.startsWith('dft_') !== Boolean(websiteId))
+    throw new ExportError('Supply the website ID only for an account token.')
+  async function get<T>(path: string, query: Record<string, string> = {}): Promise<Page<T>> {
+    const url = new URL('https://datafa.st/api/v1/' + path)
+    url.search = new URLSearchParams(query).toString()
+    if (websiteId) url.searchParams.set('websiteId', websiteId)
+    for (let attempt = 0; ; attempt++) {
+      await pause(1050)
+      let response: Response
+      try {
+        response = await fetch(url, {
+          headers: { Authorization: 'Bearer ' + token },
+          redirect: 'error',
+          signal: AbortSignal.timeout(60000),
+        })
+      } catch {
+        if (attempt >= 5) throw new ExportError('Connection failed, rerun to resume.')
+        await pause(1000 * 2 ** attempt)
+        continue
+      }
+      if (response.ok) {
+        const body = await response.json()
+        if (body.status !== 'success' || !body.data)
+          throw new ExportError('Invalid DataFast response')
+        return body
+      }
+      if (attempt >= 5 || (response.status !== 429 && response.status < 500))
+        throw new ExportError('DataFast HTTP ' + response.status)
+      const retry = response.headers.get('retry-after') ?? ''
+      const wait = Number(retry) * 1000 || Date.parse(retry) - Date.now() || 0
+      await pause(
+        Math.max(
+          wait,
+          Number(response.headers.get('x-ratelimit-reset')) * 1000 - Date.now(),
+          (response.status === 429 ? 61000 : 1000) * 2 ** attempt,
+        ),
+      )
+    }
+  }
+  const { data } = await get<{ domain: string; timezone: string }[]>('analytics/metadata')
+  if (data.length !== 1 || data[0]?.domain !== domain)
+    throw new ExportError('Check website and domain')
+  const zone = data[0].timezone,
+    start = zonedDateStart(from, zone),
+    end = zonedDateStart(cutover, zone)
+  if (end > Date.now()) throw new ExportError('Only completed days can be imported.')
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  // Do not chmod an existing directory the caller may use for other files.
+  if ((statSync(directory).mode & 0o077) !== 0)
+    throw new ExportError('Use a private output directory (0700).')
+  const manifest = JSON.stringify({ version: 1, domain, from, cutover, zone, websiteId })
+  const path = join(directory, 'history.json')
+  if (!existsSync(path)) writeFileSync(path, manifest, { flag: 'wx', mode: 0o600 })
+  if (readFileSync(path, 'utf8') !== manifest)
+    throw new ExportError('Use a fresh directory for a different website or range.')
+  const temp = mkdtempSync(join(directory, 'build-'))
+  try {
+    const visitors = new Map<string, Acquisition>()
+    const bounds = {
+      startAt: new Date(start).toISOString(),
+      endAt: new Date(end - 1).toISOString(),
+      timezone: zone,
+    }
+    async function pages<T>(endpoint: string, query: Record<string, string>, limit: string) {
+      const rows: T[] = []
+      let total: number | undefined,
+        offset = 0
+      for (;;) {
+        const r = await get<T[]>(endpoint, { ...query, limit, offset: String(offset) })
+        const p = r.pagination
+        if (
+          !p ||
+          !Number.isSafeInteger(p.total) ||
+          p.offset !== offset ||
+          (total !== undefined && total !== p.total)
+        )
+          throw new ExportError('DataFast pagination changed, rerun to resume.')
+        total = p.total
+        rows.push(...r.data)
+        // Goal search deduplicates journeys after pagination. Its total
+        // can exceed the number returned even on a single terminal page.
+        if (query['completedGoal'] && p.hasMore === false) return rows
+        if (total === rows.length) return rows
+        offset += query['completedGoal'] ? Number(limit) : r.data.length
+        if (!r.data.length || rows.length > total) throw new ExportError('Incomplete DataFast page')
+      }
+    }
+    async function list(extra: Record<string, string>) {
+      const rows = await pages<Visitor>('visitors', { ...bounds, ...extra }, '250')
+      if (!extra['completedGoal'] && new Set(rows.map((r) => r.visitorId)).size !== rows.length)
+        throw new ExportError(
+          'Duplicate visitor in ' +
+            rows.length +
+            ' results (' +
+            new Set(rows.map((r) => r.visitorId)).size +
+            ' distinct). Rerun to resume.',
+        )
+      for (const row of rows) {
+        if (!row.visitorId) throw new ExportError('Missing visitor id')
+        if (!visitors.has(row.visitorId)) visitors.set(row.visitorId, row.acquisition ?? {})
+      }
+    }
+    await list({})
+    // Normal visitor search is page-based. Union in goal-only visitors too.
+    const goals = await pages<{ goal: string }>(
+      'analytics/goals',
+      {
+        ...bounds,
+        startAt: from,
+        endAt: new Date(Date.parse(cutover) - 86400000).toISOString().slice(0, 10),
+      },
+      '1000',
+    )
+    for (const { goal } of goals) if (goal !== 'payment') await list({ completedGoal: goal })
+    const file = 'datafast-history.ndjson'
+    const output = join(temp, file)
+    writeFileSync(output, JSON.stringify({ version: 1, from, cutover, zone, domain }) + '\n', {
+      mode: 0o600,
+    })
+    let done = 0,
+      events = 0
+    for (const [id, a] of visitors) {
+      const cache = join(directory, digest(id) + '.json')
+      if (!existsSync(cache)) {
+        const { data: p } = await get<Profile>('visitors/' + encodeURIComponent(id))
+        if (p.visitorId !== id) throw new ExportError('Visitor mismatch')
+        const row = timeline(p, a, start, end)
+        const tmp = join(temp, 'pending')
+        writeFileSync(tmp, JSON.stringify(row), { mode: 0o600 })
+        renameSync(tmp, cache)
+      }
+      const row = historyVisitor.parse(JSON.parse(readFileSync(cache, 'utf8')))
+      if (row.id !== digest(id)) throw new ExportError('Cache mismatch')
+      // Frame long timelines without exceeding the worker's per-line budget.
+      const { events: activity, ...header } = row
+      if (activity.length) {
+        appendFileSync(output, JSON.stringify(header) + '\n')
+        for (const event of activity) appendFileSync(output, JSON.stringify(event) + '\n')
+        events += activity.length
+      }
+      if (++done % 100 === 0)
+        process.stderr.write('Checked ' + done + ' of ' + visitors.size + ' profiles\n')
+    }
+    if (!events) throw new ExportError('No activity in selected range')
+    appendFileSync(output, JSON.stringify({ events }) + '\n')
+    const zip = join(temp, 'history.zip')
+    execFileSync('zip', ['-qXz', 'history.zip', file], {
+      cwd: temp,
+      input: 'OpenAnalytics-Timezone: ' + zone + '\n',
+      stdio: ['pipe', 'ignore', 'ignore'],
+      env: { PATH: process.env['PATH'] },
+    })
+    chmodSync(zip, 0o600)
+    const target = join(directory, 'datafast-history.zip')
+    renameSync(zip, target)
+    return target
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+}
+if (import.meta.main) {
+  try {
+    const [domain, from, cutover, out, websiteId] = process.argv.slice(2)
+    if (!domain || !from || !cutover || !out)
+      throw new ExportError(
+        'Usage: node scripts/datafast-history.ts DOMAIN FROM CUTOVER DIRECTORY [WEBSITE_ID]',
+      )
+    const token =
+      process.env['DATAFAST_API_KEY'] ??
+      JSON.parse(readFileSync(join(homedir(), '.config/datafast/config.json'), 'utf8')).token
+    console.log(
+      await exportHistory({ domain, from, cutover, directory: resolve(out), websiteId, token }),
+    )
+  } catch (e) {
+    console.error(
+      e instanceof ExportError
+        ? e.message
+        : 'Export failed. Check credentials, timeline format, network and output directory, then rerun to resume.',
+    )
+    process.exitCode = 1
+  }
+}

@@ -1,3 +1,4 @@
+import { bindPublishedImport } from '../gateway-client.ts'
 import { randomUUID } from 'node:crypto'
 import { ApiError, type Resolution } from '@openanalytics/contracts'
 import { roleHasCapability, signRealtimeToken, type Auth, type SiteRole } from '@openanalytics/auth'
@@ -678,12 +679,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
     }
     c.set('siteCacheEpoch', site.configVersion)
     c.set('siteReportingCurrency', site.reportingCurrency)
-    c.set(
-      'siteImportPointer',
-      site.publishedImportRunId !== null && site.importCutoverDate !== null
-        ? { runId: site.publishedImportRunId, cutoverDate: site.importCutoverDate }
-        : null,
-    )
+    c.set('siteImportPointer', bindPublishedImport(site))
     await next()
   }
 

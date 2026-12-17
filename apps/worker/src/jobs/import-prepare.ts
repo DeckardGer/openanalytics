@@ -1,3 +1,4 @@
+import { stageHistory } from '../imports/history.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -275,7 +276,11 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
     // lot of parsing before its first *new* insert renews anything.
     try {
       if (!(await job.extendLease())) return lost(context, 'processing')
-      const plan = planEntries(context.adapter, archive.entries)
+      const history =
+        run.provider === 'datafast' &&
+        'cutover' in context.source &&
+        archive.entries.length === 1 &&
+        archive.entries[0]?.name === 'datafast-history.ndjson'
 
       if (run.state !== 'processing') {
         const moved = await transitionImportRun(job.db, {
@@ -311,17 +316,36 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
               monthly: {} as NonNullable<ImportRunSummary['monthly']>,
             }
           : undefined
-      const staged = await stageReports(context, {
-        review,
-        archive,
-        plan,
-        chunkBytes,
-        progress: run.stagingProgress ?? {},
-        overlapFrom: review?.cutover ?? (firstEventAt === null ? null : importDateOf(firstEventAt)),
-      })
-      if (staged.lost) return lost(context, 'processing')
+      let summary: ImportRunSummary
+      if (history && review) {
+        const result = await stageHistory({
+          job,
+          siteId: context.siteId,
+          runId: context.runId,
+          writer: context.writer,
+          lines: archive.readLines(archive.entries[0]!),
+          cutover: review.cutover,
+          timezone: review.timezone,
+          progress: run.stagingProgress ?? {},
+          chunkBytes,
+        })
+        if (!result) return lost(context, 'processing')
+        summary = result
+      } else {
+        const plan = planEntries(context.adapter, archive.entries)
+        const staged = await stageReports(context, {
+          review,
+          archive,
+          plan,
+          chunkBytes,
+          progress: run.stagingProgress ?? {},
+          overlapFrom:
+            review?.cutover ?? (firstEventAt === null ? null : importDateOf(firstEventAt)),
+        })
+        if (staged.lost) return lost(context, 'processing')
 
-      const summary = buildSummary(staged, firstEventAt)
+        summary = buildSummary(staged, firstEventAt)
+      }
       if (review && !coversCutover(summary.date_range, review.cutover)) {
         return await failRun(context, 'cutover_out_of_range', {})
       }
@@ -333,7 +357,7 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
         summary: {
           ...summary,
           ...(review && {
-            monthly: review.monthly,
+            monthly: summary.monthly ?? review.monthly,
             proposed_cutover_date: review.cutover,
             source_timezone: review.timezone,
           }),

@@ -1,0 +1,61 @@
+import { scrubImportDimension } from './import-adapter.ts'
+import { isIP } from 'node:net'
+import { z } from 'zod'
+import { redactSensitiveText, PII_REDACTED } from './event-sanitize.ts'
+
+// Validate again at the worker boundary. The ZIP is operator-supplied, and
+// only the external id (immediately hashed) may contain identifying text.
+export function historyLabel(value: string): string {
+  return value
+    .split('/')
+    .map((part) => {
+      let plain = part
+      try {
+        plain = decodeURIComponent(part)
+      } catch {
+        /* Check malformed escapes literally. */
+      }
+      return isIP(plain.replace(/^\[|\]$/g, '')) || redactSensitiveText(plain) !== plain
+        ? PII_REDACTED
+        : part
+    })
+    .join('/')
+}
+const label = z.string().max(256).transform(scrubImportDimension).transform(historyLabel)
+const event = z
+  .strictObject({
+    at: z.number().int().positive(),
+    host: z
+      .string()
+      .max(253)
+      .regex(/^[a-z0-9.-]*$/i)
+      .transform((host) => (isIP(host) ? '' : host))
+      .default(''),
+    path: z
+      .string()
+      .max(4096)
+      .regex(/^(?:\/[^?#\r\n]*)?$/)
+      .transform(historyLabel),
+    goal: label,
+  })
+  .refine((e) => Boolean(e.path) !== Boolean(e.goal))
+export const historyVisitor = z.strictObject({
+  id: z.string().regex(/^[a-f0-9]{64}$/),
+  user: z.string().max(512),
+  first: z.number().int().nonnegative(),
+  country: label,
+  region: label,
+  city: label,
+  browser: label,
+  os: label,
+  device: label,
+  referrer: label,
+  source: label,
+  medium: label,
+  campaign: label,
+  term: label,
+  content: label,
+  ref: label,
+  events: z.array(event).max(100000),
+})
+export type HistoryVisitor = z.infer<typeof historyVisitor>

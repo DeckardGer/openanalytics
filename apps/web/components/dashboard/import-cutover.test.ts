@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { ImportedGapNote } from "./data-state"
 import type { ImportRun } from "@/lib/api"
 
 /*
@@ -121,4 +122,34 @@ describe("the import's cutover day", () => {
     await click(publishButton)
     expect(publish).toHaveBeenCalledWith("site_1", "run_1", "2026-07-02", expect.any(String))
   })
+})
+
+it("shows reconstructed events and locks the export midnight for DataFast history", () => {
+  const history = run();
+  const html = renderToStaticMarkup(createElement(ReviewStep, {
+    ...props,
+    run: {
+      ...history,
+      provider: "datafast",
+      summary: {
+        ...history.summary!,
+        source_timezone: "Australia/Perth",
+        reports: { events: { rows: 100, chunks: 1 }, sessions: { rows: 25, chunks: 1 } },
+      },
+    },
+  }));
+  expect(html).toContain("Reconstructed sessions");
+  expect(html).toContain("Australia/Perth");
+  expect(html).not.toContain('id="cutover"');
+  expect(html).not.toContain("Visitor counts add across days");
+});
+
+it("reserves missing city and device notes for aggregate imports", () => {
+  for (const kind of ["city", "devices"] as const) {
+    const meta = { data_sources: ["imported" as const], reconstructed: true }
+    expect(renderToStaticMarkup(createElement(ImportedGapNote, { kind, meta }))).toBe("")
+    expect(renderToStaticMarkup(createElement(ImportedGapNote, {
+      kind, meta: { data_sources: ["imported"] },
+    }))).not.toBe("")
+  }
 })

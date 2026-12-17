@@ -520,7 +520,7 @@ describeIfPostgres('export runs', () => {
   })
 
   describe('the deletion snapshot and the purge (D9)', () => {
-    it('snapshots 62 targets with the export keys inside the object target', async () => {
+    it('snapshots 89 targets with the export keys inside the object target', async () => {
       const siteId = await makeSite()
       const created = await createExportRun(db, { siteId, requestedByUserId: ownerId })
       if (!created.ok) throw new Error('create failed')
@@ -553,7 +553,7 @@ describeIfPostgres('export runs', () => {
       })
 
       // 87, not 88 (62 + the two custom-event property tables of ClickHouse 0030, the three subscription lifecycle tables of Postgres 0047, the two of ClickHouse 0031, the two mentions tables of Postgres 0048, the mention avatars table of Postgres 0049, the chart notes table of Postgres 0050, the two Meta Ads tables of Postgres 0052, the Search Console tables of Postgres 0053 and ClickHouse 0032, the two AI crawler tables of ClickHouse 0033, the six alerts tables of Postgres 0057, the visitor first-seen table of ClickHouse 0035 and the alert emails in the outbox): `billing_transfer_offers` is a target the hosted surface registers (`CLOUD_DELETION_EXTENSION`), so this is the set a build without it erases.
-      expect(targets).toHaveLength(87)
+      expect(targets).toHaveLength(89)
       expect(targets).toHaveLength(SITE_DELETION_TARGETS.length)
       expect(targets.filter((t) => t.store === 'postgres')).toHaveLength(39)
       expect(targets.map((t) => t.target)).toContain('export_runs')

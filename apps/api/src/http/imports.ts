@@ -702,6 +702,17 @@ export function createImportRoutes(deps: ImportRoutesDeps): Hono<Env> {
         )
       }
 
+      const reports = run.summary?.['reports']
+      if (
+        reports &&
+        typeof reports === 'object' &&
+        'events' in reports &&
+        cutover.cutoverDate !== proposed
+      ) {
+        validationFailed('Use the DataFast event export cutover', [
+          { field: 'cutover_date', code: 'mismatch' },
+        ])
+      }
       const moved = await queueImportPublish(db, {
         siteId,
         importRunId: runId,

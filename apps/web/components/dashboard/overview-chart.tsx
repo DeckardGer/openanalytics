@@ -629,7 +629,7 @@ export function OverviewChart({
     // `estimated`. That is a window that was narrowed, not a quiet site, and
     // the words have to say which (frontend_tasks §22).
     const subDayBelowCutover =
-      subDayView && response.meta.accuracy === "estimated";
+      subDayView && response.meta.accuracy === "estimated" && !response.meta.reconstructed;
     return (
       <div className={`flex items-center justify-center ${PLOT_HEIGHT}`}>
         <DataStatePanel

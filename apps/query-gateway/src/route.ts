@@ -2,7 +2,12 @@ import { ApiError } from '@openanalytics/contracts'
 import { Hono } from 'hono'
 import type { ClickHouseReader } from './clickhouse.ts'
 import { withTimeout, type Admission, type DoorVariables } from './limits.ts'
-import { findOperation, queryRequestSchema, type AdmissionClass } from './operations.ts'
+import {
+  historyPlan,
+  findOperation,
+  queryRequestSchema,
+  type AdmissionClass,
+} from './operations.ts'
 import { queryCacheKey, type QueryCache } from './query-cache.ts'
 
 /**
@@ -65,7 +70,17 @@ export function createQueryRoute(deps: QueryRouteDeps): Hono<{ Variables: DoorVa
       })
     }
 
-    const parameters = operation.bindParams(parsed.data.params)
+    const bound = operation.bindParams(parsed.data.params)
+    const history = 'site_id' in bound ? parsed.data.history : undefined
+    const sql = history || 'history_runs' in bound ? historyPlan(operation.id)! : operation.sql
+    const parameters =
+      history && sql !== operation.sql
+        ? {
+            ...bound,
+            history_run: history.run,
+            history_cutover: history.cutover.replace('T', ' ').replace('Z', ''),
+          }
+        : bound
     const logger = c.get('logger')
     // Aborted when the caller hangs up — the api drops its call when the
     // browser drops its request. A read nobody will receive stops there, in
@@ -125,7 +140,7 @@ export function createQueryRoute(deps: QueryRouteDeps): Hono<{ Variables: DoorVa
         remainingMs,
         (signal) =>
           deps.reader.query({
-            sql: operation.sql,
+            sql,
             parameters,
             signal,
             queryId: c.get('requestId'),

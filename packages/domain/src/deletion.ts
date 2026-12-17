@@ -87,6 +87,8 @@ export const DELETION_CLICKHOUSE_TARGETS = [
   'imported_browsers_1d',
   'imported_os_1d',
   'imported_custom_events_1d',
+  'history_events',
+  'history_sessions',
   // The canonical revenue fact (ADR-0033, D5/D8; ClickHouse migration 0016).
   //
   // One row per money object per version, keyed by `site_id` like every other
@@ -685,8 +687,9 @@ export const SITE_DELETION_TARGETS: readonly DeletionTargetName[] = siteDeletion
  * test compares it with the database's.
  *
  * 1 is every release up to v0.11.1, which declared nothing. 2 is v0.12.0.
+ * 3 adds the two visitor history tables.
  */
-export const SITE_DELETION_VOCABULARY = 2
+export const SITE_DELETION_VOCABULARY = 3
 
 /**
  * The deletion job's phases, in the order they must run (ADR-0030, decision 4).

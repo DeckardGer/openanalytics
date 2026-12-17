@@ -177,6 +177,27 @@ beforeEach(() => {
 })
 
 describe('GET /v1/sites carries the card figures (ADR-0080)', () => {
+  it('refreshes card totals on publish and rollback, even before the first live visit', async () => {
+    const app = buildApp(
+      { rows: { 'analytics.sites_all_time': [totalRow(OWNED, 7, 9)] } },
+      { cacheTtlMs: 60000 },
+    )
+    sitesForUser.value = [site({ firstEventAt: null })]
+    expect((await listSites(app)).items[0]?.all_time?.visitors).toBe(0)
+    const history = {
+      run: WAITING,
+      from: '2026-08-01T00:00:00.000Z',
+      cutover: '2026-09-01T00:00:00.000Z',
+    }
+    sitesForUser.value = [site({ firstEventAt: null, history })]
+    expect((await listSites(app)).items[0]?.all_time?.visitors).toBe(7)
+    expect(gatewayCalls[0]?.params).toMatchObject({
+      histories: [{ site_id: OWNED, run: WAITING, cutover: history.cutover }],
+    })
+    sitesForUser.value = [site({ firstEventAt: null })]
+    expect((await listSites(app)).items[0]?.all_time?.visitors).toBe(0)
+  })
+
   it('answers one list with the figures attached to each summary', async () => {
     const app = buildApp({
       rows: {

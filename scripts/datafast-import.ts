@@ -134,7 +134,7 @@ const hosts = new Map(
     chatgpt: 'chatgpt.com',
   }),
 )
-function referrer(value: unknown): string {
+export function referrer(value: unknown): string {
   const name = label(value).toLowerCase()
   return (
     hosts.get(name) ??

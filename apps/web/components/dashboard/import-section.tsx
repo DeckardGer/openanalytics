@@ -204,6 +204,8 @@ const FAILURE_COPY: Record<string, string> = {
 
 /** The losses a provider export carries, in the customer's words. */
 const WARNING_COPY: Record<string, string> = {
+  sessions_reconstructed: "Sessions inferred from gaps in activity.",
+  goal_properties_unavailable: "Individual goal properties are unavailable.",
   city_dropped:
     "Cities were dropped; the provider ships an id nothing here can resolve.",
   report_not_staged: "The archive carried a report this build does not read.",
@@ -228,6 +230,8 @@ const REPORT_ORDER = [
 ] as const;
 
 const REPORT_LABEL: Record<string, string> = {
+  events: "Events including identity links",
+  sessions: "Reconstructed sessions",
   metrics: "Daily totals",
   pages: "Pages",
   sources: "Sources",
@@ -1149,6 +1153,7 @@ export function ReviewStep({
 
   // `proposed_cutover_date` is null exactly when nothing was staged, and such
   // a run cannot be published at all (422).
+  const history = run.provider === "datafast" && Boolean(summary.reports.events);
   const staged = summary.proposed_cutover_date !== null;
   const maxCutover = firstEventAt ? dayAfter(firstEventAt) : undefined;
 
@@ -1203,7 +1208,7 @@ export function ReviewStep({
       </div>
 
       <ul className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-        {REPORT_ORDER.map((key) => {
+        {(history ? ["events", "sessions"] : REPORT_ORDER).map((key) => {
           const report = summary.reports[key];
           return (
             <li
@@ -1233,7 +1238,7 @@ export function ReviewStep({
         })}
       </ul>
 
-      {run.provider === "datafast" ? (
+      {run.provider === "datafast" && !history ? (
         <p className="text-xs leading-5 text-muted-foreground">
           DataFast supplies views only for daily totals. Breakdown views show
           zero for imported days. Visitor counts add across days. Sessions
@@ -1264,7 +1269,13 @@ export function ReviewStep({
         </div>
       ) : null}
 
-      {staged ? (
+      {history ? (
+        <p className="text-xs leading-5 text-muted-foreground">
+          Live traffic starts on {cutover} at midnight in {summary.source_timezone}.
+          Export again to change this date. Earlier traffic uses the imported
+          timelines. Revenue still comes from your payment integration.
+        </p>
+      ) : staged ? (
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-medium" htmlFor="cutover">
             Imported history stops on

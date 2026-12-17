@@ -12910,9 +12910,12 @@ components:
           items:
             $ref: '#/components/schemas/DataSource'
           description: |
-            Which stores answered this read. Sub-day resolutions, web vitals,
-            sessions, funnels and the visitor surfaces have no imported branch
-            at all and always report `["live"]`.
+            Which stores answered this read. Visitor timeline imports support
+            sub-day resolutions, sessions, funnels and visitor reports.
+            Web vitals remain live only.
+        reconstructed:
+          type: boolean
+          description: Present and true when the range includes imported visitor timelines with inferred sessions.
         accuracy:
           $ref: '#/components/schemas/Accuracy'
         freshness:
@@ -13010,6 +13013,9 @@ components:
           uniqueItems: true
           items:
             $ref: '#/components/schemas/DataSource'
+        reconstructed:
+          type: boolean
+          description: Present and true when the range includes imported visitor timelines with inferred sessions.
         accuracy:
           $ref: '#/components/schemas/Accuracy'
         comparison_range:
@@ -18007,7 +18013,9 @@ components:
           type: object
           description: |
             Keyed by report (`metrics`, `pages`, `sources`, `geography`,
-            `devices`, `browsers`, `os`, `custom_events`). A report the archive
+            `devices`, `browsers`, `os`, `custom_events`) or by `events` and
+            `sessions` for a reconstructed DataFast archive. Its cutover must
+            match the reviewed export boundary. A report the archive
             did not contain is **absent**, which is a different statement from a
             report that contained no rows.
           additionalProperties:
@@ -20546,9 +20554,9 @@ components:
 
         A filtered read is answered from the event and session facts rather than
         from a rollup, so it is capped at **92 days** — a longer range is
-        `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-        **live-only**: a staged provider day carries no session for a
-        session-scoped filter to select, so a range overlapping imported days
+        `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+        select reconstructed sessions from visitor timelines. A daily aggregate
+        has no sessions to filter, so a range overlapping aggregate imports
         comes back with `meta.partial: true`.
 
         Events that carry no client session hint — a server-side SDK call, a

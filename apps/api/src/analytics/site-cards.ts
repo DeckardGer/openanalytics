@@ -6,7 +6,7 @@ import {
   type SiteCardWindow,
   type SiteRole,
 } from '@openanalytics/domain'
-import type { Database } from '@openanalytics/postgres'
+import type { Database, SiteForUser } from '@openanalytics/postgres'
 import { listSitesWithRevenueCredential } from '@openanalytics/postgres'
 import type { AnalyticsGateway } from '../gateway-client.ts'
 
@@ -44,6 +44,7 @@ type CardTotals = components['schemas']['SiteCardTotals']
 
 /** What this module needs to know about one of the caller's sites. */
 export interface SiteCardSubject {
+  readonly history?: SiteForUser['history']
   readonly siteId: string
   readonly role: SiteRole
   /** `'active'`, or anything else — see `isComputable`. */
@@ -198,7 +199,10 @@ export class SiteCardStatsReader {
     // have revenue: money arrives through a provider webhook, not through the
     // tracker, so a site that connected billing before installing the snippet is
     // a real and correct case for a figure (D1 read together with D4).
-    const traffic = considered.filter((subject) => subject.firstEventAt !== null)
+    const traffic = considered.filter((subject) => subject.firstEventAt !== null || subject.history)
+    const histories = traffic.flatMap(({ siteId, history }) =>
+      history ? [{ site_id: siteId, run: history.run, cutover: history.cutover }] : [],
+    )
     const revenueCandidates = considered.filter((subject) =>
       roleHasCapability(subject.role, 'revenue:read'),
     )
@@ -231,6 +235,7 @@ export class SiteCardStatsReader {
 
     const [trafficRows, revenueRows] = await Promise.all([
       this.#query<AllTimeRow>('analytics.sites_all_time', traffic, {
+        ...(histories.length && { histories }),
         site_ids: traffic.map((subject) => subject.siteId),
         from: window.from,
         to: window.to,
@@ -256,7 +261,7 @@ export class SiteCardStatsReader {
           window,
           indexed,
           netBySite,
-          needsTraffic: subject.firstEventAt !== null,
+          needsTraffic: subject.firstEventAt !== null || Boolean(subject.history),
           needsRevenue: revenueSiteIds.has(subject.siteId),
           revenueUnresolved: connected === null && roleHasCapability(subject.role, 'revenue:read'),
         }),
@@ -308,7 +313,7 @@ export class SiteCardStatsReader {
       sparkline: Object.freeze(
         assembleSparkline({
           window: context.window,
-          firstEventAt: subject.firstEventAt,
+          firstEventAt: subject.history ? new Date(subject.history.from) : subject.firstEventAt,
           weekly: traffic?.weekly ?? new Map(),
         }),
       ) as number[],
@@ -397,7 +402,7 @@ function cacheKey(userId: string, subjects: readonly SiteCardSubject[]): string 
   const parts = subjects
     .map(
       (subject) =>
-        `${subject.siteId}:${subject.role}:${subject.status}:${subject.firstEventAt === null ? 0 : 1}`,
+        `${subject.siteId}:${subject.role}:${subject.status}:${subject.firstEventAt === null ? 0 : 1}:${subject.history?.run ?? ''}`,
     )
     .sort()
   return `${userId}\u0000${parts.join('\u0000')}`

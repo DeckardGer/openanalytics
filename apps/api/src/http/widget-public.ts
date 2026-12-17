@@ -1,3 +1,4 @@
+import { bindPublishedImport } from '../gateway-client.ts'
 import { ApiError } from '@openanalytics/contracts'
 import type { components } from '@openanalytics/contracts'
 import {
@@ -131,9 +132,7 @@ export function widgetBudgetKey(
  * (ADR-0032, D2b): an embed of a migrated site shows the same history its owner
  * sees, rather than a chart that starts the day the tracker was installed. */
 function importPointerOf(widget: ResolvedPublicWidget): ImportPointer | null {
-  return widget.publishedImportRunId !== null && widget.importCutoverDate !== null
-    ? { runId: widget.publishedImportRunId, cutoverDate: widget.importCutoverDate }
-    : null
+  return bindPublishedImport(widget)
 }
 
 /**

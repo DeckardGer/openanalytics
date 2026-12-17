@@ -1,3 +1,4 @@
+import { currentHistory } from '../gateway-client.ts'
 import { ApiError, LINKING_EVENT_NAMES, buildCursorPage } from '@openanalytics/contracts'
 import type { components } from '@openanalytics/contracts'
 import {
@@ -605,7 +606,8 @@ export class AnalyticsService {
         // with an empty state while the data sits right there. The watermark
         // stays null because it is a statement about *live* ingest, and there
         // has been none.
-        if (pointer !== null) return { state: 'ok', watermark: null, partial: false }
+        if (pointer !== null || currentHistory()?.siteId === siteId)
+          return { state: 'ok', watermark: null, partial: false }
         return { state: 'no_data', watermark: null, partial: false }
       }
       watermark = bucketToIso(row?.watermark)
@@ -661,6 +663,7 @@ export class AnalyticsService {
     /** Absent on the surfaces that have no imported branch at all (sessions,
      * funnels, recent visitors), which is the same answer as `['live']`/`exact`
      * and keeps their metadata byte-identical to CP2's. */
+    eventHistory?: boolean
     sources?: AnalyticsSourceVerdict
     /**
      * A degradation this response knows about that freshness does not.
@@ -671,13 +674,27 @@ export class AnalyticsService {
      */
     partial?: boolean
   }): Schemas['AnalyticsMeta'] {
-    const sources = input.sources ?? LIVE_ONLY_SOURCES
+    let sources = input.sources ?? LIVE_ONLY_SOURCES
+    const history = input.eventHistory ? currentHistory() : undefined
+    if (history) {
+      const ranges = rangesOf(input.effective, input.comparisonRange)
+      const at = Date.parse(history.cutover)
+      if (ranges.some((r) => Date.parse(r.from) < at)) {
+        sources = {
+          accuracy: 'estimated',
+          dataSources: ranges.some((r) => Date.parse(r.to) > at)
+            ? ['live', 'imported']
+            : ['imported'],
+        }
+      }
+    }
     return {
       requested_range: { from: input.requested.from, to: input.requested.to },
       effective_range: { from: input.effective.from, to: input.effective.to },
       timezone: input.timezone,
       resolution: input.resolution,
       data_sources: [...sources.dataSources],
+      ...(history && sources.dataSources.includes('imported') && { reconstructed: true }),
       accuracy: sources.accuracy,
       freshness: {
         state: input.freshness.state,
@@ -895,6 +912,7 @@ export class AnalyticsService {
 
     return {
       meta: this.#meta({
+        eventHistory: true,
         requested: { from: req.from, to: req.to },
         effective: { from: resolved.effectiveFrom, to: resolved.effectiveTo },
         timezone: req.timezone,
@@ -1051,6 +1069,7 @@ export class AnalyticsService {
 
     return {
       meta: this.#meta({
+        eventHistory: true,
         requested: { from: req.from, to: req.to },
         effective: { from: resolved.effectiveFrom, to: resolved.effectiveTo },
         timezone: req.timezone,
@@ -1216,6 +1235,7 @@ export class AnalyticsService {
 
     return {
       meta: this.#meta({
+        eventHistory: slug !== 'performance',
         requested: { from: req.from, to: req.to },
         effective,
         timezone: req.timezone,
@@ -1292,6 +1312,7 @@ export class AnalyticsService {
 
     return {
       meta: this.#meta({
+        eventHistory: slug !== 'performance',
         requested: { from: req.from, to: req.to },
         effective,
         timezone: req.timezone,
@@ -1583,6 +1604,7 @@ export class AnalyticsService {
 
     return {
       meta: this.#meta({
+        eventHistory: true,
         requested: { from: req.from, to: req.to },
         effective,
         timezone: req.timezone,
@@ -1822,6 +1844,7 @@ export class AnalyticsService {
 
     return {
       meta: this.#meta({
+        eventHistory: true,
         requested: { from: req.from, to: req.to },
         effective,
         timezone: req.timezone,
@@ -1928,6 +1951,7 @@ export class AnalyticsService {
 
     return {
       meta: this.#meta({
+        eventHistory: true,
         requested: { from: req.from, to: req.to },
         effective,
         timezone: req.timezone,
@@ -2006,6 +2030,7 @@ export class AnalyticsService {
 
     return {
       meta: this.#meta({
+        eventHistory: true,
         requested: { from: req.from, to: req.to },
         effective,
         timezone: req.timezone,
@@ -2105,6 +2130,7 @@ export class AnalyticsService {
 
     return {
       meta: this.#meta({
+        eventHistory: true,
         requested: { from: req.from, to: req.to },
         effective: { from: resolved.effectiveFrom, to: resolved.effectiveTo },
         timezone: req.timezone,
@@ -2165,6 +2191,7 @@ export class AnalyticsService {
     const merged = mergeSessionLayers(layer.rows.map(sessionLayerRow), [])
     return {
       meta: this.#meta({
+        eventHistory: true,
         requested: { from: req.from, to: req.to },
         effective: range,
         timezone: req.timezone,
@@ -4772,6 +4799,7 @@ function toPublicMeta(meta: Schemas['AnalyticsMeta']): Schemas['PublicAnalyticsM
     timezone: meta.timezone,
     resolution: meta.resolution,
     data_sources: meta.data_sources,
+    ...(meta.reconstructed && { reconstructed: true }),
     accuracy: meta.accuracy,
     comparison_range: meta.comparison_range,
     truncated: meta.truncated,

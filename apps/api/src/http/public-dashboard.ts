@@ -1,3 +1,4 @@
+import { bindPublishedImport } from '../gateway-client.ts'
 import { ApiError, timezoneSchema, utcInstantSchema } from '@openanalytics/contracts'
 import type { AnalyticsFilter, FilterDimension, ImportPointer } from '@openanalytics/domain'
 import {
@@ -163,9 +164,7 @@ function parsePublicRange(query: Record<string, string | undefined>): PublicRang
  * viewer to tell that from a site with no history.
  */
 function importPointerOf(share: ResolvedPublicShare): ImportPointer | null {
-  return share.publishedImportRunId !== null && share.importCutoverDate !== null
-    ? { runId: share.publishedImportRunId, cutoverDate: share.importCutoverDate }
-    : null
+  return bindPublishedImport(share)
 }
 
 /** Best-effort client IP for the anonymous rate-limit key. */

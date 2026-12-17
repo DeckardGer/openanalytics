@@ -386,6 +386,9 @@ if (env.DATABASE_URL) {
       importedAggregatesWriter,
       importedAggregatesMaintenance,
       importAdapters,
+      historyKey: env.ANONYMOUS_IDENTITY_SECRET
+        ? { secret: env.ANONYMOUS_IDENTITY_SECRET, keyVersion: env.ANONYMOUS_IDENTITY_KEY_VERSION }
+        : undefined,
       importPolicy: {
         maxArchiveBytes: env.IMPORT_MAX_ARCHIVE_BYTES,
         maxEntries: env.IMPORT_MAX_ENTRIES,

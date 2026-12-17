@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { and, count, desc, eq } from 'drizzle-orm'
+import { and, count, desc, eq, sql } from 'drizzle-orm'
 import type { Database } from '../client.ts'
 import { writeAudit } from './audit.ts'
 import { importRuns } from '../schema/imports.ts'
@@ -151,6 +151,7 @@ export interface ResolvedPublicWidget {
   readonly configVersion: number
   readonly publishedImportRunId: string | null
   readonly importCutoverDate: string | null
+  readonly historyTimezone?: string | null
   readonly reportingTimezone: string
   readonly firstEventAt: Date | null
 }
@@ -198,6 +199,9 @@ export async function resolvePublicWidget(
       configVersion: sites.configVersion,
       publishedImportRunId: sites.publishedImportRunId,
       importCutoverDate: importRuns.cutoverDate,
+      historyTimezone: sql<
+        string | null
+      >`CASE WHEN ${importRuns.summary} #> '{reports,events}' IS NOT NULL THEN ${importRuns.summary} ->> 'source_timezone' END`,
       reportingTimezone: sites.reportingTimezone,
       firstEventAt: sites.firstEventAt,
     })

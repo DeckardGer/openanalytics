@@ -1,3 +1,4 @@
+import { bindPublishedImport } from '../gateway-client.ts'
 import { ApiError } from '@openanalytics/contracts'
 import {
   authorizeCapability,
@@ -255,12 +256,7 @@ export function requireAnalyticsAccess(db: Database): MiddlewareHandler<Env> {
     // endpoint resolved before the transition, so a pointer with no cutover is a
     // row that cannot exist — and if it somehow did, reading it as "no import" is
     // the safe direction (live data unrestricted, imported branch empty).
-    c.set(
-      'siteImportPointer',
-      site.publishedImportRunId !== null && site.importCutoverDate !== null
-        ? { runId: site.publishedImportRunId, cutoverDate: site.importCutoverDate }
-        : null,
-    )
+    c.set('siteImportPointer', bindPublishedImport(site))
     await next()
   }
 }

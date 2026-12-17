@@ -163,6 +163,7 @@ export interface ResolvedPublicShare extends PublicSurfaceFlags {
    * read: this query already joins `sites`. */
   readonly publishedImportRunId: string | null
   readonly importCutoverDate: string | null
+  readonly historyTimezone?: string | null
   readonly enabled: boolean
 }
 
@@ -178,6 +179,9 @@ export async function resolvePublicShare(
       configVersion: sites.configVersion,
       publishedImportRunId: sites.publishedImportRunId,
       importCutoverDate: importRuns.cutoverDate,
+      historyTimezone: sql<
+        string | null
+      >`CASE WHEN ${importRuns.summary} #> '{reports,events}' IS NOT NULL THEN ${importRuns.summary} ->> 'source_timezone' END`,
       enabled: sitePublicDashboardSettings.enabled,
       ...FLAG_COLUMNS,
     })

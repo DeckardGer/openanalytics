@@ -246,7 +246,7 @@ export function ProvenanceChips({
   meta,
   className,
 }: {
-  meta: Pick<AnalyticsMeta, "data_sources" | "accuracy"> | null | undefined;
+  meta: Pick<AnalyticsMeta, "data_sources" | "accuracy" | "reconstructed"> | null | undefined;
   className?: string;
 }) {
   if (!meta) return null;
@@ -269,7 +269,11 @@ export function ProvenanceChips({
       {accuracy ? (
         <Badge
           size="sm"
-          title={accuracy.title}
+          title={
+            meta.reconstructed
+              ? "Sessions and acquisition are inferred from imported visitor activity."
+              : accuracy.title
+          }
           variant={meta.accuracy === "estimated" ? "warning" : "secondary"}
         >
           {accuracy.label}
@@ -289,12 +293,12 @@ export function ImportedGapNote({
   kind,
   className,
 }: {
-  meta: Pick<AnalyticsMeta, "data_sources"> | null | undefined;
+  meta: Pick<AnalyticsMeta, "data_sources" | "reconstructed"> | null | undefined;
   /** `city` — imported geography has none. `devices` — only types merge. */
   kind: "city" | "devices";
   className?: string;
 }) {
-  if (!includesImported(meta)) return null;
+  if (!includesImported(meta) || meta?.reconstructed) return null;
   return (
     <p className={cn("text-xs leading-5 text-muted-foreground", className)}>
       {kind === "city"

@@ -234,7 +234,10 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     // invoice tables, taking ClickHouse 34 -> 38, 0032 the Search Console
     // rows, 38 -> 39, and 0033 the AI crawler hits and their 15m rollup,
     // 39 -> 41, and 0035 the per-visitor first seen, 41 -> 42.
-    expect(DELETION_CLICKHOUSE_TARGETS).toHaveLength(42)
+    // 0036 isolates reconstructed visitor history from live ingest.
+    expect(DELETION_CLICKHOUSE_TARGETS).toContain('history_events')
+    expect(DELETION_CLICKHOUSE_TARGETS).toContain('history_sessions')
+    expect(DELETION_CLICKHOUSE_TARGETS).toHaveLength(44)
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('visitor_first_seen')
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('search_console_rows')
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('crawler_hits')
@@ -300,7 +303,7 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     // the `sites` cascade.
     expect(DELETION_POSTGRES_TARGETS).toContain('widgets')
     expect(DELETION_POSTGRES_TARGETS).toHaveLength(39)
-    expect(SITE_DELETION_TARGETS).toHaveLength(87)
+    expect(SITE_DELETION_TARGETS).toHaveLength(89)
   })
 })
 

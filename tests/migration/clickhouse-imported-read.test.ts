@@ -12,7 +12,7 @@ import { createCapturedLogger } from '@openanalytics/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { operationParamsFor } from '../../apps/api/src/analytics/resolve.ts'
 import { createHttpClickHouseReader } from '../../apps/query-gateway/src/clickhouse-http.ts'
-import { findOperation } from '../../apps/query-gateway/src/operations.ts'
+import { findOperation, historyPlan } from '../../apps/query-gateway/src/operations.ts'
 import type { QueryParameterValue } from '../../apps/query-gateway/src/clickhouse.ts'
 
 /**
@@ -404,6 +404,69 @@ describeIfClickHouse('the imported read path', () => {
       // refuses to call a week over imported days `provider_defined`.
       expect(num(week?.['visitors'])).toBe(17)
     })
+  })
+
+  it('merges visitor states across days and partitions overlap by the frozen site midnight', async () => {
+    const generation = randomUUID()
+    const rows = [
+      '2024-01-30 12:00:00.000',
+      '2024-01-31 12:00:00.000',
+      '2024-02-01 05:00:00.000',
+    ].map((occurred_at) => ({
+      site_id: site,
+      import_run_id: generation,
+      event_id: randomUUID(),
+      occurred_at,
+      anonymous_id: 'v_history',
+      type: 'page_view',
+      origin: 'import',
+    }))
+    for (let i = 0; i < 2; i++)
+      await writer.insertHistory!({
+        report: 'events',
+        rows,
+        insertDeduplicationToken: generation + ':events:0',
+      })
+    const id = 'analytics.overview_day'
+    const op = findOperation(id)!
+    const bound = op.bindParams({
+      site_id: site,
+      from: '2024-01-01T00:00:00.000Z',
+      to: '2024-03-01T00:00:00.000Z',
+      ...operationParamsFor(id, null, 'UTC'),
+    })
+    const read = async (runId: string) =>
+      (
+        await reader.query({
+          sql: historyPlan(id)!,
+          parameters: { ...bound, history_run: runId, history_cutover: '2024-02-01 05:00:00.000' },
+          signal: new AbortController().signal,
+          queryId: randomUUID(),
+          settings: { max_execution_time: 20 },
+        })
+      ).rows[0]!
+    const result = await read(generation)
+    expect(num(result['pageviews'])).toBe(5)
+    expect(num(result['visitors'])).toBe(3)
+    expect(num(result['billable_events'])).toBe(3)
+    expect(num((await read(otherRun))['pageviews'])).toBe(3)
+
+    const cards = findOperation('analytics.sites_all_time')!
+    const totals = await reader.query({
+      sql: historyPlan(cards.id)!,
+      parameters: cards.bindParams({
+        site_ids: [randomUUID(), site],
+        histories: [{ site_id: site, run: generation, cutover: '2024-02-01T05:00:00.000Z' }],
+        from: '2024-01-01T00:00:00.000Z',
+        to: '2024-03-04T00:00:00.000Z',
+      }),
+      signal: new AbortController().signal,
+      queryId: randomUUID(),
+      settings: { max_execution_time: 20 },
+    })
+    const total = totals.rows.find((r) => num(r['is_total']) === 1)!
+    expect(num(total['pageviews'])).toBe(5)
+    expect(num(total['visitors'])).toBe(3)
   })
 
   describe('range totals', () => {

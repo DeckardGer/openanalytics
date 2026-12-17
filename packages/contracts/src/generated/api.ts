@@ -2493,9 +2493,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -2719,9 +2719,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -2943,9 +2943,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -3333,9 +3333,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -3555,9 +3555,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -3762,9 +3762,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -3969,9 +3969,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -4169,9 +4169,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -4374,9 +4374,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -4581,9 +4581,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -4794,9 +4794,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -5022,9 +5022,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -5305,9 +5305,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -6305,9 +6305,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -6502,9 +6502,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -6707,9 +6707,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -7012,9 +7012,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -7206,9 +7206,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -7393,9 +7393,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -7571,9 +7571,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -7745,9 +7745,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -7927,9 +7927,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -8122,9 +8122,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -8345,9 +8345,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -8532,9 +8532,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -8805,9 +8805,9 @@ export interface paths {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -15411,11 +15411,13 @@ export interface components {
             timezone: components["schemas"]["Timezone"];
             resolution: components["schemas"]["Resolution"];
             /**
-             * @description Which stores answered this read. Sub-day resolutions, web vitals,
-             *     sessions, funnels and the visitor surfaces have no imported branch
-             *     at all and always report `["live"]`.
+             * @description Which stores answered this read. Visitor timeline imports support
+             *     sub-day resolutions, sessions, funnels and visitor reports.
+             *     Web vitals remain live only.
              */
             data_sources: components["schemas"]["DataSource"][];
+            /** @description Present and true when the range includes imported visitor timelines with inferred sessions. */
+            reconstructed?: boolean;
             accuracy: components["schemas"]["Accuracy"];
             freshness: components["schemas"]["AnalyticsFreshness"];
             /**
@@ -15483,6 +15485,8 @@ export interface components {
             timezone: components["schemas"]["Timezone"];
             resolution: components["schemas"]["Resolution"];
             data_sources: components["schemas"]["DataSource"][];
+            /** @description Present and true when the range includes imported visitor timelines with inferred sessions. */
+            reconstructed?: boolean;
             accuracy: components["schemas"]["Accuracy"];
             /**
              * @description Always `null` here: no public read accepts `compare`, so this
@@ -18632,7 +18636,9 @@ export interface components {
             };
             /**
              * @description Keyed by report (`metrics`, `pages`, `sources`, `geography`,
-             *     `devices`, `browsers`, `os`, `custom_events`). A report the archive
+             *     `devices`, `browsers`, `os`, `custom_events`) or by `events` and
+             *     `sessions` for a reconstructed DataFast archive. Its cutover must
+             *     match the reviewed export boundary. A report the archive
              *     did not contain is **absent**, which is a different statement from a
              *     report that contained no rows.
              */
@@ -20630,9 +20636,9 @@ export interface components {
          *
          *     A filtered read is answered from the event and session facts rather than
          *     from a rollup, so it is capped at **92 days** — a longer range is
-         *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-         *     **live-only**: a staged provider day carries no session for a
-         *     session-scoped filter to select, so a range overlapping imported days
+         *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+         *     select reconstructed sessions from visitor timelines. A daily aggregate
+         *     has no sessions to filter, so a range overlapping aggregate imports
          *     comes back with `meta.partial: true`.
          *
          *     Events that carry no client session hint — a server-side SDK call, a
@@ -23640,9 +23646,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -23866,9 +23872,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -24090,9 +24096,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -24504,9 +24510,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -24732,9 +24738,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -24940,9 +24946,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -25148,9 +25154,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -25354,9 +25360,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -25560,9 +25566,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -25768,9 +25774,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -25978,9 +25984,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -26191,9 +26197,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -26475,9 +26481,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -27663,9 +27669,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -27863,9 +27869,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -28061,9 +28067,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -28371,9 +28377,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -28573,9 +28579,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -28755,9 +28761,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -28937,9 +28943,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -29119,9 +29125,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -29303,9 +29309,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -29490,9 +29496,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -29706,9 +29712,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -29886,9 +29892,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a
@@ -30085,9 +30091,9 @@ export interface operations {
                  *
                  *     A filtered read is answered from the event and session facts rather than
                  *     from a rollup, so it is capped at **92 days** — a longer range is
-                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. It is also
-                 *     **live-only**: a staged provider day carries no session for a
-                 *     session-scoped filter to select, so a range overlapping imported days
+                 *     `RANGE_TOO_LARGE`, named and immediate, never a timeout. Filters can
+                 *     select reconstructed sessions from visitor timelines. A daily aggregate
+                 *     has no sessions to filter, so a range overlapping aggregate imports
                  *     comes back with `meta.partial: true`.
                  *
                  *     Events that carry no client session hint — a server-side SDK call, a

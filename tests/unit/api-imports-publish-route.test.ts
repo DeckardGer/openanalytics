@@ -199,6 +199,20 @@ describe('POST .../imports/{run_id}/publish', () => {
     expect(calls.publishes).toEqual([])
   })
 
+  it('keeps the event generation tied to the exact exported cutover', async () => {
+    world.storedRun = run({
+      provider: 'datafast',
+      summary: {
+        ...run().summary,
+        reports: { events: { rows: 1, chunks: 1 } },
+        source_timezone: 'UTC',
+      },
+    })
+    expect((await publish(OWNER, { cutover_date: '2024-03-31' })).status).toBe(400)
+    expect(calls.publishes).toEqual([])
+    expect((await publish(OWNER)).status).toBe(202)
+  })
+
   it('accepts a chosen cutover inside the clamp', async () => {
     world.firstEventAt = new Date('2024-05-10T12:00:00.000Z')
     const res = await publish(OWNER, { cutover_date: '2024-05-11' })

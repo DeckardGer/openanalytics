@@ -906,6 +906,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
       ? await deps.siteCards.read(
           user.id,
           sites.map((site): SiteCardSubject => ({
+            ...(site.history && { history: site.history }),
             siteId: site.siteId,
             role: site.role,
             status: site.status,

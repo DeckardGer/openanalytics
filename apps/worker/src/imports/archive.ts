@@ -204,8 +204,8 @@ function assertReadableEntry(entry: ArchiveEntry, budgets: ArchiveBudgets): void
   if (NESTED_ARCHIVE_EXTENSIONS.some((extension) => lower.endsWith(extension))) {
     fail('nested_archive', 'archive contains a nested archive', { entry: entry.name })
   }
-  if (!lower.endsWith('.csv')) {
-    fail('unexpected_entry', 'archive contains a non-CSV entry', { entry: entry.name })
+  if (!lower.endsWith('.csv') && entry.name !== 'datafast-history.ndjson') {
+    fail('unexpected_entry', 'archive contains an unsupported entry', { entry: entry.name })
   }
   // A cheap pre-check against what the directory claims. It is not the bound —
   // the directory can lie and the inflate loop is what actually stops — but a

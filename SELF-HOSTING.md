@@ -640,6 +640,83 @@ nothing durable lived there.
 
 ### Import history from DataFast
 
+Choose **visitor timelines** for journeys, funnels and cross-day visitor
+counts, or **daily totals** for a smaller, aggregate-only import. Each
+publication replaces the previous import in full. Do not combine the ZIPs.
+
+#### Visitor timelines (worker file only)
+
+Apply Postgres migration 0064 and ClickHouse migration 0036. Use the matched
+ClickHouse image, gateway, API and worker from this release. Upgrade the
+gateway before the API. Older workers will retry site deletions until the
+new worker can purge the site from both history tables. Custom ClickHouse
+installations must grant the ingest user INSERT on `history_events` and
+`history_sessions`, the reader SELECT, and maintenance SELECT and ALTER
+DELETE on both. Keep the worker's `ANONYMOUS_IDENTITY_SECRET` and key
+version identical to the collector's throughout the import and afterwards.
+
+Confirm you can retain visitor history under your privacy policy. The
+[visitor API](https://datafa.st/docs/api/website/visitors/retrieve) is designed
+for individual lookups. Check provider guidance before a large migration.
+Use a credential with analytics access. Choose the site's **reporting
+timezone** to match DataFast, independently of the tracker settings. Start
+tracking before the first local midnight you want to keep from OpenAnalytics.
+Wait until that midnight has passed. For example, to import January through
+June and keep live traffic starting July 1, use Node 24 and a private folder
+outside the checkout.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run build
+datafast websites list
+node scripts/datafast-history.ts example.org 2026-01-01 2026-07-01 \
+  "$HOME/example-history" WEBSITE_ID
+scp "$HOME/example-history/datafast-history.zip" USER@HOST:~/datafast.zip
+ssh USER@HOST
+```
+
+The command uses `DATAFAST_API_KEY` or the CLI login. Omit the website ID
+and website list for a website key. Never put the key in the command.
+It pages visitor search at 250 rows, includes visitors found by goal search,
+and makes one GET per distinct visitor. It waits at least 1.05 seconds
+between requests and backs off on rate limits and temporary failures.
+Budget at least three hours per 10,000 visitors plus network time. Repeat
+the identical command to resume. It repeats discovery and reuses completed
+profiles. Use a fresh directory to pick up corrections. Treat the directory
+and ZIP as sensitive. They contain paths, locations and external user IDs
+until the worker hashes them. Keep them private and delete them after review.
+
+Continue with **steps 5–8 below** using the same site and cutover as above.
+The worker reads one `datafast-history.ndjson` ZIP member with a versioned
+range header, a header and ordered activity lines per visitor, and a closing
+event count. Check the staged events, reconstructed sessions and daily sums.
+The event count includes an identity link per identified session. Daily
+visitors still sum in the review. The dashboard deduplicates across days.
+
+- Pageviews and custom goals use the provider's timestamps. URLs lose
+  queries and fragments. Goals inherit the preceding page in that visit
+  when available. Goal properties are available only as aggregate
+  breakdowns and are omitted. Recreate saved funnel definitions separately.
+- Sessions split at 30 minutes of inactivity or 24 hours elapsed. Entry and
+  exit come from the first and last page. Duration spans the observed
+  activity. Two pages or a goal count as engaged. Active time is unknown
+  and contributes zero. Bounce, duration and session counts can differ.
+- Locations, device, browser, OS and acquisition repeat the known visitor
+  dimensions. Region is retained on staged events but has no report.
+  Referrer and campaign changes within a journey are unavailable. Channels
+  use OpenAnalytics rules. Historical user IDs link to live identify hashes
+  when available. Anonymous cookies cannot be joined across trackers.
+  New and returning use earliest known visits and stable identities.
+- Publication freezes the boundary at midnight in the export timezone,
+  including when viewed from another zone. Events before it and sessions
+  starting before it come from the published generation. Later traffic
+  comes from live tracking. A visit crossing midnight can be split.
+  Reports using reconstruction are estimates. Live performance, realtime,
+  crawler hits and payment records continue independently. Importing
+  history never creates charges, reruns attribution or adds billable events.
+
+#### Daily totals
+
 Run the exporter on your own machine. It reads the [DataFast Analytics
 API](https://datafa.st/docs/api/website/analytics) and writes a ZIP of eight
 daily CSVs. You can stage the ZIP directly in the worker without object
@@ -740,7 +817,8 @@ storage. The dashboard continues to show its current data until you publish.
 
 8. Reload the dashboard and choose **All time**. Compare unfiltered daily
    points. Import-aware reports use imported days strictly before the cutover
-   and live data from that midnight in the viewing timezone. The live tracker
+   and live data from that midnight in the viewing timezone for daily totals
+   or the original export timezone for visitor timelines. The live tracker
    can still show as waiting until it receives its first event. After checking,
    remove the temporary copies.
 

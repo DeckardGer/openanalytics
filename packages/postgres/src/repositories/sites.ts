@@ -1,6 +1,7 @@
 import { and, asc, eq, ne, sql } from 'drizzle-orm'
 import {
   REALTIME_ACCESS_REVOKED_TOPIC,
+  zonedDateStart,
   type RealtimeAccessRevokedPayload,
 } from '@openanalytics/domain'
 import type { Database } from '../client.ts'
@@ -924,6 +925,8 @@ export async function countOwners(db: Database, siteId: string): Promise<number>
  * billing owner (which no site role grants — only identity does), and the origin
  * allowlist the settings screen edits. */
 export interface SiteForUser {
+  /** Internal input for the batched site cards. Never part of the site response. */
+  readonly history?: { run: string; from: string; cutover: string }
   readonly siteId: string
   readonly slug: string
   readonly name: string
@@ -1037,11 +1040,35 @@ const notDeleted = ne(sites.status, 'deleted')
 
 export async function listSitesForUser(db: Database, userId: string): Promise<SiteForUser[]> {
   const rows = await db
-    .select(siteForUserColumns)
+    .select({
+      ...siteForUserColumns,
+      run: sites.publishedImportRunId,
+      from: sql<string | null>`${importRuns.summary} #>> '{date_range,from}'`,
+      zone: sql<
+        string | null
+      >`CASE WHEN ${importRuns.summary} #> '{reports,events}' IS NOT NULL THEN ${importRuns.summary} ->> 'source_timezone' END`,
+      cutover: importRuns.cutoverDate,
+    })
     .from(siteMembers)
     .innerJoin(sites, eq(siteMembers.siteId, sites.id))
+    .leftJoin(
+      importRuns,
+      and(eq(importRuns.id, sites.publishedImportRunId), eq(importRuns.siteId, sites.id)),
+    )
     .where(and(eq(siteMembers.userId, userId), notDeleted))
-  return rows.map((row) => toSiteForUser(row, userId))
+  return rows.map((row) => ({
+    ...toSiteForUser(row, userId),
+    ...(row.run &&
+      row.zone &&
+      row.from &&
+      row.cutover && {
+        history: {
+          run: row.run,
+          from: new Date(zonedDateStart(row.from, row.zone)).toISOString(),
+          cutover: new Date(zonedDateStart(row.cutover, row.zone)).toISOString(),
+        },
+      }),
+  }))
 }
 
 export async function getSiteForUser(
@@ -1214,6 +1241,7 @@ export interface SiteBasics {
    */
   readonly publishedImportRunId: string | null
   readonly importCutoverDate: string | null
+  readonly historyTimezone?: string | null
   /**
    * The dashboard reporting currency (ADR-0033, D2c), uppercase ISO-4217.
    *
@@ -1237,6 +1265,9 @@ export async function getSiteBasics(db: Database, siteId: string): Promise<SiteB
       configVersion: sites.configVersion,
       publishedImportRunId: sites.publishedImportRunId,
       importCutoverDate: importRuns.cutoverDate,
+      historyTimezone: sql<
+        string | null
+      >`CASE WHEN ${importRuns.summary} #> '{reports,events}' IS NOT NULL THEN ${importRuns.summary} ->> 'source_timezone' END`,
       reportingCurrency: sites.reportingCurrency,
     })
     .from(sites)

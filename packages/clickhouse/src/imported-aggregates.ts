@@ -46,6 +46,14 @@ export const IMPORTED_AGGREGATE_TABLE_LIST: readonly string[] = IMPORTED_REPORTS
   (report) => IMPORTED_REPORT_TABLES[report],
 )
 
+const historyTables = { events: 'history_events', sessions: 'history_sessions' } as const
+const cleanupTables = [...IMPORTED_AGGREGATE_TABLE_LIST, ...Object.values(historyTables)]
+interface HistoryInsert {
+  report: keyof typeof historyTables
+  rows: readonly Record<string, unknown>[]
+  insertDeduplicationToken: string
+}
+
 // --- Stored row shapes -------------------------------------------------------
 
 /**
@@ -365,7 +373,7 @@ const UNLIMITED_PARTITIONS_PER_BLOCK = '0'
  */
 export async function insertImportedRows<R extends ImportedReport>(
   client: ImportedAggregatesInsertClient,
-  input: InsertImportedRowsInput<R>,
+  input: InsertImportedRowsInput<R> | HistoryInsert,
 ): Promise<InsertImportedRowsResult> {
   if (input.rows.length === 0) {
     // An empty insert still consumes a deduplication token, which would make the
@@ -379,7 +387,10 @@ export async function insertImportedRows<R extends ImportedReport>(
   const startedAt = Date.now()
   try {
     await client.insert({
-      table: IMPORTED_REPORT_TABLES[input.report],
+      table:
+        input.report === 'events' || input.report === 'sessions'
+          ? historyTables[input.report]
+          : IMPORTED_REPORT_TABLES[input.report],
       values: input.rows,
       format: 'JSONEachRow',
       clickhouse_settings: {
@@ -457,6 +468,7 @@ export function isAmbiguousImportedInsertFailure(error: unknown): boolean {
 }
 
 export interface ImportedAggregatesWriter {
+  insertHistory?(input: HistoryInsert): Promise<InsertImportedRowsResult>
   insertRows<R extends ImportedReport>(
     input: InsertImportedRowsInput<R>,
   ): Promise<InsertImportedRowsResult>
@@ -493,6 +505,9 @@ export function createImportedAggregatesWriter(
   })
 
   return {
+    async insertHistory(input) {
+      return await insertImportedRows(client, input)
+    },
     async insertRows(input) {
       return await insertImportedRows(client, input)
     },
@@ -537,7 +552,7 @@ export interface ImportRunRowsKey {
 }
 
 export interface DeleteImportRunRowsResult {
-  /** Tables a delete was submitted against. Always all eight — a table with no
+  /** Tables a delete was submitted against. Always all ten — a table with no
    * rows for the run is a free mutation, and skipping one would need a count per
    * table first, which is more work than the delete it would save. */
   readonly tables: number
@@ -548,7 +563,7 @@ export interface DeleteImportRunRowsResult {
  * cannot name, it cannot accidentally do. */
 export interface ImportedAggregatesMaintenance {
   /**
-   * Delete every staged row of one run, across all eight tables.
+   * Delete every staged row of one run, across all ten tables.
    *
    * Used on three paths, and it has to be idempotent on all of them: the prepare
    * job's failure cleanup, the publish job's grandparent cleanup, and the
@@ -556,7 +571,7 @@ export interface ImportedAggregatesMaintenance {
    * previous run already emptied — wasted work, never a wrong result.
    */
   deleteImportRunRows(key: ImportRunRowsKey): Promise<DeleteImportRunRowsResult>
-  /** Rows still present for the run, summed across the eight tables. The
+  /** Rows still present for the run, summed across the ten tables. The
    * verification statement, and what the CH-gated suite asserts against. */
   countImportRunRows(key: ImportRunRowsKey): Promise<number>
   ping(): Promise<boolean>
@@ -600,25 +615,27 @@ export function createImportedAggregatesMaintenance(
     async deleteImportRunRows(key) {
       const siteId = assertUuid('site_id', key.siteId)
       const importRunId = assertUuid('import_run_id', key.importRunId)
-      for (const table of IMPORTED_AGGREGATE_TABLE_LIST) {
+      for (const table of cleanupTables) {
         await client.command({
           query: `ALTER TABLE ${table} DELETE WHERE site_id = '${siteId}' AND import_run_id = '${importRunId}'`,
           clickhouse_settings: { mutations_sync: '1' },
         })
       }
-      return { tables: IMPORTED_AGGREGATE_TABLE_LIST.length }
+      return { tables: cleanupTables.length }
     },
 
     async countImportRunRows(key) {
       const siteId = assertUuid('site_id', key.siteId)
       const importRunId = assertUuid('import_run_id', key.importRunId)
-      // One statement over all eight tables rather than eight round trips. The
+      // One statement over all ten tables rather than eight round trips. The
       // ids are bound as parameters here because a SELECT can bind them, unlike
       // the ALTER above.
-      const union = IMPORTED_AGGREGATE_TABLE_LIST.map(
-        (table) =>
-          `SELECT count() AS rows FROM ${table} WHERE site_id = {siteId:UUID} AND import_run_id = {runId:UUID}`,
-      ).join(' UNION ALL ')
+      const union = cleanupTables
+        .map(
+          (table) =>
+            `SELECT count() AS rows FROM ${table} WHERE site_id = {siteId:UUID} AND import_run_id = {runId:UUID}`,
+        )
+        .join(' UNION ALL ')
       const resultSet = await client.query({
         query: `SELECT sum(rows) AS rows FROM (${union})`,
         query_params: { siteId, runId: importRunId },

@@ -1293,3 +1293,4 @@ export {
   type TrackingStoppedAlertSettings,
   type TrafficAnomalyAlertSettings,
 } from './alerts.ts'
+export { historyVisitor, type HistoryVisitor } from './datafast-history.ts'

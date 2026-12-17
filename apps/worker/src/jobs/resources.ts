@@ -4,7 +4,11 @@ import type {
   ImportedAggregatesMaintenance,
   ImportedAggregatesWriter,
 } from '@openanalytics/clickhouse'
-import type { ImportAdapterRegistry, RevenueAdapterRegistry } from '@openanalytics/domain'
+import type {
+  IdentityKey,
+  ImportAdapterRegistry,
+  RevenueAdapterRegistry,
+} from '@openanalytics/domain'
 import type { CredentialVault, ObjectStorage } from '@openanalytics/integrations'
 
 /**
@@ -117,6 +121,7 @@ export interface JobResources {
    * `adapter_unavailable`, which is the honest answer for a build with no parser.
    */
   readonly importAdapters?: ImportAdapterRegistry | undefined
+  readonly historyKey?: IdentityKey | undefined
   readonly importPolicy?: ImportPolicy | undefined
   /**
    * The export read path (ADR-0032, D8), on the `oa_maintenance` credential.

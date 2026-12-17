@@ -72,16 +72,14 @@ export type ImportedRangeClass = 'live_only' | 'blended' | 'imported_only'
  * api called `imported_only` could contain live rows for any viewer west of UTC
  * — a response asserting `provider_defined` over numbers that were partly ours.
  *
- * Implemented by asking `Intl` what the zone's offset is at the date's UTC
- * midnight and subtracting it. A zone whose offset changes *at* local midnight
- * on the cutover date would be off by the DST step; no IANA zone transitions at
- * midnight local, and a wrong answer there would move the label by an hour, not
- * the rows.
+ * Check the offset again at the candidate local midnight. The offset at
+ * UTC midnight may already include a DST change later that local morning.
  */
 export function zonedDateStart(date: string, timeZone: string): number {
   const utcMidnight = Date.parse(`${date}T00:00:00.000Z`)
   if (Number.isNaN(utcMidnight)) return Number.NaN
-  return utcMidnight - zoneOffsetMs(utcMidnight, timeZone)
+  const first = utcMidnight - zoneOffsetMs(utcMidnight, timeZone)
+  return utcMidnight - zoneOffsetMs(first, timeZone)
 }
 
 function zoneOffsetMs(instant: number, timeZone: string): number {

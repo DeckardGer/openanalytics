@@ -1,3 +1,4 @@
+import { zonedDateStart, type ImportPointer } from '@openanalytics/domain'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -75,6 +76,33 @@ export interface GatewayQueryOptions {
   readonly signal?: AbortSignal | undefined
 }
 
+// All reads in one HTTP request must observe the same publish generation,
+// including secondary lookups for identity, filters and finalizer state.
+interface EventHistory {
+  siteId: string
+  run: string
+  cutover: string
+}
+const histories = new AsyncLocalStorage<{ current?: EventHistory }>()
+export function currentHistory() {
+  return histories.getStore()?.current
+}
+export function bindPublishedImport(site: {
+  siteId: string
+  publishedImportRunId: string | null
+  importCutoverDate: string | null
+  historyTimezone?: string | null
+}): ImportPointer | null {
+  const { siteId, publishedImportRunId: run, importCutoverDate: date, historyTimezone: zone } = site
+  if (!run || !date) return null
+  if (!zone) return { runId: run, cutoverDate: date }
+  const context = histories.getStore()
+  if (!context) throw new Error('Missing analytics request context')
+  context.current = { siteId, run, cutover: new Date(zonedDateStart(date, zone)).toISOString() }
+  // Keep aggregate branches empty for event imports.
+  return null
+}
+
 /**
  * The signal of the api request a gateway call is made for.
  *
@@ -103,7 +131,7 @@ export function currentCallerSignal(): AbortSignal | undefined {
 /** Binds each request's signal for the gateway calls made while serving it. */
 export function bindCallerSignal(): MiddlewareHandler {
   return async (c, next) => {
-    await withCallerSignal(c.req.raw.signal, next)
+    await histories.run({}, () => withCallerSignal(c.req.raw.signal, next))
   }
 }
 
@@ -205,11 +233,17 @@ export class HttpAnalyticsGateway implements AnalyticsGateway {
     // Omitted rather than sent as null when the caller has no site row to source
     // it from: the gateway's request schema is strict, and "absent" is exactly
     // the pre-ADR-0030 behaviour it must keep accepting.
-    const body = JSON.stringify(
-      options.cacheEpoch === undefined
-        ? { operation, params }
-        : { operation, params, cache_epoch: options.cacheEpoch },
-    )
+    const history = currentHistory()
+    const body = JSON.stringify({
+      operation,
+      params,
+      cache_epoch: options.cacheEpoch,
+      ...(history &&
+        history.siteId === params['site_id'] &&
+        operation !== 'analytics.freshness' && {
+          history: { run: history.run, cutover: history.cutover },
+        }),
+    })
     // One deadline for the call, retries included, and the caller's own
     // signal beside it: a call whose caller hung up stops at once.
     const deadline = new AbortController()

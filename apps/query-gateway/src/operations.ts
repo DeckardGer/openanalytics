@@ -1,3 +1,4 @@
+import { historySql } from './history.ts'
 import {
   ApiError,
   LINKING_EVENT_NAMES,
@@ -176,6 +177,10 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
   bind: (params: z.infer<TSchema>) => Record<string, QueryParameterValue>
 }): QueryOperation {
   const placeholders = placeholdersOf(definition.sql)
+  const cardPlaceholders =
+    definition.id === 'analytics.sites_all_time'
+      ? placeholdersOf(historySql(definition.sql))
+      : undefined
 
   // Definition-time assertions. These run at module load, so a malformed
   // operation fails the process at startup and every test run, not on the first
@@ -235,17 +240,19 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
 
       const bound = definition.bind(parsed.data as z.infer<TSchema>)
       const boundKeys = new Set(Object.keys(bound))
+      const expected =
+        cardPlaceholders && boundKeys.has('history_runs') ? cardPlaceholders : placeholders
 
       // Both directions: an unbound placeholder is a ClickHouse error at
       // execution time, and an extra bound value means the operation thinks it
       // is filtering by something the SQL ignores — the more dangerous of the two.
-      for (const name of placeholders) {
+      for (const name of expected) {
         if (!boundKeys.has(name)) {
           throw new Error(`operation "${definition.id}" left placeholder {${name}} unbound`)
         }
       }
       for (const name of boundKeys) {
-        if (!placeholders.has(name)) {
+        if (!expected.has(name)) {
           throw new Error(`operation "${definition.id}" bound unused parameter "${name}"`)
         }
       }
@@ -5995,7 +6002,12 @@ const sitesAllTimeOperation = defineOperation({
   summary:
     'All-time pageviews and unique visitors per site, plus the trailing ISO-week series (metrics_1d, UTC).',
   requiresSiteScope: true,
-  params: siteCardsParamsSchema,
+  params: siteCardsParamsSchema.safeExtend({
+    histories: z
+      .array(z.strictObject({ site_id: z.uuid(), run: z.uuid(), cutover: utcInstantSchema }))
+      .max(SITES_CARD_MAX_SITE_IDS)
+      .optional(),
+  }),
   sql: [
     'SELECT',
     '  t.site_id AS site_id,',
@@ -6028,11 +6040,25 @@ const sitesAllTimeOperation = defineOperation({
   // here as well would put two TTLs on one answer, the shorter of which decides
   // nothing.
   cacheable: false,
-  bind: (params) => ({
-    site_ids: toClickHouseUuidArray(params.site_ids),
-    from: toClickHouseInstant(params.from),
-    to: toClickHouseInstant(params.to),
-  }),
+  bind: (params) => {
+    // Align both arrays with the authorized sites. A missing generation
+    // means live data from the epoch and no imported branch for this site.
+    const bySite = new Map(params.histories?.map((h) => [h.site_id, h]))
+    const ordered = params.site_ids.map((id) => bySite.get(id))
+    return {
+      site_ids: toClickHouseUuidArray(params.site_ids),
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
+      ...(bySite.size && {
+        history_runs: toClickHouseUuidArray(
+          ordered.map((h) => h?.run ?? '00000000-0000-0000-0000-000000000000'),
+        ),
+        history_cutovers: JSON.stringify(
+          ordered.map((h) => (h ? Date.parse(h.cutover) / 1000 : 0)),
+        ),
+      }),
+    }
+  },
 })
 
 /**
@@ -9684,6 +9710,11 @@ export const QUERY_OPERATIONS: ReadonlyMap<string, QueryOperation> = new Map(
   OPERATIONS.map((operation) => [operation.id, operation]),
 )
 
+const historyPlans = new Map(OPERATIONS.map((op) => [op.id, historySql(op.sql)]))
+export function historyPlan(id: string) {
+  return historyPlans.get(id)
+}
+
 export function findOperation(id: string): QueryOperation | undefined {
   return QUERY_OPERATIONS.get(id)
 }
@@ -9707,6 +9738,7 @@ export const queryRequestSchema = z.strictObject({
    * deploy order is gateway-before-api — the new gateway must accept a body from
    * the old api, which never sends it.
    */
+  history: z.strictObject({ run: z.uuid(), cutover: utcInstantSchema }).optional(),
   cache_epoch: z.number().int().nonnegative().optional(),
 })
 
