@@ -42,6 +42,13 @@ export const ERROR_CODES = [
   // a sequence of other operations (hand the site over, or delete it), and
   // `details.blocking_sites` names each one and which of the two it needs.
   'ACCOUNT_DELETION_BLOCKED',
+  // The key is the site's last live tracking key — the one its snippet carries
+  // — and revoking it would stop the site's tracking outright. Not a FORBIDDEN:
+  // the caller may revoke keys, this one just cannot go while nothing replaces
+  // it. Not a NOT_FOUND either, which is what an already-revoked key answers.
+  // The recovery is a sequence: create a new tracking key, move the snippet to
+  // it, then revoke this one. `details.key_id` names it.
+  'LAST_TRACKING_KEY',
   // A site may hold exactly one non-terminal import run (ADR-0032, D3), so
   // starting a second one — or acting on a run that has moved past the state the
   // action needs — is a conflict with the site's current state, not a bad
@@ -195,6 +202,7 @@ const PRODUCT_ERROR_STATUS = {
   // other 409s here: the request is well-formed and permitted, and the resource
   // is not in a state that admits it.
   ACCOUNT_DELETION_BLOCKED: 409,
+  LAST_TRACKING_KEY: 409,
   // Both are conflicts with the resource's current state in the same sense as
   // the other 409s here: the request is well-formed and permitted, and the
   // import is simply not in a state that admits it.

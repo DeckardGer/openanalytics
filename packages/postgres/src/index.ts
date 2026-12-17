@@ -417,6 +417,7 @@ export {
   type CreateApiKeyInput,
   type CreatedApiKey,
   type ResolvedApiKey,
+  type RevokeApiKeyOutcome,
 } from './repositories/api-keys.ts'
 
 export { chargeReadCost, readCostSpent, sweepReadCostLedger } from './repositories/read-cost.ts'
