@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  review,
   parseCommand,
   checkTimezone,
   checkCutover,
@@ -17,6 +18,35 @@ const stage = [
 ]
 const id = '22222222-2222-4222-8222-222222222222'
 describe('server import', () => {
+  it('reviews only totals, without identifiers', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      review(
+        {
+          id: 'private-run',
+          provider: 'datafast',
+          state: 'ready_for_review',
+          summary: {
+            date_range: { from: '2024-01-01', to: '2024-01-31' },
+            proposed_cutover_date: '2024-02-01',
+            total_rows: 3,
+            reports: {},
+            warnings: [],
+            emails_to_file: 1,
+            payments_to_credit: 2,
+          },
+        },
+        id,
+      )
+      const output = log.mock.calls.flat().join(' ')
+      expect(output).toContain('emails to file 1')
+      expect(output).toContain('payments to credit 2')
+      expect(output).not.toContain(id)
+      expect(output).not.toContain('private-run')
+    } finally {
+      log.mockRestore()
+    }
+  })
   it('requires a separate run-scoped publish or rollback', () => {
     expect(parseCommand(stage)).toMatchObject({ action: 'stage' })
     expect(() => parseCommand([...stage, '--publish', id])).toThrow()

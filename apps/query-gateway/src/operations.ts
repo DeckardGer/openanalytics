@@ -1,4 +1,4 @@
-import { historySql } from './history.ts'
+import { historySql, paymentCreditsSql, paymentSessionsSql } from './history.ts'
 import {
   ApiError,
   LINKING_EVENT_NAMES,
@@ -154,8 +154,8 @@ function placeholdersOf(sql: string): Set<string> {
 }
 
 // In mixed traffic/money reads, insert the payment predicate *after*
-// partitioning. Its nested visit, event and first-seen lookups all refer to
-// the live session named by the attribution worker.
+// partitioning. Money may name a live session before cutover or an
+// imported journey, even when the traffic denominator hides overlap.
 const LIVE_PAYMENTS = '__LIVE_SELECTED_PAYMENTS__'
 const historyPlans = new Map<string, string>()
 function defineOperation<TSchema extends z.ZodType>(definition: {
@@ -187,10 +187,15 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
   const template = definition.sql
   const expand = (sql: string) => sql.replaceAll(LIVE_PAYMENTS, () => revenueSelectedPaymentsSql())
   const sql = expand(template)
-  historyPlans.set(
-    definition.id,
-    policy === 'range' || policy === 'lookback' ? expand(historySql(template)) : sql,
-  )
+  const historical =
+    policy === 'payments'
+      ? paymentSessionsSql(sql)
+      : policy === 'range' || policy === 'lookback'
+        ? historySql(template).replaceAll(LIVE_PAYMENTS, () =>
+            paymentSessionsSql(revenueSelectedPaymentsSql()),
+          )
+        : sql
+  historyPlans.set(definition.id, policy === 'live' ? sql : paymentCreditsSql(historical))
   const placeholders = placeholdersOf(sql)
   const cardPlaceholders =
     definition.id === 'analytics.sites_all_time'
@@ -2476,11 +2481,11 @@ const VISITOR_REVENUE_ATTRIBUTIONS = [
   '  GROUP BY ra.site_id, ra.provider, ra.object_id',
 ].join('\n')
 
-const VISITOR_REVENUE_ELIGIBLE = [
+const ELIGIBLE_CHARGE = [
   "WHERE cur.object_kind = 'charge'",
   "  AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
-  "  AND att.visitor_id != ''",
 ].join('\n')
+const VISITOR_REVENUE_ELIGIBLE = ELIGIBLE_CHARGE + "\n  AND att.visitor_id != ''"
 
 const visitorRevenueOperation = defineOperation({
   id: 'analytics.visitor_revenue',
@@ -3082,25 +3087,26 @@ const revenueKeysSchema = z.strictObject({
   keys: z.array(z.string().min(1).max(128)).min(1).max(VISITOR_REVENUE_KEYS_MAX),
 })
 
-/** Attributed charges of a key set over the site's whole history — no range:
- * "lifetime value to date" is the point, and a site's money facts are small. */
-const KEYED_ATTRIBUTIONS = [
-  '  SELECT',
-  '    ra.object_id AS object_id,',
-  '    argMax(ra.visitor_id, ra.version) AS visitor_id,',
-  '    argMax(ra.lt_session_id, ra.version) AS lt_session_id',
-  '  FROM revenue_attributions AS ra',
-  '  WHERE ra.site_id = {site_id:UUID}',
-  // A superset (every version's key); the current key is checked after argMax.
-  '    AND ra.object_id IN (',
-  '      SELECT k.object_id FROM revenue_attributions AS k',
-  '      WHERE k.site_id = {site_id:UUID} AND k.visitor_id IN {keys:Array(String)}',
-  '    )',
-  '  GROUP BY ra.site_id, ra.provider, ra.object_id',
-].join('\n')
+// An exact customer id can establish ownership of a payment without a
+// session in the attribution window. It cannot displace a matched journey.
+const KEYED_IDS = `
+      SELECT provider,object_id FROM revenue_attributions
+      WHERE site_id={site_id:UUID} AND visitor_id IN {keys:Array(String)}
+      UNION ALL
+      SELECT provider,object_id FROM revenue_events
+      WHERE site_id={site_id:UUID} AND external_user_hash IN {keys:Array(String)}`
+const KEYED_ATTRIBUTIONS = `
+  SELECT ra.provider AS provider, ra.object_id AS object_id,
+    argMax(ra.visitor_id,ra.version) AS visitor_id,
+    argMax(ra.lt_session_id,ra.version) AS lt_session_id
+  FROM revenue_attributions AS ra
+  WHERE ra.site_id={site_id:UUID} AND (ra.provider,ra.object_id) IN (${KEYED_IDS})
+  GROUP BY ra.site_id,ra.provider,ra.object_id`
+const PROFILE_BUYER = "if(att.visitor_id='',cur.external_user_hash,att.visitor_id)"
 
 const KEYED_FACTS = [
   '  SELECT',
+  '    re.provider AS provider, argMax(re.external_user_hash,re.version) AS external_user_hash,',
   '    re.object_id AS object_id,',
   '    argMax(re.object_kind, re.version) AS object_kind,',
   "    toDateTime64(argMax(re.occurred_at, re.version), 3, 'UTC') AS occurred_at,",
@@ -3115,10 +3121,7 @@ const KEYED_FACTS = [
   '    argMax(re.product_name, re.version) AS product_name',
   '  FROM revenue_events AS re',
   '  WHERE re.site_id = {site_id:UUID}',
-  '    AND re.object_id IN (',
-  '      SELECT k.object_id FROM revenue_attributions AS k',
-  '      WHERE k.site_id = {site_id:UUID} AND k.visitor_id IN {keys:Array(String)}',
-  '    )',
+  `    AND (re.provider,re.object_id) IN (${KEYED_IDS})`,
   '  GROUP BY re.site_id, re.provider, re.object_id',
 ].join('\n')
 
@@ -3133,20 +3136,20 @@ const visitorLifetimeRevenueOperation = defineOperation({
   params: revenueKeysSchema,
   sql: [
     'SELECT',
-    '  att.visitor_id AS visitor_key,',
+    `  ${PROFILE_BUYER} AS visitor_key,`,
     '  sum(cur.reporting_gross_minor) AS amount_minor,',
     '  any(cur.reporting_currency) AS currency,',
     '  count() AS transaction_count',
     'FROM (',
     KEYED_FACTS,
     ') AS cur',
-    'INNER JOIN (',
+    'LEFT JOIN (',
     KEYED_ATTRIBUTIONS,
-    ') AS att ON att.object_id = cur.object_id',
-    VISITOR_REVENUE_ELIGIBLE,
+    ') AS att ON att.provider=cur.provider AND att.object_id = cur.object_id',
+    ELIGIBLE_CHARGE,
     "  AND cur.conversion_source != 'unavailable'",
-    '  AND att.visitor_id IN {keys:Array(String)}',
-    'GROUP BY att.visitor_id',
+    `  AND ${PROFILE_BUYER} IN {keys:Array(String)}`,
+    'GROUP BY visitor_key',
     'ORDER BY visitor_key ASC',
     `LIMIT ${VISITOR_REVENUE_KEYS_MAX}`,
   ].join('\n'),
@@ -3182,12 +3185,12 @@ const visitorPaymentsOperation = defineOperation({
     'FROM (',
     KEYED_FACTS,
     ') AS cur',
-    'INNER JOIN (',
+    'LEFT JOIN (',
     KEYED_ATTRIBUTIONS,
-    ') AS att ON att.object_id = cur.object_id',
+    ') AS att ON att.provider=cur.provider AND att.object_id = cur.object_id',
     ...purchaseKindJoins('cur.object_id', 'cur.order_id', 'site'),
-    VISITOR_REVENUE_ELIGIBLE,
-    '  AND att.visitor_id IN {keys:Array(String)}',
+    ELIGIBLE_CHARGE,
+    `  AND ${PROFILE_BUYER} IN {keys:Array(String)}`,
     'ORDER BY cur.occurred_at DESC, cur.object_id DESC',
     // One past the cap, so the gateway can say the list was cut.
     `LIMIT ${VISITOR_PAYMENTS_MAX_ROWS + 1}`,
@@ -3210,11 +3213,11 @@ const KEYED_SUBSCRIPTION_IDS = [
   'FROM (',
   KEYED_FACTS,
   ') AS cur',
-  'INNER JOIN (',
+  'LEFT JOIN (',
   KEYED_ATTRIBUTIONS,
-  ') AS att ON att.object_id = cur.object_id',
-  VISITOR_REVENUE_ELIGIBLE,
-  '  AND att.visitor_id IN {keys:Array(String)}',
+  ') AS att ON att.provider=cur.provider AND att.object_id = cur.object_id',
+  ELIGIBLE_CHARGE,
+  `  AND ${PROFILE_BUYER} IN {keys:Array(String)}`,
   "  AND cur.subscription_id != ''",
 ].join('\n')
 

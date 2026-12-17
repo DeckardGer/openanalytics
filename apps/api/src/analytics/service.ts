@@ -4862,7 +4862,8 @@ export function matchedVia(value: string): Schemas['RevenueMatchedVia'] {
   return value === 'conversion_event' ||
     value === 'client_reference' ||
     value === 'customer_identity' ||
-    value === 'subscription'
+    value === 'subscription' ||
+    value === 'import'
     ? value
     : 'none'
 }

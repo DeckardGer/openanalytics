@@ -841,6 +841,7 @@ export {
   REVENUE_ATTRIBUTION_WINDOW_DAYS,
   REVENUE_JOURNEY_MAX_TOUCHPOINTS,
   fingerprintsEqual as revenueAttributionFingerprintsEqual,
+  journeyOf as revenueJourneyOf,
   planRevenueAttributions,
   type AttributableCharge,
   type AttributionTouchBlock,

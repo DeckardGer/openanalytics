@@ -68,6 +68,7 @@ const UNKNOWN_TO_OLD_WORKER = {
     'visitor_first_seen',
     'history_events',
     'history_sessions',
+    'history_attributions',
   ],
   postgres: [
     'search_console_connections',
@@ -78,6 +79,7 @@ const UNKNOWN_TO_OLD_WORKER = {
     'alert_events',
     'alert_deliveries',
     'alert_email_outbox',
+    'history_emails',
     'identity_emails',
     'revenue_customer_email_inbox',
   ],

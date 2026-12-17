@@ -206,6 +206,8 @@ export interface ImportRunSummary {
   /** Server review sums daily metrics strictly before the proposed cutover. */
   readonly monthly?: Record<string, { visitors: number; pageviews: number }>
   readonly source_timezone?: string
+  readonly payments_to_credit?: number
+  readonly emails_to_file?: number
   readonly joined_visitors?: number
   /** Per report. A report the archive did not contain is simply absent, which is
    * a different statement from a report that contained zero rows. */

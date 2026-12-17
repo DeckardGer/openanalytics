@@ -6,6 +6,7 @@ import {
   type ImportRunState,
 } from '@openanalytics/domain'
 import type { Database, Executor } from '../client.ts'
+import { swapHistoryEmails } from './customer-emails.ts'
 import { enqueueJob } from './jobs.ts'
 import { newId } from '../ids.ts'
 import { importRuns, importUploads } from '../schema/imports.ts'
@@ -611,7 +612,7 @@ export type PublishImportRunResult =
   | { readonly ok: false; readonly conflict: 'state' | 'site_unavailable' }
 
 /**
- * The publish swap (D3): one transaction, three rows.
+ * The publish swap (D3): one transaction for the pointer, runs and imported addresses.
  *
  * `sites` is taken `FOR UPDATE` first and everything else follows from that
  * lock. It serializes this against `createImportRun` and `startSiteDeletion`,
@@ -698,6 +699,7 @@ export async function publishImportRun(
        WHERE id = ${input.siteId}::uuid
     `)
 
+    await swapHistoryEmails(tx, input.siteId, input.importRunId)
     return { ok: true, swapped: true, predecessorRunId } as const
   })
 }
@@ -834,6 +836,7 @@ export async function rollbackImportRun(
        WHERE id = ${input.siteId}::uuid
     `)
 
+    await swapHistoryEmails(tx, input.siteId, restoredRunId)
     return { ok: true, restoredRunId } as const
   })
 }

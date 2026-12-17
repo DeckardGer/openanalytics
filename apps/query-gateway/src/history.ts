@@ -7,7 +7,11 @@ const events = 'history_events WHERE ' + generation + ' AND occurred_at < ' + bo
 const sessions = 'history_sessions WHERE ' + generation + ' AND session_start < ' + boundary
 
 function partition(table: string, column: string, columns: string, history: string) {
-  return `(SELECT ${columns} FROM ${table} WHERE ${scope} AND ${column} >= ${boundary} UNION ALL ${history})`
+  const live = `SELECT ${columns} FROM ${table} WHERE ${scope}`
+  return {
+    traffic: `(${live} AND ${column} >= ${boundary} UNION ALL ${history})`,
+    payments: `(${live} UNION ALL ${history})`,
+  }
 }
 
 // A later expand-first migration can add columns to either side independently.
@@ -112,14 +116,14 @@ export function historySql(sql: string): string {
   return sql.replace(/\bFROM\s+(\w+)\b/g, (match: string, table: string) => {
     switch (table) {
       case 'events_raw':
-        return 'FROM ' + raw
+        return 'FROM ' + raw.traffic
       case 'session_facts_versions':
-        return 'FROM ' + facts
+        return 'FROM ' + facts.traffic
       case 'visitor_first_seen':
-        return 'FROM ' + firstSeen
+        return 'FROM ' + firstSeen.traffic
       case 'session_rollups_15m':
       case 'session_rollups_1d':
-        return 'FROM ' + sessionBuckets
+        return 'FROM ' + sessionBuckets.traffic
     }
     const parts =
       /^(metrics|pages|sources|geography|devices|custom_events|custom_event_samples|custom_event_properties)_(1m|15m|1d)$/.exec(
@@ -138,4 +142,27 @@ export function historySql(sql: string): string {
       )
     return 'FROM ' + rollup(parts[1]!, parts[2]!)
   })
+}
+
+// Payment filters must still find a live touch that predates cutover. Unlike
+// the traffic denominator, look up session ids on both sides of the boundary.
+export function paymentSessionsSql(sql: string) {
+  return sql.replace(
+    /\bFROM\s+(events_raw|session_facts_versions|visitor_first_seen)\b/g,
+    (_, name: string) => {
+      const plan =
+        name === 'events_raw' ? raw : name === 'session_facts_versions' ? facts : firstSeen
+      return 'FROM ' + plan.payments
+    },
+  )
+}
+
+// The view returns a higher version only for a currently unmatched charge.
+// Every money read collapses versions before counting or filtering a match.
+export function paymentCreditsSql(sql: string) {
+  return sql.replaceAll(
+    'FROM revenue_attributions',
+    `FROM (SELECT * FROM revenue_attributions WHERE ${scope}
+    UNION ALL SELECT * FROM history_payment_credits(site={site_id:UUID},run={history_run:UUID},boundary=${boundary}))`,
+  )
 }

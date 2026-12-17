@@ -10,6 +10,23 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+**Upgrade notes** — Apply Postgres 0066 and ClickHouse 0037. Recreate
+ClickHouse for the new history grants and upgrade the gateway, API and
+worker together before importing. See [DataFast history](SELF-HOSTING.md#import-history-from-datafast)
+for manual grants. Rerun the export from the private profile cache and
+restage after Polar sync. Enable Customer emails before staging and keep
+it on through publish to import addresses. The ZIP now contains personal
+data, including valid addresses for identified users.
+
+### Added
+
+- DataFast timeline imports can file addresses on publish and credit
+  unmatched Polar charges and their renewals to historical journeys.
+  Review shows counts. Live matches and addresses take precedence.
+  Rollback and replacement switch the imported data together.
+- Visitor profiles can show payments by exact external user hash when a
+  charge has no journey.
+
 ### Changed
 
 - Dashboard owners and admins with Customer emails enabled can see and

@@ -1018,7 +1018,7 @@ describe('site_deletion executor — a snapshot another release wrote or worked'
   it('stamps every completion with the vocabulary this build knows', async () => {
     const h = harness({ resources: READY_RESOURCES() })
     expect(await executeSiteDeletion(h.context)).toBe('succeeded')
-    expect(state.targets.every((target) => target.verification?.['vocabulary'] === 4)).toBe(true)
+    expect(state.targets.every((target) => target.verification?.['vocabulary'] === 5)).toBe(true)
   })
 
   it('reconciles before any phase, on every claim', async () => {
@@ -1072,7 +1072,7 @@ describe('site_deletion executor — a snapshot another release wrote or worked'
     expect(redone?.verification).toMatchObject({
       count: 0,
       mutation_id: 'mut-visitor_first_seen',
-      vocabulary: 4,
+      vocabulary: 5,
       superseded: { count: 0, retired: 'older worker' },
     })
     expect(h.find('site_deletion_snapshot_reconciled')[0]).toMatchObject({

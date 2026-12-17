@@ -40,6 +40,8 @@ describe('normalizeCustomerEmail', () => {
 
 describe('identityEmailReplaces', () => {
   it('lets identify replace anything, and a provider replace only a provider', () => {
+    expect(identityEmailReplaces('datafast', 'polar')).toBe(false)
+    expect(identityEmailReplaces('stripe', 'datafast')).toBe(true)
     expect(identityEmailReplaces('identify', 'identify')).toBe(true)
     expect(identityEmailReplaces('identify', 'polar')).toBe(true)
     expect(identityEmailReplaces('polar', 'identify')).toBe(false)
@@ -52,11 +54,19 @@ describe('identityEmailReplaces', () => {
 describe('identitySightingReplaces', () => {
   const older = new Date('2026-01-01T00:00:00.000Z')
   const newer = new Date('2026-06-01T00:00:00.000Z')
-  const sighting = (source: 'identify' | 'polar' | 'stripe', observedAt: Date) => ({
+  const sighting = (source: 'identify' | 'polar' | 'stripe' | 'datafast', observedAt: Date) => ({
     source,
     observedAt,
   })
 
+  it('prefers even older provider addresses over DataFast', () => {
+    expect(identitySightingReplaces(sighting('polar', older), sighting('datafast', newer))).toBe(
+      true,
+    )
+    expect(identitySightingReplaces(sighting('datafast', newer), sighting('stripe', older))).toBe(
+      false,
+    )
+  })
   it('lets the source decide between identify() and a provider, whatever the times', () => {
     expect(identitySightingReplaces(sighting('identify', older), sighting('stripe', newer))).toBe(
       true,

@@ -6,7 +6,11 @@ import {
 import { expect, it, vi } from 'vitest'
 import { timeline, exportHistory } from '../../scripts/datafast-history.ts'
 import { reconstruct, stageHistory } from '../../apps/worker/src/imports/history.ts'
-import { historySql } from '../../apps/query-gateway/src/history.ts'
+import {
+  paymentCreditsSql,
+  paymentSessionsSql,
+  historySql,
+} from '../../apps/query-gateway/src/history.ts'
 import {
   historyReadPolicy,
   historyVisitor,
@@ -48,7 +52,14 @@ const profile = {
     ],
     completedGoals: [
       { timestamp: new Date(start + 5000).toISOString(), type: 'custom', name: 'signup' },
-      { timestamp: new Date(start + 8000).toISOString(), type: 'payment', name: 'paid' },
+      {
+        timestamp: new Date(start + 8000).toISOString(),
+        type: 'payment',
+        name: 'paid',
+        provider: 'polar',
+        providerRefId: 'order-1',
+        amount: 12345,
+      },
     ],
   },
 }
@@ -76,6 +87,66 @@ it('keeps the half-open timeline, strips private fields and never creates paymen
   expect(reconstruct(rows, 'other', 'run', key).events[0]?.anonymous_id).not.toEqual(
     result.events[0]?.anonymous_id,
   )
+})
+it('keeps private fields out of staged analytics, summaries and errors', async () => {
+  const { events, ...row } = timeline(profile, {}, start, end, 'example.org')
+  const written: unknown[] = []
+  const header = {
+    ...row,
+    email: 'Hidden@Example.org',
+    payments: [{ provider: 'polar', providerRefId: 'private-order', at: start + 7000 }],
+  }
+  const lines = [
+    { version: 1, zone: 'Australia/Perth', from: '2025-01-01', cutover: '2025-01-02' },
+    header,
+    ...events,
+    { events: events.length },
+  ]
+  const run = () =>
+    stageHistory({
+      siteId: 'site',
+      runId: 'run',
+      cutover: '2025-01-02',
+      timezone: 'Australia/Perth',
+      progress: {},
+      aliases: new Map(),
+      chunkBytes: 10000,
+      lines: (async function* () {
+        for (const l of lines) yield JSON.stringify(l)
+      })(),
+      job: {
+        resources: { historyKey: key },
+        extendLease: async () => true,
+        db: { execute: async () => ({ rows: [{ n: 1 }] }) },
+      } as unknown as Parameters<typeof stageHistory>[0]['job'],
+      writer: {
+        async insertHistory(input) {
+          written.push(input)
+          return { rows: input.rows.length, durationMs: 0 }
+        },
+        async readHistoryOrders(_site, hashes) {
+          written.push(hashes)
+          return new Map()
+        },
+        async countHistoryCredits() {
+          return 0
+        },
+        async insertRows() {
+          throw new Error()
+        },
+        async ping() {
+          return true
+        },
+        async close() {},
+      },
+    })
+  const summary = await run()
+  expect(summary).toMatchObject({ emails_to_file: 1, payments_to_credit: 0 })
+  expect(JSON.stringify({ summary, written })).not.toMatch(
+    /hidden|example.org@|private-order|account/i,
+  )
+  header.payments[0]!.at = end
+  await expect(run()).rejects.toThrow(/^Invalid DataFast history$/)
 })
 it('partitions raw, stable identity, rollup and session reads, leaving money alone', () => {
   for (const table of [
@@ -327,7 +398,7 @@ it('uses the key version for stable history identities', () => {
   ).not.toBe(reconstruct(row, 'site', 'run', key).sessions[0]?.anonymous_id)
 })
 
-it('keeps live attribution and LTV lookups intact on publication', () => {
+it('includes published credits in attribution and LTV lookups', () => {
   for (const name of [
     'revenue_transactions',
     'revenue_segment_totals',
@@ -337,7 +408,7 @@ it('keeps live attribution and LTV lookups intact on publication', () => {
   ]) {
     for (const prefix of ['', 'filtered_']) {
       const id = 'analytics.' + prefix + name
-      expect.soft(historyPlan(id) === QUERY_OPERATIONS.get(id)?.sql, id).toBe(true)
+      expect.soft(historyPlan(id), id).toContain('history_payment_credits')
     }
   }
   for (const name of [
@@ -346,7 +417,12 @@ it('keeps live attribution and LTV lookups intact on publication', () => {
     'filtered_revenue_purchase_population',
   ]) {
     const sql = historyPlan('analytics.' + name)!
-    expect.soft(sql.includes('FROM session_facts_versions AS sfv'), name).toBe(true)
+    expect
+      .soft(
+        sql.includes('FROM session_facts_versions WHERE site_id = {site_id:UUID} UNION ALL'),
+        name,
+      )
+      .toBe(true)
     expect.soft(sql.includes('FROM history_events'), name).toBe(true)
   }
 })
@@ -381,6 +457,8 @@ it('classifies every registry operation and covers every traffic reference withi
     expect(policy, id).toBeDefined()
     const sql = historyPlan(id)!
     expect(Buffer.byteLength(sql), id).toBeLessThan(262144)
+    if (op.sql.includes('FROM revenue_attributions'))
+      expect(sql, id).toContain('history_payment_credits')
     if (policy === 'live') {
       expect(sql === op.sql, id).toBe(true)
       continue
@@ -392,11 +470,23 @@ it('classifies every registry operation and covers every traffic reference withi
       expect(sql.match(/FROM history_events/g)).toHaveLength(2)
       continue
     }
-    // Strip only exact copies of the live payment predicate.
-    const traffic = (statement: string) => statement.replaceAll(revenueSelectedPaymentsSql(), '')
+    if (policy === 'payments') {
+      expect(sql, id).toContain('history_payment_credits')
+      if (op.sql.includes('FROM session_facts_versions'))
+        expect(sql, id).toContain('FROM history_sessions')
+      continue
+    }
+    const predicate = revenueSelectedPaymentsSql()
+    const traffic = (statement: string) =>
+      statement
+        .replaceAll(predicate, '')
+        .replaceAll(paymentCreditsSql(paymentSessionsSql(predicate)), '')
     const refs = traffic(op.sql).match(table) ?? []
     expect(refs.length, id).toBeGreaterThan(0)
-    const plan = traffic(sql)
+    const plan = traffic(sql).replaceAll(
+      /history_payment_credits\([^\n]+?boundary=toDateTime64\(.*?\)\)/g,
+      '',
+    )
     const liveRefs = [...plan.matchAll(table)]
     expect(liveRefs.length, id).toBe(refs.length)
     for (const m of liveRefs)
@@ -523,9 +613,24 @@ it('keeps each fetched profile whole beside its cache, outside the archive', asy
     const kept = join(directory, digest + '.profile.json')
     expect(JSON.parse(readFileSync(kept, 'utf8'))).toEqual(profile)
     expect(statSync(kept).mode & 0o777).toBe(0o600)
-    expect(execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })).not.toContain(
-      'hidden@example.org',
+    const read = () => execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+    expect(read()).toContain('"email":"hidden@example.org"')
+    expect(read()).not.toContain('metadata')
+    expect(read()).toContain('"providerRefId":"order-1"')
+    expect(read()).not.toContain('amount')
+    rmSync(kept)
+    await exportHistory(
+      {
+        domain: 'example.org',
+        from: '2025-01-01',
+        cutover: '2025-01-02',
+        token: 'synthetic',
+        directory,
+      },
+      async () => {},
     )
+    expect(read()).not.toContain('hidden@example.org')
+    expect(read()).not.toContain('order-1')
   } finally {
     vi.unstubAllGlobals()
     rmSync(directory, { recursive: true, force: true })

@@ -749,7 +749,7 @@ describeIfPostgres('event definitions', () => {
         deletionRequestId: started.deletionRequestId,
       })
       // Includes the three customer email targets and both history tables.
-      expect(targets).toHaveLength(92)
+      expect(targets).toHaveLength(94)
       expect(targets).toHaveLength(SITE_DELETION_TARGETS.length)
       const names = new Set(targets.map((t) => `${t.store}:${t.target}`))
       expect(names.has('postgres:event_definitions')).toBe(true)

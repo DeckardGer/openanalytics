@@ -69,7 +69,7 @@ export const IDENTITY_EMAIL_KINDS = ['user', 'customer'] as const
 export type IdentityEmailKind = (typeof IDENTITY_EMAIL_KINDS)[number]
 
 /** Where an address came from. `identify` is the site's own word for its user. */
-export const IDENTITY_EMAIL_SOURCES = ['identify', 'polar', 'stripe'] as const
+export const IDENTITY_EMAIL_SOURCES = ['identify', 'polar', 'stripe', 'datafast'] as const
 export type IdentityEmailSource = (typeof IDENTITY_EMAIL_SOURCES)[number]
 
 /**
@@ -81,13 +81,17 @@ export type IdentityEmailSource = (typeof IDENTITY_EMAIL_SOURCES)[number]
  * finance mailbox or an old address. So a provider fills in a person nobody
  * has identified with an email yet, and never overwrites one that `identify`
  * supplied. Between two providers, and for `identify` over anything, the
- * latest wins.
+ * latest wins. DataFast is a fallback below both live sources.
  */
 export function identityEmailReplaces(
   incoming: IdentityEmailSource,
   stored: IdentityEmailSource,
 ): boolean {
-  return incoming === 'identify' || stored !== 'identify'
+  return (
+    incoming === 'identify' ||
+    stored === 'datafast' ||
+    (incoming !== 'datafast' && stored !== 'identify')
+  )
 }
 
 /** One source saying, at one time, that this is a person's address. */
@@ -118,8 +122,8 @@ export function identitySightingReplaces(
   incoming: IdentityEmailSighting,
   stored: IdentityEmailSighting,
 ): boolean {
-  const incomingIdentify = incoming.source === 'identify'
-  if (incomingIdentify !== (stored.source === 'identify')) return incomingIdentify
+  if (!identityEmailReplaces(incoming.source, stored.source)) return false
+  if (!identityEmailReplaces(stored.source, incoming.source)) return true
   return incoming.observedAt.getTime() >= stored.observedAt.getTime()
 }
 

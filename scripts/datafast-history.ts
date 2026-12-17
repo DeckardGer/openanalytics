@@ -1,4 +1,4 @@
-/** Private, resumable export of DataFast visitor timelines. No payment imports. */
+/** Private, resumable export of DataFast visitor timelines. Payment references only. */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -17,6 +17,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
+  normalizeCustomerEmail,
   historyVisitor,
   type HistoryVisitor,
   isCalendarDate,
@@ -35,13 +36,19 @@ interface Profile {
     device?: { type?: string }
     params?: Record<string, string>
   }
-  profile?: { userId?: string }
+  profile?: { userId?: string; metadata?: { email?: string } }
   activity: {
     pageViewCount: number
     visitorFirstSeenAt?: string
     firstVisitAt?: string
     visitedPages: { timestamp: string; url: string }[]
-    completedGoals: { timestamp: string; name: string; type: string }[]
+    completedGoals: {
+      timestamp: string
+      name: string
+      type: string
+      provider?: string
+      providerRefId?: string
+    }[]
   }
 }
 type Acquisition = Record<string, string | null>
@@ -297,6 +304,26 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       // Frame long timelines without exceeding the worker's per-line budget.
       const { events: activity, ...header } = row
       if (activity.length) {
+        const kept = join(directory, row.id + '.profile.json')
+        if (existsSync(kept)) {
+          let profile: Profile
+          try {
+            profile = JSON.parse(readFileSync(kept, 'utf8'))
+          } catch {
+            throw new ExportError('Invalid cached profile')
+          }
+          if (profile.visitorId !== id || (profile.profile?.userId ?? '').trim() !== row.user)
+            throw new ExportError('Profile mismatch')
+          const email = normalizeCustomerEmail(profile.profile?.metadata?.email)
+          if (row.user && email) header.email = email
+          const payments = profile.activity.completedGoals.flatMap((goal) => {
+            const { provider, providerRefId } = goal
+            if (goal.type !== 'payment' || !provider || !providerRefId) return []
+            const at = instant(goal.timestamp)
+            return at >= start && at < end ? [{ provider, providerRefId, at }] : []
+          })
+          if (payments.length) header.payments = payments
+        }
         appendFileSync(output, JSON.stringify(header) + '\n')
         // Marked here, not in the cache: changing the list needs no refetch.
         for (const event of activity)

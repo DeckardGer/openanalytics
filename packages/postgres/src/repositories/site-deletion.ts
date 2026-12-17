@@ -27,7 +27,11 @@ import { eraseSiteRevenueCredentials } from './revenue-credentials.ts'
 import { apiKeys } from '../schema/api-keys.ts'
 import { funnels } from '../schema/funnels.ts'
 import { eventDefinitionVersions, eventDefinitions } from '../schema/event-definitions.ts'
-import { identityEmails, revenueCustomerEmailInbox } from '../schema/customer-emails.ts'
+import {
+  historyEmails,
+  identityEmails,
+  revenueCustomerEmailInbox,
+} from '../schema/customer-emails.ts'
 import { exportRuns } from '../schema/exports.ts'
 import { importRuns, importUploads } from '../schema/imports.ts'
 import { ingestBatchItems, ingestBatchSites } from '../schema/ingest-batches.ts'
@@ -929,6 +933,12 @@ export async function purgeSitePostgres(
       }),
     )
 
+    await removeFrom('history_emails', () =>
+      tx
+        .delete(historyEmails)
+        .where(eq(historyEmails.siteId, input.siteId))
+        .returning({ id: historyEmails.identityHash }),
+    )
     await removeFrom('import_runs', () =>
       tx.delete(importRuns).where(eq(importRuns.siteId, input.siteId)).returning({
         id: importRuns.id,

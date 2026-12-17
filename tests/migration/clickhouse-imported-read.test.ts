@@ -1,5 +1,5 @@
 import { timeline } from '../../scripts/datafast-history.ts'
-import { stageHistory } from '../../apps/worker/src/imports/history.ts'
+import { reconstruct, stageHistory } from '../../apps/worker/src/imports/history.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@clickhouse/client'
@@ -662,6 +662,157 @@ describeIfClickHouse('the imported read path', () => {
     },
   )
 
+  it('credits only unmatched Polar orders, inherits renewals and drops the generation on rollback', async () => {
+    const siteId = randomUUID(),
+      runId = randomUUID()
+    const key = { secret: 'synthetic', keyVersion: 1 }
+    const row = timeline(
+      {
+        visitorId: 'buyer',
+        identity: {},
+        profile: { userId: 'account' },
+        activity: {
+          pageViewCount: 2,
+          visitedPages: [
+            { timestamp: '2024-01-02T00:00Z', url: '/first' },
+            { timestamp: '2024-01-03T00:00Z', url: '/last' },
+          ],
+          completedGoals: [],
+        },
+      },
+      { utm_source: 'newsletter', utm_campaign: 'winter' },
+      0,
+      Date.now(),
+      'example.org',
+    )
+    const user = reconstruct(row, siteId, runId, key).sessions[0]!.user_id
+    const { events, ...header } = row
+    const at = Date.parse('2024-01-03T00:05Z')
+    const range = { version: 1, zone: 'UTC', from: '2024-01-01', cutover: '2024-02-01' }
+    const payments = ['order', 'live', 'missing'].map((providerRefId) => ({
+      provider: 'polar',
+      providerRefId,
+      at,
+    }))
+    const lines = [range, { ...header, payments }, ...events, { events: events.length }]
+    const facts = ['order', 'live', 'renewal', 'unmatched'].map((object_id, i) => ({
+      site_id: siteId,
+      provider: 'polar',
+      object_id,
+      order_id: object_id,
+      object_kind: 'charge',
+      status: 'succeeded',
+      version: 1,
+      occurred_at: i === 2 ? '2024-03-01 00:00:00.000' : '2024-01-03 00:05:00.000',
+      subscription_id: i % 2 === 0 ? 'sub' : '',
+      reporting_currency: 'USD',
+      reporting_gross_minor: 500,
+      conversion_source: 'native',
+      external_user_hash: user,
+    }))
+    await client.insert({ table: 'revenue_events', format: 'JSONEachRow', values: facts })
+    const attrs = facts.map(
+      ({ site_id, provider, object_id, version, occurred_at, subscription_id }) => ({
+        site_id,
+        provider,
+        object_id,
+        version,
+        occurred_at,
+        subscription_id,
+        visitor_id: object_id === 'live' ? 'other' : '',
+        matched_via: object_id === 'live' ? 'client_reference' : 'none',
+      }),
+    )
+    await client.insert({ table: 'revenue_attributions', format: 'JSONEachRow', values: attrs })
+    const summary = await stageHistory({
+      siteId,
+      runId,
+      writer,
+      aliases: new Map(),
+      cutover: range.cutover,
+      timezone: 'UTC',
+      progress: {},
+      chunkBytes: 8388608,
+      lines: (async function* () {
+        for (const l of lines) yield JSON.stringify(l)
+      })(),
+      job: {
+        resources: { historyKey: key },
+        extendLease: async () => true,
+        db: { execute: async () => {} },
+      } as unknown as Parameters<typeof stageHistory>[0]['job'],
+    })
+    expect(summary?.payments_to_credit).toBe(2)
+    const read = async (name: string, params: Record<string, unknown>, generation = runId) => {
+      const op = findOperation('analytics.' + name)!
+      return (
+        await reader.query({
+          sql: historyPlan(op.id)!,
+          parameters: {
+            ...op.bindParams({ site_id: siteId, ...params }),
+            history_run: generation,
+            history_cutover: '2024-02-01 00:00:00.000',
+          },
+          signal: new AbortController().signal,
+          queryId: randomUUID(),
+          settings: { max_execution_time: 20 },
+        })
+      ).rows
+    }
+    const journey = async (object_id: string, generation = runId) =>
+      (await read('revenue_transaction_journey', { object_id }, generation))[0]
+    expect(await journey('order')).toMatchObject({
+      matched_via: 'import',
+      ft_entry_page: '/first',
+      lt_entry_page: '/last',
+      ft_utm_source: 'newsletter',
+      lt_utm_campaign: 'winter',
+    })
+    expect(await journey('renewal')).toMatchObject({
+      matched_via: 'subscription',
+      ft_entry_page: '/first',
+    })
+    expect(await journey('live')).toMatchObject({ matched_via: 'client_reference' })
+    expect(await journey('order', randomUUID())).toMatchObject({ matched_via: 'none' })
+    expect(
+      (await read('visitor_payments', { keys: [user] })).map((r) => r['object_id']).sort(),
+    ).toEqual(['order', 'renewal', 'unmatched'])
+    expect(
+      Number((await read('visitor_lifetime_revenue', { keys: [user] }))[0]?.['amount_minor']),
+    ).toBe(1500)
+    const dates = { from: '2024-01-01T00:00:00.000Z', to: '2024-03-02T00:00:00.000Z' }
+    const [funnel] = await read('funnel_visitor', {
+      ...dates,
+      steps: ['/first', '/last'],
+      window_ms: 172800000,
+      with_revenue: true,
+    })
+    expect(Number(funnel?.['buyers_2'])).toBe(1)
+    expect(Number(funnel?.['revenue_2'])).toBe(1000)
+    const transactions = await read('revenue_transactions', {
+      ...dates,
+      limit: 10,
+      cursor_occurred_at: dates.to,
+      cursor_object_id: '',
+    })
+    expect(transactions.find((t) => t['object_id'] === 'order')).toMatchObject({
+      matched_via: 'import',
+    })
+    const campaigns = await read('filtered_revenue_attribution_last_utm_campaign', {
+      ...dates,
+      filters: [{ dimension: 'utm_source', operator: 'is', values: ['newsletter'] }],
+    })
+    expect(Number(campaigns.find((r) => r['value'] === 'winter')?.['revenue_minor'])).toBe(1000)
+    const sources = await read('revenue_attribution_first_utm_source', dates)
+    expect(Number(sources.find((r) => r['value'] === 'newsletter')?.['revenue_minor'])).toBe(1000)
+    await client.insert({
+      table: 'revenue_attributions',
+      format: 'JSONEachRow',
+      values: [{ ...attrs[0], version: 2, matched_via: 'customer_identity', visitor_id: 'other' }],
+    })
+    expect(await journey('order')).toMatchObject({ matched_via: 'customer_identity' })
+    expect(await journey('renewal')).toMatchObject({ matched_via: 'none' })
+  })
   it('marks reconstructed identities and includes them in email search', async () => {
     const generation = randomUUID()
     const params = {

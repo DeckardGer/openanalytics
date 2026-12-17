@@ -729,25 +729,25 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
   })
 
   describe('the deletion registry at its milestone end state (D8)', () => {
-    it('snapshots 92 targets including both revenue rollups', async () => {
+    it('snapshots 94 targets including both revenue rollups', async () => {
       const siteId = await makeSite()
       const started = await startSiteDeletion(db, { siteId, requestedByUserId: ownerId })
       const targets = await listDeletionTargets(db, {
         deletionRequestId: started.deletionRequestId,
       })
 
-      expect(SITE_DELETION_TARGETS).toHaveLength(92)
+      expect(SITE_DELETION_TARGETS).toHaveLength(94)
       // Includes the three customer email targets and both history tables.
-      expect(targets).toHaveLength(92)
+      expect(targets).toHaveLength(94)
       const clickhouse = targets.filter((t) => t.store === 'clickhouse').map((t) => t.target)
-      expect(clickhouse).toHaveLength(44)
+      expect(clickhouse).toHaveLength(45)
       // A vocabulary name with no purge statement verifies silently at
       // `deleted: 0`, so the names are asserted rather than only the count.
       // `revenue_1h` left with ClickHouse migration 0029 (v0.8.0).
       expect(clickhouse).not.toContain('revenue_1h')
       expect(clickhouse).toContain('revenue_1d')
       expect(clickhouse).toContain('revenue_15m')
-      expect(targets.filter((t) => t.store === 'postgres')).toHaveLength(41)
+      expect(targets.filter((t) => t.store === 'postgres')).toHaveLength(42)
       expect(targets.filter((t) => t.store === 'redis')).toHaveLength(6)
       expect(targets.filter((t) => t.store === 'object')).toHaveLength(1)
     })

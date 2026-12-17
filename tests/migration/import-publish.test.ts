@@ -1,5 +1,9 @@
 import {
   claimImportRunForCleanup,
+  stageHistoryEmails,
+  upsertSiteIngestSettings,
+  upsertIdentityEmails,
+  deleteSiteIdentityEmails,
   createDatabase,
   createImportRun,
   queueImportPublish,
@@ -165,6 +169,72 @@ describeIfPostgres('import publish and rollback', () => {
     }
   })
 
+  it('checks the email switch and live precedence again on publish', async () => {
+    const siteId = await makeSite()
+    await upsertSiteIngestSettings(db, { siteId, customerEmails: true })
+    const id = await reviewedRun(siteId, 'datafast')
+    const identityHash = 'c'.repeat(64)
+    const input = { identityHash, email: 'one@example.org', seenAt: new Date('2024-01-01') }
+    expect(await stageHistoryEmails(db, siteId, id, [input])).toBe(1)
+    await upsertSiteIngestSettings(db, { siteId, customerEmails: false })
+    await publish(siteId, id)
+    expect(
+      (await pool.query('SELECT 1 FROM identity_emails WHERE site_id=$1', [siteId])).rows,
+    ).toEqual([])
+    await upsertSiteIngestSettings(db, { siteId, customerEmails: true })
+    const next = await reviewedRun(siteId, 'datafast')
+    expect(await stageHistoryEmails(db, siteId, next, [input])).toBe(1)
+    await upsertIdentityEmails(db, [
+      { ...input, siteId, kind: 'user', source: 'identify', email: 'live@example.org' },
+    ])
+    await publish(siteId, next)
+    await rollbackImportRun(db, { siteId, importRunId: next })
+    expect(
+      (await pool.query('SELECT source FROM identity_emails WHERE site_id=$1', [siteId])).rows,
+    ).toEqual([{ source: 'identify' }])
+  })
+  it('files DataFast addresses only on a gated publish, restores a predecessor and fences erasure', async () => {
+    const siteId = await makeSite()
+    const first = await reviewedRun(siteId, 'datafast')
+    const identityHash = 'a'.repeat(64)
+    const seenAt = new Date('2024-01-01')
+    const stage = (runId: string, email: string) =>
+      stageHistoryEmails(db, siteId, runId, [{ identityHash, email, seenAt }])
+    const filed = async () =>
+      (await pool.query('SELECT source,email FROM identity_emails WHERE site_id=$1', [siteId])).rows
+    expect(await stage(first, 'one@example.org')).toBe(0)
+    await upsertSiteIngestSettings(db, { siteId, customerEmails: true })
+    expect(await stage(first, ' One@Example.org ')).toBe(1)
+    expect(await filed()).toEqual([])
+    await publish(siteId, first)
+    expect(await filed()).toEqual([{ source: 'datafast', email: 'one@example.org' }])
+    const second = await reviewedRun(siteId)
+    await publish(siteId, second)
+    expect(await filed()).toEqual([])
+    await rollbackImportRun(db, { siteId, importRunId: second })
+    expect(await filed()).toEqual([{ source: 'datafast', email: 'one@example.org' }])
+    await upsertIdentityEmails(db, [
+      {
+        siteId,
+        kind: 'user',
+        identityHash,
+        email: 'two@example.org',
+        seenAt: new Date('2023-01-01'),
+        source: 'polar',
+      },
+    ])
+    const third = await reviewedRun(siteId, 'datafast')
+    expect(await stage(third, 'three@example.org')).toBe(0)
+    await publish(siteId, third)
+    expect(await filed()).toEqual([{ source: 'polar', email: 'two@example.org' }])
+    await deleteSiteIdentityEmails(db, siteId)
+    await rollbackImportRun(db, { siteId, importRunId: third })
+    expect(await filed()).toEqual([])
+    const fourth = await reviewedRun(siteId, 'datafast')
+    expect(await stage(fourth, 'one@example.org')).toBe(0)
+    await publish(siteId, fourth)
+    expect(await filed()).toEqual([])
+  })
   describe('migration 0031 shape', () => {
     it('adds the three columns and their indexes', async () => {
       const columns = await pool.query<{ column_name: string; data_type: string }>(

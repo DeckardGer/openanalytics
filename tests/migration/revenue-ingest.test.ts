@@ -959,14 +959,14 @@ describeIfPostgres('revenue ingest', () => {
   })
 
   describe('site deletion (ADR-0033, D8)', () => {
-    it('snapshots 92 targets including the three ingest tables', async () => {
+    it('snapshots 94 targets including the three ingest tables', async () => {
       const siteId = await makeSite()
       const started = await startSiteDeletion(db, { siteId, requestedByUserId: ownerId })
       const targets = await listDeletionTargets(db, {
         deletionRequestId: started.deletionRequestId,
       })
       // Includes the three customer email targets and both history tables.
-      expect(targets).toHaveLength(92)
+      expect(targets).toHaveLength(94)
       expect(targets).toHaveLength(SITE_DELETION_TARGETS.length)
       const names = targets.filter((t) => t.store === 'postgres').map((t) => t.target)
       expect(names).toContain('revenue_provider_events')

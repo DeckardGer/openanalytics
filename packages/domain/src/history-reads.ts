@@ -19,7 +19,6 @@ const range = new Set([
     ]),
     ...grains(['timeseries'], ['minute', 'hour', 'day', 'day_utc', 'week', 'week_utc']),
     'referrer_paths',
-    'revenue_purchase_population',
     ...grains(['revenue_attribution_visitors'], attribution),
   ]),
   ...grains(['sessions_provisional', 'sessions_finalized', 'filtered_sessions'], sessionGrains),
@@ -28,9 +27,6 @@ const range = new Set([
   'session_source_tuples',
   'recent_visitors',
   'visitor_trail',
-  'visitor_revenue_entries',
-  'visitor_search',
-  'visitor_search_filtered',
   'visitor_profile',
   'visitor_timeline',
   'sites_all_time',
@@ -39,35 +35,44 @@ const range = new Set([
 const lookback = new Set([
   ...twins(['visitor_types', 'funnel_session', 'funnel_visitor', 'revenue_events_before_purchase']),
   'visitor_identity',
+  'visitor_search',
+  'visitor_search_filtered',
+  'visitor_revenue_entries',
+  ...twins(['revenue_purchase_population']),
 ])
-// Attribution names live first/last-touch sessions, including ones that
-// predate publication. Keep the whole segment population on that same basis.
-const live = new Set([
+// Even a renewal after cutover can have a historical acquisition session.
+const payments = new Set([
   ...twins([
     'revenue_transactions',
     'revenue_segments',
     'revenue_segment_totals',
-    'revenue_unconverted',
-    ...grains(['revenue_timeseries'], sessionGrains),
-    ...grains(['revenue_summary']),
     ...grains(['revenue_attribution_first', 'revenue_attribution_last'], attribution),
     ...grains(
       ['lifetime_value_acquisition'],
       [...attribution, 'country', 'device', 'touch_tuples'],
     ),
-    'lifetime_value_summary',
-    'lifetime_value_cohorts',
   ]),
-  ...grains(['revenue_recurring'], sessionGrains),
+  ...grains(['filtered_revenue_timeseries'], sessionGrains),
+  ...grains(['filtered_revenue_summary']),
+  'filtered_revenue_unconverted',
+  'filtered_lifetime_value_summary',
+  'filtered_lifetime_value_cohorts',
   'revenue_filter_left_out',
   'revenue_transaction_journey',
-  'revenue_transaction_identities',
-  'revenue_order_objects',
-  'revenue_purchase_kinds',
   'visitor_revenue',
   'visitor_lifetime_revenue',
   'visitor_payments',
   'visitor_subscriptions',
+])
+const live = new Set([
+  ...grains(['revenue_timeseries', 'revenue_recurring'], sessionGrains),
+  ...grains(['revenue_summary']),
+  'revenue_unconverted',
+  'lifetime_value_summary',
+  'lifetime_value_cohorts',
+  'revenue_transaction_identities',
+  'revenue_order_objects',
+  'revenue_purchase_kinds',
   'subscription_lifecycle_totals',
   'subscription_timeseries_day',
   'sites_all_time_revenue',
@@ -89,6 +94,7 @@ export function historyReadPolicy(operation: string) {
   const name = operation.slice('analytics.'.length)
   if (range.has(name)) return 'range'
   if (lookback.has(name)) return 'lookback'
+  if (payments.has(name)) return 'payments'
   if (live.has(name)) return 'live'
   return undefined
 }

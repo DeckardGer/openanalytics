@@ -47,7 +47,11 @@ export const IMPORTED_AGGREGATE_TABLE_LIST: readonly string[] = IMPORTED_REPORTS
   (report) => IMPORTED_REPORT_TABLES[report],
 )
 
-const historyTables = { events: 'history_events', sessions: 'history_sessions' } as const
+const historyTables = {
+  events: 'history_events',
+  sessions: 'history_sessions',
+  attributions: 'history_attributions',
+} as const
 const cleanupTables = [...IMPORTED_AGGREGATE_TABLE_LIST, ...Object.values(historyTables)]
 interface HistoryInsert {
   report: keyof typeof historyTables
@@ -389,7 +393,7 @@ export async function insertImportedRows<R extends ImportedReport>(
   try {
     await client.insert({
       table:
-        input.report === 'events' || input.report === 'sessions'
+        input.report === 'events' || input.report === 'sessions' || input.report === 'attributions'
           ? historyTables[input.report]
           : IMPORTED_REPORT_TABLES[input.report],
       values: input.rows,
@@ -469,6 +473,11 @@ export function isAmbiguousImportedInsertFailure(error: unknown): boolean {
 }
 
 export interface ImportedAggregatesWriter {
+  readHistoryOrders?(
+    siteId: string,
+    hashes: string[],
+  ): Promise<Map<string, { object_id: string; paid: string }>>
+  countHistoryCredits?(siteId: string, runId: string, boundary: string): Promise<number>
   readDatafastAliases?(siteId: string): Promise<Map<string, string>>
   insertHistory?(input: HistoryInsert): Promise<InsertImportedRowsResult>
   insertRows<R extends ImportedReport>(
@@ -507,6 +516,29 @@ export function createImportedAggregatesWriter(
   })
 
   return {
+    async readHistoryOrders(siteId, hashes) {
+      // The archive supplies only digests to ClickHouse. The charge time and
+      // the object id written to the journey both come from the live fact.
+      const result = await client.query({
+        query: `SELECT object_id,toUnixTimestamp64Milli(occurred_at) AS paid,
+        lower(hex(SHA256(order_id))) AS digest FROM revenue_events FINAL
+        WHERE site_id={site:UUID} AND provider='polar' AND object_kind='charge'
+          AND digest IN {hashes:Array(String)}`,
+        query_params: { site: siteId, hashes },
+        format: 'JSONEachRow',
+      })
+      const rows = await result.json<{ object_id: string; paid: string; digest: string }>()
+      return new Map(rows.map((row) => [row.digest, row]))
+    },
+    async countHistoryCredits(siteId, runId, boundary) {
+      const result = await client.query({
+        query: `SELECT count() AS n FROM history_payment_credits(
+        site={site:UUID},run={run:UUID},boundary=toDateTime64({boundary:String},3,'UTC'))`,
+        query_params: { site: siteId, run: runId, boundary },
+        format: 'JSONEachRow',
+      })
+      return Number((await result.json<{ n: string }>())[0]!.n)
+    },
     async readDatafastAliases(siteId) {
       // Include tracker overlap before cutover. Every digest independently
       // chooses its earliest browser signal, even when several choose the
@@ -581,7 +613,7 @@ export interface ImportRunRowsKey {
 }
 
 export interface DeleteImportRunRowsResult {
-  /** Tables a delete was submitted against. Always all ten — a table with no
+  /** Tables a delete was submitted against. Always the full set — a table with no
    * rows for the run is a free mutation, and skipping one would need a count per
    * table first, which is more work than the delete it would save. */
   readonly tables: number
@@ -592,7 +624,7 @@ export interface DeleteImportRunRowsResult {
  * cannot name, it cannot accidentally do. */
 export interface ImportedAggregatesMaintenance {
   /**
-   * Delete every staged row of one run, across all ten tables.
+   * Delete every staged row of one run, across all staging tables.
    *
    * Used on three paths, and it has to be idempotent on all of them: the prepare
    * job's failure cleanup, the publish job's grandparent cleanup, and the
@@ -600,7 +632,7 @@ export interface ImportedAggregatesMaintenance {
    * previous run already emptied — wasted work, never a wrong result.
    */
   deleteImportRunRows(key: ImportRunRowsKey): Promise<DeleteImportRunRowsResult>
-  /** Rows still present for the run, summed across the ten tables. The
+  /** Rows still present for the run, summed across the staging tables. The
    * verification statement, and what the CH-gated suite asserts against. */
   countImportRunRows(key: ImportRunRowsKey): Promise<number>
   ping(): Promise<boolean>
@@ -656,7 +688,7 @@ export function createImportedAggregatesMaintenance(
     async countImportRunRows(key) {
       const siteId = assertUuid('site_id', key.siteId)
       const importRunId = assertUuid('import_run_id', key.importRunId)
-      // One statement over all ten tables rather than eight round trips. The
+      // One statement over all staging tables. The
       // ids are bound as parameters here because a SELECT can bind them, unlike
       // the ALTER above.
       const union = cleanupTables
