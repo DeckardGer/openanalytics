@@ -83,6 +83,16 @@ and the dashboard's browser bundle is rewritten from them at container start —
 the Domains tab alone routes traffic to a stack that still believes its old
 names.
 
+**A site's own subdomain for the tracker** (Settings › Installation, Custom
+subdomain) is a fifth domain, and it also has two halves. In **Domains**, add
+the name on the `edge` service, port 80, HTTPS on, certificate Let's Encrypt.
+In **Advanced → Volumes**, edit the Caddyfile mount and add the name to both
+lines that read `host {$OA_COLLECTOR_HOST}`, so they read
+`host {$OA_COLLECTOR_HOST} o.example.com`. Redeploy. Without the second half
+the edge answers the name with `404`; never point it at the collector directly,
+which would skip the header rules. The site's DNS record must be DNS only
+(Cloudflare's grey cloud).
+
 ## 3. Environment variables
 
 Everything required is already filled: every password, every base64 secret,

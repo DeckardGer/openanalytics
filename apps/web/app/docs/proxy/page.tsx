@@ -9,6 +9,13 @@ import {
   DocTable,
 } from "@/components/docs/doc-prose";
 import { COLLECTOR_BASE_URL } from "@/lib/api";
+import {
+  CADDY_EXTRA_HOSTS_ENV,
+  collectorHostname,
+  coolifyCollectorDomains,
+  dokployHostMatcher,
+  subdomainScriptTag,
+} from "@/lib/custom-subdomain";
 import { docPage, docsMetadata } from "@/lib/docs";
 import {
   DEFAULT_PROXY_PREFIX,
@@ -30,6 +37,11 @@ export const metadata = docsMetadata(page);
  */
 const COLLECTOR = trustedCollectorOrigin(COLLECTOR_BASE_URL);
 const PREFIX = DEFAULT_PROXY_PREFIX;
+
+/** The example subdomain, and the collector name its record points at. */
+const SUBDOMAIN = "o.example.com";
+const COLLECTOR_HOST =
+  collectorHostname(COLLECTOR_BASE_URL) ?? "c.analytics.example.com";
 
 function ProxyCode({
   platform,
@@ -70,10 +82,10 @@ export default function ProxyDocsPage() {
         </p>
         <p>
           Serving the tracker through your own domain sidesteps both: the
-          script and its requests go to your own site, under a path you
-          choose. A test on every build checks every URL the tracker requests
-          against those lists, and none of the proxied ones matches a rule
-          today. It is a smoke test, not a promise: a list can add a rule
+          script and its requests go to your own domain, either a subdomain
+          of it or a path you choose on the site itself. A test on every build
+          checks every URL the tracker requests against those lists, in both
+          placements, and none of them matches a rule today. It is a smoke test, not a promise: a list can add a rule
           tomorrow, and a blocker can be configured beyond its defaults.
         </p>
         <DocNote>
@@ -85,7 +97,135 @@ export default function ProxyDocsPage() {
         </DocNote>
       </DocSection>
 
-      <DocSection title="How it works">
+      <DocSection title="Two ways">
+        <DocTable
+          head={["", "Custom subdomain", "Path on your site"]}
+          rows={[
+            [
+              "What you set up",
+              <span key="a">
+                One DNS record, and the name added to the collector
+              </span>,
+              <span key="b">
+                A small proxy on your site, with a secret key
+              </span>,
+            ],
+            [
+              "Looks like",
+              <Code key="a">{`https://${SUBDOMAIN}/oa.js`}</Code>,
+              <Code key="b">{`https://example.com${PREFIX}/s.js`}</Code>,
+            ],
+            [
+              "Blockers that read DNS",
+              "Can see the collector's name behind the alias",
+              "Never see the collector at all",
+            ],
+          ]}
+        />
+        <p>
+          <b>Custom subdomain</b>{" "}is the simplest: a name like{" "}
+          <Code>{SUBDOMAIN}</Code>{" "}points at your collector, which answers it
+          as a second name of its own. Nothing runs on your site and there is
+          no key, because the collector sees each visitor&apos;s connection
+          directly, exactly as on its own name.
+        </p>
+        <p>
+          <b>Path on your site</b>{" "}is the strongest. A few blockers (uBlock
+          Origin on Firefox is the known one) look up where a subdomain&apos;s
+          DNS alias leads and apply their lists to that name too. A
+          self-hosted collector&apos;s name is on no list, so this rarely
+          matters; the path proxy removes the question entirely, and renames
+          the script, at the cost of running the proxy.
+        </p>
+      </DocSection>
+
+      <DocSection title="Custom subdomain">
+        <p>
+          Settings, Installation, <b>Serve from your own domain</b>{" "}prints
+          these steps with your own names filled in. Here they are with{" "}
+          <Code>{SUBDOMAIN}</Code>{" "}for a site on <Code>example.com</Code>.
+        </p>
+
+        <h3 className="mt-2 text-sm font-medium">1. Point the name at the collector</h3>
+        <DocTable
+          head={["Type", "Name", "Target", "Proxy"]}
+          rows={[
+            [
+              "CNAME",
+              <Code key="a">{SUBDOMAIN}</Code>,
+              <Code key="b">{COLLECTOR_HOST}</Code>,
+              "DNS only",
+            ],
+          ]}
+        />
+        <p>
+          An <Code>A</Code>{" "}record to the collector&apos;s server address works
+          as well. If your DNS host proxies records by default, as Cloudflare
+          does with its orange cloud, set this one to <b>DNS only</b>{" "}(the grey
+          cloud). Proxied, the collector would see the proxy&apos;s addresses
+          instead of your visitors&apos;, so every visitor would share a
+          location, a visitor count and a rate limit, and the collector could
+          not answer the certificate challenge for the name.
+        </p>
+
+        <h3 className="mt-2 text-sm font-medium">2. Add the name to the collector</h3>
+        <p>
+          The name joins the collector&apos;s existing route, so it gets a
+          certificate and exactly the same visitor-address handling as the
+          collector&apos;s own name. Never give it a route of its own that
+          skips those rules.
+        </p>
+        <DocList
+          items={[
+            <span key="coolify">
+              <b>Coolify.</b>{" "}In <b>Domains</b>, on the <Code>collector</Code>{" "}
+              row, add the name after the existing domain, comma-separated, and
+              redeploy:{" "}
+              <Code>{coolifyCollectorDomains(COLLECTOR_HOST, SUBDOMAIN)}</Code>.
+              Keep the existing domain first: Coolify sets{" "}
+              <Code>SERVICE_URL_COLLECTOR</Code>{" "}from the first entry, and the
+              api&apos;s <Code>COLLECTOR_BASE_URL</Code>{" "}and the
+              dashboard&apos;s <Code>NEXT_PUBLIC_COLLECTOR_URL</Code>{" "}come from
+              it. Coolify attaches the stack&apos;s header middleware to every
+              domain it routes.
+            </span>,
+            <span key="compose">
+              <b>Docker Compose with Caddy.</b>{" "}Set{" "}
+              <Code>{`${CADDY_EXTRA_HOSTS_ENV}=${SUBDOMAIN}`}</Code>{" "}in{" "}
+              <Code>infra/selfhost/.env</Code>{" "}and run{" "}
+              <Code>docker compose up -d caddy</Code>. Several names go
+              space-separated. The Caddyfile puts them on the collector&apos;s
+              own block, so they share its rules.
+            </span>,
+            <span key="dokploy">
+              <b>Dokploy.</b>{" "}In <b>Domains</b>, add the name on the{" "}
+              <Code>edge</Code>{" "}service, port 80, HTTPS on with Let&apos;s
+              Encrypt. Then in <b>Advanced</b>, <b>Volumes</b>, edit the
+              Caddyfile mount and add the name to both lines that read{" "}
+              <Code>{"host {$OA_COLLECTOR_HOST}"}</Code>:{" "}
+              <Code>{dokployHostMatcher(SUBDOMAIN)}</Code>. Redeploy.
+            </span>,
+          ]}
+        />
+
+        <h3 className="mt-2 text-sm font-medium">3. Point the tag at the name</h3>
+        <p>
+          Replace the ordinary snippet. Both the script and{" "}
+          <Code>data-collector</Code>{" "}use the new name.
+        </p>
+        <DocCode caption="<head>">
+          {subdomainScriptTag({ key: "YOUR_SITE_KEY", host: SUBDOMAIN })}
+        </DocCode>
+        <p>
+          Then open <Code>{`https://${SUBDOMAIN}/oa.js`}</Code>: it should load
+          with a valid certificate, which can take a minute after the record
+          first resolves. Load a page and the visit appears in realtime. If
+          your site sends a Content-Security-Policy, the name belongs in its{" "}
+          <Code>script-src</Code>{" "}and <Code>connect-src</Code>.
+        </p>
+      </DocSection>
+
+      <DocSection title="Path on your site: how it works">
         <p>
           A small proxy on your site forwards four requests to your
           collector, each with its one method, and nothing else:
@@ -134,10 +274,10 @@ export default function ProxyDocsPage() {
         </p>
       </DocSection>
 
-      <DocSection title="1. Create a proxy key">
+      <DocSection title="Path, 1. Create a proxy key">
         <p>
-          In Settings, Installation, under <b>Serve through your own domain</b>,
-          choose <b>Create proxy key</b>. It is a Server ingest key named
+          In Settings, Installation, under <b>Serve from your own domain</b>,
+          choose <b>Path on your site</b>, then <b>Create proxy key</b>. It is a Server ingest key named
           &ldquo;{PROXY_KEY_NAME}&rdquo; (<Code>oa_ik_…</Code>) with the{" "}
           <Code>ingest:proxy</Code> grant, shown once. Store it as the secret{" "}
           <Code>{PROXY_KEY_ENV}</Code> wherever the proxy runs. It vouches for
@@ -154,7 +294,7 @@ export default function ProxyDocsPage() {
         </DocNote>
       </DocSection>
 
-      <DocSection title="2. Add the proxy">
+      <DocSection title="Path, 2. Add the proxy">
         <p>
           Pick the one that matches where your site runs. Each forwards the
           four paths above with their methods and nothing else, sends the
@@ -207,7 +347,7 @@ export default function ProxyDocsPage() {
         <ProxyCode caption="Caddyfile" platform="caddy" />
       </DocSection>
 
-      <DocSection title="3. Point the tag at your proxy">
+      <DocSection title="Path, 3. Point the tag at your proxy">
         <p>
           Replace the ordinary snippet with this one. <Code>data-collector</Code>{" "}
           is how the tracker learns where to send: it puts the four paths

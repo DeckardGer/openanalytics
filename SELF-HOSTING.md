@@ -1056,8 +1056,25 @@ Both `oa.js` and `oa.js.gz` are written together — a stale `.gz` beside a fres
 #### Serving the tracker through a site's own domain
 
 Content blockers stop analytics by the host a request goes to and by generic
-patterns on hosts, paths and file names. A site can step around both by
-serving the script and its requests from a path on its own origin
+patterns on hosts, paths and file names. Settings › Installation offers a site
+two ways around both: a subdomain of its own domain, or a path on its own
+origin.
+
+**A custom subdomain** (`o.example.com`) is a DNS record pointing at the
+collector, which serves that name as a second name of its own. Nothing runs on
+the site and no key is involved: the collector reads nothing from its own
+hostname, and the name joins the collector's existing route, so it gets a
+certificate and the same client-identity hygiene as `OA_COLLECTOR_HOST`. On
+this compose file, list the names in `OA_COLLECTOR_EXTRA_HOSTS` in
+`infra/selfhost/.env` (space-separated) and run `docker compose up -d caddy`;
+the Caddyfile puts them on the collector's own site block. The record must be
+**DNS only** (Cloudflare's grey cloud): proxied, the collector would see the
+CDN's addresses instead of the visitors' and could not answer the ACME
+challenge. Coolify and Dokploy have their own steps in
+[COOLIFY.md](infra/selfhost/COOLIFY.md) and
+[DOKPLOY.md](infra/selfhost/DOKPLOY.md).
+
+**A path on the site** serves the script and its requests from a path on its own origin
 (`/_o/s.js`, `/_o/v1/events`, …) through a small proxy it runs. The
 dashboard's docs page _Serve OpenAnalytics through your own domain_ and
 Settings › Installation print that proxy for Next.js, a Cloudflare Worker,

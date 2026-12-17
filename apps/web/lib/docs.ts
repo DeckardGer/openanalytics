@@ -60,7 +60,7 @@ export const DOC_SECTIONS: DocSection[] = [
         title: "Serve OpenAnalytics through your own domain",
         nav: "Your own domain",
         summary:
-          "Serve the script and its requests from a path on your own site, so content blockers that match analytics hosts and names do not stop them.",
+          "Serve the script and its requests from a subdomain of your site or a path on it, so content blockers that match analytics hosts and names do not stop them.",
       },
       ...DOC_FRAMEWORKS.map((framework) => ({
         slug: `install/${framework.slug}`,
