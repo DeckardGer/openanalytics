@@ -5,11 +5,14 @@ import * as React from "react";
 import { CopyButton } from "@/components/ui/copy-button";
 import { ViewIcon } from "hugeicons-react";
 import {
-  DeleteIcon,
   LockIcon,
   PlusIcon,
   PulseIcon,
 } from "@/components/icons/hugeicons";
+import {
+  KeyRevokeButton,
+  KeyRevokeConfirm,
+} from "@/components/dashboard/api-key-revoke";
 import { FlowDialog } from "@/components/dashboard/flow-dialog";
 import { SettingsPanel } from "@/components/dashboard/settings-panel";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +28,12 @@ import {
   type ApiKeySummary,
   type ApiKeyType,
 } from "@/lib/api";
+import {
+  LAST_TRACKING_KEY_NOTE,
+  isLiveKey,
+  keyDisplayName,
+  revokeBlock,
+} from "@/lib/api-keys";
 import { MOCK_KEYS } from "@/lib/mock";
 import { useAction, useApi } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
@@ -41,6 +50,12 @@ import { cn } from "@/lib/utils";
  * else. A first-party proxy's key is the same type with the narrower
  * `ingest:proxy` grant, minted from the Installation tab: it vouches for the
  * visitor addresses the proxy forwards, and `/v1/server/*` refuses it.
+ *
+ * Revoking asks first, inline, and the site's last live tracking key offers no
+ * revoke at all: it is the key the snippet on the site carries, minted unnamed
+ * with the site, and one click on it once took a site's tracking down. The API
+ * refuses it too (`409 LAST_TRACKING_KEY`); replacing it is create, move the
+ * snippet, then revoke the old one (`lib/api-keys.ts`).
  */
 
 const TYPE_COPY: Record<ApiKeyType, { label: string; hint: string }> = {
@@ -173,16 +188,34 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
     return { type, raw_token: raw };
   };
 
+  /** The row whose revoke is being confirmed; one at a time. */
+  const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
+
   const revokeAction = useAction(async (key: ApiKeySummary) => {
     if (LIVE_API) {
-      await apiKeys.revoke(siteId, key.id);
-      list.reload();
+      try {
+        await apiKeys.revoke(siteId, key.id);
+      } finally {
+        // Refused or not, the row goes back to itself: a 409 means the list
+        // is stale (another tracking key was revoked elsewhere), and the
+        // reload is what shows why.
+        setConfirmingId(null);
+        list.reload();
+      }
       return;
     }
-    setLocalKeys(keys.filter((entry) => entry.id !== key.id));
+    setConfirmingId(null);
+    setLocalKeys(
+      keys.map((entry) =>
+        entry.id === key.id
+          ? { ...entry, revoked_at: new Date().toISOString() }
+          : entry
+      )
+    );
   });
 
   const listReady = list.phase !== "loading";
+  const liveCount = keys.filter((key) => isLiveKey(key)).length;
 
   return (
     <SettingsPanel
@@ -190,7 +223,7 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
         <span className="flex items-center gap-3">
           {listReady ? (
             <span className="text-xs text-muted-foreground">
-              {keys.length} {keys.length === 1 ? "key" : "keys"}
+              {liveCount} {liveCount === 1 ? "key" : "keys"}
             </span>
           ) : (
             <SkeletonBar className="h-3.5 w-12 animate-pulse" />
@@ -229,8 +262,28 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
         }
       >
       <ul className="divide-y divide-border">
-        {keys.map((key) => (
-          <li key={key.id} className="group flex items-center gap-3 px-5 py-3">
+        {keys.map((key) => {
+          const block = revokeBlock(key, keys);
+          if (confirmingId === key.id && block === null) {
+            return (
+              <li key={key.id}>
+                <KeyRevokeConfirm
+                  busy={revokeAction.busy}
+                  keyRow={key}
+                  onCancel={() => setConfirmingId(null)}
+                  onConfirm={() => revokeAction.run(key)}
+                />
+              </li>
+            );
+          }
+          return (
+          <li
+            key={key.id}
+            className={cn(
+              "group flex items-center gap-3 px-5 py-3",
+              block === "revoked" && "opacity-60"
+            )}
+          >
             <span
               aria-hidden="true"
               className={cn(
@@ -245,7 +298,7 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2">
                 <span className="truncate text-sm font-medium">
-                  {key.name ?? "Untitled key"}
+                  {keyDisplayName(key)}
                 </span>
                 <Badge
                   icon={React.createElement(TYPE_ICON[key.type])}
@@ -281,30 +334,40 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
               >
                 {key.public_token ?? `${key.key_prefix}••••••••`}
               </span>
+              {/* No trash icon on this row, so it says why instead — and
+                  what to do when the key really has to go. */}
+              {block === "last_tracking_key" ? (
+                <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                  {LAST_TRACKING_KEY_NOTE}
+                </span>
+              ) : null}
             </span>
             {/* `last_used_at` is real since M14 (minute granularity), so
                 "revoke the ones nobody is using" is answerable from here. */}
             <span className="hidden flex-col items-end text-xs tabular-nums text-muted-foreground sm:flex">
               <span>{dateFmt.format(Date.parse(key.created_at))}</span>
               <span className="text-muted-foreground/70">
-                {key.last_used_at
-                  ? `used ${dateFmt.format(Date.parse(key.last_used_at))}`
-                  : "never used"}
+                {key.revoked_at
+                  ? `revoked ${dateFmt.format(Date.parse(key.revoked_at))}`
+                  : key.last_used_at
+                    ? `used ${dateFmt.format(Date.parse(key.last_used_at))}`
+                    : "never used"}
               </span>
             </span>
-            {key.public_token ? (
+            {key.public_token && block !== "revoked" ? (
               <CopyButton label="Copy key" text={key.public_token} />
             ) : null}
-            <button
-              aria-label={`Revoke ${key.name ?? "key"}`}
-              className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground/0 outline-none transition-colors hover:bg-destructive/10 hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-ring group-hover:text-muted-foreground"
-              onClick={() => revokeAction.run(key)}
-              type="button"
-            >
-              <DeleteIcon className="size-4" />
-            </button>
+            <KeyRevokeButton
+              block={block}
+              keyRow={key}
+              onAsk={() => {
+                revokeAction.clearError();
+                setConfirmingId(key.id);
+              }}
+            />
           </li>
-        ))}
+          );
+        })}
       </ul>
       </SkeletonReveal>
 
@@ -327,7 +390,11 @@ export function ApiKeysSection({ siteId }: { siteId: string }) {
       ) : null}
 
       {revokeAction.error ? (
-        <p className="px-5 pb-4 text-xs text-destructive-foreground">
+        <p
+          className="border-t border-border px-5 py-3 text-xs leading-5 text-destructive-foreground"
+          role="alert"
+        >
+          <span className="font-medium">{revokeAction.error.title}.</span>{" "}
           {revokeAction.error.body}
         </p>
       ) : null}

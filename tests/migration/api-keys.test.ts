@@ -516,4 +516,134 @@ describeIfPostgres('api keys', () => {
       expect(listed.find((k) => k.id === elsewhere.id)?.revokedAt).toBeNull()
     })
   })
+  /**
+   * The site's last live tracking key is the one its snippet carries. Revoking
+   * it stops every browser on the site from sending, and the collector answers
+   * `SITE_NOT_FOUND` from then on — which is what happened in production when
+   * an owner tidied up an "Untitled key". The guard is here rather than in the
+   * route so it holds for every caller, and it reads the other keys under a row
+   * lock so two revokes racing each other cannot both see "another one exists".
+   */
+  describe('revoking a tracking key', () => {
+    const freshSite = async () =>
+      (
+        await createSiteWithOwner(db, {
+          slug: `s-${newId()}`,
+          name: 'T',
+          ownerUserId: userId,
+        })
+      ).siteId
+    const mintTracking = (onSite: string) =>
+      createApiKey(db, { siteId: onSite, type: 'tracking_write', createdByUserId: userId })
+    const revokedAudits = async (id: string) =>
+      (
+        await pool.query<{ n: string }>(
+          `SELECT count(*)::text AS n FROM audit_logs WHERE action = 'api_key.revoked' AND target_id = $1`,
+          [id],
+        )
+      ).rows[0]?.n
+
+    it('refuses the last live one, and leaves it working', async () => {
+      const onSite = await freshSite()
+      const only = await mintTracking(onSite)
+
+      const outcome = await revokeApiKey(db, { id: only.id, siteId: onSite, actorUserId: userId })
+
+      expect(outcome).toEqual({ revoked: false, reason: 'last_tracking_key' })
+      expect(await resolveTrackingKey(db, only.rawToken)).not.toBeNull()
+      expect(await getLiveTrackingToken(db, onSite)).toBe(only.rawToken)
+      expect(await revokedAudits(only.id)).toBe('0')
+    })
+
+    it('revokes one that is not the last, and the snippet falls back to the other', async () => {
+      const onSite = await freshSite()
+      const older = await mintTracking(onSite)
+      const newer = await mintTracking(onSite)
+
+      expect(await revokeApiKey(db, { id: older.id, siteId: onSite, actorUserId: userId })).toEqual(
+        { revoked: true },
+      )
+      expect(await resolveTrackingKey(db, older.rawToken)).toBeNull()
+      expect(await getLiveTrackingToken(db, onSite)).toBe(newer.rawToken)
+
+      // The survivor is now the last one, and is refused in its turn.
+      expect(await revokeApiKey(db, { id: newer.id, siteId: onSite, actorUserId: userId })).toEqual(
+        { revoked: false, reason: 'last_tracking_key' },
+      )
+    })
+
+    it('does not count an expired tracking key as the replacement', async () => {
+      const onSite = await freshSite()
+      const stale = await mintTracking(onSite)
+      const live = await mintTracking(onSite)
+      await pool.query(`UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE id = $1`, [
+        stale.id,
+      ])
+
+      expect(await revokeApiKey(db, { id: live.id, siteId: onSite, actorUserId: userId })).toEqual({
+        revoked: false,
+        reason: 'last_tracking_key',
+      })
+    })
+
+    it('does not count another site’s tracking key', async () => {
+      const onSite = await freshSite()
+      const only = await mintTracking(onSite)
+      await mintTracking(await freshSite())
+
+      expect(await revokeApiKey(db, { id: only.id, siteId: onSite, actorUserId: userId })).toEqual({
+        revoked: false,
+        reason: 'last_tracking_key',
+      })
+    })
+
+    it('lets exactly one of two racing revokes through', async () => {
+      const onSite = await freshSite()
+      const a = await mintTracking(onSite)
+      const b = await mintTracking(onSite)
+
+      const outcomes = await Promise.all([
+        revokeApiKey(db, { id: a.id, siteId: onSite, actorUserId: userId }),
+        revokeApiKey(db, { id: b.id, siteId: onSite, actorUserId: userId }),
+      ])
+
+      expect(outcomes.filter((o) => o.revoked)).toHaveLength(1)
+      expect(outcomes.filter((o) => !o.revoked)).toEqual([
+        { revoked: false, reason: 'last_tracking_key' },
+      ])
+      expect(await getLiveTrackingToken(db, onSite)).not.toBeNull()
+    })
+
+    it('still revokes the last private key: the guard is for the snippet only', async () => {
+      const onSite = await freshSite()
+      await mintTracking(onSite)
+      const read = await createApiKey(db, {
+        siteId: onSite,
+        type: 'private_read',
+        createdByUserId: userId,
+      })
+      expect(await revokeApiKey(db, { id: read.id, siteId: onSite, actorUserId: userId })).toEqual({
+        revoked: true,
+      })
+    })
+
+    it('answers not_found for a key that is already revoked or on another site', async () => {
+      const onSite = await freshSite()
+      await mintTracking(onSite)
+      const read = await createApiKey(db, {
+        siteId: onSite,
+        type: 'private_read',
+        createdByUserId: userId,
+      })
+      await revokeApiKey(db, { id: read.id, siteId: onSite, actorUserId: userId })
+      expect(await revokeApiKey(db, { id: read.id, siteId: onSite, actorUserId: userId })).toEqual({
+        revoked: false,
+        reason: 'not_found',
+      })
+      const other = await mintTracking(onSite)
+      expect(
+        await revokeApiKey(db, { id: other.id, siteId: await freshSite(), actorUserId: userId }),
+      ).toEqual({ revoked: false, reason: 'not_found' })
+    })
+  })
 })

@@ -16,6 +16,13 @@ Releases before 0.6.0 have their notes on the
   names none with its newest version, and that becomes `2027-01` on
   2027-01-11; the adapter reads `2026-10` payloads, so every request now sends
   `polar-version: 2026-10`. Point the Polar webhook at version `2026-10` too.
+- Settings › API keys no longer lets one click stop a site's tracking. The
+  site's tracking key is listed as "Tracking snippet key" instead of "Untitled
+  key", and while it is the site's only live tracking key it has no revoke
+  button and the API refuses to revoke it (`409 LAST_TRACKING_KEY`). To replace
+  it, create a new tracking key, update the snippet, then revoke the old one.
+  Every other revoke now asks first, and Installation shows the newest live
+  tracking key rather than whichever one the list returned first.
 
 ## [0.13.0] - 2026-12-17
 
