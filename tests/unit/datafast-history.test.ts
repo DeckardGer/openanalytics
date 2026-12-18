@@ -987,7 +987,8 @@ it('adds daily crawlers to a visitor cache, checking every cursor and day before
             totalRequests: requestCount,
             ipVerifiedRequests: problem === 'verified' ? 1 : requestCount,
             userAgentOnlyRequests: problem === 'verified' ? requestCount - 1 : 0,
-            timeseries: [{ date, requestCount }],
+            // DataFast's own format for a day bucket, as seen on the live API.
+            timeseries: [{ date: date + ' 00:00:00', requestCount }],
           },
         ])
       }

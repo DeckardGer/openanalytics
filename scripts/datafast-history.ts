@@ -232,7 +232,8 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       summary.totalRequests < 0 ||
       (!(summary.totalRequests === 0 && summary.timeseries.length === 0) &&
         (summary.timeseries.length !== 1 ||
-          point?.date !== date ||
+          // A day bucket reads `YYYY-MM-DD 00:00:00` on the live API.
+          point?.date.slice(0, 10) !== date ||
           point.requestCount !== summary.totalRequests))
     )
       throw new ExportError('Invalid DataFast crawler summary')
