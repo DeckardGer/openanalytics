@@ -707,9 +707,14 @@ and makes one GET per distinct visitor. It waits at least 1.05 seconds
 between requests and backs off on rate limits and temporary failures.
 Budget at least three hours per 10,000 visitors plus network time. Repeat
 the identical command to resume. It reuses the completed discovery list and
-cached profiles. Use a fresh directory to pick up corrections. A mismatch
-between a profile's reported page count and its returned timeline stops
-the export with both counts. Check for provider truncation before retrying. Treat the directory
+cached profiles. A separate `completedGoal=payment` visitor search covers
+the same range and saves payer acquisitions in private `payment-sources.json`.
+With a complete 0.16.0 cache, only this search needs network access. Later
+runs reuse it too. Use the same website credentials and range. To correct a
+published import, rerun the exporter, copy the new ZIP, stage it as a new
+run, review and publish. Use a fresh directory to pick up provider corrections.
+A mismatch between a profile's reported page count and its returned
+timeline stops the export with both counts. Check for provider truncation before retrying. Treat the directory
 and ZIP as sensitive. Discovery stores visitor IDs locally. The ZIP contains
 paths, locations, external user IDs, identified visitors' valid email
 addresses and payment references. The full profiles stay outside the ZIP
@@ -767,9 +772,21 @@ visitors still sum in the review. The dashboard deduplicates across days.
   export skips invalid payment references and lowercases provider names.
   For a repeated order, export and staging keep the first valid reference
   in archive order, even across visitors. The reference links sessions in the 30
-  days up to and including the charge. The first and last visits supply
-  acquisition and the journey. An unmatched renewal or plan change inherits
-  the subscription's earliest credited journey, even after cutover. An
+  days up to and including the charge. The visits supply entry pages and
+  journey touchpoints. The [visitor search](https://datafa.st/docs/api/website/visitors/list)
+  uses journey analytics for goal filters. Neither it nor the
+  [goals API](https://datafa.st/docs/api/website/goals/analyze) specifies
+  which touch `acquisition` represents. Based on DataFast's referrer report,
+  OpenAnalytics treats it as the source DataFast credits for that visitor's
+  conversion. It applies to every matched order for that visitor.
+- Payment referrer and UTM fields supply both first and last revenue sources
+  and payment filters, including an explicit Direct. Older archives and
+  visitors without a payment acquisition use the reconstructed visits.
+  Traffic and segment visitor counts always use the visits' own acquisition.
+  A credited source can therefore have revenue without a visit in that
+  segment. The usual minimum visitor count still applies to segment rows.
+  An unmatched renewal or plan change inherits the subscription's earliest
+  credited journey and source, even after cutover. An
   earlier live match prevents a later import from taking over renewals.
   Live matches always win. An exact external user hash can show an unmatched
   payment on the buyer's profile without assigning a traffic source.

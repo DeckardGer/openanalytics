@@ -167,7 +167,9 @@ export function reconstruct(
 
 type Sessions = ReturnType<typeof reconstruct>['sessions']
 
-function historyCredit(sessions: Sessions, objectId: string, paid: number) {
+type Order = { sessions: Sessions; paymentSource: HistoryVisitor['paymentSource'] }
+
+function historyCredit({ sessions, paymentSource }: Order, objectId: string, paid: number) {
   const from = paid - REVENUE_ATTRIBUTION_WINDOW_DAYS * 86400000
   const touches = sessions.flatMap((s) => {
     const sessionStartMs = Date.parse(s.session_start.replace(' ', 'T') + 'Z')
@@ -189,6 +191,26 @@ function historyCredit(sessions: Sessions, objectId: string, paid: number) {
     ]
   })
   if (!touches.length) return null
+  let journey = revenueJourneyOf(touches, REVENUE_JOURNEY_MAX_TOUCHPOINTS)
+  if (paymentSource) {
+    // Override only the two credit blocks. Preserve entry pages, session
+    // identities and the serialized list of actual reconstructed visits.
+    const { referrer, source, medium, campaign, content, term, ref } = paymentSource
+    const inferred = !referrer && !source ? refSourceOf({ query: { ref } }) : null
+    const fields = {
+      referrerDomain: inferred?.domain ?? referrer,
+      utmSource: source,
+      utmMedium: medium,
+      utmCampaign: campaign,
+      utmContent: content,
+      utmTerm: term,
+    }
+    journey = {
+      ...journey,
+      firstTouch: { ...journey.firstTouch, ...fields },
+      lastTouch: { ...journey.lastTouch, ...fields },
+    }
+  }
   const first = sessions[0]!
   return {
     import_run_id: first.import_run_id,
@@ -196,7 +218,7 @@ function historyCredit(sessions: Sessions, objectId: string, paid: number) {
       siteId: first.site_id,
       computedAtMs: paid,
       attribution: {
-        ...revenueJourneyOf(touches, REVENUE_JOURNEY_MAX_TOUCHPOINTS),
+        ...journey,
         provider: 'polar',
         objectId,
         occurredAtMs: paid,
@@ -235,7 +257,7 @@ export async function stageHistory(input: {
     events: [],
     sessions: [],
   }
-  const orders = new Map<string, Sessions>()
+  const orders = new Map<string, Order>()
   const seenOrders = new Set<string>()
   let paymentChunk = 0
   const emails: HistoryEmail[] = []
@@ -274,10 +296,10 @@ export async function stageHistory(input: {
       if (chunk >= (progress['attributions'] ?? 0)) {
         const live = await writer.readHistoryOrders(siteId, [...orders.keys()])
         const rows = []
-        for (const [digest, sessions] of orders) {
+        for (const [digest, order] of orders) {
           const charge = live.get(digest)
           if (!charge || Number(charge.paid) < start || Number(charge.paid) >= end) continue
-          const row = historyCredit(sessions, charge.object_id, Number(charge.paid))
+          const row = historyCredit(order, charge.object_id, Number(charge.paid))
           if (row) rows.push(row)
         }
         if (rows.length)
@@ -330,7 +352,7 @@ export async function stageHistory(input: {
       // Match the exporter even when a repeated order spans flushes or a retry.
       if (seenOrders.has(digest)) continue
       seenOrders.add(digest)
-      orders.set(digest, data.sessions)
+      orders.set(digest, { sessions: data.sessions, paymentSource: row.paymentSource })
     }
     if (row.email && row.user) {
       hasEmails = true

@@ -202,6 +202,7 @@ describe('operation registry', () => {
       'analytics.page_sessions_hour',
       'analytics.pages_day',
       'analytics.pages_hour',
+      'analytics.payment_source_tuples',
       'analytics.performance_day',
       'analytics.performance_hour',
       'analytics.recent_visitors',

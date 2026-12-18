@@ -56,6 +56,24 @@ export const historyPayment = z.strictObject({
   at: z.number().int().positive(),
 })
 
+const sourceFields = {
+  referrer: label,
+  source: label,
+  medium: label,
+  campaign: label,
+  term: label,
+  content: label,
+  ref: label,
+}
+
+function withoutRedirect<T extends { referrer: string; ref: string }>(row: T): T {
+  return isRedirectReferrer(canonicalReferrerHost(row.referrer))
+    ? { ...row, referrer: '', ref: '' }
+    : row
+}
+
+export const historyPaymentSource = z.strictObject(sourceFields).transform(withoutRedirect)
+
 export const historyVisitor = z
   .strictObject({
     id: z.string().regex(/^[a-f0-9]{64}$/),
@@ -69,18 +87,9 @@ export const historyVisitor = z
     browser: label,
     os: label,
     device: label,
-    referrer: label,
-    source: label,
-    medium: label,
-    campaign: label,
-    term: label,
-    content: label,
-    ref: label,
+    ...sourceFields,
+    paymentSource: historyPaymentSource.optional(),
     events: z.array(event).max(100000),
   })
-  .transform((row) =>
-    isRedirectReferrer(canonicalReferrerHost(row.referrer))
-      ? { ...row, referrer: '', ref: '' }
-      : row,
-  )
+  .transform(withoutRedirect)
 export type HistoryVisitor = z.infer<typeof historyVisitor>

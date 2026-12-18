@@ -148,78 +148,133 @@ it('keeps private fields out of staged analytics, summaries and errors', async (
   header.payments[0]!.at = end
   await expect(run()).rejects.toThrow(/^Invalid DataFast history$/)
 })
-it('normalizes Polar and stages a reference once across chunks, within the charge and touch windows', async () => {
-  const { events, ...header } = timeline(profile, {}, start, end, 'example.org')
-  const cutover = zonedDateStart('2025-03-01', 'Australia/Perth')
-  // The out-of-range charge has an otherwise valid touch right before cutover.
-  events.push({ ...events[0]!, at: cutover - 1000 })
-  const at = start + 8000
-  const payment = { provider: 'Polar', providerRefId: 'valid', at }
-  const payments = [
-    payment,
-    { ...payment, provider: 'polar' },
-    { ...payment, provider: 'polar' },
-    { ...payment, provider: 'other', providerRefId: 'ignore' },
-    { ...payment, providerRefId: 'outside' },
-    { ...payment, providerRefId: 'stale' },
-  ]
-  const lines = [
-    { version: 1, zone: 'Australia/Perth', from: '2025-01-01', cutover: '2025-03-01' },
-    { ...header, payments },
-    ...events,
-    { ...header, id: 'b'.repeat(64), payments: [payment] },
-    ...events,
-    { events: events.length * 2 },
-  ]
-  const digest = (id: string) => createHash('sha256').update(id).digest('hex')
-  const readHistoryOrders = vi.fn(
-    async () =>
-      new Map([
-        [digest('valid'), { object_id: 'current', paid: String(at) }],
-        [digest('outside'), { object_id: 'outside', paid: String(cutover) }],
-        [digest('stale'), { object_id: 'stale', paid: String(start + 32 * 86400000) }],
-      ]),
-  )
-  const credits: unknown[] = []
-  await stageHistory({
-    siteId: 'site',
-    runId: 'run',
-    cutover: '2025-03-01',
-    timezone: 'Australia/Perth',
-    progress: {},
-    aliases: new Map(),
-    chunkBytes: 1,
-    lines: (async function* () {
-      for (const line of lines) yield JSON.stringify(line)
-    })(),
-    job: {
-      resources: { historyKey: key },
-      extendLease: async () => true,
-      db: { execute: async () => ({ rows: [] }) },
-    } as unknown as Parameters<typeof stageHistory>[0]['job'],
-    writer: {
-      insertRows: vi.fn(),
-      ping: vi.fn(),
-      close: vi.fn(),
-      readHistoryOrders,
-      countHistoryCredits: async () => 1,
-      async insertHistory(input) {
-        if (input.report === 'attributions') credits.push(...input.rows)
-        return { rows: input.rows.length, durationMs: 0 }
+const direct = {
+  referrer: '',
+  source: '',
+  medium: '',
+  campaign: '',
+  content: '',
+  term: '',
+  ref: '',
+}
+const paymentSource = {
+  ...direct,
+  referrer: 'google.com',
+  source: 'search',
+  medium: 'cpc',
+  campaign: 'launch',
+  content: 'ad',
+  term: 'tools',
+}
+it.each([
+  ['legacy archive', undefined, 'x.com', 'social'],
+  ['payment search', paymentSource, 'google.com', 'search'],
+  ['explicit direct', direct, '', ''],
+  ['checkout', { ...direct, referrer: 'polar.sh', ref: 'google' }, '', ''],
+  [
+    'private fields',
+    { ...direct, source: 'hidden@example.org', medium: '192.0.2.1' },
+    '',
+    '[redacted]',
+  ],
+] as const)(
+  'stages the correct Polar source once across chunks and respects charge and touch windows (%s)',
+  async (_, acquisition, domain, source) => {
+    const { events, ...header } = timeline(
+      profile,
+      { referrer: 'X', utm_source: 'social' },
+      start,
+      end,
+      'example.org',
+    )
+    const cutover = zonedDateStart('2025-03-01', 'Australia/Perth')
+    // The out-of-range charge has an otherwise valid touch right before cutover.
+    events.push({ ...events[0]!, at: cutover - 1000 })
+    const at = start + 8000
+    const payment = { provider: 'Polar', providerRefId: 'valid', at }
+    const payments = [
+      payment,
+      { ...payment, provider: 'polar' },
+      { ...payment, provider: 'polar' },
+      { ...payment, provider: 'other', providerRefId: 'ignore' },
+      { ...payment, providerRefId: 'outside' },
+      { ...payment, providerRefId: 'stale' },
+    ]
+    const lines = [
+      { version: 1, zone: 'Australia/Perth', from: '2025-01-01', cutover: '2025-03-01' },
+      { ...header, payments, paymentSource: acquisition },
+      ...events,
+      { ...header, id: 'b'.repeat(64), payments: [payment] },
+      ...events,
+      { events: events.length * 2 },
+    ]
+    const digest = (id: string) => createHash('sha256').update(id).digest('hex')
+    const readHistoryOrders = vi.fn(
+      async () =>
+        new Map([
+          [digest('valid'), { object_id: 'current', paid: String(at) }],
+          [digest('outside'), { object_id: 'outside', paid: String(cutover) }],
+          [digest('stale'), { object_id: 'stale', paid: String(start + 32 * 86400000) }],
+        ]),
+    )
+    const credits: unknown[] = []
+    const traffic: unknown[] = []
+    await stageHistory({
+      siteId: 'site',
+      runId: 'run',
+      cutover: '2025-03-01',
+      timezone: 'Australia/Perth',
+      progress: {},
+      aliases: new Map(),
+      chunkBytes: 1,
+      lines: (async function* () {
+        for (const line of lines) yield JSON.stringify(line)
+      })(),
+      job: {
+        resources: { historyKey: key },
+        extendLease: async () => true,
+        db: { execute: async () => ({ rows: [] }) },
+      } as unknown as Parameters<typeof stageHistory>[0]['job'],
+      writer: {
+        insertRows: vi.fn(),
+        ping: vi.fn(),
+        close: vi.fn(),
+        readHistoryOrders,
+        countHistoryCredits: async () => 1,
+        async insertHistory(input) {
+          if (input.report === 'attributions') credits.push(...input.rows)
+          else traffic.push(...input.rows)
+          return { rows: input.rows.length, durationMs: 0 }
+        },
       },
-    },
-  })
-  expect(readHistoryOrders).toHaveBeenCalledExactlyOnceWith(
-    'site',
-    ['valid', 'outside', 'stale'].map(digest),
-  )
-  expect(credits).toMatchObject([
-    {
-      object_id: 'current',
-      ft_session_id: reconstruct({ ...header, events }, 'site', 'run', key).sessions[0]!.session_id,
-    },
-  ])
-})
+    })
+    expect(readHistoryOrders).toHaveBeenCalledExactlyOnceWith(
+      'site',
+      ['valid', 'outside', 'stale'].map(digest),
+    )
+    expect(traffic.length).toBeGreaterThan(0)
+    for (const fact of traffic)
+      expect(fact).toMatchObject({ referrer_domain: 'x.com', utm_source: 'social' })
+    expect(JSON.stringify(credits)).not.toMatch(/hidden|192\.0\.2\.1/)
+    expect(credits).toMatchObject([
+      {
+        object_id: 'current',
+        ft_referrer_domain: domain,
+        lt_referrer_domain: domain,
+        ft_utm_source: source,
+        lt_utm_source: source,
+        ...(acquisition === paymentSource && {
+          ft_utm_medium: 'cpc',
+          lt_utm_campaign: 'launch',
+          ft_utm_content: 'ad',
+          lt_utm_term: 'tools',
+        }),
+        ft_session_id: reconstruct({ ...header, events }, 'site', 'run', key).sessions[0]!
+          .session_id,
+      },
+    ])
+  },
+)
 
 it('accepts either email flag on both visitor search operations during a rolling upgrade', () => {
   for (const suffix of ['', '_filtered']) {
@@ -519,6 +574,10 @@ it('includes published credits in attribution and LTV lookups', () => {
     expect.soft(sql.includes('FROM history_events'), name).toBe(true)
   }
 })
+it('looks up credit sources once per payment predicate, leaving nested event and identity lookups on the visits', () => {
+  const sql = historyPlan('analytics.filtered_revenue_attribution_first_referrer_domain')!
+  expect(sql.match(/SELECT s\.\* REPLACE/g)).toHaveLength(1)
+})
 it('keeps full days on daily states for mixed site cards', () => {
   const sql = historyPlan('analytics.sites_all_time')!
   expect(sql).toContain('FROM metrics_1d')
@@ -549,6 +608,8 @@ it('classifies every registry operation and covers every traffic reference withi
     const policy = historyReadPolicy(id)
     expect(policy, id).toBeDefined()
     const sql = historyPlan(id)!
+    expect(sql, id).not.toContain('__PAYMENT_VISITS__')
+    expect(op.sql, id).not.toContain('__PAYMENT_VISITS__')
     expect(Buffer.byteLength(sql), id).toBeLessThan(262144)
     if (op.sql.includes('FROM revenue_attributions'))
       expect(sql, id).toContain('history_payment_credits')
@@ -572,7 +633,7 @@ it('classifies every registry operation and covers every traffic reference withi
     const predicate = revenueSelectedPaymentsSql()
     const traffic = (statement: string) =>
       statement
-        .replaceAll(predicate, '')
+        .replaceAll(predicate.replaceAll('__PAYMENT_VISITS__', 'session_facts_versions'), '')
         .replaceAll(paymentCreditsSql(paymentSessionsSql(predicate)), '')
     const refs = traffic(op.sql).match(table) ?? []
     expect(refs.length, id).toBeGreaterThan(0)
@@ -802,5 +863,74 @@ it('drops checkout and sign-in redirects from new and cached acquisitions, inclu
       expect(result.sessions[0]?.referrer_domain).toBe('')
       expect(result.events[0]).toMatchObject({ referrer_domain: '', ref_source: '' })
     }
+  }
+})
+
+it('caches the payment search separately and upgrades a v1 cache with only that search', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  const calls: URL[] = []
+  vi.stubGlobal('fetch', async (url: URL) => {
+    calls.push(url)
+    const result = (data: unknown, total = 1) =>
+      Response.json({ status: 'success', data, pagination: { total, offset: 0, hasMore: false } })
+    if (url.pathname.endsWith('/metadata'))
+      return result([{ domain: 'example.org', timezone: 'Australia/Perth' }])
+    if (url.pathname.endsWith('/goals')) return result([{ goal: 'payment' }])
+    if (url.searchParams.get('completedGoal') === 'payment')
+      return result(
+        [
+          {
+            visitorId,
+            acquisition: {
+              referrer: 'Google',
+              utm_source: 'search',
+              utm_medium: 'cpc',
+              utm_campaign: 'launch',
+              utm_term: 'tools',
+              utm_content: 'ad',
+            },
+          },
+          { visitorId: 'undiscovered', acquisition: { referrer: 'X' } },
+        ],
+        4,
+      )
+    if (url.pathname.endsWith('/visitors'))
+      return result([{ visitorId, acquisition: { referrer: 'X' } }])
+    return result(profile)
+  })
+  const run = async () => {
+    calls.length = 0
+    const zip = await exportHistory(
+      {
+        domain: 'example.org',
+        from: '2025-01-01',
+        cutover: '2025-01-02',
+        token: 'synthetic',
+        directory,
+      },
+      async () => {},
+    )
+    return JSON.parse(execFileSync('unzip', ['-p', zip], { encoding: 'utf8' }).split('\n')[1]!)
+  }
+  try {
+    expect(await run()).toMatchObject({ referrer: 'x.com', paymentSource })
+    const search = calls.filter((url) => url.searchParams.get('completedGoal') === 'payment')
+    expect(search).toHaveLength(1)
+    expect(search[0]!.pathname).toBe('/api/v1/visitors')
+    expect(Object.fromEntries(search[0]!.searchParams)).toMatchObject({
+      startAt: new Date(start).toISOString(),
+      endAt: new Date(end - 1).toISOString(),
+      timezone: 'Australia/Perth',
+    })
+    const file = join(directory, 'payment-sources.json')
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    rmSync(file)
+    expect(await run()).toMatchObject({ referrer: 'x.com', paymentSource })
+    expect(calls).toEqual(search)
+    expect(await run()).toMatchObject({ paymentSource })
+    expect(calls).toHaveLength(0)
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
   }
 })
