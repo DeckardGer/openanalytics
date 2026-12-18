@@ -301,7 +301,7 @@ export function RevenueBars({
       transition={{ duration: 0.2, ease: "easeOut" }}
     >
       {/* The same edge fade the traffic lines and areas have (`fadeEdges`):
-          the bars thin out over the plot's first and last 15% with them. */}
+          the bars thin out over the plot's first and last 8% with them. */}
       <defs>
         <linearGradient id={`${fadeMaskId}-g`} {...viewportFadeGradientAttrs(innerWidth)}>
           {fadeGradientStops(resolveFadeSides(true)).map((stop) => (

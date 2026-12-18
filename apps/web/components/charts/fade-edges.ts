@@ -27,16 +27,20 @@ export interface FadeGradientStop {
   opacity: number;
 }
 
+/** How visible a faded edge stays: soft, but the newest day still reads. */
+const EDGE_OPACITY = 0.25;
+
 /**
- * Stops for a horizontal fade gradient with opacity 0 at the faded side(s)
- * and opacity 1 in the middle. Matches the historic 0/15/85/100 pattern.
+ * Stops for a horizontal fade gradient: a narrow band (8% each side) that
+ * eases to `EDGE_OPACITY` at the faded side(s), full strength in the middle.
+ * It used to run 15% in and reach 0, which hid most of the latest day.
  */
 export function fadeGradientStops(sides: FadeSides): FadeGradientStop[] {
   return [
-    { offset: "0%", opacity: sides.left ? 0 : 1 },
-    { offset: "15%", opacity: 1 },
-    { offset: "85%", opacity: 1 },
-    { offset: "100%", opacity: sides.right ? 0 : 1 },
+    { offset: "0%", opacity: sides.left ? EDGE_OPACITY : 1 },
+    { offset: "8%", opacity: 1 },
+    { offset: "92%", opacity: 1 },
+    { offset: "100%", opacity: sides.right ? EDGE_OPACITY : 1 },
   ];
 }
 

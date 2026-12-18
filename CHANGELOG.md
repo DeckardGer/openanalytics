@@ -8,6 +8,13 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Changed
+
+- Charts fade a narrower band at their edges (8% instead of 15%) and keep the
+  ends faintly visible instead of fading them out, so the newest day reads.
+
 ## [0.17.0] - 2026-12-18
 
 **Upgrade notes (minor)** — No migrations and no required configuration.
