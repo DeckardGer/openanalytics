@@ -812,7 +812,7 @@ it('resumes a local DataFast ZIP with the original aliases and reports each join
   const live = 'v_' + 'a'.repeat(64)
   const readDatafastAliases = vi.fn(async (site: string) => {
     expect(site === SITE).toBe(true)
-    return new Map([[header.id, live]])
+    return new Map([[header.id, [live]]])
   })
   const reports: string[] = []
   const { input } = context()

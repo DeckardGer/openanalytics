@@ -260,3 +260,5 @@ export {
   type SiteActivity,
   type SummaryFigures,
 } from './alerts-reader.ts'
+
+export { readHistoryParity, type BrowserActivity, type HistoryWindow } from './history-parity.ts'

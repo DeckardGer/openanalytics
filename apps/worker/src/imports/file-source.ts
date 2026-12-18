@@ -36,12 +36,20 @@ export async function snapshotFile(runId: string, file: string, maxBytes: number
 // Publish the file atomically without replacing a snapshot a concurrent retry
 // already chose. A lease loss between event and session inserts must never
 // let the two chunks use different identities.
-export async function snapshotAliases(runId: string, load: () => Promise<Map<string, string>>) {
+export async function snapshotAliases(
+  runId: string,
+  load: () => Promise<Map<string, string[]>>,
+  identity: string,
+) {
   const path = join(directory(runId), 'aliases.json')
   const read = async () => {
     const data = await readFile(path, 'utf8')
     try {
-      return new Map<string, string>(JSON.parse(data))
+      const snapshot = JSON.parse(data)
+      // An old array-only snapshot predates cookie seeding. Even with no
+      // progress recorded, an insert may have committed before lease loss.
+      if (snapshot.identity !== identity || !Array.isArray(snapshot.aliases)) throw new Error()
+      return new Map<string, string[]>(snapshot.aliases)
     } catch {
       throw new ImportRunFailure('upload_unverifiable', 'Invalid alias snapshot')
     }
@@ -54,7 +62,10 @@ export async function snapshotAliases(runId: string, load: () => Promise<Map<str
   const aliases = await load()
   const temp = path + '.' + randomUUID()
   try {
-    await writeFile(temp, JSON.stringify([...aliases]), { mode: 0o600, flag: 'wx' })
+    await writeFile(temp, JSON.stringify({ identity, aliases: [...aliases] }), {
+      mode: 0o600,
+      flag: 'wx',
+    })
     await link(temp, path)
     return aliases
   } catch (error) {

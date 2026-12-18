@@ -10,7 +10,22 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+**Upgrade notes for 0.19.0 (minor).** Apply ClickHouse migration 0040.
+Do not publish DataFast timeline runs staged before upgrading. They have
+the old visitor IDs. Re-stage the original ZIP with the same cutover,
+verify and publish the new run. Install the consent-gated cookie loader
+before the tracker. Keep alias reporting for earlier random cookies until
+the final re-stage. See [visitor timelines](SELF-HOSTING.md#visitor-timelines-worker-file-only).
+
 ### Added
+
+- DataFast timeline imports share browser IDs with seeded first-party
+  cookies from the first live pageview. Visitor profiles link earlier random
+  cookies to a returning seed without creating a sign-in. The joined count
+  includes only aliases that changed the imported ID. A read-only worker
+  command checks staged or published history and live visits against private
+  profiles, excludes tracker-only events and reports split or missing visitors
+  without revealing cookie prefixes.
 
 - With a City-schema GeoIP database on the host, every dashboard member can
   see each live visitor’s city on the Live Globe. Pins use the approximate

@@ -488,6 +488,7 @@ export async function searchVisitors(
     const matched = candidate !== undefined && summary?.['user_id'] === candidate
     const account = matched ? candidate : undefined
     const keys = new Set([visitor])
+    if (Array.isArray(row['browser_ids'])) for (const id of row['browser_ids']) keys.add(str(id))
     const userKey = candidate === undefined ? userKeyOf(row) : account
     if (userKey !== undefined) keys.add(userKey)
     if (matched && Array.isArray(summary['visitors'])) {
@@ -718,7 +719,11 @@ export async function visitorProfile(
     ),
     deps.freshness(req.siteId, req.cacheEpoch),
   ])
-  const own = identity.rows.filter((row) => str(row['visitor']) === req.visitor)
+  const browserIds = (row: Record<string, unknown>) =>
+    Array.isArray(row['browser_ids']) && row['browser_ids'].length
+      ? row['browser_ids'].map(str)
+      : [str(row['visitor'])]
+  const own = identity.rows.filter((row) => browserIds(row).includes(req.visitor))
   const ownHashes = new Set(own.map((row) => str(row['user_id'])).filter((id) => id !== ''))
   // A shared device, or cookieless visitors behind one address: not one person.
   const ambiguous = ownHashes.size > 1 || own.some((row) => num(row['user_hashes']) > 1)
@@ -730,12 +735,16 @@ export async function visitorProfile(
       : undefined
   const ids: string[] = [req.visitor]
   let linksCut = identity.meta.truncated
-  if (followed !== undefined) {
-    for (const row of identity.rows) {
-      const id = str(row['visitor'])
-      if (str(row['user_id']) !== followed || id === '' || ids.includes(id)) continue
-      // A linked id that is itself shared would bring its other users along.
-      if (num(row['user_hashes']) > 1) continue
+  // A cookie reset links browsers without claiming an account. Sign-ins
+  // can expand that set only through an unambiguous account as before.
+  for (const row of [...own, ...identity.rows]) {
+    if (
+      !own.includes(row) &&
+      (followed === undefined || str(row['user_id']) !== followed || num(row['user_hashes']) > 1)
+    )
+      continue
+    for (const id of browserIds(row)) {
+      if (!id || ids.includes(id)) continue
       if (ids.length > LINKED_VISITORS_MAX) {
         linksCut = true
         break
@@ -787,7 +796,7 @@ export async function visitorProfile(
 
   const truncation: Schemas['VisitorProfileTruncation'] = {
     timeline: timeline.meta.truncated,
-    linked_visitors: followed !== undefined && linksCut,
+    linked_visitors: (followed !== undefined || ids.length > 1) && linksCut,
     payments: payments?.meta.truncated ?? false,
     subscriptions: subscriptions?.meta.truncated ?? false,
   }

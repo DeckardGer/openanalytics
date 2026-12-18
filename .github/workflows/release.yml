@@ -405,6 +405,7 @@ jobs:
             apps/realtime/dist/main.js \
             apps/worker/dist/main.js \
             apps/worker/dist/imports/import-file.js \
+            apps/worker/dist/imports/verify-history.js \
             apps/worker/dist/sessions/backfill-first-seen.js \
             apps/worker/dist/revenue/seed-15m-reroll.js \
             packages/postgres/dist/cli.js \
