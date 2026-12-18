@@ -182,6 +182,11 @@ see "What they cost" under Visitor search and profiles in SELF-HOSTING.md.
 `OA_REVENUE_BACKFILL_DAYS` (default `90`) is how far back the worker fetches
 orders when a Polar account is connected; set it before connecting, or
 disconnect and reconnect to walk the history again.
+`OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID` and `OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET`
+(empty by default) turn on Google Search Console under Settings → Integrations;
+create the OAuth client as "Google Search Console" in SELF-HOSTING.md describes,
+with the redirect URI `<api domain>/v1/marketing/search-console/oauth/callback`,
+then redeploy.
 Email alerts need
 the mail relay above; without one, Telegram and webhook alerts still go out and
 email alerts are recorded as failed, never as sent.

@@ -424,6 +424,11 @@ services:
       # A path rather than the value: no platform generator makes the 32 bytes
       # this wants. `keygen` writes it; see the note there.
       OA_CREDENTIAL_KEYRING_FILE: /keyring/credential-keyring.json
+      # Google Search Console (Settings → Integrations). Off while empty. See
+      # SELF-HOSTING.md "Google Search Console" for the OAuth client; the
+      # redirect URI is https://${API_DOMAIN}/v1/marketing/search-console/oauth/callback.
+      GOOGLE_SEARCH_CONSOLE_CLIENT_ID: ${OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID:-}
+      GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: ${OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET:-}
       QUERY_SIGNING_KEY_ID: oa-selfhost-1
       # The default is `disabled`, written for the hosted product. The
       # first-run "create the first account" screen depends on it being on.
@@ -540,6 +545,9 @@ services:
       ANONYMOUS_IDENTITY_KEY_VERSION: 1
       # A path rather than the value: `keygen` writes it; see the note there.
       OA_CREDENTIAL_KEYRING_FILE: /keyring/credential-keyring.json
+      # Google Search Console's sync: the same two values as the api's.
+      GOOGLE_SEARCH_CONSOLE_CLIENT_ID: ${OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID:-}
+      GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: ${OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET:-}
       PRODUCT_NAME: Open Analytics
       # Only a from-address, and nothing sends until a transport is configured
       # under Account then Deployment. The schema wants at least three

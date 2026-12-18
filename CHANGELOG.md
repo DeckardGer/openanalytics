@@ -31,6 +31,10 @@ Releases before 0.6.0 have their notes on the
 - In cookie mode, visitors who grant storage consent and send GPC now
   receive the first-party cookie when both the tag and collector have GPC
   enforcement disabled. The defaults still honour GPC and DNT.
+- Google Search Console can be turned on from Coolify and Dokploy: their
+  blueprints now pass `OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID` and
+  `OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET` to the api and the worker. An empty
+  value now reads as unset instead of failing the env check at boot.
 
 ## [0.16.0] - 2026-12-18
 

@@ -31,6 +31,8 @@ export type ServiceEnvName = (typeof SERVICE_ENV_NAMES)[number]
 
 const url = z.string().url()
 const secret = z.string().min(16, 'secret must be at least 16 characters')
+/** Optional text a platform blueprint may pass through as `${VAR:-}`: empty is unset. */
+const optionalText = z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional())
 
 const baseSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -352,8 +354,8 @@ const serviceSchemas = {
      * an operator may still paste the same client into both. The redirect URI
      * to register is `${AUTH_BASE_URL}/v1/marketing/search-console/oauth/callback`.
      */
-    GOOGLE_SEARCH_CONSOLE_CLIENT_ID: z.string().min(1).optional(),
-    GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: z.string().min(1).optional(),
+    GOOGLE_SEARCH_CONSOLE_CLIENT_ID: optionalText,
+    GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: optionalText,
     /**
      * The assistant's provider (ADR-0046, D6). The api is the only service that
      * talks to a model, and this is the first third-party credential we hold
@@ -561,8 +563,8 @@ const serviceSchemas = {
      * each connected site's access token before a sync. The same two values
      * as the api's; with either missing the sync does not start.
      */
-    GOOGLE_SEARCH_CONSOLE_CLIENT_ID: z.string().min(1).optional(),
-    GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: z.string().min(1).optional(),
+    GOOGLE_SEARCH_CONSOLE_CLIENT_ID: optionalText,
+    GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: optionalText,
     /**
      * The D-102 identity HMAC — **read-only, for revenue hashing** (ADR-0033,
      * D6 amendment, M12 CP3).
