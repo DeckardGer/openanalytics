@@ -65,6 +65,8 @@ const VISITOR_SEARCH_DEFAULT_LIMIT = 50
 export const VISITOR_USER_ID_MAX_LENGTH = 128
 /** The contract's `linked_visitors` ceiling: the gateway's 50 ids, less the asked-for one. */
 const LINKED_VISITORS_MAX = 49
+/** The gateway's VISITOR_REVENUE_KEYS_MAX. */
+const REVENUE_KEYS_PER_BATCH = 200
 
 /**
  * The identity context a user-id search hands each row: a one-way digest of
@@ -443,88 +445,113 @@ export async function searchVisitors(
     const userId = str(row['user_id'])
     if (searched.size === 1) return userIds[0]
     if (searched.size > 1) return searched.has(userId) ? userId : undefined
-    return userId !== '' && num(row['user_hashes']) <= 1 ? userId : undefined
+    return userId !== '' && num(row['user_hashes']) === 1 ? userId : undefined
   }
   const contextOf = (row: Record<string, unknown>): string | null => {
     const key = searched.size === 0 ? undefined : userKeyOf(row)
     return key === undefined ? null : identityContextOf(key)
   }
 
-  const emailKeyOf = (row: Record<string, unknown>) =>
+  const accountKeyOf = (row: Record<string, unknown>) =>
     num(row['user_hashes']) === 1 && str(row['user_id']) === userKeyOf(row)
       ? userKeyOf(row)
       : undefined
-  // Addresses, for this page's users only, and only for a caller who may see
-  // them: without a directory nothing is read.
-  const addresses =
-    req.emails === undefined
-      ? new Map<string, string>()
-      : await req.emails.users(
-          req.siteId,
-          rows.flatMap((row) => emailKeyOf(row) ?? []),
-        )
-
-  // Lifetime markers for this page only: its ids and their identify() folds.
-  const markers = new Map<string, Schemas['VisitorRevenue']>()
-  if (req.includeRevenue && rows.length > 0) {
-    const keys = new Set<string>()
-    for (const row of rows) {
-      keys.add(str(row['visitor']))
-      const userKey = userKeyOf(row)
-      if (userKey !== undefined) keys.add(userKey)
+  // The gateway has already chosen one matching browser per account, before
+  // paging. Keep the search row for identity and the cursor: a prefix or a
+  // session filter may match an older browser than the profile's latest one.
+  const accounts = rows.filter((row) => accountKeyOf(row) !== undefined)
+  const [summaries, addresses] = await Promise.all([
+    accounts.length === 0
+      ? null
+      : deps.gateway.query<Record<string, unknown>>(
+          'analytics.visitor_accounts',
+          {
+            site_id: req.siteId,
+            ...range,
+            visitors: accounts.map((row) => str(row['visitor'])),
+            user_ids: accounts.map((row) => str(row['user_id'])),
+          },
+          { cacheEpoch: req.cacheEpoch },
+        ),
+    req.emails?.users(
+      req.siteId,
+      accounts.map((row) => str(row['user_id'])),
+    ),
+  ])
+  const byVisitor = new Map(summaries?.rows.map((summary) => [str(summary['visitor']), summary]))
+  const page = rows.map((row) => {
+    const visitor = str(row['visitor'])
+    const candidate = accountKeyOf(row)
+    const summary = byVisitor.get(visitor)
+    // A late identify can turn a browser into a shared one between reads.
+    // Never show an account or its money/address unless both reads agree.
+    const matched = candidate !== undefined && summary?.['user_id'] === candidate
+    const account = matched ? candidate : undefined
+    const keys = new Set([visitor])
+    const userKey = candidate === undefined ? userKeyOf(row) : account
+    if (userKey !== undefined) keys.add(userKey)
+    if (matched && Array.isArray(summary['visitors'])) {
+      for (const id of summary['visitors']) keys.add(str(id))
     }
-    const revenue = await deps.gateway.query<Record<string, unknown>>(
-      'analytics.visitor_lifetime_revenue',
-      { site_id: req.siteId, keys: [...keys] },
-      { cacheEpoch: req.cacheEpoch },
-    )
-    for (const row of revenue.rows) {
-      markers.set(str(row['visitor_key']), {
-        amount_minor: num(row['amount_minor']),
-        currency: str(row['currency']),
-        transaction_count: num(row['transaction_count']),
-      })
+    return { row, activity: matched ? summary : row, keys: [...keys], visitor, account }
+  })
+
+  // Stay within the gateway's 200-key bound even on a page of accounts
+  // with many devices. Never request money for a caller who cannot see it.
+  const markers = new Map<string, Schemas['VisitorRevenue']>()
+  if (req.includeRevenue) {
+    const keys = [...new Set(page.flatMap((item) => item.keys))]
+    for (let offset = 0; offset < keys.length; offset += REVENUE_KEYS_PER_BATCH) {
+      const revenue = await deps.gateway.query<Record<string, unknown>>(
+        'analytics.visitor_lifetime_revenue',
+        { site_id: req.siteId, keys: keys.slice(offset, offset + REVENUE_KEYS_PER_BATCH) },
+        { cacheEpoch: req.cacheEpoch },
+      )
+      for (const row of revenue.rows) {
+        markers.set(str(row['visitor_key']), {
+          amount_minor: num(row['amount_minor']),
+          currency: str(row['currency']),
+          transaction_count: num(row['transaction_count']),
+        })
+      }
     }
   }
 
-  const items = rows.map((row) => {
-    const visitor = str(row['visitor'])
+  const items = page.map(({ row, activity, visitor, account, keys }) => {
     const userId = str(row['user_id'])
     const item: Schemas['VisitorSearchRow'] = {
       visitor,
       id_kind: idKindOf(visitor),
+      is_account: account !== undefined,
       identified: userId !== '',
-      country: str(row['country']),
-      device_type: str(row['device_type']),
-      browser: str(row['browser']),
-      os: str(row['os']),
-      first_seen: iso(row['first_seen']),
-      last_seen: iso(row['last_seen']),
-      pageviews: num(row['pageviews']),
-      sessions: num(row['sessions']),
-      events: num(row['events']),
-      conversions: num(row['conversions']),
+      country: str(activity['country']),
+      device_type: str(activity['device_type']),
+      browser: str(activity['browser']),
+      os: str(activity['os']),
+      first_seen: iso(activity['first_seen']),
+      last_seen: iso(activity['last_seen']),
+      pageviews: num(activity['pageviews']),
+      sessions: num(activity['sessions']),
+      events: num(activity['events']),
+      conversions: num(activity['conversions']),
       identity_context: contextOf(row),
     }
-    const userKey = userKeyOf(row)
-    const emailKey = emailKeyOf(row)
-    const email = emailKey === undefined ? undefined : addresses.get(emailKey)
+    const email = account === undefined ? undefined : addresses?.get(account)
     if (email !== undefined) item.email = email
-    const revenue = sumMarkers([
-      markers.get(visitor),
-      userKey === undefined ? undefined : markers.get(userKey),
-    ])
+    const revenue = sumMarkers(keys.map((key) => markers.get(key)))
     if (revenue !== undefined) item.revenue = revenue
     return item
   })
 
   const full = items.length >= req.limit
-  const last = items[items.length - 1]
+  const last = rows.at(-1)
   return {
     meta: meta(range, freshness, full, deps.now()),
     items,
     next_cursor:
-      full && last !== undefined ? encodeVisitorCursor(last.last_seen, last.visitor) : null,
+      full && last !== undefined
+        ? encodeVisitorCursor(iso(last['last_seen']), str(last['visitor']))
+        : null,
   }
 }
 

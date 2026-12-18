@@ -122,6 +122,7 @@ function rowsFor(operation: string): Record<string, unknown>[] {
         {
           visitor: 'v_cookie123',
           user_id: HASHED,
+          user_hashes: '1',
           country: 'NL',
           device_type: 'desktop',
           browser: 'firefox',
@@ -148,6 +149,8 @@ function rowsFor(operation: string): Record<string, unknown>[] {
           conversions: '0',
         },
       ]
+    case 'analytics.visitor_accounts':
+      return [rowsFor('analytics.visitor_search')[0]!]
     case 'analytics.visitor_lifetime_revenue':
       return [
         {

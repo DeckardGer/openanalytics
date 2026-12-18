@@ -8,7 +8,7 @@ import { VisitorProfileView } from "./visitor-profile-view";
 let profile: VisitorProfile;
 vi.mock("next/navigation", () => ({
   useParams: () => ({ site: "demo", visitor: profile.visitor }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams("days=30"),
 }));
 vi.mock("@/lib/use-api", () => ({
   useApi: () => ({ phase: "ready", data: profile }),
@@ -44,4 +44,8 @@ it("keeps the browser label and limits daily notes to cookieless profiles", () =
   const shared = render({ ...stable, identified: true, ambiguous: true });
   expect(shared).toContain(">Cookie ID<");
   expect(shared).not.toContain(">Account<");
+});
+
+it("opens on the range selected on the Visitors board", () => {
+  expect(render({})).toMatch(/aria-pressed="true"[^>]*>30d</);
 });

@@ -8993,23 +8993,24 @@ export interface paths {
         /**
          * Find visitors by your own user id or a visitor id, or browse them.
          * @description One page of visitors seen in the last `days` days (1–92, default 30),
-         *     newest last-seen first, one row per anonymous visitor id — the id the
-         *     realtime board, the recent-visitor list and the transaction journey
-         *     already show.
+         *     newest matching activity first. Browsers linked to a single account
+         *     share one row with that account's profile totals for the range. The
+         *     most recently active matching visitor id opens the profile. Anonymous
+         *     and shared browsers each keep their own row.
          *
          *     **Finding someone.** At most one of:
          *
          *     - `email` — an email address or part of one, for an owner or an admin
          *       of a site with `customer_emails` on. Matches the addresses the site
-         *       keeps for its identified visitors and returns every anonymous id
-         *       that identified as one of those people in the range (the 50 most
+         *       keeps for its identified visitors and returns matching accounts
+         *       with unambiguous visitor ids in the range (the 50 most
          *       recently seen people, when more match). `403` for anyone else and
          *       for a site with the setting off.
          *     - `user_id` — the site's own identifier for a person, exactly as the
          *       site passed it to `identify()`. It is hashed with the same site-scoped
          *       derivation the collector stored it under, and only the hash is ever
-         *       compared: the raw value is not stored, logged or echoed back. Every
-         *       anonymous id that identified as that user in the range is returned.
+         *       compared: the raw value is not stored, logged or echoed back. Returns
+         *       their account row and any matching shared browser rows.
          *       A user id hashed under an identity key that has since been rotated
          *       away cannot be found.
          *     - `visitor` — an anonymous visitor id, or its first 6 or more
@@ -9022,8 +9023,8 @@ export interface paths {
          *     `revenue` is owner-only: a member who may not see revenue gets `403`.
          *
          *     `filters` (the `AnalyticsFilters` grammar) narrows the list to the
-         *     visitors of the sessions the filter selects, and the counts on each row
-         *     to those sessions.
+         *     visitors of the selected sessions. Browser counts cover those sessions.
+         *     Account totals cover the full range, as on the profile.
          *
          *     **Paging** is a keyset: pass `next_cursor` back as `cursor`. A row that
          *     changes between pages (a visitor who comes back) can move; nothing is
@@ -19222,9 +19223,13 @@ export interface components {
              */
             identified: boolean;
             /**
-             * @description The address kept for this id's `identify()` user: the user only
-             *     when the id signed in as one (or the searched user, on a `user_id`
-             *     or `email` search). Omitted for reconstructed visitors.
+             * @description True for one unambiguous account. Activity, times, latest labels and
+             *     eligible lifetime revenue cover the profile's linked visitor ids.
+             */
+            is_account: boolean;
+            /**
+             * @description The address kept for an unambiguous account, including imported
+             *     history. A shared browser never carries an address.
              *     See `CustomerEmail` for who is served it.
              */
             email?: components["schemas"]["CustomerEmail"];
@@ -19242,14 +19247,14 @@ export interface components {
             conversions: number;
             /**
              * @description Lifetime to date: attributed, converted charges at any time for this
-             *     id or its `identify()` user — the user only when the id signed in
+             *     id, its linked ids or its `identify()` user — the user only when the id signed in
              *     as one (or the searched user, on a `user_id` search). Otherwise
              *     `VisitorRevenue`'s rules — owner-only, a marker that is absent
              *     (never zero) for anyone else.
              */
             revenue?: components["schemas"]["VisitorRevenue"];
             /**
-             * @description On a `user_id` search: an opaque token naming the searched user.
+             * @description On a `user_id` or `email` search: an opaque token naming the searched user.
              *     Pass it as the profile's `context` so the profile follows that
              *     user's links even when this id was shared with someone else. A
              *     one-way digest — never the user id or its hash. Null on every

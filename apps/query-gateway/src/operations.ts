@@ -2800,30 +2800,48 @@ function visitorSearchShape() {
   }
 }
 
+const VISITOR_SUMMARY_COLUMNS = [
+  "  argMaxIf(er.country, er.occurred_at, er.country != '') AS country,",
+  "  argMaxIf(er.device_type, er.occurred_at, er.device_type != '') AS device_type,",
+  "  argMaxIf(er.browser, er.occurred_at, er.browser != '') AS browser,",
+  "  argMaxIf(er.os, er.occurred_at, er.os != '') AS os,",
+  "  max(er.origin = 'import') AS imported,",
+  '  min(er.occurred_at) AS first_seen,',
+  '  max(er.occurred_at) AS last_seen,',
+  "  countIf(er.type = 'page_view') AS pageviews,",
+  "  uniqExactIf(er.session_id, er.session_id != '') AS sessions,",
+  "  countIf(er.type IN ('custom_event', 'conversion')) AS events,",
+  `  ${VISITOR_CONVERSIONS_EXPR} AS conversions`,
+]
+
 function defineVisitorSearch(filtered: boolean): QueryOperation {
-  const sql = [
+  // Session filters must never hide a second sign-in on a shared browser.
+  // Only the activity is filtered. Resolve identity over the profile's range.
+  const identityColumns = filtered
+    ? ['  any(ids.latest) AS user_id,', '  any(ids.hashes) AS user_hashes,']
+    : [
+        "  argMaxIf(er.user_id, er.occurred_at, er.type = 'identify' AND er.user_id != '') AS user_id,",
+        "  uniqExactIf(er.user_id, er.type = 'identify' AND er.user_id != '') AS user_hashes,",
+      ]
+  const candidates = [
     'SELECT',
     '  er.anonymous_id AS visitor,',
-    // Labels from the most recent event that carries each, as the recent list does.
-    "  argMaxIf(er.country, er.occurred_at, er.country != '') AS country,",
-    "  argMaxIf(er.device_type, er.occurred_at, er.device_type != '') AS device_type,",
-    "  argMaxIf(er.browser, er.occurred_at, er.browser != '') AS browser,",
-    "  argMaxIf(er.os, er.occurred_at, er.os != '') AS os,",
-    // The identify() fold: the api's revenue join key and the `identified`
-    // flag. Never a response field.
-    "  argMaxIf(er.user_id, er.occurred_at, er.user_id != '') AS user_id,",
-    // How many distinct users this id signed in as: more than one is a shared
-    // device, and the api will not fold its revenue into any one of them.
-    "  uniqExactIf(er.user_id, er.user_id != '') AS user_hashes,",
-    "  max(er.origin = 'import') AS imported,",
-    '  min(er.occurred_at) AS first_seen,',
-    '  max(er.occurred_at) AS last_seen,',
-    "  countIf(er.type = 'page_view') AS pageviews,",
-    "  uniqExactIf(er.session_id, er.session_id != '') AS sessions,",
-    "  countIf(er.type IN ('custom_event', 'conversion')) AS events,",
-    `  ${VISITOR_CONVERSIONS_EXPR} AS conversions`,
+    ...identityColumns,
+    ...VISITOR_SUMMARY_COLUMNS,
     'FROM events_raw AS er',
-    ...(filtered ? [ownedEventJoin('')] : []),
+    ...(filtered
+      ? [
+          ownedEventJoin(''),
+          'LEFT JOIN (',
+          '  SELECT anonymous_id, argMax(user_id, occurred_at) AS latest, uniqExact(user_id) AS hashes',
+          '  FROM events_raw WHERE site_id = {site_id:UUID}',
+          "    AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+          "    AND occurred_at < toDateTime64({to:String}, 3, 'UTC')",
+          "    AND type = 'identify' AND user_id != ''",
+          '  GROUP BY anonymous_id',
+          ') AS ids ON ids.anonymous_id = er.anonymous_id',
+        ]
+      : []),
     'WHERE er.site_id = {site_id:UUID}',
     RAW_IN_RANGE,
     "  AND er.anonymous_id != ''",
@@ -2849,7 +2867,16 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
     "  ) OR (user_id != '' AND user_hashes <= 1 AND user_id IN (",
     indentSql(REVENUE_VISITOR_KEYS, '    '),
     '  )))',
-    "  AND (last_seen < toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
+    // Choose the most recently active matching browser before applying the
+    // cursor. Otherwise older devices would reappear on subsequent pages.
+    'ORDER BY last_seen DESC, visitor ASC',
+    "LIMIT 1 BY if(user_hashes = 1, user_id, ''), if(user_hashes = 1, '', visitor)",
+  ].join('\n')
+  const sql = [
+    'SELECT * FROM (',
+    indentSql(candidates, '  '),
+    ') AS found',
+    "WHERE (last_seen < toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
     "    OR (last_seen = toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
     '      AND visitor > {cursor_visitor:String}))',
     'ORDER BY last_seen DESC, visitor ASC',
@@ -3001,6 +3028,84 @@ const visitorIdentityOperation = defineOperation({
 })
 
 /**
+ * One batch for the page's account rows. Rank (browser, user) pairs exactly
+ * as visitor_identity does: the requested browser first, then the newest
+ * links. Count hashes before narrowing to the page, discard shared browsers
+ * after the identity read's cap, then apply the profile's 50-id limit.
+ *
+ * Map each non-empty session hint and UTC date to its accounts once. This
+ * mirrors PROFILE_IDENTITY_PREDICATE even when an id rotates mid-session,
+ * without multiplying events when two linked ids share a hint. A blank hint
+ * matches only the browser itself. Only actual linked ids become money keys.
+ */
+const visitorAccountsOperation = defineOperation({
+  id: 'analytics.visitor_accounts',
+  summary: 'Profile summaries for one page of unambiguous accounts.',
+  requiresSiteScope: true,
+  allowRawEvents: true,
+  admission: 'heavy',
+  params: z
+    .strictObject({
+      site_id: z.uuid(),
+      from: utcInstantSchema,
+      to: utcInstantSchema,
+      user_ids: z.array(z.string().min(1).max(128)).min(1).max(VISITOR_SEARCH_MAX_ROWS),
+      visitors: z.array(z.string().min(1).max(128)).min(1).max(VISITOR_SEARCH_MAX_ROWS),
+    })
+    .superRefine(profileSpan),
+  sql: [
+    'WITH pairs AS (',
+    '  SELECT anonymous_id, user_id, max(occurred_at) AS last_identified,',
+    '    count() OVER (PARTITION BY anonymous_id) AS hashes',
+    '  FROM events_raw WHERE site_id = {site_id:UUID}',
+    "    AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+    "    AND occurred_at < toDateTime64({to:String}, 3, 'UTC')",
+    "    AND type = 'identify' AND user_id != '' AND anonymous_id != ''",
+    '  GROUP BY anonymous_id, user_id',
+    '), ranked AS (',
+    '  SELECT user_id,',
+    `    groupArraySorted(${VISITOR_IDENTITY_MAX_ROWS})((`,
+    '      anonymous_id NOT IN {visitors:Array(String)} OR hashes != 1,',
+    '      -toUnixTimestamp64Milli(last_identified), anonymous_id, hashes)) AS links',
+    '  FROM pairs WHERE user_id IN {user_ids:Array(String)} GROUP BY user_id',
+    '  HAVING countIf(anonymous_id IN {visitors:Array(String)} AND hashes = 1) = 1',
+    '), members AS (',
+    '  SELECT user_id, links[1].3 AS representative,',
+    `    arrayJoin(arraySlice(arrayFilter(x -> x.4 = 1, links), 1, ${VISITOR_IDENTITY_MAX_IDS})).3 AS member_id`,
+    '  FROM ranked',
+    '), buckets AS (',
+    '  SELECT m.representative AS representative, m.user_id AS account,',
+    '    er.session_id AS hint, toDate(er.occurred_at) AS day,',
+    "    if(er.session_id = '', er.anonymous_id, '') AS browser_key,",
+    '    groupUniqArray(er.anonymous_id) AS member_ids',
+    '  FROM events_raw AS er',
+    '  INNER JOIN members AS m ON m.member_id = er.anonymous_id',
+    '  WHERE er.site_id = {site_id:UUID}',
+    RAW_IN_RANGE,
+    '  GROUP BY representative, account, hint, day, browser_key',
+    ')',
+    'SELECT b.representative AS visitor, b.account AS user_id,',
+    '  groupUniqArrayArray(b.member_ids) AS visitors,',
+    ...VISITOR_SUMMARY_COLUMNS,
+    'FROM events_raw AS er',
+    'INNER JOIN buckets AS b ON b.hint = er.session_id AND b.day = toDate(er.occurred_at)',
+    "  AND b.browser_key = if(er.session_id = '', er.anonymous_id, '')",
+    'WHERE er.site_id = {site_id:UUID}',
+    RAW_IN_RANGE,
+    'GROUP BY b.representative, b.account',
+  ].join('\n'),
+  maxRows: VISITOR_SEARCH_MAX_ROWS,
+  cacheable: false,
+  bind: (params) => ({
+    site_id: params.site_id,
+    from: toClickHouseInstant(params.from),
+    to: toClickHouseInstant(params.to),
+    user_ids: toClickHouseStringArray(params.user_ids),
+    visitors: toClickHouseStringArray(params.visitors),
+  }),
+})
+
+/**
  * One row about the whole identity set: when, how much, the latest labels and
  * the first touch. First touch is the set's first page view in the range — its
  * referrer, tags and page — which for a cookieless visitor is the first page
@@ -3016,18 +3121,8 @@ const visitorProfileSummaryOperation = defineOperation({
   sql: [
     'SELECT',
     '  count() AS rows,',
-    "  max(er.origin = 'import') AS imported,",
-    '  min(er.occurred_at) AS first_seen,',
-    '  max(er.occurred_at) AS last_seen,',
-    "  countIf(er.type = 'page_view') AS pageviews,",
-    "  uniqExactIf(er.session_id, er.session_id != '') AS sessions,",
-    "  countIf(er.type IN ('custom_event', 'conversion')) AS events,",
-    `  ${VISITOR_CONVERSIONS_EXPR} AS conversions,`,
+    VISITOR_SUMMARY_COLUMNS.join('\n') + ',',
     "  countIf(er.type = 'identify') AS identifies,",
-    "  argMaxIf(er.country, er.occurred_at, er.country != '') AS country,",
-    "  argMaxIf(er.device_type, er.occurred_at, er.device_type != '') AS device_type,",
-    "  argMaxIf(er.browser, er.occurred_at, er.browser != '') AS browser,",
-    "  argMaxIf(er.os, er.occurred_at, er.os != '') AS os,",
     "  minIf(er.occurred_at, er.type = 'page_view') AS ft_at,",
     "  argMinIf(er.referrer_domain, er.occurred_at, er.type = 'page_view') AS ft_referrer_domain,",
     "  argMinIf(er.utm_source, er.occurred_at, er.type = 'page_view') AS ft_utm_source,",
@@ -3291,6 +3386,7 @@ function visitorProfileOperations(): readonly QueryOperation[] {
   return [
     defineVisitorSearch(false),
     defineVisitorSearch(true),
+    visitorAccountsOperation,
     visitorIdentityOperation,
     visitorProfileSummaryOperation,
     visitorTimelineOperation,

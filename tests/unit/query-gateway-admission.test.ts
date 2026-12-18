@@ -292,6 +292,7 @@ describe('the gateway admits heavy reads a few at a time', () => {
   const HEAVY = [
     'analytics.visitor_search',
     'analytics.visitor_search_filtered',
+    'analytics.visitor_accounts',
     'analytics.visitor_identity',
     'analytics.visitor_profile',
     'analytics.visitor_timeline',

@@ -6,7 +6,12 @@ import { createCapturedLogger } from '@openanalytics/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createHttpClickHouseReader } from '../../apps/query-gateway/src/clickhouse-http.ts'
 import type { QueryParameterValue } from '../../apps/query-gateway/src/clickhouse.ts'
-import { findOperation } from '../../apps/query-gateway/src/operations.ts'
+import {
+  searchVisitors,
+  visitorProfile,
+  type VisitorReadDeps,
+} from '../../apps/api/src/analytics/visitor-profiles.ts'
+import { findOperation, historyPlan } from '../../apps/query-gateway/src/operations.ts'
 
 /**
  * Visitor search and profiles, against a real migrated ClickHouse.
@@ -81,13 +86,16 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
   const run = async (
     operationId: string,
     input: Record<string, unknown>,
+    history?: string,
   ): Promise<Record<string, unknown>[]> => {
     const operation = findOperation(operationId)
     if (!operation) throw new Error(`no such operation ${operationId}`)
     const parameters = operation.bindParams(input) as Record<string, QueryParameterValue>
     const result = await reader.query({
-      sql: operation.sql,
-      parameters,
+      sql: history ? historyPlan(operationId)! : operation.sql,
+      parameters: history
+        ? { ...parameters, history_run: history, history_cutover: '2026-07-03 00:00:00.000' }
+        : parameters,
       signal: new AbortController().signal,
       queryId: randomUUID(),
       settings: { max_execution_time: 20, max_result_rows: 200_000, result_overflow_mode: 'throw' },
@@ -499,15 +507,172 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
   const search = (over: Record<string, unknown> = {}) =>
     run('analytics.visitor_search', { site_id: site, from: FROM, to: TO, ...over })
 
+  const reads = (calls: string[], history?: string): VisitorReadDeps => ({
+    now: () => new Date(TO),
+    freshness: async () => ({ state: 'ok', watermark: null }),
+    gatewayFilters: async () => [],
+    gateway: {
+      async query<T>(operation: string, params: Record<string, unknown>) {
+        calls.push(operation)
+        const rows = await run(operation, params, history)
+        return {
+          operation,
+          rows: rows as T[],
+          meta: { row_count: rows.length, truncated: false, elapsed_ms: 0, cached: false },
+        }
+      },
+    },
+  })
+  const browse = {
+    from: FROM,
+    to: TO,
+    filters: [],
+    kind: 'recent',
+    limit: 50,
+    includeRevenue: true,
+  } as const
+
+  it('batches account totals for the page, keeping anonymous and shared browsers separate', async () => {
+    const calls: string[] = []
+    const deps = reads(calls)
+    const list = await searchVisitors(deps, { ...browse, siteId: site })
+    expect(list.items.map((row) => row.visitor)).toEqual(['v_cy', 'v_bo', 'd3-ana', 'd1-ana-moved'])
+    expect(calls).toEqual([
+      'analytics.visitor_search',
+      'analytics.visitor_accounts',
+      'analytics.visitor_lifetime_revenue',
+    ])
+    expect(list.items[1]).toMatchObject({ is_account: false, sessions: 2, pageviews: 2 })
+    expect(JSON.stringify(list)).not.toContain('uh-ana')
+    const profile = await visitorProfile(deps, {
+      ...browse,
+      siteId: site,
+      visitor: 'd3-ana',
+      includeMoneyRows: false,
+    })
+    expect(list.items[2]).toMatchObject({
+      ...profile.activity,
+      is_account: true,
+      first_seen: profile.identity.first_seen,
+      last_seen: profile.identity.last_seen,
+      country: profile.identity.country,
+      revenue: profile.revenue,
+    })
+    // A prefix still opens the exact matching id, but includes the other browser's charge.
+    const prefix = await searchVisitors(deps, {
+      ...browse,
+      siteId: site,
+      visitor: 'd1-ana',
+      limit: 1,
+    })
+    expect(prefix.items[0]?.visitor).toBe('d1-ana-moved')
+    const next = await searchVisitors(deps, {
+      ...browse,
+      siteId: site,
+      visitor: 'd1-ana',
+      limit: 1,
+      cursor: prefix.next_cursor!,
+    })
+    expect(next.items[0]).toMatchObject({
+      visitor: 'd1-ana',
+      ...profile.activity,
+      revenue: profile.revenue,
+    })
+    expect(
+      (
+        await searchVisitors(deps, {
+          ...browse,
+          siteId: site,
+          visitor: 'd1-ana',
+          limit: 1,
+          cursor: next.next_cursor!,
+        })
+      ).items,
+    ).toEqual([])
+    const kiosk = await searchVisitors(deps, { ...browse, siteId: shared })
+    expect(kiosk.items.find((row) => row.visitor === 'v_shared')).toMatchObject({
+      is_account: false,
+      sessions: 2,
+    })
+    expect(kiosk.items.find((row) => row.visitor === 'v_dee')).toMatchObject({
+      is_account: true,
+      sessions: 1,
+    })
+  })
+
+  it('keeps the requested browser and the newest 49 links when a profile is capped', async () => {
+    const many = randomUUID()
+    await insert(
+      'events_raw',
+      Array.from({ length: 55 }, (_, index) =>
+        raw({
+          site_id: many,
+          type: 'identify',
+          anonymous_id: 'v_many_' + index,
+          user_id: 'many',
+          session_id: 's' + index,
+          occurred_at: new Date(Date.parse(FROM) + 1000 * index).toISOString(),
+        }),
+      ),
+    )
+    const deps = reads([])
+    const visitor = 'v_many_0'
+    const input = { ...browse, siteId: many, visitor, includeRevenue: false }
+    const list = await searchVisitors(deps, input)
+    const profile = await visitorProfile(deps, { ...input, includeMoneyRows: false })
+    expect(profile.activity.sessions).toBe(50)
+    expect(list.items[0]).toMatchObject({
+      ...profile.activity,
+      first_seen: FROM,
+      last_seen: profile.identity.last_seen,
+    })
+  })
+
+  it('follows one account across the published history cutover without counting overlap', async () => {
+    const generation = randomUUID()
+    const mixed = randomUUID()
+    const signIn = (id: string, when: string) =>
+      raw({
+        site_id: mixed,
+        anonymous_id: id,
+        user_id: 'same',
+        type: 'identify',
+        session_id: id,
+        occurred_at: when,
+      })
+    await insert('history_events', [
+      {
+        ...signIn('v_old', '2026-07-01T02:00:00.000Z'),
+        origin: 'import',
+        import_run_id: generation,
+      },
+      {
+        ...signIn('v_late', '2026-07-05T02:00:00.000Z'),
+        origin: 'import',
+        import_run_id: generation,
+      },
+    ])
+    await insert('events_raw', [
+      signIn('v_early', '2026-07-02T02:00:00.000Z'),
+      signIn('v_new', '2026-07-03T00:00:00.000Z'),
+    ])
+    const list = await searchVisitors(reads([], generation), {
+      ...browse,
+      siteId: mixed,
+      includeRevenue: false,
+    })
+    expect(list.items).toHaveLength(1)
+    expect(list.items[0]).toMatchObject({
+      visitor: 'v_new',
+      is_account: true,
+      sessions: 2,
+      first_seen: '2026-07-01T02:00:00.000Z',
+    })
+  })
+
   it('browses visitors newest last-seen first, with the identify() fold and counts', async () => {
     const rows = await search()
-    expect(rows.map((row) => row['visitor'])).toEqual([
-      'v_cy',
-      'v_bo',
-      'd3-ana',
-      'd1-ana-moved',
-      'd1-ana',
-    ])
+    expect(rows.map((row) => row['visitor'])).toEqual(['v_cy', 'v_bo', 'd3-ana', 'd1-ana-moved'])
     const bo = rows.find((row) => row['visitor'] === 'v_bo')!
     expect(Number(bo['pageviews'])).toBe(2)
     expect(Number(bo['sessions'])).toBe(2)
@@ -532,9 +697,9 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
     expect(second.map((row) => row['visitor'])).toEqual(['d3-ana', 'd1-ana-moved'])
   })
 
-  it('finds every anonymous id an identify() hash was paired with, on this site only', async () => {
+  it('finds one account for an identify() hash, on this site only', async () => {
     const rows = await search({ user_ids: ['uh-ana'] })
-    expect(rows.map((row) => row['visitor']).sort()).toEqual(['d1-ana', 'd3-ana'])
+    expect(rows.map((row) => row['visitor']).sort()).toEqual(['d3-ana'])
     expect(await search({ user_ids: ['uh-nobody'] })).toEqual([])
   })
 
@@ -550,10 +715,10 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
 
   it('narrows the browse to identified visitors, and to visitors with eligible revenue', async () => {
     const identified = await search({ kind: 'identified' })
-    expect(identified.map((row) => row['visitor'])).toEqual(['v_cy', 'd3-ana', 'd1-ana'])
+    expect(identified.map((row) => row['visitor'])).toEqual(['v_cy', 'd3-ana'])
     const paying = await search({ kind: 'revenue' })
     // d3-ana by its own attributed charge, d1-ana through its identify() hash.
-    expect(paying.map((row) => row['visitor'])).toEqual(['d3-ana', 'd1-ana'])
+    expect(paying.map((row) => row['visitor'])).toEqual(['d3-ana'])
   })
 
   it('narrows the browse to the sessions a filter set selects', async () => {
@@ -599,6 +764,30 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
         country: 'US',
       }),
     ])
+    await insert('session_facts_versions', [
+      fact({
+        site_id: shared,
+        session_id: 'f-kiosk',
+        session_hints: ['s-sh-1'],
+        session_start: '2026-07-02 08:00:00.000',
+        session_end: '2026-07-02 08:01:00.000',
+        country: 'NL',
+      }),
+    ])
+    const selected = [{ dimension: 'country', operator: 'is', values: ['NL'] }] as const
+    const deps = { ...reads([]), gatewayFilters: async () => selected }
+    const filtered = await searchVisitors(deps, { ...browse, siteId: site, filters: selected })
+    expect(filtered.items[1]).toMatchObject({
+      visitor: 'd1-ana',
+      is_account: true,
+      sessions: 2,
+      pageviews: 4,
+    })
+    // Only Dee's session matches, but Eve signed in on the same browser.
+    const kiosk = await searchVisitors(deps, { ...browse, siteId: shared, filters: selected })
+    expect(kiosk.items).toHaveLength(1)
+    expect(kiosk.items[0]).toMatchObject({ visitor: 'v_shared', is_account: false, sessions: 1 })
+    expect(kiosk.items[0]).not.toHaveProperty('revenue')
     const rows = await run('analytics.visitor_search_filtered', {
       site_id: site,
       from: FROM,

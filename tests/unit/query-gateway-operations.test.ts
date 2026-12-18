@@ -290,6 +290,7 @@ describe('operation registry', () => {
       // Visitor search and profiles: search (plain and filtered), the
       // identify() link set, the summary and timeline, and the owner-only
       // money reads keyed by the visitor's identity keys.
+      'analytics.visitor_accounts',
       'analytics.visitor_identity',
       'analytics.visitor_lifetime_revenue',
       'analytics.visitor_payments',
@@ -333,6 +334,7 @@ describe('operation registry', () => {
       // the identify() links the identify rows themselves carry.
       'analytics.visitor_search',
       'analytics.visitor_search_filtered',
+      'analytics.visitor_accounts',
       'analytics.visitor_identity',
       'analytics.visitor_profile',
       'analytics.visitor_timeline',

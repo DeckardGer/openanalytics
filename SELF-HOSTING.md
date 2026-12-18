@@ -2333,6 +2333,15 @@ itself. A user ID or email search can narrow the links to one user, but the
 browser still carries a shared-ID warning. A shared ID is never linked into
 another profile.
 
+**Visitors list.** Each unambiguous account appears once, under its most
+recently active matching visitor ID. Its activity, first and last visit, device
+details and owner-only lifetime value cover the same IDs as the profile (up to
+50). Opening a row keeps the selected number of days. Anonymous and shared IDs
+keep separate browser rows. Searching by ID or filtering by session selects
+matching rows and determines their order. Account totals cover the whole date
+range, while browser rows count only matching sessions. The search API and
+`visitor_search` tool report `is_account` on each row.
+
 **Account** means the profile follows one signed-in user and the requested
 browser ID is unambiguous in the selected range. This applies to imported
 timelines and live visits, whether opened from Visitors, Revenue or search.

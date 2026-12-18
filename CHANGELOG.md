@@ -12,6 +12,9 @@ Releases before 0.6.0 have their notes on the
 
 ### Changed
 
+- Visitors shows one row per unambiguous signed-in account, with the same
+  totals and date range as its profile. Anonymous and shared browsers keep
+  separate rows. Visitor search API and MCP rows now include `is_account`.
 - Selecting a visitor on the Live Globe opens their profile directly.
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.
