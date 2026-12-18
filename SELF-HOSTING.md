@@ -1394,9 +1394,13 @@ Pass `true` only after explicit permission. Pass `false` on withdrawal to
 delete the ID and resume daily identity. Have your consent manager apply the
 choice on every page, tab and origin. When valid permission is already known, render
 `data-visitor-consent="granted"` on the script for that visitor only. Avoid
-caching a granted tag in shared HTML. This lets the landing view wait for site
-config (up to 1.5 seconds). Earlier events, early exits, failed config loads and
-offline retries can count cookieless. A later grant never relabels prior events.
+caching a granted tag in shared HTML. The tracker waits up to 10 seconds for
+site config before sending the landing view and first heartbeat. If config
+fails or times out, the tracker sends the view cookieless. Hiding or leaving
+the page during the wait sends it immediately by beacon, also cookieless.
+A late response alone cannot switch that page to a cookie ID. The next page
+load can use the cookie with permission. Offline retries stay cookieless.
+A later grant never relabels prior events.
 `oa.consent("granted")` alone does not grant visitor storage. A general denial
 also revokes visitor storage.
 

@@ -15,6 +15,13 @@ Releases before 0.6.0 have their notes on the
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.
 
+### Fixed
+
+- With advance visitor consent, the tracker waits up to 10 seconds for site
+  configuration. A slow response can now put the landing page, campaign and
+  later conversions under one cookie ID. An early exit, timeout or failed
+  request sends the view cookieless and a late response keeps that identity.
+
 ## [0.17.0] - 2026-12-18
 
 **Upgrade notes (minor)** — No migrations and no required configuration.

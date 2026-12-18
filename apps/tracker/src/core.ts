@@ -269,8 +269,9 @@ export function createTracker(options: TrackerOptions): Tracker {
   }
 
   let granted = options.visitorConsent === true
-  // Only pages with advance consent wait for the first config. A fast exit
-  // still sends the buffered view cookieless via the unload beacon.
+  // Only pages with advance consent wait for the first config. Once the view
+  // leaves cookieless, retire that page's advance grant so a late response
+  // cannot split its events. This never deletes a returning visitor's token.
   let waiting = granted && !options.config && !strict
   const token = (clear = false) =>
     strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear)
@@ -612,6 +613,10 @@ export function createTracker(options: TrackerOptions): Tracker {
       return
     }
     left = true
+    if (waiting) {
+      granted = false
+      waiting = false
+    }
 
     if (config.features.web_vitals) vitals.report()
     collectEngagement()
@@ -639,6 +644,7 @@ export function createTracker(options: TrackerOptions): Tracker {
   const resume = () => {
     if (!waiting) return
     waiting = false
+    if (!config.cookie) granted = false
     transport.flush()
     heartbeat.ping()
   }
@@ -664,7 +670,7 @@ export function createTracker(options: TrackerOptions): Tracker {
 
   // Anything stranded by a previous page load goes out with this one.
   transport.flush()
-  if (waiting) win.setTimeout(resume, 1500)
+  if (waiting) win.setTimeout(resume, 10_000)
 
   return {
     track(name, properties, trackOptions) {
