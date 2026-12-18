@@ -29,7 +29,7 @@ import {
 } from '../../apps/worker/src/imports/file-source.ts'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 
 const start = Date.parse('2024-12-31T16:00Z')
 const end = start + 86400000
@@ -679,6 +679,20 @@ it('uses the matched browser on anonymous events and sessions without rekeying s
   expect(reconstruct(anonymous, 'site', 'run', key, new Map())).toEqual(original)
 })
 
+it('rejects a retry after an identity change or a legacy alias snapshot', async () => {
+  const run = randomUUID()
+  try {
+    const path = await snapshotFile(run, new URL(import.meta.url).pathname, 1000000)
+    const load = async () => new Map<string, string>()
+    await snapshotAliases(run, load, 'first')
+    await expect(snapshotAliases(run, load, 'second')).rejects.toThrow()
+    writeFileSync(join(dirname(path), 'aliases.json'), '[]')
+    await expect(snapshotAliases(run, load, 'first')).rejects.toThrow()
+  } finally {
+    await removeSnapshot(run)
+  }
+})
+
 it('freezes aliases with the private archive across retries and picks up late joins on a fresh run', async () => {
   const first = randomUUID()
   const next = randomUUID()
@@ -687,10 +701,10 @@ it('freezes aliases with the private archive across retries and picks up late jo
   try {
     await snapshotFile(first, file, 1000000)
     await snapshotFile(next, file, 1000000)
-    expect((await snapshotAliases(first, read)).size).toBe(0)
+    expect((await snapshotAliases(first, read, 'first')).size).toBe(0)
     read.mockResolvedValue(new Map([['a'.repeat(64), 'v_' + 'b'.repeat(64)]]))
-    expect((await snapshotAliases(first, read)).size).toBe(0)
-    expect((await snapshotAliases(next, read)).size).toBe(1)
+    expect((await snapshotAliases(first, read, 'first')).size).toBe(0)
+    expect((await snapshotAliases(next, read, 'next')).size).toBe(1)
     expect(read).toHaveBeenCalledTimes(2)
   } finally {
     await removeSnapshot(first)

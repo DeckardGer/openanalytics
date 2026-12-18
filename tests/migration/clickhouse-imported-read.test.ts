@@ -4,13 +4,20 @@ import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@clickhouse/client'
 import {
+  readHistoryParity,
   createImportedAggregatesWriter,
   createSessionFactsStore,
   migrateClickHouse,
   toStoredImportedRow,
   type ImportedAggregatesWriter,
 } from '@openanalytics/clickhouse'
-import { type ImportPointer, type ImportedReport, type ImportedRow } from '@openanalytics/domain'
+import {
+  anonymousIdentityFor,
+  externalUserIdHash,
+  type ImportPointer,
+  type ImportedReport,
+  type ImportedRow,
+} from '@openanalytics/domain'
 import { createCapturedLogger } from '@openanalytics/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { operationParamsFor } from '../../apps/api/src/analytics/resolve.ts'
@@ -409,6 +416,218 @@ describeIfClickHouse('the imported read path', () => {
       expect(num(week?.['visitors'])).toBe(17)
     })
   })
+
+  it.each(['seed', 'alias', 'identify', 'history only'])(
+    'keeps one DataFast journey across cutover (%s)',
+    async (mode) => {
+      const siteId = randomUUID(),
+        runId = randomUUID()
+      const key = { secret: 'synthetic', keyVersion: 7 }
+      const visitorId = ' decoded + visitor '
+      const user = mode === 'identify' ? 'account' : ''
+      const user_id = user ? externalUserIdHash({ siteId, externalUserId: user, key }).userId : ''
+      const token =
+        mode === 'alias'
+          ? 'b'.repeat(32)
+          : createHash('sha256').update(visitorId).digest('hex').slice(0, 32)
+      const after = '2024-02-01 01:00:00.000'
+      const live = anonymousIdentityFor({
+        visitorId: token,
+        ip: 'unknown',
+        userAgent: null,
+        siteId,
+        occurredAt: new Date('2024-02-01T01:00Z'),
+        key,
+      }).anonymousId
+      const returning = mode !== 'history only'
+      const activity = {
+        pageViewCount: 2,
+        visitedPages: [
+          { timestamp: '2024-01-30T12:00Z', url: '/first' },
+          { timestamp: '2024-01-31T12:00Z', url: '/before' },
+        ],
+        completedGoals: [{ timestamp: '2024-01-31T12:03Z', type: 'custom', name: 'signup' }],
+      }
+      const { events, ...header } = timeline(
+        { visitorId, identity: {}, profile: { userId: user }, activity },
+        { utm_source: 'newsletter' },
+        0,
+        Date.now(),
+        'example.org',
+      )
+      const insert = async (table: string, values: Record<string, unknown>[]) =>
+        client.insert({ table, format: 'JSONEachRow', values })
+      if (returning) {
+        const base = {
+          site_id: siteId,
+          anonymous_id: live,
+          session_id: 'hint',
+          occurred_at: after,
+          origin: 'live',
+          sdk: 'web',
+        }
+        await insert('events_raw', [
+          { ...base, type: 'page_view', event_id: randomUUID(), page_path: '/after' },
+          ...(user ? [{ ...base, type: 'identify', event_id: randomUUID(), user_id }] : []),
+        ])
+        await insert('session_facts_versions', [
+          {
+            site_id: siteId,
+            version: 1,
+            session_id: 'live',
+            session_hint: 'hint',
+            session_hints: ['hint'],
+            session_start: after,
+            session_end: after,
+            anonymous_id: live,
+            visitor_id: user_id || live,
+            user_id,
+            pageviews: 1,
+            finalized: 1,
+          },
+        ])
+      }
+      const charge = {
+        site_id: siteId,
+        provider: 'polar',
+        object_id: 'charge',
+        occurred_at: '2024-01-31 12:05:00.000',
+        version: 1,
+      }
+      await insert('revenue_events', [
+        {
+          ...charge,
+          object_kind: 'charge',
+          status: 'succeeded',
+          order_id: 'order',
+          currency: 'USD',
+          gross_minor: 100,
+        },
+      ])
+      await insert('revenue_attributions', [{ ...charge, matched_via: 'none' }])
+      const range = { version: 1, zone: 'UTC', from: '2024-01-30', cutover: '2024-02-01' }
+      const lines = [
+        range,
+        {
+          ...header,
+          payments: [
+            { provider: 'polar', providerRefId: 'order', at: Date.parse('2024-01-31T12:05Z') },
+          ],
+        },
+        ...events.map((e) => (e.goal ? { ...e, conversion: true } : e)),
+        { events: events.length },
+      ]
+      const summary = await stageHistory({
+        siteId,
+        runId,
+        writer,
+        aliases: mode === 'alias' ? new Map([[header.id, live]]) : new Map(),
+        cutover: range.cutover,
+        timezone: 'UTC',
+        progress: {},
+        chunkBytes: 8388608,
+        lines: (async function* () {
+          for (const line of lines) yield JSON.stringify(line)
+        })(),
+        job: {
+          resources: { historyKey: key },
+          extendLease: async () => true,
+          db: { execute: async () => {} },
+        } as unknown as Parameters<typeof stageHistory>[0]['job'],
+      })
+      const observed = await readHistoryParity(
+        { url, database, username: USERNAME, password: PASSWORD },
+        {
+          siteId,
+          runId,
+          start: Date.parse('2024-01-30'),
+          cutover: Date.parse('2024-02-01'),
+          end: Date.parse('2024-02-02'),
+        },
+      )
+      expect(observed.browsers).toMatchObject([
+        {
+          browser: live,
+          accounts: user ? [user_id] : [],
+          sessions: returning ? 3 : 2,
+          pageviews: returning ? 3 : 2,
+          goals: 1,
+          conversions: 1,
+          first: Date.parse('2024-01-30T12:00Z'),
+          source: 'newsletter',
+        },
+      ])
+      const sequence = [
+        'page_view:/first',
+        'page_view:/before',
+        'conversion:signup',
+        ...(returning ? ['page_view:/after'] : []),
+      ]
+      const hash = (s: string) => createHash('sha256').update(s).digest('hex')
+      expect(observed.browsers[0]?.trail).toBe(hash(sequence.map(hash).join('')))
+      expect(observed.owners).toHaveLength(2)
+      expect(observed.payments).toEqual([
+        { buyer: user_id || live, order: createHash('sha256').update('order').digest('hex') },
+      ])
+      expect(summary?.payments_to_credit).toBe(1)
+      const read = async (name: string, extra: Record<string, unknown> = {}) => {
+        const op = findOperation('analytics.' + name)!
+        const params = op.bindParams({
+          site_id: siteId,
+          ...(name === 'visitor_payments'
+            ? {}
+            : {
+                from: '2024-01-30T00:00:00.000Z',
+                to: '2024-02-02T00:00:00.000Z',
+                ...operationParamsFor(op.id, null, 'UTC'),
+              }),
+          ...extra,
+        })
+        return (
+          await reader.query({
+            sql: historyPlan(op.id)!,
+            parameters: {
+              ...params,
+              history_run: runId,
+              history_cutover: '2024-02-01 00:00:00.000',
+            },
+            signal: new AbortController().signal,
+            queryId: randomUUID(),
+            settings: { max_execution_time: 20 },
+          })
+        ).rows
+      }
+      expect.soft(num((await read('overview_day'))[0]?.['visitors'])).toBe(1)
+      const search = await read(
+        'visitor_search',
+        user ? { user_ids: [user_id], email_search: true } : {},
+      )
+      expect.soft(search).toHaveLength(1)
+      const visitor = returning ? live : String(search[0]?.['visitor'])
+      const [profile] = await read('visitor_profile', { visitors: [visitor] })
+      expect.soft(profile).toMatchObject({ ft_utm_source: 'newsletter', ft_page_path: '/first' })
+      expect.soft(num(profile?.['sessions'])).toBe(returning ? 3 : 2)
+      expect.soft(num(profile?.['conversions'])).toBe(1)
+      const pages = (await read('visitor_timeline', { visitors: [visitor] })).filter(
+        (r) => r['type'] === 'page_view',
+      )
+      expect
+        .soft(pages.map((r) => r['page_path']))
+        .toEqual(returning ? ['/after', '/before', '/first'] : ['/before', '/first'])
+      const [types] = await read('visitor_types', { from: '2024-02-01T00:00:00.000Z' })
+      expect.soft(num(types?.['returning_visitors'])).toBe(Number(returning))
+      expect.soft(num(types?.['new_visitors'])).toBe(0)
+      const [funnel] = await read('funnel_visitor', {
+        steps: ['/before', '/after'],
+        window_ms: 86400000,
+      })
+      expect.soft(num(funnel?.['step_2'])).toBe(Number(returning))
+      expect
+        .soft(await read('visitor_payments', { keys: [user_id || visitor] }))
+        .toMatchObject([{ object_id: 'charge' }])
+    },
+    30000,
+  )
 
   it('joins anonymous DataFast history across Perth midnight and keeps only real activity visible', async () => {
     const siteId = randomUUID()

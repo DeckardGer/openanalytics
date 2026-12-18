@@ -24,6 +24,7 @@ const ENTRY_POINTS = [
   'apps/realtime/dist/main.js',
   'apps/worker/dist/main.js',
   'apps/worker/dist/imports/import-file.js',
+  'apps/worker/dist/imports/verify-history.js',
   // migrate's entrypoint and its history fills, in every compose file and
   // blueprint (`tests/unit/selfhost-release-wiring.test.ts` holds this list to
   // them).

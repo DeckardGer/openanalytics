@@ -11,6 +11,7 @@ import {
   normalizeUserAgentLabels,
   refSourceOf,
   isEngaged,
+  anonymousIdentityFor,
   externalUserIdHash,
   historyVisitor,
   historyCrawlerPage,
@@ -35,6 +36,25 @@ function invalid(): never {
 }
 const stamp = (at: number) => new Date(at).toISOString().slice(0, -1).replace('T', ' ')
 
+// The archive id is already SHA-256 of the decoded, untrimmed cookie.
+// The collector's stable branch ignores date, address and user agent.
+export function seededVisitor(id: string, siteId: string, key: IdentityKey) {
+  return anonymousIdentityFor({
+    visitorId: id.slice(0, 32),
+    siteId,
+    key,
+    occurredAt: new Date(0),
+    ip: 'unknown',
+    userAgent: null,
+  }).anonymousId
+}
+
+export function historyHash(id: string, siteId: string, key: IdentityKey, label: string) {
+  return createHmac('sha256', key.secret)
+    .update([IDENTITY_DERIVATION_VERSION, 'datafast', key.keyVersion, siteId, id, label].join('\n'))
+    .digest('hex')
+}
+
 // The provider has no per-visit keys. Give each inferred session its own
 // hint so filtered events and visitor trails have the same owner.
 export function reconstruct(
@@ -44,16 +64,13 @@ export function reconstruct(
   key: IdentityKey,
   aliases?: ReadonlyMap<string, string>,
 ) {
-  const hash = (label: string) =>
-    createHmac('sha256', key.secret)
-      .update(
-        [IDENTITY_DERIVATION_VERSION, 'datafast', key.keyVersion, siteId, row.id, label].join('\n'),
-      )
-      .digest('hex')
+  const hash = (label: string) => historyHash(row.id, siteId, key, label)
   // A browser hint cannot assign an account. Preserve the identify path,
   // and keep all per-visit keys scoped to their original DataFast visitor.
   const alias = row.user.trim() ? undefined : aliases?.get(row.id)
-  const anonymous_id = alias ?? 'v_' + hash('visitor')
+  // Pageview rollups count browser ids even on identified sessions. Keep
+  // the seed there too, while identify and payment ownership use user_id.
+  const anonymous_id = alias ?? seededVisitor(row.id, siteId, key)
   const user_id = row.user.trim()
     ? externalUserIdHash({ siteId, externalUserId: row.user, key }).userId
     : ''

@@ -1,4 +1,4 @@
-import { stageHistory } from '../imports/history.ts'
+import { historyHash, stageHistory } from '../imports/history.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -323,14 +323,20 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
           : undefined
       let summary: ImportRunSummary
       if (history && review) {
-        const aliases = await snapshotAliases(context.runId, async () => {
-          // A run already partially staged by an older worker has no snapshot
-          // and must finish with the same unjoined identities.
-          if (run.stagingProgress) return new Map()
-          if (!context.writer.readDatafastAliases)
-            throw new ImportRunFailure('adapter_unavailable', 'Missing history alias reader')
-          return context.writer.readDatafastAliases(context.siteId)
-        })
+        const key = job.resources?.historyKey
+        if (!key) throw new ImportRunFailure('adapter_unavailable', 'Missing history identity key')
+        const identity = historyHash(context.runId, context.siteId, key, 'seed-v1')
+        const aliases = await snapshotAliases(
+          context.runId,
+          async () => {
+            if (run.stagingProgress)
+              throw new ImportRunFailure('upload_unverifiable', 'Missing identity snapshot')
+            if (!context.writer.readDatafastAliases)
+              throw new ImportRunFailure('adapter_unavailable', 'Missing history alias reader')
+            return context.writer.readDatafastAliases(context.siteId)
+          },
+          identity,
+        )
         const result = await stageHistory({
           aliases,
           job,

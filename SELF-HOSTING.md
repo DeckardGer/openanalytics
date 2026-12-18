@@ -662,6 +662,14 @@ these timelines because sessions and acquisition are inferred.
 
 #### Visitor timelines (worker file only)
 
+**Upgrading to 0.19.0 (minor).** After upgrading, re-stage the original
+timeline ZIP once with the same site, timezone and cutover, verify it and
+publish the new run. Existing generations retain their old IDs. Install
+the consent-gated loader below before collecting seeded visits. Finish or
+discard pending timeline imports before upgrading. A partial staging
+retry with an old snapshot or changed identity key fails as
+`upload_unverifiable` to avoid mixing identities. Start a fresh run.
+
 **Upgrading for crawler history (0.18.0).** Back up, migrate through Postgres
 0069 and ClickHouse 0039, then recreate ClickHouse with the matching image
 (`docker compose up -d --force-recreate clickhouse`). For custom grants on
@@ -687,12 +695,15 @@ Ingest and reader also need SELECT on `history_payment_credits`,
 
 Keep the worker's `ANONYMOUS_IDENTITY_SECRET` and key
 version (`ANONYMOUS_IDENTITY_KEY_VERSION`) identical to the collector's.
-The worker derives anonymous, session and event IDs with HMAC-SHA256 over
-the derivation version, DataFast namespace, key version, site ID, visitor
-digest and purpose. Changing the secret or either version changes these
-IDs. Keep them fixed across retries and reimports. Live identify hashes
-also depend on the secret, derivation version, site and trimmed external
-ID, but do not include the key version.
+Stable browser IDs use the collector's HMAC over the derivation version,
+visitor purpose, key version, site UUID and seeded token. Session, hint
+and event keys remain scoped to the full DataFast digest and purpose.
+Keep the secret, both versions and site UUID fixed across collection,
+retries and reimports. Rotating any of them splits existing browser IDs.
+A public tracking key rotation also changes the cookie name. Preserve
+the existing token under the new name with permission, or a browser
+may get another ID. Identify hashes use the trimmed external ID, site,
+secret and derivation version, independently of the key version.
 
 Confirm you can retain visitor history under your privacy policy. The
 [visitor API](https://datafa.st/docs/api/website/visitors/retrieve) is designed
@@ -886,18 +897,122 @@ visitors still sum in the review. The dashboard deduplicates across days.
   the selected generation, subject to the current setting and deletions.
   The live payment facts and attribution records stay intact.
 
+##### Seed the visitor cookie
+
+For **First-party cookie** sites, replace the normal tracker tag with this
+loader. Set the real tracking key and script URL. Supply `hasVisitorConsent()`
+from your consent manager. It must return `true` only while this visitor
+permits measurement, persistent storage and linking the two histories.
+Run once when permission is known, before any tracker or server event.
+Keep the normal [withdrawal handling](#visitor-identity). Skip this in
+cookieless or strict storage mode.
+
+```js
+async function startAnalytics() {
+  const key = 'oa_pk_example'
+  const allowed = () =>
+    hasVisitorConsent() === true &&
+    !navigator.globalPrivacyControl &&
+    ![navigator.doNotTrack, navigator.msDoNotTrack, window.doNotTrack].some(
+      (v) => v === '1' || v === 'yes',
+    )
+  if (!allowed()) return
+  try {
+    const name = 'oa_v_' + encodeURIComponent(key) + '='
+    const read = (prefix) =>
+      document.cookie
+        .split(/;\s*/)
+        .find((c) => c.startsWith(prefix))
+        ?.slice(prefix.length) || ''
+    const valid = () => /^[a-f0-9]{32}$/.test(read(name))
+    if (!valid()) {
+      const value = decodeURIComponent(read('datafast_visitor_id='))
+      if (value) {
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+        const token = Array.from(new Uint8Array(hash, 0, 16), (b) =>
+          b.toString(16).padStart(2, '0'),
+        ).join('')
+        if (!allowed() || decodeURIComponent(read('datafast_visitor_id=')) !== value) return
+        const host = location.hostname
+        const labels = /\.\d+$/.test(host) ? [host] : host.split('.')
+        for (let i = 2; i <= labels.length + 1 && !valid(); i++) {
+          const domain = i > labels.length ? '' : ';Domain=' + labels.slice(-i).join('.')
+          document.cookie =
+            name +
+            token +
+            ';Path=/;SameSite=Lax;Max-Age=31536000' +
+            domain +
+            (location.protocol === 'https:' ? ';Secure' : '')
+        }
+      }
+    }
+  } catch {
+    // Unavailable storage, malformed escape or no Web Crypto. Let oa.js handle it.
+  }
+  if (!allowed()) return
+  const script = document.createElement('script')
+  script.src = 'https://c.example.org/oa.js'
+  script.dataset.key = key
+  script.dataset.visitorConsent = 'granted'
+  document.head.append(script)
+}
+startAnalytics()
+```
+
+The token is the first 32 lowercase hex digits of SHA-256 over the UTF-8
+bytes of the decoded, untrimmed cookie. The export assumes the same string
+is the DataFast visitor ID. The tracker takes a valid cookie first and
+does not renew it. Only if a cookie cannot be set does it try a separate,
+origin-local token in localStorage. That fallback cannot recreate the seed.
+A failed or late config, leaving before it arrives, offline retries and
+events sent before consent can all be cookieless.
+
+For signed-in visitors, call `oa.identify` with the same external ID as
+DataFast. The import puts that account hash on identify events and session
+ownership, and the seed on the browser's events. Visitors and profiles
+can follow unambiguous identify links across browsers within the selected
+range. Pageview uniques count browsers. An email is searchable when enabled
+and permitted, never a substitute for an identify link.
+
+A visitor who never returns retains their imported activity. Without the
+same cookie, consent and a successful write, anonymous continuity is not
+guaranteed. A cleared DataFast cookie or a new device without sign-in also
+lacks that browser link in DataFast. DataFast may still recognize a visitor
+when only OpenAnalytics storage or consent is missing. Clearing only the
+OpenAnalytics cookie can recreate the seed while the DataFast cookie
+survives and permission remains. Respect withdrawal before running the
+loader again. Shared browsers, different tracker coverage and session
+boundaries can prevent exact parity. Keep the loader while returning
+DataFast cookies can still be recognized.
+
 ##### Optional anonymous visitor matching
 
-Enable **First-party cookie** on the destination site. Run the following
-on HTTPS after the tracker has loaded with visitor consent and cookie mode
-active, while the browser still has its DataFast cookie. Only run it for
-visitors who have agreed to this linking. Skip it in cookieless mode.
-Remove the snippet and its local marker when the migration ends, and clear
-the marker on withdrawal.
+Only browsers with a **different, pre-seeding OpenAnalytics token** need
+the following compatibility signal. Preserve those tokens. Run this on
+HTTPS after tracker load, with cookie mode active and explicit linking
+permission, while both cookies exist. Use the same consent and privacy
+checks and tracking key as the loader. Remove the signal and its local marker after those
+browsers have reported and you have published a final re-stage. Clear the
+marker on withdrawal. Late returners with an old random cookie cannot
+recover their anonymous history automatically once the signal is gone.
 
 ```js
 async function linkDataFastVisitor() {
-  if (navigator.globalPrivacyControl || !window.oa?.track || !crypto.subtle) return
+  const allowed = () =>
+    hasVisitorConsent() === true &&
+    !navigator.globalPrivacyControl &&
+    ![navigator.doNotTrack, navigator.msDoNotTrack, window.doNotTrack].some(
+      (v) => v === '1' || v === 'yes',
+    )
+  if (!allowed() || !window.oa?.track || !crypto.subtle) return
+  const prefix = 'oa_v_' + encodeURIComponent('oa_pk_example') + '='
+  const current = () =>
+    document.cookie
+      .split(/;\s*/)
+      .find((part) => part.startsWith(prefix))
+      ?.slice(prefix.length)
+  const token = current()
+  if (!token || !/^[a-f0-9]{32}$/.test(token)) return
   const cookie = document.cookie
     .split(/;\s*/)
     .find((part) => part.startsWith('datafast_visitor_id='))
@@ -913,6 +1028,8 @@ async function linkDataFastVisitor() {
   const bytes = new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)),
   )
+  const seed = Array.from(bytes.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('')
+  if (!allowed() || token !== current() || token === seed) return
   const alphabet = 'abcdefghijklmnop'
   const digest = Array.from(bytes, (byte) => alphabet[byte >> 4] + alphabet[byte & 15]).join('')
   window.oa.track('datafast_alias', { df_sha256: digest })
@@ -940,19 +1057,88 @@ for each digest, with the lexicographically smallest stored cookie hash
 breaking ties. Other live IDs remain separate. Multiple DataFast visitors
 share a live ID only if that browser sent each matching digest. Their
 sessions stay distinct. Shared browsers can still mix people's journeys.
-Profiles with a DataFast account keep their identify hashes. Unmatched
-visitors keep their separate history IDs and can count twice across the
-switch.
+Profiles with a DataFast account keep their identify hashes and ignore
+aliases. Other visitors without an alias use their seeded ID.
 
 The worker freezes this mapping beside the private ZIP for retries. Review
 **DataFast visitors joined** in the dashboard or CLI. This counts matched
-anonymous DataFast IDs once each, even when several link to one browser.
+anonymous DataFast alias IDs once each. It excludes seeded matches.
 Monthly review counts still describe the source. Publication applies the
 reviewed joins to unique counts, first visits and journeys. Later signals
 do not change a published generation. To pick them up, retain the ZIP
 securely and repeat steps 5–8 with the same file, site, timezone and
 cutover. Review and publish the **new run**. This needs no additional
 DataFast requests and keeps the previous mapping available for rollback.
+
+##### Verify DataFast timelines
+
+Run this against the **ready for review** run before publishing, then the
+**published** run after cutover. Use a private copy of the exporter output
+directory inside the worker, readable by its user. It contains sensitive
+profiles and order references. Keep it off public volumes and remove the
+copy after checking. Use the run ID from the staging command and the same
+conversion names as the export (omit the flag for none).
+
+```sh
+docker exec "$WORKER" node apps/worker/dist/imports/verify-history.js \
+  --site "$SITE" --run "$RUN" --profiles /tmp/private-export --conversions=signup,purchase
+```
+
+The checker only reads Postgres and ClickHouse, using the worker's
+maintenance credentials with ClickHouse read-only mode. It reads
+`history.json`, `discovery.json`, each `*.profile.json` and its normalized
+`<digest>.json` sibling for acquisition. A missing profile fails the check.
+The original directory checks the imported interval. To include live days,
+make a **fresh** export into a new private directory with the same site,
+timezone and start date, extending the exclusive end to the first day
+after the last complete day to compare. For example, for July 1–7 of
+overlapping tracking after the July 1 cutover, run locally
+
+```sh
+node scripts/datafast-history.ts example.org 2026-01-01 2026-07-08 \
+  "$HOME/example-check" WEBSITE_ID --conversions=signup,purchase
+```
+
+Use this new directory for verification only. Keep the original ZIP and
+cutover unchanged. Reusing a cache or rebuilding offline cannot refresh
+profiles. Allow time for ingestion and payment attribution to finish.
+
+Each JSON line compares a DataFast visitor (first 12 digest characters)
+with an OpenAnalytics owner (short hash), followed by OpenAnalytics-only
+owners and totals. Exit status 0 means no differences, 2 means mismatches
+and 1 means the check failed. Review each `mismatches` list. A missing
+history identity can indicate a stale import, changed key or changed
+source timeline. Aliases come from staged session ownership, so signals
+received later cannot silently change the check. A shared account or
+alias may have several DataFast rows against one combined profile.
+Totals count each side once. Check these cases individually.
+
+To find a visitor, match the first 12 characters of the private profile
+filename to `visitor`. When present, paste `visitorPrefix` (a short prefix
+of the browser HMAC) into **Visitors → Visitor ID**. Search covers up to
+92 recent days. Open the result and select **All time** for older visits.
+An inactive visitor outside the search window can still be compared in
+the report. Profiles show at most 50 linked IDs and the latest 1,000
+timeline entries. The verifier checks the whole exported interval.
+
+- Sessions compare DataFast visit count with distinct profile session
+  hints. When the visit count is missing or activity is clipped, the
+  checker estimates visits from the 30-minute gap and 24-hour cap and
+  marks `inferred`. A visit across cutover may become two.
+- `activityOrder` compares a digest of the ordered, normalized page paths,
+  event types and goal names from the export cache with the stored trail.
+  Same-millisecond events form an unordered group. Intermediate timestamp
+  differences alone are ignored. `multipleBrowsers` means one account has
+  several browser trails and their combined order needs manual review.
+- First and last seen are the first and last recorded activity in the
+  comparison interval. Exact milliseconds can differ across trackers.
+  First touch uses the first page's UTM source, otherwise referring host,
+  shown as a short hash, `direct` or null. Goals include conversions.
+- Payments compare unique Polar order references with paid charges on
+  the profile, including current live attribution, imported credit and
+  exact external account matches. Counts alone can hide different orders,
+  so the checker flags reference differences too. It does not compare
+  amounts, currencies or refunds.
 
 #### Daily totals
 

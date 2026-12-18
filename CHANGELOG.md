@@ -10,7 +10,17 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+**Upgrade notes for 0.19.0 (minor).** DataFast timeline operators must
+re-stage the original ZIP once with the same cutover and publish the new
+run to adopt the new visitor IDs. Install the consent-gated cookie loader
+before the tracker. Keep alias reporting for earlier random cookies until
+the final re-stage. See [visitor timelines](SELF-HOSTING.md#visitor-timelines-worker-file-only).
+
 ### Added
+
+- DataFast timeline imports share browser IDs with seeded first-party
+  cookies from the first live pageview. A read-only worker command checks
+  private profiles against staged or published history and live visits.
 
 - With a City-schema GeoIP database on the host, every dashboard member can
   see each live visitor’s city on the Live Globe. Pins use the approximate

@@ -1,4 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { stageHistory } from '../../apps/worker/src/imports/history.ts'
+import { timeline } from '../../scripts/datafast-history.ts'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   createApp,
   createFallbackLimiter,
@@ -2041,6 +2043,73 @@ describe('visitor identity', () => {
     h.queue.enqueued.map(
       ({ payload }) => persistedEventSchema.parse(JSON.parse(payload)).anonymous_id,
     )
+
+  it('gives a seeded first pageview the same id as staged DataFast sessions and events', async () => {
+    const visitorId = decodeURIComponent('%20caf%C3%A9%2B%3D%20')
+    const client_visitor_id = createHash('sha256').update(visitorId).digest('hex').slice(0, 32)
+    const h = harness({ settings })
+    expect((await h.post('/v1/events', batchOf([pageView()], { client_visitor_id }))).status).toBe(
+      202,
+    )
+    const [live] = ids(h)
+    const { events, ...header } = timeline(
+      {
+        visitorId,
+        identity: {},
+        activity: {
+          pageViewCount: 1,
+          visitedPages: [{ timestamp: '2024-01-01T13:00Z', url: '/before' }],
+          completedGoals: [],
+        },
+      },
+      {},
+      0,
+      NOW.getTime(),
+      'example.org',
+    )
+    const written: unknown[] = []
+    await stageHistory({
+      siteId: siteConfig().siteId,
+      runId: randomUUID(),
+      cutover: '2024-01-02',
+      timezone: 'UTC',
+      progress: {},
+      aliases: new Map(),
+      chunkBytes: 10000,
+      lines: (async function* () {
+        for (const line of [
+          { version: 1, zone: 'UTC', from: '2024-01-01', cutover: '2024-01-02' },
+          header,
+          ...events,
+          { events: 1 },
+        ])
+          yield JSON.stringify(line)
+      })(),
+      job: {
+        resources: { historyKey: { keyVersion: 1, secret: 'identity-secret-for-tests-0000' } },
+        extendLease: async () => true,
+        db: { execute: async () => {} },
+      } as unknown as Parameters<typeof stageHistory>[0]['job'],
+      writer: {
+        async insertHistory({ rows }) {
+          written.push(...rows)
+          return { rows: rows.length, durationMs: 0 }
+        },
+        async insertRows() {
+          throw new Error()
+        },
+        async ping() {
+          return true
+        },
+        async close() {},
+      },
+    })
+    expect(live).toMatch(/^v_[0-9a-f]{64}$/)
+    expect(written).toMatchObject([
+      { anonymous_id: live },
+      { anonymous_id: live, visitor_id: live },
+    ])
+  })
 
   it('uses one site HMAC for yesterday’s page, today’s identify, event presence and heartbeat', async () => {
     const h = harness({ settings })
