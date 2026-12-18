@@ -1427,7 +1427,12 @@ it.each<[string, string]>([
     '/blog/iPhone-16-Pro-vs-iPhone-15-Pro-vs-iPad-Air',
     '/reviews/best-4k-hdr-tvs-2026-lg-c4-vs-g4-oled',
     '/blog/best-mp3-players-for-ps5-and-xbox-360',
+    '/blog/log4j-cve-2021-44228',
+    '/package/react@18.3.1',
+    '/package/eslint-plugin-react-hooks@5.1.0',
   ].map((slug): [string, string] => [slug, slug]),
+  ['/u/jane@mail.example.co.uk', '/u/[redacted]'],
+  ['/call/x@555.123.4567', '/call/[redacted]'],
   ...[
     '/magic/aB3dE5fG7hI9jK1lM3.nO5pQ7rS9tU1vW3xY5',
     '/magic/9f8e7d6c5b4a321a.a1b2c3d4e5f6a7b8',

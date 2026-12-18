@@ -325,6 +325,18 @@ function looksLikePathToken(value: string): boolean {
   return false
 }
 
+// A path is read more literally than free text: an address has a letter in
+// its top-level domain, so `react@18.3.1` is a package version, and a CVE id
+// is not a phone number. Every other explicit rule still applies.
+const PATH_EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}(?![\w-])/
+const CVE_ID = /\bcve-\d{4}-\d{4,7}\b/gi
+
+function pathSegmentHasSecret(plain: string): boolean {
+  if (PATH_EMAIL.test(plain)) return true
+  const rest = plain.replace(/@/g, ' ').replace(CVE_ID, 'cve')
+  return redactExplicitPatterns(rest) !== rest
+}
+
 export function redactPathSegments(value: string, keepPageUuids = false): string {
   const pathLike = keepPageUuids || value.startsWith('/')
   return value
@@ -343,7 +355,7 @@ export function redactPathSegments(value: string, keepPageUuids = false): string
       if (keepPageUuids && plain.length === 36 && UUID_IN_PATH.test(plain)) return part
       if (isIP(plain.replace(/^\[|\]$/g, ''))) return PII_REDACTED
       const sensitive = pathLike
-        ? looksLikePathToken(plain) || redactExplicitPatterns(plain) !== plain
+        ? looksLikePathToken(plain) || pathSegmentHasSecret(plain)
         : containsSensitiveText(plain)
       return sensitive ? PII_REDACTED : part
     })
