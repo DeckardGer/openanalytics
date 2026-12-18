@@ -1407,8 +1407,27 @@ it.each([
 })
 
 const bookmark = '/bookmarks/3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77'
-it.each([
+it.each<[string, string]>([
   [bookmark, bookmark],
+  ...[
+    '/blog/2026-07-20-summer-update',
+    '/blog/upgrading-to-node-24-in-production',
+    '/docs/migrate-from-ga4-to-openanalytics',
+    '/releases/openanalytics-v0.18.0-release',
+    '/products/iphone-16-pro-max-256gb-black',
+    '/blog/best-read-it-later-apps-in-2026',
+    '/docs/release_notes_for_openanalytics_2026',
+    '/docs/release.notes.for.openanalytics.2026',
+    '/blog/How-To-Upgrade-Node-24-In-Production',
+  ].map((slug): [string, string] => [slug, slug]),
+  ['/reset/AbC123xyZ8GqT2VnP9wL6kRs4cdEf7jMo0HUi5aB', '/reset/[redacted]'],
+  ['/verify/a1x2b3m4k5p6n7v8r9z0', '/verify/[redacted]'],
+  ['/reset/PaKsQnWw_RmEhTz-XYpCuBvVg', '/reset/[redacted]'],
+  ['/reset/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhIn0.signature', '/reset/[redacted]'],
+  ['/reset/deadbeefcafebabeabcdefabcdefabcd', '/reset/[redacted]'],
+  ['/reset/oa_' + bookmark.split('/')[2], '/reset/[redacted]'],
+  ['/reset/sk_synthetic_key', '/reset/[redacted]'],
+  ['/phone/123-456-789', '/phone/[redacted]'],
   ['/u/jane@example.com', '/u/[redacted]'],
   ['/u/jane%40example.com', '/u/[redacted]'],
   ['/reset/abc123def456ghi789jkl012mno345', '/reset/[redacted]'],
@@ -1436,6 +1455,18 @@ it.each([
     'example.org',
   )
   expect(imported.events[0]?.path).toBe(expected)
+})
+
+it('keeps slugs in path-shaped import labels without exempting opaque labels or query values', () => {
+  const slug = 'best-read-it-later-apps-in-2026'
+  const visitor = timeline(profile, {}, start, end, 'example.org')
+  expect(
+    historyVisitor.parse({ ...visitor, campaign: '/blog/' + slug, source: slug }),
+  ).toMatchObject({
+    campaign: '/blog/' + slug,
+    source: '[redacted]',
+  })
+  expect(sanitizeUrl('https://example.org/?q=' + slug)?.query['q']).toBe('[redacted]')
 })
 
 it('rebuilds converted paths and the ZIP offline from private profiles, failing closed on incomplete caches', async () => {

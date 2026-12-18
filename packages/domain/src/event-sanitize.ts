@@ -227,6 +227,10 @@ export function redactSensitiveText(value: string, options: RedactOptions = {}):
   // written in the 8-4-4-4-12 shape, so no explicit rule has anything to find.
   if (options.allowOpaqueId === true && OPAQUE_UUID_PATTERN.test(value)) return value
 
+  return redactExplicitPatterns(value)
+}
+
+function redactExplicitPatterns(value: string): string {
   let out = value.replace(EMAIL_PATTERN, PII_REDACTED)
   for (const pattern of TOKEN_PATTERNS) out = out.replace(pattern, PII_REDACTED)
   return redactDigitRuns(out)
@@ -278,13 +282,39 @@ export interface SanitizedUrl {
 // Inspect decoded segments, but preserve the original escaping and separators.
 // Only a complete UUID in a page path is public by shape. In particular the
 // tracker's oa_ checkout reference and non-path labels get no exemption.
-const PAGE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const UUID_IN_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+
+// Dates, versions and product numbers are common in slugs. Count switches
+// between case and digits *within* words, never across slug separators.
+function looksLikePathToken(value: string): boolean {
+  if (UUID_IN_PATH.test(value) || /[a-f0-9]{32}/i.test(value)) return true
+  for (const [run] of value.matchAll(/[A-Za-z0-9_+/-]{20,}={0,2}/g)) {
+    if (/[+/=]/.test(run)) return true
+    let switches = 0
+    for (const [word] of run.matchAll(/[A-Za-z0-9]+/g)) {
+      if (/^[A-Z][a-z]+$/.test(word)) continue
+      const changes = (word.match(/[a-z]+|[A-Z]+|[0-9]+/g)?.length ?? 1) - 1
+      if (
+        word.length >= 20 &&
+        /[a-z]/i.test(word) &&
+        /[0-9]/.test(word) &&
+        (changes >= 3 || new Set(word).size >= 12)
+      )
+        return true
+      switches += changes
+    }
+    // Base64url can contain short chunks and no digits at all.
+    if (switches >= 6) return true
+  }
+  return false
+}
 
 export function redactPathSegments(value: string, keepPageUuids = false): string {
+  const pathLike = keepPageUuids || value.startsWith('/')
   return value
     .split('/')
     .map((part) => {
-      if (!part || (keepPageUuids && PAGE_UUID.test(part))) return part
+      if (!part) return part
       let plain = part
       try {
         plain = decodeURIComponent(part)
@@ -294,9 +324,12 @@ export function redactPathSegments(value: string, keepPageUuids = false): string
           String.fromCharCode(parseInt(hex, 16)),
         )
       }
-      return isIP(plain.replace(/^\[|\]$/g, '')) || containsSensitiveText(plain)
-        ? PII_REDACTED
-        : part
+      if (keepPageUuids && plain.length === 36 && UUID_IN_PATH.test(plain)) return part
+      if (isIP(plain.replace(/^\[|\]$/g, ''))) return PII_REDACTED
+      const sensitive = pathLike
+        ? looksLikePathToken(plain) || redactExplicitPatterns(plain) !== plain
+        : containsSensitiveText(plain)
+      return sensitive ? PII_REDACTED : part
     })
     .join('/')
 }

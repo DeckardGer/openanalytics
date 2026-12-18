@@ -779,10 +779,11 @@ filter. To correct referrers in existing history, stage the original ZIP
 as a new run, review it and publish. A new export is unnecessary for
 referrer changes alone.
 
-**Rebuild a cached timeline offline.** To recover UUID paths that an earlier
-export replaced with `[redacted]`, build the updated checkout and repeat
-the original command with `--rebuild-offline`. Keep the original domain,
-dates, directory, website ID (if supplied) and conversion choices.
+**Rebuild a cached timeline offline.** To recover UUID paths or ordinary
+slugs that an earlier export replaced with `[redacted]`, build the updated
+checkout and repeat the original command with `--rebuild-offline`. Keep the
+original domain, dates, directory, website ID (if supplied) and conversion
+choices.
 To include crawler history, keep `--crawlers` as well. Each day needs its
 cached `crawlers-YYYY-MM-DD.json` file. Fetch missing days first by running
 the export with `--crawlers` online.
@@ -1358,7 +1359,9 @@ browser. Linux, a search referrer and a visit without clicks are all allowed.
 **Path privacy.** Browser events, server events, crawler hits and DataFast
 timelines replace email addresses, IP addresses and credential-like path
 segments with `[redacted]`. A complete hexadecimal UUID in 8-4-4-4-12 form
-is preserved. The collector applies the rule to both the stored page URL
+is preserved. Ordinary slugs such as `/blog/2026-07-20-summer-update`
+stay visible. Long token-like strings and UUIDs with extra text are
+redacted. The collector applies the rule to both the stored page URL
 and its path. The change affects newly ingested data and imports staged
 after upgrade. Previously stored live URLs are unchanged.
 

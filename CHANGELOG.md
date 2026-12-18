@@ -25,7 +25,7 @@ Releases before 0.6.0 have their notes on the
    grains using paid charges and replays attribution in batches. Allow
    this to finish before comparing totals.
 4. To add DataFast crawler history, repeat the timeline export with
-   `--crawlers`. To recover previously redacted visitor UUID paths, rerun
+   `--crawlers`. To recover redacted visitor UUID paths or slugs, rerun
    with `--rebuild-offline` using the original options and private raw
    profiles. Keep `--crawlers` for a combined ZIP once all crawler days
    are cached. For referrer corrections alone, reuse the existing ZIP.
@@ -35,7 +35,8 @@ Releases before 0.6.0 have their notes on the
 
 - **Privacy fix.** Browser events, server events and crawler hits redact email
   addresses and credential-like path segments before storage. DataFast
-  timelines use the same rule. Canonical UUID segments remain visible.
+  timelines use the same rule. Canonical UUIDs and ordinary slugs containing
+  dates, versions or product numbers remain visible.
   Existing live data is unchanged.
 
 ### Added
@@ -47,7 +48,7 @@ Releases before 0.6.0 have their notes on the
   be reused. Charts use days across the cutover. Error counts by crawler or
   verification are proportional estimates.
 - DataFast timeline exports support `--rebuild-offline` to recover UUID paths
-  from private raw profiles and rebuild the ZIP without network access.
+  and slugs from private raw profiles and rebuild the ZIP without network access.
 
 ### Changed
 
