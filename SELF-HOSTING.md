@@ -729,6 +729,12 @@ to include these fields without fetching profiles again. Older cache entries
 without a profile file contribute neither field. Delete private copies,
 including the ZIP, when you finish checking the import.
 
+DataFast traffic and payment sources use the same host as live tracking.
+For example, `www.google.com` and `google.com` share one Sources row and
+filter. To correct referrers in existing history, stage the original ZIP
+as a new run, review it and publish. A new export is unnecessary for
+referrer changes alone.
+
 **Rebuild a cached timeline offline.** To recover UUID paths that an earlier
 export replaced with `[redacted]`, build the updated checkout and repeat
 the original command with `--rebuild-offline`. Keep the original domain,
@@ -1305,10 +1311,12 @@ UTM fields still apply.
 - Polar uses `polar.sh`, `buy.polar.sh` and `sandbox.polar.sh`.
 - Stripe uses `checkout.stripe.com`, `buy.stripe.com`, `billing.stripe.com`,
   `invoice.stripe.com` and `connect.stripe.com`.
-- Google sign-in uses `accounts.google.com`.
+- Google sign-in uses `accounts.google.com` and the corresponding country
+  hosts, including `accounts.google.mk`, `accounts.google.co.uk` and
+  `accounts.google.com.au`.
 
-The list matches exact canonical hosts. Other hosts such as `google.com`
-and `github.com` remain eligible. Stored live events, sessions and rollups
+The list matches exact canonical hosts. Other hosts such as `google.com`,
+`accounts.google.evil.com` and `github.com` remain eligible. Stored live events, sessions and rollups
 keep their existing referrers. No rebuild is needed.
 
 `oa.js` is built once per `up` by the `tracker-build` container into a volume

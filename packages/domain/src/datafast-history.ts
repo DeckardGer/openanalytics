@@ -53,13 +53,14 @@ const sourceFields = {
   ref: label,
 }
 
-function withoutRedirect<T extends { referrer: string; ref: string }>(row: T): T {
-  return isRedirectReferrer(canonicalReferrerHost(row.referrer))
-    ? { ...row, referrer: '', ref: '' }
-    : row
+function normalizeAcquisition<T extends { referrer: string; ref: string }>(row: T): T {
+  // Both the exporter and worker parse this schema, including the payer's
+  // own acquisition and headers in older archives.
+  const referrer = canonicalReferrerHost(row.referrer)
+  return isRedirectReferrer(referrer) ? { ...row, referrer: '', ref: '' } : { ...row, referrer }
 }
 
-export const historyPaymentSource = z.strictObject(sourceFields).transform(withoutRedirect)
+export const historyPaymentSource = z.strictObject(sourceFields).transform(normalizeAcquisition)
 
 export const historyVisitor = z
   .strictObject({
@@ -78,5 +79,5 @@ export const historyVisitor = z
     paymentSource: historyPaymentSource.optional(),
     events: z.array(event).max(100000),
   })
-  .transform(withoutRedirect)
+  .transform(normalizeAcquisition)
 export type HistoryVisitor = z.infer<typeof historyVisitor>

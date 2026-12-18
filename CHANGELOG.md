@@ -22,6 +22,14 @@ Releases before 0.6.0 have their notes on the
 - DataFast timeline exports support `--rebuild-offline` to recover UUID paths
   from private raw profiles and rebuild the ZIP without network access.
 
+### Fixed
+
+- DataFast exports and staging use live referrer hosts for visits and payment
+  sources. Re-stage an existing ZIP to merge `www.` variants in Sources.
+- Live and imported traffic treat Google Accounts country domains as sign-in
+  returns. Checkout exclusions still match only the listed Stripe and Polar
+  hosts.
+
 ### Changed
 
 - Revenue now counts only paid charges across visitor and site reports,

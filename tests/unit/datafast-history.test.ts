@@ -12,6 +12,8 @@ import {
   historySql,
 } from '../../apps/query-gateway/src/history.ts'
 import {
+  classifyChannel,
+  resolveReferrer,
   sanitizeUrl,
   historyReadPolicy,
   historyVisitor,
@@ -170,6 +172,8 @@ const paymentSource = {
 it.each([
   ['legacy archive', undefined, 'x.com', 'social'],
   ['payment search', paymentSource, 'google.com', 'search'],
+  ['legacy www', { ...direct, referrer: 'WWW.Bing.com.:443' }, 'bing.com', ''],
+  ['country login', { ...direct, referrer: 'accounts.google.co.uk', ref: 'bing' }, '', ''],
   ['explicit direct', direct, '', ''],
   ['checkout', { ...direct, referrer: 'polar.sh', ref: 'google' }, '', ''],
   [
@@ -203,7 +207,7 @@ it.each([
     ]
     const lines = [
       { version: 1, zone: 'Australia/Perth', from: '2025-01-01', cutover: '2025-03-01' },
-      { ...header, payments, paymentSource: acquisition },
+      { ...header, referrer: 'www.x.com', payments, paymentSource: acquisition },
       ...events,
       { ...header, id: 'b'.repeat(64), payments: [payment] },
       ...events,
@@ -847,7 +851,14 @@ it('keeps each fetched profile whole beside its cache, outside the archive', asy
 })
 
 it('drops checkout and sign-in redirects from new and cached acquisitions, including ref tags', () => {
-  for (const host of ['polar.sh', 'accounts.google.com', 'checkout.stripe.com']) {
+  for (const host of [
+    'polar.sh',
+    'accounts.google.com',
+    'accounts.google.mk',
+    'accounts.google.co.uk',
+    'accounts.google.com.au',
+    'checkout.stripe.com',
+  ]) {
     const row = timeline(
       profile,
       { referrer: 'https://' + host + '/return', ref: 'reddit' },
@@ -996,7 +1007,7 @@ it('rebuilds converted paths and the ZIP offline from private profiles, failing 
       zone: 'Australia/Perth',
     })
     save('discovery', [[visitorId, { referrer: 'Google' }]])
-    save('payment-sources', [[visitorId, { referrer: 'Bing' }]])
+    save('payment-sources', [[visitorId, { referrer: 'https://www.bing.com/search' }]])
     const cached = timeline(profile, {}, start, end, opts.domain)
     cached.events[0]!.path = '/bookmarks/[redacted]'
     save(digest, cached)
@@ -1029,3 +1040,21 @@ it('rebuilds converted paths and the ZIP offline from private profiles, failing 
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+it.each(['WWW.Google.com.:443', 'www.bing.com', 'accounts.google.evil.com'])(
+  'uses the live source key and channel for %s at export and when staging an old archive',
+  (host) => {
+    const url = 'https://' + host + '/search'
+    const live = resolveReferrer(url, { siteDomains: ['example.org'] })
+    const row = timeline(profile, { referrer: url }, start, end, 'example.org')
+    expect(row.referrer).toBe(live.domain)
+    const old = historyVisitor.parse({ ...row, referrer: host })
+    const staged = reconstruct(old, 'site', 'run', key)
+    for (const fact of [...staged.events, ...staged.sessions]) {
+      expect(fact.referrer_domain).toBe(live.domain)
+      const channel = (referrerDomain: string) =>
+        classifyChannel({ referrerDomain, utmSource: '', utmMedium: '' })
+      expect(channel(fact.referrer_domain)).toBe(channel(live.domain!))
+    }
+  },
+)
