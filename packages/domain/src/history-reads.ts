@@ -30,6 +30,10 @@ const range = new Set([
   'visitor_profile',
   'visitor_timeline',
   'sites_all_time',
+  ...grains(
+    ['crawler'],
+    ['summary', 'timeseries_hour', 'timeseries_day', 'pages', 'page_companies'],
+  ),
   'ai_referral_landings',
 ])
 const lookback = new Set([
@@ -83,10 +87,6 @@ const live = new Set([
     ['pages', 'sources', 'geography', 'devices', 'browsers', 'os', 'custom_events'],
   ),
   ...grains(['search_console'], ['totals', 'query', 'page', 'country', 'device', 'page_queries']),
-  ...grains(
-    ['crawler'],
-    ['summary', 'timeseries_hour', 'timeseries_day', 'pages', 'page_companies'],
-  ),
   'freshness',
 ])
 export function historyReadPolicy(operation: string) {

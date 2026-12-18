@@ -209,6 +209,7 @@ export interface ImportRunSummary {
   readonly payments_to_credit?: number
   readonly emails_to_file?: number
   readonly joined_visitors?: number
+  readonly crawler_history?: { days: number; requests: number; crawlers: number }
   /** Per report. A report the archive did not contain is simply absent, which is
    * a different statement from a report that contained zero rows. */
   readonly reports: Readonly<Record<string, ImportReportSummary>>

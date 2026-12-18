@@ -70,6 +70,14 @@ outside OpenAI's ranges is recorded as spoofed. If you would rather not send
 it, leave it out (`clientIpOf` is the only place it is read); every hit is
 then `unknown`.
 
+The card, API and MCP tools count only IP-verified requests by default
+because a user agent is easy to spoof. **See all** separates **Unknown**
+(no check available) and **Unverified** (outside the published ranges).
+Use `verdicts=all` to include both, or `verdicts=verified,unknown` for
+the previous default. Googlebot, Bingbot and Applebot count as Indexing
+even for earlier dates. Applebot-Extended controls permission to train
+on the content and makes no requests.
+
 ## Sending hits yourself
 
 Anything that can make an HTTP request can report: a log shipper, an nginx

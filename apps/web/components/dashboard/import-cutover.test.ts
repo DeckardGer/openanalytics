@@ -134,6 +134,7 @@ it("shows reconstructed events and locks the export midnight for DataFast histor
       summary: {
         ...history.summary!,
         joined_visitors: 17,
+        crawler_history: { days: 31, requests: 593, crawlers: 24 },
         source_timezone: "Australia/Perth",
         reports: { events: { rows: 100, chunks: 1 }, sessions: { rows: 25, chunks: 1 } },
       },
@@ -142,6 +143,10 @@ it("shows reconstructed events and locks the export midnight for DataFast histor
   expect(html).toContain("Reconstructed sessions");
   expect(html).toContain("DataFast visitors joined");
   expect(html).toContain("17");
+  expect(html).toContain("Crawler days");
+  expect(html).toContain("Crawler requests");
+  expect(html).toContain("593");
+  expect(html).toContain("Distinct crawlers");
   expect(html).toContain("Australia/Perth");
   expect(html).not.toContain('id="cutover"');
   expect(html).not.toContain("Visitor counts add across days");

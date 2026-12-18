@@ -9528,7 +9528,7 @@ const searchConsoleOperations: readonly QueryOperation[] = [
 // ---------------------------------------------------------------------------
 // AI crawler hits (ClickHouse migration 0033).
 //
-// Every operation but the last reads `crawler_hits_15m` and nothing else: the
+// Live hits come from `crawler_hits_15m`. History adds day counts. The
 // rollup is exactly additive (one `sum`, no uniq state), so a range total is a
 // plain sum over quarter-hour buckets and no raw read is ever needed. None of
 // them touches a visitor table, and the visitor operations above never touch
@@ -9537,7 +9537,7 @@ const searchConsoleOperations: readonly QueryOperation[] = [
 // `verdicts` is required and never defaulted here. Which verdicts a number
 // includes is the difference between "GPTBot fetched this" and "something
 // calling itself GPTBot fetched this", and the api states its choice
-// (verified + unknown by default) rather than inheriting one from SQL.
+// (verified by default) rather than inheriting one from SQL.
 //
 // `purpose` and `crawler` are optional filters spelled as "empty means all",
 // because the statement is a constant: one SQL per operation, two bound
@@ -9588,7 +9588,10 @@ const CRAWLER_RANGE_FILTER = [
   '  AND t.verdict IN {verdicts:Array(String)}',
 ].join('\n')
 
-const CRAWLER_PURPOSE_FILTER = "  AND ({purpose:String} = '' OR t.purpose = {purpose:String})"
+// The rollup retains keys but not directory versions. Correct these two
+// version-one classifications everywhere, including filtered page reads.
+const CRAWLER_PURPOSE = "if(t.crawler IN ('googlebot','bingbot'), 'index', t.purpose)"
+const CRAWLER_PURPOSE_FILTER = `  AND ({purpose:String} = '' OR ${CRAWLER_PURPOSE} = {purpose:String})`
 const CRAWLER_CRAWLER_FILTER = "  AND ({crawler:String} = '' OR t.crawler = {crawler:String})"
 
 const crawlerPurposeParam = z.enum(CRAWLER_PURPOSE_VALUES).optional()
@@ -9615,7 +9618,8 @@ const crawlerSummaryOperation = defineOperation({
     'SELECT',
     '  t.crawler AS crawler,',
     '  t.company AS company,',
-    '  t.purpose AS purpose,',
+    `  ${CRAWLER_PURPOSE} AS purpose,`,
+    "  '' AS crawler_name,",
     '  t.verdict AS verdict,',
     '  t.status_class AS status_class,',
     '  sum(t.hits) AS hits',

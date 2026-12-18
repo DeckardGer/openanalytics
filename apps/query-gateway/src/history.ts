@@ -36,6 +36,13 @@ const facts = partition(
   sessionColumns,
   `SELECT ${sessionColumns} FROM ${sessions}`,
 )
+const crawlerColumns = 'site_id,bucket_start,crawler,company,purpose,verdict,status_class,path,hits'
+const crawlerHits = partition(
+  'crawler_hits_15m',
+  'bucket_start',
+  crawlerColumns + ", '' AS crawler_name",
+  `SELECT ${crawlerColumns},crawler_name FROM history_crawler_hits WHERE ${generation} AND bucket_start < ${boundary}`,
+)
 const firstSeen = partition(
   'visitor_first_seen',
   'session_start',
@@ -111,10 +118,14 @@ const cards = `(SELECT site_id,bucket_start,events,event_type,visitors
 export function historySql(sql: string): string {
   if (sql.includes('{site_ids:Array(UUID)}'))
     return sql.replaceAll('FROM metrics_1d', 'FROM ' + cards)
+  if (sql.includes('FROM crawler_hits_15m'))
+    sql = sql.replace("'' AS crawler_name", 'max(t.crawler_name) AS crawler_name')
   if (sql.includes('FROM session_rollups_1d'))
     sql = sql.replace('cur.bucket_start AS bucket', 'toStartOfDay(cur.bucket_start) AS bucket')
   return sql.replace(/\bFROM\s+(\w+)\b/g, (match: string, table: string) => {
     switch (table) {
+      case 'crawler_hits_15m':
+        return 'FROM ' + crawlerHits.traffic
       case 'events_raw':
         return 'FROM ' + raw.traffic
       case 'session_facts_versions':

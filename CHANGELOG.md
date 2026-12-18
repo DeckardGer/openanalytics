@@ -17,7 +17,21 @@ and SELECT plus ALTER DELETE for maintenance on `history_crawler_hits`.
 Upgrade all services before importing. Older workers retry site deletions
 until upgraded to deletion vocabulary 6.
 
+### Added
+
+- Add `--crawlers` to a DataFast visitor timeline export to include daily
+  requests by path, crawler and verification. The same review, publication
+  and rollback cover both histories. Existing visitor caches can be reused.
+  Charts use days across the cutover. Error counts by crawler or verification
+  are proportional estimates.
+
 ### Changed
+
+- The AI crawlers card, read API and MCP tools count IP-verified hits by
+  default. See all offers Unknown and Unverified separately. API clients
+  that need the old totals can pass `verdicts=verified,unknown`.
+- Googlebot and Bingbot now count under Indexing, including existing hits.
+  Applebot remains under Indexing even when DataFast labels it Training.
 
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.

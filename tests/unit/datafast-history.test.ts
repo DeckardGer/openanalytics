@@ -603,7 +603,7 @@ it('classifies every registry operation and covers every traffic reference withi
   // Count table tokens independently of the compiler's FROM matcher. This
   // catches a JOIN, quoted name or formatting change even in a nested read.
   const table =
-    /\b(?:events_raw|session_facts_versions|visitor_first_seen|(?:metrics|pages|sources|geography|devices|custom_events|custom_event_samples|custom_event_properties|session_rollups)_(?:1m|15m|1d))\b/gi
+    /\b(?:crawler_hits_15m|events_raw|session_facts_versions|visitor_first_seen|(?:metrics|pages|sources|geography|devices|custom_events|custom_event_samples|custom_event_properties|session_rollups)_(?:1m|15m|1d))\b/gi
   for (const [id, op] of QUERY_OPERATIONS) {
     const policy = historyReadPolicy(id)
     expect(policy, id).toBeDefined()
@@ -649,7 +649,7 @@ it('classifies every registry operation and covers every traffic reference withi
         id,
       ).toBe(true)
     expect(plan.match(/\{history_cutover:String\}/g)?.length, id).toBe(
-      refs.length + (plan.match(/FROM history_(events|sessions)/g)?.length ?? 0),
+      refs.length + (plan.match(/FROM history_(events|sessions|crawler_hits)/g)?.length ?? 0),
     )
     if (id === 'analytics.sessions_finalized_day')
       expect(sql).toContain('toStartOfDay(cur.bucket_start) AS bucket')
@@ -929,6 +929,118 @@ it('caches the payment search separately and upgrades a v1 cache with only that 
     expect(calls).toEqual(search)
     expect(await run()).toMatchObject({ paymentSource })
     expect(calls).toHaveLength(0)
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('adds daily crawlers to a visitor cache, checking every cursor and day before atomically resuming', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  const opts = {
+    domain: 'example.org',
+    from: '2025-01-01',
+    cutover: '2025-01-03',
+    token: 'dft_synthetic',
+    websiteId: 'site',
+    directory,
+  }
+  const pause = async () => {}
+  const result = (data: unknown, pagination: unknown = { total: 1, offset: 0 }) =>
+    Response.json({ status: 'success', data, pagination })
+  vi.stubGlobal('fetch', async (url: URL) => {
+    if (url.pathname.endsWith('/metadata'))
+      return result([{ domain: opts.domain, timezone: 'Australia/Perth' }])
+    if (url.pathname.endsWith('/goals')) return result([], { total: 0, offset: 0 })
+    if (url.pathname.endsWith('/visitors')) return result([{ visitorId }])
+    return result(profile)
+  })
+  try {
+    const zip = await exportHistory(opts, pause)
+    const original = readFileSync(zip)
+    const cached = join(
+      directory,
+      createHash('sha256').update(visitorId).digest('hex') + '.profile.json',
+    )
+    const modified = statSync(cached).mtimeMs
+    const calls: string[] = []
+    let problem = 'cursor'
+    vi.stubGlobal('fetch', async (url: URL) => {
+      const q = url.searchParams
+      const date = q.get('startAt')!
+      const first = date === opts.from
+      const offset = Number(q.get('offset'))
+      calls.push(date + ' ' + url.pathname.split('/').at(-1) + ' ' + offset)
+      if (
+        q.get('websiteId') !== 'site' ||
+        q.get('timezone') !== 'Australia/Perth' ||
+        q.get('interval') !== 'day' ||
+        q.get('endAt') !== date
+      )
+        return new Response('', { status: 400 })
+      if (url.pathname.endsWith('/bot-traffic')) {
+        const requestCount = first ? 101 : problem === 'sum' ? 5 : 1
+        return result([
+          {
+            domain: opts.domain,
+            websiteId: 'site',
+            totalRequests: requestCount,
+            ipVerifiedRequests: problem === 'verified' ? 1 : requestCount,
+            userAgentOnlyRequests: problem === 'verified' ? requestCount - 1 : 0,
+            timeseries: [{ date, requestCount }],
+          },
+        ])
+      }
+      const more = first && !offset
+      const data = Array.from({ length: more ? 100 : 1 }, (_, i) => ({
+        id: 'example.org::/' + (problem === 'duplicate' ? i : i + offset),
+        path: '/' + (i + offset) + '?private=secret',
+        hostname: opts.domain,
+        requestCount: 1,
+        statusCodes: [{ statusCode: 200, requestCount: 1 }],
+        crawlers: [
+          {
+            id: 'OpenAI::ChatGPT-User::answer_fetch',
+            company: 'OpenAI',
+            userAgent: 'ChatGPT-User',
+            category: 'answer_fetch',
+            requestCount: 1,
+            ipVerifiedRequests: 1,
+            userAgentOnlyRequests: 0,
+          },
+        ],
+      }))
+      return result(data, {
+        offset,
+        limit: 100,
+        hasMore: more,
+        nextOffset: more ? (problem === 'cursor' ? 99 : 100) : null,
+        ...(problem === 'total' ? { total: offset ? 102 : 101 } : {}),
+      })
+    })
+    const run = () => exportHistory({ ...opts, crawlers: true }, pause)
+    await expect(run()).rejects.toThrow(/pagination/)
+    problem = 'total'
+    await expect(run()).rejects.toThrow(/pagination/)
+    problem = 'duplicate'
+    await expect(run()).rejects.toThrow(/Duplicate/)
+    problem = 'verified'
+    await expect(run()).rejects.toThrow(/verification/)
+    problem = 'sum'
+    await expect(run()).rejects.toThrow(/expected 5, received 1/)
+    expect(readFileSync(zip)).toEqual(original)
+    expect(calls).toContain('2025-01-01 pages 100')
+    calls.length = 0
+    problem = ''
+    await run()
+    await run()
+    expect(calls).toEqual(['2025-01-02 bot-traffic 0', '2025-01-02 pages 0'])
+    expect(statSync(cached).mtimeMs).toBe(modified)
+    const text = execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+    expect(text).not.toContain('?private')
+    expect(text.match(/ChatGPT-User/g)).toHaveLength(102)
+    expect(text).toContain('"statusCode":200')
+    expect(text).toContain('"crawlerDay":"2025-01-02"')
   } finally {
     vi.unstubAllGlobals()
     rmSync(directory, { recursive: true, force: true })

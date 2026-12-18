@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { createClient } from '@clickhouse/client'
 import {
   createClickhouseMaintenance,
+  createImportedAggregatesWriter,
   createEventsIngest,
   migrateClickHouse,
   toCrawlerHitRow,
@@ -20,7 +21,9 @@ import {
 import type { AnalyticsGateway } from '../../apps/api/src/gateway-client.ts'
 import { createHttpClickHouseReader } from '../../apps/query-gateway/src/clickhouse-http.ts'
 import type { QueryParameterValue } from '../../apps/query-gateway/src/clickhouse.ts'
-import { findOperation } from '../../apps/query-gateway/src/operations.ts'
+import { timeline } from '../../scripts/datafast-history.ts'
+import { stageHistory } from '../../apps/worker/src/imports/history.ts'
+import { findOperation, historyPlan } from '../../apps/query-gateway/src/operations.ts'
 
 /**
  * AI crawler hits against a real ClickHouse (migration 0033).
@@ -84,14 +87,16 @@ describeIfClickHouse('AI crawler hits (ClickHouse 0033)', () => {
   })
 
   /** A gateway that runs the registered operation against this database. */
-  const gateway: AnalyticsGateway = {
-    async query<TRow>(operationId: string, params: Record<string, unknown>) {
+  const historyQuery = (run?: string): AnalyticsGateway['query'] =>
+    async function query<TRow>(operationId: string, params: Record<string, unknown>) {
       const operation = findOperation(operationId)
       if (!operation) throw new Error(`no such operation ${operationId}`)
       const parameters = operation.bindParams(params) as Record<string, QueryParameterValue>
       const result = await reader.query({
-        sql: operation.sql,
-        parameters,
+        sql: run ? historyPlan(operationId)! : operation.sql,
+        parameters: run
+          ? { ...parameters, history_run: run, history_cutover: '2024-01-31 16:00:00.000' }
+          : parameters,
         signal: new AbortController().signal,
         queryId: randomUUID(),
         settings: { max_execution_time: 20 },
@@ -102,8 +107,8 @@ describeIfClickHouse('AI crawler hits (ClickHouse 0033)', () => {
         rows,
         meta: { row_count: rows.length, truncated: false, elapsed_ms: 0, cached: false },
       }
-    },
-  }
+    }
+  const gateway: AnalyticsGateway = { query: historyQuery() }
 
   const scalar = async (query: string): Promise<number> => {
     const resultSet = await client.query({ query, format: 'JSONEachRow' })
@@ -566,4 +571,147 @@ describeIfClickHouse('AI crawler hits (ClickHouse 0033)', () => {
       await maintenance.close()
     }
   }, 120_000)
+  it('stages one crawler generation and cuts over at Perth midnight without multiplying counts', async () => {
+    const siteId = randomUUID()
+    const runId = randomUUID()
+    const writer = createImportedAggregatesWriter({
+      url,
+      username: USERNAME,
+      password: PASSWORD,
+      database,
+    })
+    const range = { version: 2, zone: 'Australia/Perth', from: '2024-01-31', cutover: '2024-02-01' }
+    const at = Date.parse('2024-01-31T04:00Z')
+    const { events, ...header } = timeline(
+      {
+        visitorId: 'one',
+        identity: {},
+        activity: {
+          pageViewCount: 1,
+          visitedPages: [{ url: '/page', timestamp: new Date(at).toISOString() }],
+          completedGoals: [],
+        },
+      },
+      {},
+      at,
+      at + 1,
+      'example.org',
+    )
+    const day = { crawlerDay: range.from, requestCount: 10 }
+    const page = {
+      path: '/pricing?private=query',
+      requestCount: 10,
+      statusCodes: [{ statusCode: 404, requestCount: 10 }],
+      crawlers: [
+        {
+          company: 'Microsoft',
+          userAgent: 'Bingbot',
+          category: 'search_index',
+          requestCount: 7,
+          ipVerifiedRequests: 6,
+          userAgentOnlyRequests: 1,
+        },
+        {
+          company: 'Example',
+          userAgent: 'NewBot',
+          category: 'answer_fetch',
+          requestCount: 3,
+          ipVerifiedRequests: 2,
+          userAgentOnlyRequests: 1,
+        },
+      ],
+    }
+    const stage = (frames: unknown[], progress = {}) =>
+      stageHistory({
+        siteId,
+        runId,
+        writer,
+        aliases: new Map(),
+        cutover: range.cutover,
+        timezone: range.zone,
+        progress,
+        chunkBytes: 1,
+        lines: (async function* () {
+          for (const frame of [range, header, ...events, ...frames, { events: 1 }])
+            yield JSON.stringify(frame)
+        })(),
+        job: {
+          resources: { historyKey: { secret: 'synthetic', keyVersion: 1 } },
+          extendLease: async () => true,
+          db: { execute: async () => {} },
+        } as unknown as Parameters<typeof stageHistory>[0]['job'],
+      })
+    try {
+      const summary = await stage([day, page])
+      expect(summary?.crawler_history).toEqual({ days: 1, requests: 10, crawlers: 2 })
+      expect(summary?.reports['crawlers']).toEqual({ rows: 4, chunks: 1 })
+      expect(JSON.stringify(summary)).not.toContain('/pricing')
+      const progress = { events: 1, sessions: 1, crawlers: 1 }
+      expect(await stage([day, page], progress)).toEqual(summary)
+      for (const frames of [
+        [],
+        [day],
+        [day, page, day, page],
+        [{ ...day, crawlerDay: range.cutover }, page],
+      ])
+        await expect(stage(frames, progress)).rejects.toThrow('Invalid DataFast history')
+      const live = {
+        site_id: siteId,
+        crawler: 'bingbot',
+        company: 'microsoft',
+        purpose: 'other',
+      } as const
+      await ingest.insertCrawlerHits(
+        rows(
+          [
+            hit({ ...live, occurred_at: '2024-01-31T15:59:00.000Z' }),
+            hit({ ...live, occurred_at: '2024-01-31T16:00:00.000Z' }),
+          ],
+          runId,
+        ),
+        { token: runId },
+      )
+      const req = {
+        ...request(),
+        siteId,
+        timezone: range.zone,
+        from: '2024-01-30T16:00:00.000Z',
+        to: '2024-02-01T16:00:00.000Z',
+      }
+      expect((await readCrawlers(gateway, req)).totals.by_purpose.index).toBe(2)
+      const published = { ...gateway, query: historyQuery(runId) }
+      const report = await readCrawlers(published, req)
+      expect(report.totals).toMatchObject({
+        hits: 11,
+        by_purpose: { index: 8, answer: 3 },
+        by_verdict: { verified: 9, unknown: 2 },
+      })
+      expect(report.crawlers.find((c) => c.token === 'NewBot')).toMatchObject({
+        hits: 3,
+        company_name: 'Example',
+      })
+      expect(
+        (await readCrawlerPages(published, { ...req, purpose: 'index', limit: 10 })).items,
+      ).toEqual([{ path: '/pricing', hits: 8, crawlers: 1, error_hits: 7 }])
+      expect(
+        (await readCrawlerReferrals(published, { ...req, limit: 10 })).companies.find(
+          (c) => c.company === 'microsoft',
+        )?.crawler_hits,
+      ).toBe(8)
+      expect(
+        (await readCrawlers({ ...gateway, query: historyQuery(randomUUID()) }, req)).totals.hits,
+      ).toBe(1)
+      const daily = await published.query('analytics.crawler_timeseries_day', {
+        site_id: siteId,
+        from: req.from,
+        to: req.to,
+        timezone: req.timezone,
+        verdicts: ['verified'],
+      })
+      expect(daily.rows.map((r) => Number(r['hits']))).toEqual([6, 2, 1])
+      expect((await readCrawlers(gateway, req)).totals.hits).toBe(2)
+    } finally {
+      await writer.close()
+    }
+  })
 })

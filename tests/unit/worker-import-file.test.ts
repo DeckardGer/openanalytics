@@ -34,6 +34,7 @@ describe('server import', () => {
             warnings: [],
             emails_to_file: 1,
             payments_to_credit: 2,
+            crawler_history: { days: 31, requests: 76, crawlers: 4 },
           },
         },
         id,
@@ -41,6 +42,7 @@ describe('server import', () => {
       const output = log.mock.calls.flat().join(' ')
       expect(output).toContain('emails to file 1')
       expect(output).toContain('payments to credit 2')
+      expect(output).toContain('76 requests from 4 crawlers across 31 days')
       expect(output).not.toContain(id)
       expect(output).not.toContain('private-run')
     } finally {

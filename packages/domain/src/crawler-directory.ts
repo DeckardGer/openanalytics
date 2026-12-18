@@ -20,8 +20,8 @@ import { canonicalReferrerHost } from './referrer.ts'
  * - `index` — crawling to build a search or retrieval index an AI product
  *   answers from and links out of.
  * - `train` — crawling that may feed model training.
- * - `other` — documented fetchers that are none of the three: classic search
- *   crawlers, link previews, ad validation.
+ * - `other` — documented fetchers that are none of the three: link previews
+ *   and ad validation.
  *
  * ## Every entry is grounded in the vendor's own documentation
  *
@@ -49,13 +49,13 @@ import { canonicalReferrerHost } from './referrer.ts'
  * ## Changing this file
  *
  * `key` is stored in ClickHouse and is permanent: rename the product, never
- * the key. A purpose change applies to hits accepted after the deploy, because
- * the purpose is stamped at ingest (the rollup groups by it); bump
+ * the key. The rollup groups by the purpose stamped at ingest. Any historical
+ * correction also needs an explicit gateway rule by stable key. Bump
  * `CRAWLER_DIRECTORY_VERSION` when one changes so a row says which reading it
  * was given.
  */
 
-export const CRAWLER_DIRECTORY_VERSION = 1
+export const CRAWLER_DIRECTORY_VERSION = 2
 
 export const CRAWLER_PURPOSES = ['answer', 'index', 'train', 'other'] as const
 export type CrawlerPurpose = (typeof CRAWLER_PURPOSES)[number]
@@ -519,10 +519,10 @@ export const CRAWLER_DIRECTORY: readonly CrawlerEntry[] = Object.freeze([
     pattern: /googlebot|google-inspectiontool|storebot-google/i,
     company: 'google',
     product: 'Google Search',
-    purpose: 'other',
+    purpose: 'index',
     docs: GOOGLE_COMMON_DOCS,
     ranges: ['google-common-crawlers'],
-    note: 'The classic search crawler. What Googlebot fetches also feeds AI Overviews and, unless robots.txt disallows the Google-Extended token, Gemini training; no request says which, so it is not counted under any AI purpose.',
+    note: 'Google Search indexing also supports AI Overviews. Google-Extended controls additional uses of crawled content.',
   },
 
   // --- Microsoft ------------------------------------------------------------
@@ -532,7 +532,7 @@ export const CRAWLER_DIRECTORY: readonly CrawlerEntry[] = Object.freeze([
     pattern: /bingbot/i,
     company: 'microsoft',
     product: 'Bing (and Copilot answers)',
-    purpose: 'other',
+    purpose: 'index',
     docs: 'https://www.bing.com/webmasters/help/which-crawlers-does-bing-use-8c184ec0',
     ranges: ['bingbot'],
     note: 'Copilot has no crawler of its own and answers from the Bing index. Microsoft’s crawler page needs JavaScript and could not be read when this was written; the token and the range file are the long-published ones.',

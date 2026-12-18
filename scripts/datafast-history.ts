@@ -19,6 +19,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import {
   normalizeCustomerEmail,
   historyVisitor,
+  historyCrawlerPage,
+  type HistoryCrawlerPage,
   historyPayment,
   historyPaymentSource,
   type HistoryVisitor,
@@ -155,12 +157,19 @@ interface Options {
   directory: string
   websiteId?: string | undefined
   token: string
+  crawlers?: boolean
   /** Goal names to import as conversions, so they count as goals. */
   conversions?: readonly string[] | undefined
 }
 interface Page<T> {
   data: T
-  pagination?: { total: number; offset: number; hasMore?: boolean }
+  pagination?: {
+    total?: number
+    offset: number
+    hasMore?: boolean
+    limit?: number
+    nextOffset?: number | null
+  }
 }
 export async function exportHistory(opts: Options, pause: (ms: number) => Promise<void> = sleep) {
   const { domain, from, cutover, directory, websiteId, token } = opts
@@ -198,6 +207,78 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       await pause(
         backoff(response.headers, (response.status === 429 ? 61000 : 1000) * 2 ** attempt),
       )
+    }
+  }
+  async function crawlerDay(date: string, timezone: string) {
+    const endpoint = 'analytics/bot-traffic'
+    const query = { startAt: date, endAt: date, timezone, interval: 'day' }
+    const { data } = await get<
+      {
+        websiteId: string
+        domain: string
+        totalRequests: number
+        ipVerifiedRequests: number
+        userAgentOnlyRequests: number
+        timeseries: { date: string; requestCount: number }[]
+      }[]
+    >(endpoint, query)
+    const summary = data[0]
+    const point = summary?.timeseries[0]
+    if (
+      data.length !== 1 ||
+      summary?.domain !== domain ||
+      (websiteId && summary.websiteId !== websiteId) ||
+      !Number.isSafeInteger(summary.totalRequests) ||
+      summary.totalRequests < 0 ||
+      (!(summary.totalRequests === 0 && summary.timeseries.length === 0) &&
+        (summary.timeseries.length !== 1 ||
+          point?.date !== date ||
+          point.requestCount !== summary.totalRequests))
+    )
+      throw new ExportError('Invalid DataFast crawler summary')
+    const pages: HistoryCrawlerPage[] = []
+    const ids = new Set<string>()
+    let total: number | undefined
+    for (;;) {
+      const offset = pages.length
+      const { data: rows, pagination: p } = await get<{ id: string }[]>(endpoint + '/pages', {
+        ...query,
+        limit: '100',
+        offset: String(offset),
+      })
+      const next = offset + rows.length
+      // This endpoint documents hasMore/nextOffset, unlike visitor search.
+      // If a provider version also reports total, it must agree throughout.
+      if (
+        !Array.isArray(rows) ||
+        !p ||
+        p.offset !== offset ||
+        p.limit !== 100 ||
+        rows.length > 100 ||
+        typeof p.hasMore !== 'boolean' ||
+        (p.hasMore ? rows.length !== 100 || p.nextOffset !== next : p.nextOffset !== null) ||
+        (offset > 0 && p.total !== total) ||
+        (p.total !== undefined &&
+          (!Number.isSafeInteger(p.total) || (p.hasMore ? p.total <= next : p.total !== next)))
+      )
+        throw new ExportError('Invalid DataFast crawler pagination')
+      total = p.total
+      for (const row of rows) {
+        if (!row.id || typeof row.id !== 'string' || ids.has(row.id))
+          throw new ExportError('Duplicate or missing DataFast crawler page')
+        ids.add(row.id)
+        const parsed = historyCrawlerPage.safeParse(row)
+        if (!parsed.success) throw new ExportError('Invalid DataFast crawler page')
+        pages.push(parsed.data)
+      }
+      if (!p.hasMore) break
+    }
+    return {
+      crawlerDay: date,
+      requestCount: summary.totalRequests,
+      ipVerifiedRequests: summary.ipVerifiedRequests,
+      userAgentOnlyRequests: summary.userAgentOnlyRequests,
+      pages,
     }
   }
   mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -241,6 +322,7 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
         const p = r.pagination
         if (
           !p ||
+          p.total === undefined ||
           !Number.isSafeInteger(p.total) ||
           p.offset !== offset ||
           (total !== undefined && total !== p.total)
@@ -315,9 +397,13 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
     }
     const file = 'datafast-history.ndjson'
     const output = join(temp, file)
-    writeFileSync(output, JSON.stringify({ version: 1, from, cutover, zone, domain }) + '\n', {
-      mode: 0o600,
-    })
+    writeFileSync(
+      output,
+      JSON.stringify({ version: opts.crawlers ? 2 : 1, from, cutover, zone, domain }) + '\n',
+      {
+        mode: 0o600,
+      },
+    )
     // Discovery order is frozen on disk. Keep the first valid reference
     // across profiles, just as the streaming worker does on older archives.
     const seenPayments = new Set<string>()
@@ -387,6 +473,43 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
         process.stderr.write('Checked ' + done + ' of ' + visitors.size + ' profiles\n')
     }
     if (!events) throw new ExportError('No activity in selected range')
+    if (opts.crawlers) {
+      for (let at = Date.parse(from); at < Date.parse(cutover); at += 86400000) {
+        const date = new Date(at).toISOString().slice(0, 10)
+        const cache = join(directory, 'crawlers-' + date + '.json')
+        const cached = existsSync(cache)
+        const day: Awaited<ReturnType<typeof crawlerDay>> = cached
+          ? JSON.parse(readFileSync(cache, 'utf8'))
+          : await crawlerDay(date, zone)
+        if (day.crawlerDay !== date || !Number.isSafeInteger(day.requestCount))
+          throw new ExportError('Invalid crawler cache')
+        const pages = day.pages.map((page) => historyCrawlerPage.parse(page))
+        const received = pages.reduce((sum, p) => sum + p.requestCount, 0)
+        if (received !== day.requestCount)
+          throw new ExportError(
+            `Incomplete crawler day ${date}: expected ${day.requestCount}, received ${received}`,
+          )
+        const verified = pages.reduce(
+          (sum, page) => sum + page.crawlers.reduce((n, c) => n + c.ipVerifiedRequests, 0),
+          0,
+        )
+        if (
+          verified !== day.ipVerifiedRequests ||
+          received - verified !== day.userAgentOnlyRequests
+        )
+          throw new ExportError('DataFast crawler verification counts disagree')
+        if (!cached) {
+          const pending = join(temp, 'crawler-day')
+          writeFileSync(pending, JSON.stringify(day), { mode: 0o600 })
+          renameSync(pending, cache)
+        }
+        appendFileSync(
+          output,
+          JSON.stringify({ crawlerDay: date, requestCount: day.requestCount }) + '\n',
+        )
+        for (const page of pages) appendFileSync(output, JSON.stringify(page) + '\n')
+      }
+    }
     appendFileSync(output, JSON.stringify({ events }) + '\n')
     const zip = join(temp, 'history.zip')
     execFileSync('zip', ['-qXz', 'history.zip', file], {
@@ -417,7 +540,7 @@ if (import.meta.main) {
     const [domain, from, cutover, out, websiteId] = args.filter((a) => !a.startsWith('--'))
     if (!domain || !from || !cutover || !out)
       throw new ExportError(
-        'Usage: node scripts/datafast-history.ts DOMAIN FROM CUTOVER DIRECTORY [WEBSITE_ID] [--conversions=goal,goal]',
+        'Usage: node scripts/datafast-history.ts DOMAIN FROM CUTOVER DIRECTORY [WEBSITE_ID] [--conversions=goal,goal] [--crawlers]',
       )
     const token =
       process.env['DATAFAST_API_KEY'] ??
@@ -430,6 +553,7 @@ if (import.meta.main) {
       websiteId,
       token,
       conversions,
+      crawlers: args.includes('--crawlers'),
     })
     console.log('Export complete. The archive is in the private output directory.')
   } catch (e) {

@@ -1316,6 +1316,8 @@ export {
   historyPayment,
   historyPaymentSource,
   historyVisitor,
+  historyCrawlerPage,
+  type HistoryCrawlerPage,
   type HistoryVisitor,
 } from './datafast-history.ts'
 export { historyReadPolicy } from './history-reads.ts'

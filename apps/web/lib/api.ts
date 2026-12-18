@@ -2324,8 +2324,7 @@ export function getAnalyticsDevices(
  * The Crawlers reads: AI crawler hits the site reported from its own server,
  * never visitors. They take no `filters` (a hit has no visitor dimension to
  * filter by) and one parameter of their own, `verdicts`: which hits a figure
- * counts. Omitted, the api's default — verified and unknown, everything not
- * known to be spoofed.
+ * counts. Omitted, the API counts only IP-verified hits.
  */
 export function getAnalyticsCrawlers(
   siteId: string,

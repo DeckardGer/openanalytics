@@ -25,7 +25,6 @@ import {
   SquircleCard,
   SquircleCardScroll,
 } from "@/components/ui/squircle-card";
-import { Switch } from "@/components/ui/switch";
 import type { ApiResource } from "@/hooks/use-api-resource";
 import {
   getAnalyticsCrawlerPages,
@@ -42,7 +41,8 @@ import {
   CRAWLER_TABS,
   SERIES_OTHER_KEY,
   VERDICTS_DEFAULT,
-  VERDICTS_SPOOFED,
+  VERDICT_OPTIONS,
+  type CrawlerFilter,
   crawlerSeries,
   crawlerSetupCurl,
   crawlersForTab,
@@ -56,6 +56,7 @@ import {
 import {
   MOCK_CRAWLER_PAGES,
   MOCK_CRAWLER_REFERRALS,
+  MOCK_CRAWLER_REPORTS,
   MOCK_CRAWLERS,
 } from "@/lib/mock";
 import { trafficBars } from "@/lib/row-bars";
@@ -77,11 +78,8 @@ import type { RequestOptions } from "@openanalytics/contracts";
  * feed a model. One read carries all three, and a crawler has one purpose,
  * so a tab is a filter over rows in hand.
  *
- * **Verified by default.** A user agent is a string anybody can send. Where
- * a vendor publishes its crawlers' address ranges, a hit from outside them is
- * left out of every figure here and counted on its own as spoofed; the
- * See all view can show those instead. A hit that could not be checked (no
- * ranges published, no address sent) is included, and the row says so.
+ * Only verified hits count on the card. See all also offers separate
+ * views of unchecked requests and requests outside the published ranges.
  *
  * **Empty means "not connected", and says how to connect.** A site that has
  * never reported a hit is not a site no crawler visited. The empty state is
@@ -91,7 +89,7 @@ import type { RequestOptions } from "@openanalytics/contracts";
 const SPRING = { type: "spring", stiffness: 550, damping: 38 } as const;
 
 export const AI_CRAWLERS_CAVEAT =
-  "Requests from AI crawlers, as your own server reported them. Hits, not visitors: none of this is in any visitor number. Hits whose address is outside the vendor's published ranges are counted separately as spoofed.";
+  "Only IP-verified requests count here. Anyone can send a crawler’s user agent. See all shows unknown and unverified hits separately. Crawler requests never count as visitors.";
 
 /** The fetcher shape `useSiteAnalytics` calls, closed over the verdict set. */
 function useCrawlerFetcher<T>(
@@ -194,7 +192,7 @@ function CrawlerRows({
             tooltip={
               <span className="block max-w-64 text-xs leading-5">
                 <span className="block font-medium">
-                  {row.company_name} · {row.product}
+                  {row.company_name}{row.product && ` · ${row.product}`}
                 </span>
                 {note !== null ? <span className="block">{note}</span> : null}
                 {row.error_hits > 0 ? (
@@ -205,8 +203,7 @@ function CrawlerRows({
                 ) : null}
                 {row.spoofed_hits > 0 ? (
                   <span className="block">
-                    {row.spoofed_hits.toLocaleString("en-US")} more spoofed,
-                    not counted
+                    {row.spoofed_hits.toLocaleString("en-US")} unverified
                   </span>
                 ) : null}
               </span>
@@ -284,7 +281,8 @@ function CrawlerSetup({
           after the response, so they never slow a page. The address is used
           to check the crawler is genuine and is never stored.
         </SetupStep>
-        <SetupStep index={3} title="Or prove the pipe with one request">
+        <SetupStep index={3} title="Or test with one request">
+          This example omits the address. Look for it under See all → Unknown.
           <span className="mt-1.5 flex items-start gap-2 rounded-xl border border-border bg-card p-2.5">
             <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[11px] leading-5 text-foreground">
               {curl}
@@ -456,8 +454,8 @@ function CardTabBody({ data, tab }: { data: CrawlersResponse; tab: CrawlerTab })
 
 function emptyTabCopy(data: CrawlersResponse, tab: CrawlerTab): string {
   const label = CRAWLER_TABS.find((entry) => entry.id === tab)?.label ?? "";
-  if (data.totals.hits === 0 && data.totals.spoofed_hits > 0) {
-    return `Only spoofed hits in this range: ${data.totals.spoofed_hits.toLocaleString("en-US")} requests used a crawler's name from an address that is not the vendor's.`;
+  if (data.totals.hits === 0 && data.meta.verdicts[0] === "verified") {
+    return "No verified hits. Open See all to check unknown and unverified requests.";
   }
   return `No ${label.toLowerCase()} hits in this range.`;
 }
@@ -623,7 +621,7 @@ function SectionResource<T>({
 
 function AiCrawlersModal({
   summary,
-  tab,
+  tab: cardTab,
   onTab,
   onClose,
 }: {
@@ -634,17 +632,19 @@ function AiCrawlersModal({
   onClose: () => void;
 }) {
   const intervalLabel = useIntervalLabel();
-  const [spoofed, setSpoofed] = React.useState(false);
-  const verdicts = spoofed ? VERDICTS_SPOOFED : VERDICTS_DEFAULT;
-
-  // The spoofed view is a second read of the same endpoint, fetched only
-  // once somebody asks for it; the default view reuses the card's.
-  const spoofedFetcher = useCrawlerFetcher(getAnalyticsCrawlers, VERDICTS_SPOOFED);
-  const spoofedSummary = useSiteAnalytics(spoofedFetcher, MOCK_CRAWLERS, {
-    enabled: spoofed,
+  const [verdicts, setVerdicts] = React.useState<CrawlerFilter>(VERDICTS_DEFAULT);
+  const [picked, setPicked] = React.useState<CrawlerTab | null>(null);
+  const verified = verdicts === VERDICTS_DEFAULT;
+  const filter = VERDICT_OPTIONS.find((option) => option.id === verdicts)!;
+  const fetcher = useCrawlerFetcher(getAnalyticsCrawlers, verdicts);
+  const filtered = useSiteAnalytics(fetcher, MOCK_CRAWLER_REPORTS[verdicts], {
+    enabled: !verified,
   });
-  const active = spoofed ? spoofedSummary : summary;
+  const active = verified ? summary : filtered;
   const data = active.status === "ready" ? active.data : null;
+  const tab = verified
+    ? cardTab
+    : picked ?? (data ? initialCrawlerTab(data.totals.by_purpose) : cardTab);
   const base = summary.status === "ready" ? summary.data : null;
   const unconnected = base !== null && hasNoCrawlerData(base.totals);
 
@@ -673,12 +673,11 @@ function AiCrawlersModal({
       }),
     []
   );
-  // Crawled vs. sent is about genuine crawlers by definition, so it does not
-  // follow the spoofed switch and is hidden while that view is on.
+  // Only compare verified hits with referred visitors.
   const referrals = useSiteAnalytics<CrawlerReferralsResponse>(
     referralsFetcher,
     MOCK_CRAWLER_REFERRALS,
-    { enabled: !unconnected && !spoofed }
+    { enabled: !unconnected && verified }
   );
 
   const subtitle =
@@ -686,15 +685,7 @@ function AiCrawlersModal({
       ? `Requests from AI crawlers · ${intervalLabel}`
       : unconnected
         ? "Not connected yet"
-        : [
-            hitsLabel(base.totals.hits),
-            base.totals.spoofed_hits > 0
-              ? `${base.totals.spoofed_hits.toLocaleString("en-US")} spoofed`
-              : null,
-            intervalLabel,
-          ]
-            .filter((part) => part !== null)
-            .join(" · ");
+        : `${base.totals.by_verdict[verdicts].toLocaleString("en-US")} ${filter.label.toLowerCase()} · ${intervalLabel}`;
 
   const series =
     data === null ? null : crawlerSeries(data, tab);
@@ -706,7 +697,7 @@ function AiCrawlersModal({
       resource={active}
       sections={unconnected ? undefined : {
         value: tab,
-        onChange: onTab,
+        onChange: verified ? onTab : setPicked,
         options: CRAWLER_TABS.map((entry) => ({
           ...entry,
           count: data?.totals.by_purpose[entry.id],
@@ -716,23 +707,23 @@ function AiCrawlersModal({
         unconnected ? undefined : (
           <div className="flex flex-col gap-2.5">
             <p className="text-xs leading-5 text-muted-foreground">{blurb}</p>
-            {base !== null && base.totals.spoofed_hits > 0 ? (
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl bg-[#f6f6f6] px-3 py-2">
-                <span className="min-w-0">
-                  <span className="block text-sm">Show spoofed hits</span>
-                  <span className="block text-xs leading-5 text-muted-foreground">
-                    {base.totals.spoofed_hits.toLocaleString("en-US")}{" "}
-                    requests used a crawler&apos;s name from an address
-                    outside the ranges its vendor publishes.
-                  </span>
-                </span>
-                <Switch
-                  aria-label="Show spoofed hits instead"
-                  checked={spoofed}
-                  onCheckedChange={setSpoofed}
-                />
-              </label>
-            ) : null}
+            <div aria-label="Verification" className="flex flex-wrap gap-1" role="group">
+              {VERDICT_OPTIONS.map(({ id, label }) => (
+                <button
+                  aria-pressed={verdicts === id}
+                  className="cursor-pointer rounded-full px-3 py-1.5 text-xs tabular-nums text-muted-foreground hover:bg-muted aria-pressed:bg-foreground/10 aria-pressed:font-medium aria-pressed:text-foreground"
+                  key={id}
+                  onClick={() => {
+                    setPicked(null);
+                    setVerdicts(id);
+                  }}
+                  type="button"
+                >
+                  {label} {base?.totals.by_verdict[id].toLocaleString("en-US")}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs leading-5 text-muted-foreground">{filter.detail}</p>
           </div>
         )
       }
@@ -748,7 +739,7 @@ function AiCrawlersModal({
         <>
           <Section
             aside={data.meta.resolution === "hour" ? "per hour" : "per day"}
-            title={spoofed ? "Spoofed hits over time" : "Hits over time"}
+            title={`${filter.label} hits over time`}
           >
             <CrawlerChart
               resolution={data.meta.resolution}
@@ -760,9 +751,7 @@ function AiCrawlersModal({
           <Section aside="hits" title="Crawlers">
             {rows.length === 0 ? (
               <p className="px-4 pb-3 pt-1 text-sm text-muted-foreground">
-                {spoofed
-                  ? "No spoofed hits under this purpose."
-                  : emptyTabCopy(data, tab)}
+                No {filter.label.toLowerCase()} hits under this purpose.
               </p>
             ) : (
               <CrawlerRows rounded rows={rows} truncated={data.meta.truncated} />
@@ -783,7 +772,13 @@ function AiCrawlersModal({
             </SectionResource>
           </Section>
 
-          {spoofed ? null : (
+          {data.totals.by_purpose.other > 0 && (
+            <Section aside="hits" title="Other crawlers">
+              <CrawlerRows rounded rows={crawlersForTab(data.crawlers, "other")} truncated={data.meta.truncated} />
+            </Section>
+          )}
+
+          {!verified ? null : (
             <Section aside="hits · visitors sent" title="Crawled vs. sent visitors">
               <p className="px-4 pb-2 text-xs leading-5 text-muted-foreground">
                 How often a company&apos;s crawlers fetched a page, beside the

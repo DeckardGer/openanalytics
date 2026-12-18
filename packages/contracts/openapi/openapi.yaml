@@ -3928,13 +3928,18 @@ paths:
         Which AI crawlers fetched the site: totals by purpose (answer, index,
         train, other), one row per crawler and a series per crawler over time.
 
-        Figures are sums over the verdicts named in `verdicts` — by default
-        `verified` and `unknown`, which leaves out hits whose address was
-        outside the vendor's published ranges. Those are always reported
-        beside the totals as `spoofed_hits`.
+        Only IP-verified requests count by default. User agents can be spoofed.
+        The summary always includes all verdicts in `totals.by_verdict`.
+        Use `verdicts=unknown` for unchecked hits or `verdicts=unverified`
+        for addresses outside published ranges. Googlebot, Bingbot and
+        Applebot count as indexing, including historical requests.
 
         The range is snapped outward to quarter-hour boundaries and covers at
         most 367 days. The series is hourly up to seven days and daily beyond.
+        Ranges reaching into published DataFast crawler history always use
+        daily buckets. Imported days use the midpoint of each local day.
+        DataFast IP checks count as verified and agent-only hits as unknown.
+        Status classes are allocated proportionally across crawlers and verdicts.
       responses:
         '200':
           description: Crawler totals, crawlers and series.
@@ -3971,6 +3976,8 @@ paths:
         Top crawled paths, with how many distinct crawlers asked for each and
         how many of the answers were errors (4xx or 5xx). Paths carry no query
         string. Optionally narrowed to one purpose or one crawler.
+        DataFast supplies errors per page. Its per-crawler and per-verdict
+        error counts are proportional estimates.
       responses:
         '200':
           description: Top crawled paths.
@@ -13699,12 +13706,12 @@ components:
 
         - `answer` — a live fetch a person triggered by asking an assistant
           (ChatGPT-User, Claude-User, Perplexity-User).
-        - `index` — crawling for an AI search or retrieval index
-          (OAI-SearchBot, PerplexityBot, Claude-SearchBot).
+        - `index` — crawling for a search or retrieval index
+          (OAI-SearchBot, Googlebot, Bingbot, Applebot).
         - `train` — crawling that may feed model training (GPTBot, ClaudeBot,
           CCBot).
-        - `other` — documented fetchers that are none of these: classic search
-          crawlers, link previews, ad validation.
+        - `other` — documented fetchers that are none of these, such as link
+          previews and ad validation.
 
     CrawlerVerdict:
       type: string
@@ -13743,7 +13750,7 @@ components:
         resolution:
           type: string
           enum: [hour, day]
-          description: 'The series grain: hourly up to seven days, daily beyond.'
+          description: Daily for ranges reaching imported crawler history or longer than seven days, hourly otherwise.
         verdicts:
           type: array
           description: The verdicts every figure in this response was summed over.
@@ -13790,7 +13797,7 @@ components:
           properties:
             crawler:
               type: string
-              description: Stable directory key, e.g. `gptbot`.
+              description: Stable directory key such as `gptbot` or an imported `df-` key.
             token:
               type: string
               description: The user-agent token as the vendor spells it, e.g. `GPTBot`.
@@ -13820,7 +13827,7 @@ components:
               type: boolean
               description: |
                 Whether the vendor publishes address ranges for this crawler.
-                False means every hit is `unknown`, by construction.
+                DataFast verification can be present even without a local range list.
             docs_url:
               type: [string, 'null']
               description: The vendor page the directory entry was read from.
@@ -13906,7 +13913,7 @@ components:
         spoofed_hits:
           type: integer
           format: int64
-          description: '`by_verdict.unverified`, under the name the dashboard uses.'
+          description: 'Alias for `by_verdict.unverified`.'
 
     CrawlersResponse:
       type: object
@@ -18112,6 +18119,20 @@ components:
           type: integer
           minimum: 0
           description: Distinct eligible DataFast user addresses at review time.
+        crawler_history:
+          type: object
+          description: Counts across all complete days in a DataFast crawler export.
+          required: [days, requests, crawlers]
+          properties:
+            days:
+              type: integer
+              minimum: 1
+            requests:
+              type: integer
+              minimum: 0
+            crawlers:
+              type: integer
+              minimum: 0
         joined_visitors:
           type: integer
           minimum: 0
@@ -18134,8 +18155,8 @@ components:
           type: object
           description: |
             Keyed by report (`metrics`, `pages`, `sources`, `geography`,
-            `devices`, `browsers`, `os`, `custom_events`) or by `events` and
-            `sessions` for a reconstructed DataFast archive. Its cutover must
+            `devices`, `browsers`, `os`, `custom_events`) or by `events`,
+            `sessions` and optionally `crawlers` for a reconstructed DataFast archive. Its cutover must
             match the reviewed export boundary. A report the archive
             did not contain is **absent**, which is a different statement from a
             report that contained no rows.
@@ -20597,11 +20618,11 @@ components:
       required: false
       description: |
         Which verdicts the figures are summed over: `all`, or a comma-separated
-        list of `verified`, `unverified` and `unknown`. Omitted,
-        `verified,unknown` — everything not known to be spoofed.
+        list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+        requests only. Use `verified,unknown` for the previous default.
       schema:
         type: string
-        default: verified,unknown
+        default: verified
     CrawlerPurposeFilter:
       name: purpose
       in: query
@@ -20613,7 +20634,7 @@ components:
       name: crawler
       in: query
       required: false
-      description: Narrow to one crawler, by its directory key (e.g. `gptbot`).
+      description: Narrow to one crawler, by the key returned in the crawler list.
       schema:
         type: string
         pattern: '^[a-z0-9-]{1,64}$'

@@ -1242,6 +1242,7 @@ export interface SiteBasics {
   readonly publishedImportRunId: string | null
   readonly importCutoverDate: string | null
   readonly historyTimezone?: string | null
+  readonly crawlerHistory?: boolean
   /**
    * The dashboard reporting currency (ADR-0033, D2c), uppercase ISO-4217.
    *
@@ -1265,6 +1266,7 @@ export async function getSiteBasics(db: Database, siteId: string): Promise<SiteB
       configVersion: sites.configVersion,
       publishedImportRunId: sites.publishedImportRunId,
       importCutoverDate: importRuns.cutoverDate,
+      crawlerHistory: sql<boolean>`${importRuns.summary} #> '{reports,crawlers}' IS NOT NULL`,
       historyTimezone: sql<
         string | null
       >`CASE WHEN ${importRuns.summary} #> '{reports,events}' IS NOT NULL THEN ${importRuns.summary} ->> 'source_timezone' END`,
