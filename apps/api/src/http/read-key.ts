@@ -1,4 +1,3 @@
-import { canStreamVisitorCity } from './realtime.ts'
 import { bindPublishedImport } from '../gateway-client.ts'
 import { randomUUID } from 'node:crypto'
 import { ApiError, type Resolution } from '@openanalytics/contracts'
@@ -1748,8 +1747,6 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
           siteId,
           subject: userId,
           scope: 'private',
-          visitorCity:
-            principal.role === 'owner' && (await canStreamVisitorCity(db, siteId, userId)),
           epoch,
           siteEpoch,
           issuedAt: now,

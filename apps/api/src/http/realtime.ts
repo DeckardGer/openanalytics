@@ -1,12 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { signRealtimeToken } from '@openanalytics/auth'
 import { ApiError } from '@openanalytics/contracts'
-import {
-  getMembership,
-  isSurfaceShared,
-  resolvePublicShare,
-  type Database,
-} from '@openanalytics/postgres'
+import { isSurfaceShared, resolvePublicShare, type Database } from '@openanalytics/postgres'
 import { REALTIME_SITE_EPOCH_SUBJECT, type RealtimeCache } from '@openanalytics/redis'
 import { Hono } from 'hono'
 import { requireAnalyticsAccess, siteMembership, type ApiVariables } from './middleware.ts'
@@ -51,7 +46,6 @@ interface MintInput {
   readonly siteId: string
   readonly subject: string
   readonly scope: 'private' | 'public'
-  readonly visitorCity?: boolean
   readonly epoch: number
   /** The site-level epoch, seeded in the same breath as the subject's
    * (ADR-0030, decision 5). Both are snapshotted onto the token. */
@@ -81,7 +75,6 @@ function mint(
     siteId: input.siteId,
     subject: input.subject,
     scope: input.scope,
-    visitorCity: input.visitorCity === true,
     epoch: input.epoch,
     siteEpoch: input.siteEpoch,
     issuedAt: input.now,
@@ -102,16 +95,6 @@ export interface RealtimeRoutesDeps extends RealtimeTokenConfig {
   readonly db: Database
 }
 
-// Check again after seeding the epoch. A concurrent demotion could otherwise
-// pair the old owner role with the new epoch, surviving its disconnect.
-export async function canStreamVisitorCity(
-  db: Database,
-  siteId: string,
-  userId: string,
-): Promise<boolean> {
-  return (await getMembership(db, { siteId, userId }))?.role === 'owner'
-}
-
 /**
  * The authenticated private-token route, mounted on the session subtree.
  *
@@ -128,7 +111,7 @@ export function createRealtimeRoutes(deps: RealtimeRoutesDeps): Hono<Env> {
     requireAnalyticsAccess(deps.db),
     async (c) => {
       const user = c.get('user')
-      const { siteId, role } = c.get('membership')
+      const { siteId } = c.get('membership')
       const now = new Date()
 
       // Both epochs are seeded here and nowhere else: the gateway treats a
@@ -156,7 +139,6 @@ export function createRealtimeRoutes(deps: RealtimeRoutesDeps): Hono<Env> {
         siteId,
         subject: user.id,
         scope: 'private',
-        visitorCity: role === 'owner' && (await canStreamVisitorCity(deps.db, siteId, user.id)),
         epoch,
         siteEpoch,
         now,

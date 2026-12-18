@@ -288,19 +288,19 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
   const generatedAt = new Date('2026-07-24T12:00:00.000Z')
 
   it('formats a private snapshot that parses as realtimeSnapshotSchema', () => {
-    const parsed = realtimeSnapshotSchema.safeParse(toPrivateSnapshot(presence, generatedAt, true))
+    const parsed = realtimeSnapshotSchema.safeParse(toPrivateSnapshot(presence, generatedAt))
     expect(parsed.success).toBe(true)
   })
 
   it('formats a private snapshot carrying the ADR-0024 breakdowns', () => {
-    const payload = toPrivateSnapshot(presence, generatedAt, true)
+    const payload = toPrivateSnapshot(presence, generatedAt)
     expect(payload.browsers).toEqual([{ browser: 'chrome', visitors: 25 }])
     expect(payload.operating_systems).toEqual([{ os: 'windows', visitors: 18 }])
     expect(payload.cities).toEqual([{ city: 'New York', visitors: 9 }])
   })
 
   it('formats the feed newest-first, with instants and nulls the schema accepts', () => {
-    const payload = toPrivateSnapshot(presence, generatedAt, true)
+    const payload = toPrivateSnapshot(presence, generatedAt)
     expect(realtimeSnapshotSchema.safeParse(payload).success).toBe(true)
     expect(payload.events[0]).toEqual({
       event_id: 'evt-1',
@@ -323,7 +323,7 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
       ...presence,
       events: [{ ...presence.events[0]!, deviceType: 'smartwatch' }],
     }
-    const payload = toPrivateSnapshot(odd, generatedAt, true)
+    const payload = toPrivateSnapshot(odd, generatedAt)
     expect(payload.events[0]?.device_type).toBe('unknown')
     expect(realtimeSnapshotSchema.safeParse(payload).success).toBe(true)
   })
@@ -350,7 +350,7 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
   })
 
   it('includes city and coordinates only on private present rows', () => {
-    const payload = toPrivateSnapshot(presence, generatedAt, true)
+    const payload = toPrivateSnapshot(presence, generatedAt)
 
     expect(realtimeSnapshotSchema.safeParse(payload).success).toBe(true)
     expect(payload.present).toHaveLength(2)
@@ -400,7 +400,7 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
       ...presence,
       devices: [{ deviceType: 'smartwatch', visitors: 1 }],
     }
-    const parsed = realtimeSnapshotSchema.safeParse(toPrivateSnapshot(odd, generatedAt, true))
+    const parsed = realtimeSnapshotSchema.safeParse(toPrivateSnapshot(odd, generatedAt))
     expect(parsed.success).toBe(true)
     if (parsed.success) expect(parsed.data.devices[0]?.device_type).toBe('unknown')
   })

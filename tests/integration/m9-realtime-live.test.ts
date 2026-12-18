@@ -293,7 +293,6 @@ interface MintInput {
   subject: string
   scope: 'private' | 'public'
   epoch: number
-  visitorCity?: boolean
   issuedAt?: Date
   ttlSeconds?: number
 }
@@ -304,7 +303,6 @@ function mintToken(input: MintInput): string {
     siteId: input.siteId,
     subject: input.subject,
     scope: input.scope,
-    visitorCity: input.visitorCity === true,
     epoch: input.epoch,
     siteEpoch: 0,
     issuedAt: input.issuedAt ?? new Date(),
@@ -568,8 +566,12 @@ describeIfValkey('M9 realtime gateway against a live Valkey', () => {
     expect(Number(frame.id)).toBeGreaterThan(0)
     const snapshot = realtimeSnapshotSchema.parse(JSON.parse(frame.data!))
     expect(snapshot.active_visitors).toBeGreaterThanOrEqual(1)
-    // A private member token without the owner grant still gets country pins.
-    expect(snapshot.present[0]).toMatchObject({ country: 'US', city: null, lat: null, lng: null })
+    expect(snapshot.present[0]).toMatchObject({
+      country: 'US',
+      city: 'New York',
+      lat: 40.7,
+      lng: -74,
+    })
   })
 
   it('drives the full pipeline: a collector touch reaches an open stream via pubsub', async () => {
@@ -801,7 +803,7 @@ describeIfValkey('M9 realtime gateway against a live Valkey', () => {
     await seedVisitor(site, '/quiet')
 
     const { reader } = await connect({
-      token: mintToken({ siteId: site, subject, scope: 'private', visitorCity: true, epoch }),
+      token: mintToken({ siteId: site, subject, scope: 'private', epoch }),
     })
     const frame = await reader!.nextMatching(isSnapshot)
     const snapshot = realtimeSnapshotSchema.parse(JSON.parse(frame.data!))

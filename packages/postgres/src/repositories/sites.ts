@@ -824,9 +824,10 @@ export interface UpdatedMemberRole {
  * update, and no audit row. An audit trail that records changes which did not
  * happen is a trail nobody can read.
  *
- * Losing the owner role revokes the grant for per-visitor city detail.
- * Queue the same durable disconnect as an owner removal in case the API's
- * immediate bump fails. Other role changes leave stream access unchanged.
+ * No realtime epoch bump: realtime authorization is membership-scoped, not
+ * role-scoped (`apps/api/src/http/realtime.ts` issues a token from the
+ * membership's `siteId` and the user id, and never reads the role), so a role
+ * change revokes no realtime access and there is nothing to invalidate.
  */
 export async function updateMemberRole(
   db: Database,
@@ -853,19 +854,6 @@ export async function updateMemberRole(
         .update(siteMembers)
         .set({ role: input.role })
         .where(and(eq(siteMembers.siteId, input.siteId), eq(siteMembers.userId, input.userId)))
-
-      if (member.role === 'owner') {
-        await tx.insert(outbox).values({
-          id: newId(),
-          topic: REALTIME_ACCESS_REVOKED_TOPIC,
-          payload: {
-            site_id: input.siteId,
-            user_id: input.userId,
-            reason: 'owner_removed',
-          } satisfies RealtimeAccessRevokedPayload,
-          idempotencyKey: `realtime.access_revoked:owner:${newId()}`,
-        })
-      }
 
       await writeAudit(tx, {
         action: 'site.member.role_changed',

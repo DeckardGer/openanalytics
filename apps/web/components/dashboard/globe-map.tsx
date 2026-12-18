@@ -18,7 +18,8 @@ import { countryName } from "@/lib/exclusions";
  * OpenFreeMap globe (MapLibre GL, no API key). The canvas is transparent
  * outside the planet, so the globe floats directly on the page background.
  *
- * Live visitors appear at their GeoIP city or the country centroid. The
+ * Pins use the approximate location from the GeoIP database, rounded to
+ * 0.1° (about 10 km), or fall back to the country centroid. The
  * markers are `snapshot.present` — the visitors presence itself says are
  * here (ADR-0035, frontend_tasks §28) — so the globe and the realtime board
  * can never disagree about who is online. The old model derived markers from
@@ -262,26 +263,26 @@ export function placeVisitors(present: readonly GlobeVisitor[]) {
       unplottable += 1;
       continue;
     }
-    const cityPoint: [number, number] | null =
+    const geoPoint: [number, number] | null =
       city && lat != null && lng != null ? [lng, lat] : null;
-    const center = cityPoint ?? countryCentroid(country);
+    const center = geoPoint ?? countryCentroid(country);
     if (!center) {
       unplottable += 1;
       continue;
     }
 
-    // Each rounded city point has its own tighter sunflower spiral. Visitors
+    // Each rounded GeoIP location has its own tighter sunflower spiral. Visitors
     // awaiting their first GeoIP fix keep the original country spread.
-    const key = cityPoint ? cityPoint.join(",") : country;
+    const key = geoPoint ? geoPoint.join(",") : country;
     const index = perLocation.get(key) ?? 0;
     perLocation.set(key, index + 1);
     const angle = index * 2.39996;
-    const radius = (cityPoint ? 0.15 : 1.5) * Math.sqrt(index);
+    const radius = (geoPoint ? 0.15 : 1.5) * Math.sqrt(index);
     const region = countryName(country);
     pinned.push({
       hash: row.visitor,
       name: names.get(row.visitor) ?? "",
-      location: city ? `${city}, ${region}` : region,
+      location: geoPoint ? `${city}, ${region}` : region,
       lngLat: [
         center[0] + radius * Math.cos(angle),
         Math.max(-90, Math.min(90, center[1] + radius * Math.sin(angle))),

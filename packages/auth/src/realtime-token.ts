@@ -57,8 +57,6 @@ export interface RealtimeTokenClaims {
   /** The resolved user id, or the literal `public` for a public share token. */
   readonly subject: string
   readonly scope: RealtimeTokenScope
-  /** Signed owner grant. Absent on older tokens and other members' streams. */
-  readonly visitor_city?: true
   /** Access epoch snapshotted at issue time; the gateway compares it live. */
   readonly epoch: number
   /**
@@ -129,7 +127,6 @@ export interface SignRealtimeTokenInput {
   /** User id, or the literal `public` for a public share token. */
   readonly subject: string
   readonly scope: RealtimeTokenScope
-  readonly visitorCity?: boolean
   readonly epoch: number
   /** The site-level epoch at issue time (ADR-0030, decision 5). */
   readonly siteEpoch: number
@@ -155,7 +152,6 @@ export function signRealtimeToken(input: SignRealtimeTokenInput): string {
     site_id: input.siteId,
     subject: input.subject,
     scope: input.scope,
-    ...(input.scope === 'private' && input.visitorCity ? { visitor_city: true } : {}),
     epoch: input.epoch,
     site_epoch: input.siteEpoch,
     iat,
@@ -205,7 +201,6 @@ function isNonNegativeInt(value: unknown): value is number {
 function looksLikeClaims(value: unknown): value is StructuralClaims {
   if (value === null || typeof value !== 'object') return false
   const c = value as Record<string, unknown>
-  if ('visitor_city' in c && (c['visitor_city'] !== true || c['scope'] !== 'private')) return false
   if ('site_epoch' in c && !isNonNegativeInt(c['site_epoch'])) return false
   return (
     c['v'] === 1 &&

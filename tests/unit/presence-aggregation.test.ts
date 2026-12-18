@@ -133,7 +133,7 @@ describe('presence snapshot aggregation', () => {
     expect(snapshot.cities).toHaveLength(PRESENCE_TOP_N)
   })
 
-  it('reads city coordinates from presence and returns nulls for missing geo', () => {
+  it('reads the GeoIP location from presence and returns nulls for missing geo', () => {
     const snapshot = aggregatePresenceSnapshot({
       activeVisitors: 3,
       truncated: false,

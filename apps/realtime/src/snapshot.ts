@@ -32,11 +32,7 @@ function toDeviceType(value: string): RealtimeDeviceType {
   return KNOWN_DEVICE_TYPES.has(value) ? (value as RealtimeDeviceType) : 'unknown'
 }
 
-export function toPrivateSnapshot(
-  presence: PresenceSnapshot,
-  generatedAt: Date,
-  includeVisitorCity: boolean,
-): RealtimeSnapshot {
+export function toPrivateSnapshot(presence: PresenceSnapshot, generatedAt: Date): RealtimeSnapshot {
   return {
     type: 'snapshot',
     generated_at: generatedAt.toISOString(),
@@ -63,28 +59,20 @@ export function toPrivateSnapshot(
     // into.
     cities: presence.cities.map((city) => ({ city: city.city, visitors: city.visitors })),
     events: presence.events.map(toFeedEvent),
-    present: presence.present.map((entry) => toPresentVisitor(entry, includeVisitorCity)),
+    present: presence.present.map(toPresentVisitor),
   }
 }
 
-/**
- * One present visitor as the wire row (ADR-0035, D3).
- *
- * The owner-only snapshot carries the city and rounded GeoIP city coordinates.
- * Public snapshots never carry either. Device labels follow the feed's coercion.
- */
-function toPresentVisitor(
-  entry: PresenceVisitor,
-  includeVisitorCity: boolean,
-): RealtimePresentVisitor {
+/** Only private snapshots include present visitors and their approximate GeoIP location. */
+function toPresentVisitor(entry: PresenceVisitor): RealtimePresentVisitor {
   return {
     visitor: entry.visitorId,
     last_seen_at: new Date(entry.lastSeenMs).toISOString(),
     path: entry.path,
     country: entry.country,
-    city: includeVisitorCity ? entry.city : null,
-    lat: includeVisitorCity ? entry.lat : null,
-    lng: includeVisitorCity ? entry.lng : null,
+    city: entry.city,
+    lat: entry.lat,
+    lng: entry.lng,
     device_type: entry.deviceType === null ? null : toDeviceType(entry.deviceType),
     browser: entry.browser,
     os: entry.os,

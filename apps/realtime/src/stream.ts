@@ -54,7 +54,6 @@ class StreamClient implements HubClient {
   readonly epoch: number
   readonly siteEpoch: number
 
-  private readonly includeVisitorCity: boolean
   private writeChain: Promise<void> = Promise.resolve()
   private isClosed = false
   private resolveClosed!: () => void
@@ -71,7 +70,6 @@ class StreamClient implements HubClient {
     this.stream = stream
     this.onWriteError = onWriteError
     this.scope = claims.scope
-    this.includeVisitorCity = claims.visitor_city === true
     this.subject = claims.subject
     this.epoch = claims.epoch
     this.siteEpoch = claims.site_epoch
@@ -96,7 +94,7 @@ class StreamClient implements HubClient {
     const payload =
       this.scope === 'public'
         ? toPublicSnapshot(presence, generatedAt)
-        : toPrivateSnapshot(presence, generatedAt, this.includeVisitorCity)
+        : toPrivateSnapshot(presence, generatedAt)
     this.enqueue(() =>
       this.stream.writeSSE({
         event: 'snapshot',

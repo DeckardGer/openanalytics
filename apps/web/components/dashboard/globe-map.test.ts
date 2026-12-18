@@ -57,6 +57,7 @@ it("pins each city independently and spreads a shared city less than a country",
   expect(points[0]).toEqual([115.9, -32]);
   expect(points[2]).toEqual([151.2, -33.9]);
   expect(points[3]).toEqual([147, -32]);
+  expect(visitors[3]).toMatchObject({ hash: "four", location: "Australia" });
   expect(points[5]).toEqual([0, 51.5]);
   const cityRadius = Math.hypot(points[1][0] - 115.9, points[1][1] + 32);
   const countryRadius = Math.hypot(points[4][0] - 147, points[4][1] + 32);

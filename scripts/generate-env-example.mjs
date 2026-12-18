@@ -192,7 +192,7 @@ const HINTS = {
   REALTIME_TOKEN_SIGNING_KEY:
     'Signs realtime tokens; REALTIME_TOKEN_VERIFY_KEY is its verifying half on the realtime service.',
   GEOIP_DB_PATH:
-    'A City-schema .mmdb (GeoLite2 or DB-IP). Realtime presence keeps named city coordinates rounded to one decimal place for the owner’s Live Globe. Unset means every event carries null geo.',
+    'A City-schema .mmdb (GeoLite2 or DB-IP). Live Globe pins use the approximate location from the GeoIP database, rounded to 0.1° (about 10 km). Unset means every event carries null geo.',
   OA_CREDENTIAL_KEYRING:
     'JSON: {"active":"k1","keys":{"k1":"<base64 32 bytes>"}}. Encrypts customers\' own provider credentials.',
   GOOGLE_SEARCH_CONSOLE_CLIENT_ID:

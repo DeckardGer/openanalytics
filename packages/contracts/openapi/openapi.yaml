@@ -3004,8 +3004,7 @@ paths:
       summary: Change a member's role. Requires the `team:manage` capability.
       description: |
         Setting the role a member already holds is a no-op success and writes no
-        audit row. Revoking the owner role invalidates the member's existing
-        realtime streams so they reconnect without per-visitor city detail.
+        audit row.
 
         Beyond `team:manage`, one extra rule is enforced: **only a member whose
         own role is `owner` may grant or revoke the `owner` role**. Without it an
@@ -12367,15 +12366,12 @@ components:
 
     RealtimePresentVisitor:
       type: object
-      additionalProperties: false
+      additionalProperties: true
       required:
         - visitor
         - last_seen_at
         - path
         - country
-        - city
-        - lat
-        - lng
         - device_type
         - browser
         - os
@@ -12392,9 +12388,11 @@ components:
         the rest null. `null` means *not recorded*, which is a different
         statement from the `unknown` bucket.
 
-        Only site owners receive per-visitor city names and approximate GeoIP
-        coordinates. Other members receive null for all three fields. Both
-        coordinates are null without a named city and a complete location.
+        All site members and OAuth clients with `realtime:read` receive the
+        city and approximate location from the GeoIP database, rounded to
+        0.1° (about 10 km). Both coordinates are null without a named city
+        and a complete location. Treat missing `city`, `lat` or `lng` as null
+        and ignore unknown fields on this row during rolling upgrades.
         Public snapshots never include this row.
       properties:
         visitor:
@@ -12415,13 +12413,13 @@ components:
           minimum: -90
           maximum: 90
           multipleOf: 0.1
-          description: GeoIP city latitude rounded to one decimal place.
+          description: Approximate GeoIP latitude rounded to 0.1°.
         lng:
           type: [number, 'null']
           minimum: -180
           maximum: 180
           multipleOf: 0.1
-          description: GeoIP city longitude rounded to one decimal place.
+          description: Approximate GeoIP longitude rounded to 0.1°.
         device_type:
           type: [string, 'null']
           enum: [desktop, mobile, tablet, unknown, null]

@@ -19,7 +19,10 @@ import { normalizeCountry } from './client-identity.ts'
 export interface GeoHint {
   readonly country: string | null
   readonly city: string | null
-  /** Rounded city coordinates for ephemeral presence only. */
+  /**
+   * Approximate location from the GeoIP database, rounded to 0.1° (about 10 km).
+   * The estimate describes the network block and stays in ephemeral presence.
+   */
   readonly lat: number | null
   readonly lng: number | null
 }

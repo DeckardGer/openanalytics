@@ -1426,7 +1426,7 @@ describe('POST /v1/realtime/heartbeat', () => {
     context: { sdk: 'web', sdk_version: '2.0.0' },
   })
 
-  it('passes city coordinates to event and heartbeat presence only', async () => {
+  it('passes the GeoIP location to event and heartbeat presence only', async () => {
     const geo = () => ({ country: 'FI', city: 'Helsinki', lat: 60.2, lng: 24.9 })
     const h = harness({ geo })
     const headers = { 'x-real-ip': '203.0.113.10' }

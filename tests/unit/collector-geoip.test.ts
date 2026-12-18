@@ -21,7 +21,7 @@ function fakeContext(headers: Record<string, string>): Context {
 }
 
 describe('geoHintFromRecord', () => {
-  it('rounds a named city location to one decimal place', () => {
+  it('rounds the GeoIP location to one decimal place when the city is known', () => {
     expect(
       geoHintFromRecord({
         country: { iso_code: 'au' },

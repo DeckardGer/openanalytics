@@ -3,7 +3,7 @@
  * latitude], hand-tuned toward each country's populated mass rather than its
  * geometric centre (Canada pins near the border belt, not the arctic).
  *
- * The Live Globe uses these as a fallback when city coordinates are missing.
+ * The Live Globe uses these as a fallback when a GeoIP location is missing.
  * Visitors without either location are counted on the globe's ledge.
  */
 const CENTROIDS: Record<string, [number, number]> = {
