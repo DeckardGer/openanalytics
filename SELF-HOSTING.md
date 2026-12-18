@@ -662,13 +662,14 @@ these timelines because sessions and acquisition are inferred.
 
 #### Visitor timelines (worker file only)
 
-**Upgrading to 0.19.0 (minor).** After upgrading, re-stage the original
-timeline ZIP once with the same site, timezone and cutover, verify it and
-publish the new run. Existing generations retain their old IDs. Install
-the consent-gated loader below before collecting seeded visits. Finish or
-discard pending timeline imports before upgrading. A partial staging
-retry with an old snapshot or changed identity key fails as
-`upload_unverifiable` to avoid mixing identities. Start a fresh run.
+**Upgrading to 0.19.0 (minor).** Apply ClickHouse migration 0040 before
+upgrading the worker and query gateway. **Do not publish a timeline run
+staged before this upgrade.** It has the old visitor IDs. Discard pending
+runs and re-stage the original ZIP as a new run with the same site, timezone
+and cutover. Verify it before publishing. Already published generations
+keep their old IDs until replaced. Install the consent-gated loader below
+before collecting seeded visits. A retry with an old snapshot or changed
+identity key fails as `upload_unverifiable`. Start a fresh run.
 
 **Upgrading for crawler history (0.18.0).** Back up, migrate through Postgres
 0069 and ClickHouse 0039, then recreate ClickHouse with the matching image
@@ -987,11 +988,13 @@ DataFast cookies can still be recognized.
 
 ##### Optional anonymous visitor matching
 
-Only browsers with a **different, pre-seeding OpenAnalytics token** need
-the following compatibility signal. Preserve those tokens. Run this on
-HTTPS after tracker load, with cookie mode active and explicit linking
-permission, while both cookies exist. Use the same consent and privacy
-checks and tracking key as the loader. Remove the signal and its local marker after those
+Use this signal when the OpenAnalytics token differs from the seed.
+Preserve existing tokens. This includes new visitors during parallel
+tracking when DataFast sets its cookie after OpenAnalytics starts. Run on
+HTTPS once both trackers have loaded and both cookies exist, with cookie
+mode active and explicit linking permission. Use the same consent and
+privacy checks and tracking key as the loader. Keep the signal through
+the last day you want to compare. Remove it and its local marker after
 browsers have reported and you have published a final re-stage. Clear the
 marker on withdrawal. Late returners with an old random cookie cannot
 recover their anonymous history automatically once the signal is gone.
@@ -1052,17 +1055,21 @@ filters, funnels, goal alerts, visitor timelines and raw event exports.
 
 At staging, the worker reads this site's live browser aliases from
 `events_raw` on both sides of midnight. Custom grants must allow the
-ingest user SELECT on that table. The earliest alias by event time wins
-for each digest, with the lexicographically smallest stored cookie hash
-breaking ties. Other live IDs remain separate. Multiple DataFast visitors
-share a live ID only if that browser sent each matching digest. Their
-sessions stay distinct. Shared browsers can still mix people's journeys.
-Profiles with a DataFast account keep their identify hashes and ignore
-aliases. Other visitors without an alias use their seeded ID.
+ingest user SELECT on that table. For an anonymous visitor, the seed wins
+if it has live events. Otherwise the earliest alias wins, breaking ties
+by the lowest stored cookie hash. Without an alias the worker uses the seed.
+The worker saves the seed and other matching browser IDs with the first
+imported session. **Visitors** can then show one profile even if a random
+cookie resets to the seed after publication. Pageview uniques still count
+distinct browser IDs. A browser claimed by competing groups cannot link
+them. Shared browsers can still mix journeys. Profiles with a DataFast
+account use the seed and their identify hash and ignore anonymous aliases.
 
-The worker freezes this mapping beside the private ZIP for retries. Review
-**DataFast visitors joined** in the dashboard or CLI. This counts matched
-anonymous DataFast alias IDs once each. It excludes seeded matches.
+The worker freezes this mapping beside the private ZIP for retries.
+**DataFast visitors joined** counts each anonymous DataFast visitor once
+only when an alias changed the imported browser ID away from the seed.
+An alias equal to the seed and an older cookie linked to a live seed
+both contribute zero.
 Monthly review counts still describe the source. Publication applies the
 reviewed joins to unique counts, first visits and journeys. Later signals
 do not change a published generation. To pick them up, retain the ZIP
@@ -1103,19 +1110,26 @@ Use this new directory for verification only. Keep the original ZIP and
 cutover unchanged. Reusing a cache or rebuilding offline cannot refresh
 profiles. Allow time for ingestion and payment attribution to finish.
 
-Each JSON line compares a DataFast visitor (first 12 digest characters)
-with an OpenAnalytics owner (short hash), followed by OpenAnalytics-only
-owners and totals. Exit status 0 means no differences, 2 means mismatches
-and 1 means the check failed. Review each `mismatches` list. A missing
-history identity can indicate a stale import, changed key or changed
-source timeline. Aliases come from staged session ownership, so signals
-received later cannot silently change the check. A shared account or
-alias may have several DataFast rows against one combined profile.
-Totals count each side once. Check these cases individually.
+The first lines show how many DataFast visitors matched, how many differed,
+how many appeared only in OpenAnalytics and the number of differences by
+reason. A visitor can have several reasons. JSON details follow for each
+visitor, extra OpenAnalytics profiles and totals. Exit status 0 means all
+matched, 2 means differences and 1 means the command failed.
 
-To find a visitor, match the first 12 characters of the private profile
-filename to `visitor`. When present, paste `visitorPrefix` (a short prefix
-of the browser HMAC) into **Visitors → Visitor ID**. Search covers up to
+The checker finds the seeded browser, the staged session owner, all live
+browser aliases for the digest through the comparison interval and any
+matching identify account. It compares their combined activity.
+`splitVisitor` means those events still belong to separate OpenAnalytics
+profiles, even if the totals match. A live alias alone cannot prove that
+the published profile links them. `historyIdentity` means the first
+imported session is missing or has a legacy ID. Shared accounts can have
+several source rows against a combined profile. Review these individually.
+
+`visitor` is a short, site-specific HMAC for cross-referencing the report.
+It cannot be matched to a cookie or profile filename by prefix.
+`owners` lists short hashes of the matching OpenAnalytics profiles.
+When present, paste `visitorPrefix` (a short prefix of the browser HMAC)
+into **Visitors → Visitor ID**. Search covers up to
 92 recent days. Open the result and select **All time** for older visits.
 An inactive visitor outside the search window can still be compared in
 the report. Profiles show at most 50 linked IDs and the latest 1,000
@@ -1128,10 +1142,14 @@ timeline entries. The verifier checks the whole exported interval.
 - `activityOrder` compares a digest of the ordered, normalized page paths,
   event types and goal names from the export cache with the stored trail.
   Same-millisecond events form an unordered group. Intermediate timestamp
-  differences alone are ignored. `multipleBrowsers` means one account has
-  several browser trails and their combined order needs manual review.
-- First and last seen are the first and last recorded activity in the
-  comparison interval. Exact milliseconds can differ across trackers.
+  differences alone are ignored. Linked browser trails are merged by time.
+- Only pageviews, custom goals and conversions count toward the trail and
+  session hints. The checker excludes engagement, web vitals, identify calls,
+  `datafast_alias` and every reserved `oa:` event, including outbound links,
+  scroll milestones, checkout references and purchase linking signals.
+  Identify calls still establish account links.
+- First and last seen use that same activity plus matched Polar payments.
+  Exact milliseconds can differ across trackers.
   First touch uses the first page's UTM source, otherwise referring host,
   shown as a short hash, `direct` or null. Goals include conversions.
 - Payments compare unique Polar order references with paid charges on
@@ -1713,6 +1731,12 @@ uses the same key in origin-local `localStorage`, checking age on access and
 replacing expired values. Clearing storage, changing keys or losing the
 identity secret starts a new identity. The collector stores only a
 purpose-separated, site-scoped HMAC of the token.
+
+The 365 days are a requested lifetime. [Safari’s tracking prevention](https://webkit.org/tracking-prevention/)
+can delete script-written cookies and localStorage after seven days without
+interaction with the site. This affects cookie mode in general, including
+seeded cookies. A script-written DataFast cookie would face the same limit.
+How DataFast sets its cookie is unverified.
 
 Switching modes affects future requests after config caches refresh. The
 collector ignores stale tokens in cookieless mode. A browser with permission
@@ -2652,7 +2676,10 @@ a published timeline import. A visitor first seen after the import cutover
 has a live-only timeline. The picker can narrow this to 7, 30 or 90 days.
 Search and browse keep their 92-day limit. A profile covers up to 50 IDs
 and shows the newest 1,000 timeline entries, with
-truncation reported separately from the full activity totals. It follows the
+truncation reported separately from the full activity totals. In a published
+DataFast timeline, linked cookies count as one browser for profile lookup,
+including when the selected dates fall after cutover. These links alone
+never mark a visitor signed in. The profile follows the
 visitor's ID **plus every other ID the same `identify()` user was seen under**
 — with one exception that protects your users from each other: an ID that
 signed in as **more than one** user (a shared device, or cookieless visitors

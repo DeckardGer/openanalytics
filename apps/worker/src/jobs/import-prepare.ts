@@ -1,4 +1,4 @@
-import { historyHash, stageHistory } from '../imports/history.ts'
+import { historyHash, seededVisitor, stageHistory } from '../imports/history.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -325,7 +325,7 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
       if (history && review) {
         const key = job.resources?.historyKey
         if (!key) throw new ImportRunFailure('adapter_unavailable', 'Missing history identity key')
-        const identity = historyHash(context.runId, context.siteId, key, 'seed-v1')
+        const identity = historyHash(context.runId, context.siteId, key, 'seed-v2')
         const aliases = await snapshotAliases(
           context.runId,
           async () => {
@@ -333,7 +333,9 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
               throw new ImportRunFailure('upload_unverifiable', 'Missing identity snapshot')
             if (!context.writer.readDatafastAliases)
               throw new ImportRunFailure('adapter_unavailable', 'Missing history alias reader')
-            return context.writer.readDatafastAliases(context.siteId)
+            return context.writer.readDatafastAliases(context.siteId, (id) =>
+              seededVisitor(id, context.siteId, key),
+            )
           },
           identity,
         )

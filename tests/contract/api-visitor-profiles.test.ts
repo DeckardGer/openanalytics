@@ -523,6 +523,36 @@ describe('visitor search on the dashboard', () => {
 })
 
 describe('the visitor profile on the dashboard', () => {
+  it('includes a previous anonymous cookie in the timeline and payment keys without inventing a sign-in', async () => {
+    overrides['analytics.visitor_identity'] = [
+      {
+        visitor: 'v_seed123',
+        user_id: '',
+        user_hashes: 0,
+        browser_ids: ['v_seed123', 'v_cookie123'],
+      },
+    ]
+    overrides['analytics.visitor_profile'] = [{ rows: 2, identifies: 0 }]
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    const body = (await res.json()) as Profile
+    expect(body.identity).toMatchObject({
+      identified: false,
+      is_account: false,
+      linked_visitors: ['v_seed123'],
+    })
+    expect(gatewayParams['analytics.visitor_timeline']!['visitors']).toEqual([
+      'v_cookie123',
+      'v_seed123',
+    ])
+    expect(gatewayParams['analytics.visitor_payments']!['keys']).toEqual([
+      'v_cookie123',
+      'v_seed123',
+    ])
+  })
+
   it('labels one identified visitor as an account even without other browser ids', async () => {
     const visitor = 'imported123'
     overrides['analytics.visitor_identity'] = [

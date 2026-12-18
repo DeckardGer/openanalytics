@@ -471,13 +471,27 @@ export function isAmbiguousImportedInsertFailure(error: unknown): boolean {
   return true
 }
 
+export const DATAFAST_ALIASES_SQL = `WITH JSONExtractString(properties, 'df_sha256') AS encoded
+  SELECT translate(encoded, 'abcdefghijklmnop', '0123456789abcdef') AS digest,
+         anonymous_id AS browser, min(occurred_at) AS first_alias
+  FROM events_raw
+  WHERE site_id = {site:UUID}
+    AND origin = 'live' AND sdk = 'web'
+    AND type = 'custom_event' AND name = '${DATAFAST_ALIAS_EVENT}'
+    AND match(anonymous_id, '^v_[0-9a-f]{64}$')
+    AND match(encoded, '^[a-p]{64}$')
+  GROUP BY encoded, anonymous_id`
+
 export interface ImportedAggregatesWriter {
   readHistoryOrders?(
     siteId: string,
     hashes: string[],
   ): Promise<Map<string, { object_id: string; paid: string }>>
   countHistoryCredits?(siteId: string, runId: string, boundary: string): Promise<number>
-  readDatafastAliases?(siteId: string): Promise<Map<string, string>>
+  readDatafastAliases?(
+    siteId: string,
+    seed: (digest: string) => string,
+  ): Promise<Map<string, string[]>>
   insertHistory?(input: HistoryInsert): Promise<InsertImportedRowsResult>
   insertRows<R extends ImportedReport>(
     input: InsertImportedRowsInput<R>,
@@ -538,29 +552,42 @@ export function createImportedAggregatesWriter(
       })
       return Number((await result.json<{ n: string }>())[0]!.n)
     },
-    async readDatafastAliases(siteId) {
-      // Include tracker overlap before cutover. Every digest independently
-      // chooses its earliest browser signal, even when several choose the
-      // same cookie. A tie must not depend on the order of MergeTree parts.
+    async readDatafastAliases(siteId, seed) {
+      // Include overlap before cutover. Order fallback browsers by their
+      // first signal, with a deterministic tie break across MergeTree parts.
       const result = await client.query({
-        query: `WITH JSONExtractString(properties, 'df_sha256') AS encoded
-          SELECT translate(encoded, 'abcdefghijklmnop', '0123456789abcdef') AS digest,
-                 argMin(anonymous_id, (occurred_at, anonymous_id)) AS visitor
-          FROM events_raw
-          WHERE site_id = {site:UUID}
-            AND origin = 'live' AND sdk = 'web'
-            AND type = 'custom_event' AND name = '${DATAFAST_ALIAS_EVENT}'
-            AND match(anonymous_id, '^v_[0-9a-f]{64}$')
-            AND match(encoded, '^[a-p]{64}$')
-          GROUP BY encoded`,
+        query: DATAFAST_ALIASES_SQL + ' ORDER BY first_alias, browser',
         query_params: { site: siteId },
         format: 'JSONEachRow',
       })
-      const aliases = new Map<string, string>()
-      for await (const rows of result.stream<{ digest: string; visitor: string }>()) {
+      const aliases = new Map<string, string[]>()
+      for await (const rows of result.stream<{ digest: string; browser: string }>()) {
         for (const row of rows) {
-          const { digest, visitor } = row.json()
-          aliases.set(digest, visitor)
+          const { digest, browser } = row.json()
+          const ids = aliases.get(digest) ?? []
+          ids.push(browser)
+          aliases.set(digest, ids)
+        }
+      }
+      if (!aliases.size) return aliases
+      // Only the worker can derive a seed. Stream stable ids once instead
+      // of sending the secret or a site-sized IN parameter to ClickHouse.
+      const candidates = new Map([...aliases.keys()].map((id) => [seed(id), id]))
+      const live = await client.query({
+        query: `SELECT DISTINCT anonymous_id FROM events_raw WHERE site_id={site:UUID}
+          AND origin='live' AND startsWith(anonymous_id,'v_')`,
+        query_params: { site: siteId },
+        format: 'JSONEachRow',
+      })
+      for await (const rows of live.stream<{ anonymous_id: string }>()) {
+        for (const row of rows) {
+          const { anonymous_id } = row.json()
+          const digest = candidates.get(anonymous_id)
+          if (digest)
+            aliases.set(digest, [
+              anonymous_id,
+              ...aliases.get(digest)!.filter((id) => id !== anonymous_id),
+            ])
         }
       }
       return aliases

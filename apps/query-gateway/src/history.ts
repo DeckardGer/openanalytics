@@ -115,19 +115,60 @@ const cards = `(SELECT site_id,bucket_start,events,event_type,visitors
  AND occurred_at < ${cardCutover} AND type='page_view'
  GROUP BY site_id,bucket_start,event_type)`
 
-export function historySql(sql: string): string {
+// Expand only the links frozen in the selected generation. A browser
+// claimed by two different owners cannot be used to bridge them.
+const browserLinks = `SELECT member, canonical,
+    groupArray(member) OVER (PARTITION BY canonical) AS browser_ids
+  FROM (
+    SELECT member, any(owner) AS canonical FROM (
+      SELECT anonymous_id AS owner, arrayJoin(arrayPushFront(linked_browsers, anonymous_id)) AS member
+      FROM ${sessions} AND notEmpty(linked_browsers)
+    ) GROUP BY member HAVING uniqExact(owner) = 1
+  )`
+
+// Fold cookie resets before counting distinct sign-ins. The API still gets
+// the individual browser ids for timeline reads and payment ownership.
+const mappedEvents = `(SELECT e.* REPLACE (if(l.canonical='',e.anonymous_id,l.canonical) AS anonymous_id),
+    if(empty(l.browser_ids),[e.anonymous_id],l.browser_ids) AS browser_ids
+  FROM ${raw.traffic} AS e LEFT JOIN browser_links AS l ON e.anonymous_id=l.member)`
+
+function visitorSql(sql: string, operation: string) {
+  const links = `WITH browser_links AS (${browserLinks})`
+  if (operation === 'analytics.visitor_identity') {
+    const identity = sql.replaceAll('{visitor:String}', 'requested')
+    // An anonymous group has no identify rows. Supply its membership
+    // separately, with no account hash or invented sign-in.
+    return `${links},
+      (SELECT if(count()=0,{visitor:String},any(canonical)) FROM browser_links WHERE member={visitor:String}) AS requested
+      SELECT i.*, l.browser_ids AS browser_ids FROM (${identity}) AS i
+      LEFT JOIN browser_links AS l ON i.visitor=l.member
+      UNION ALL
+      SELECT canonical AS visitor, '' AS user_id, toDateTime64(0,3,'UTC') AS last_identified,
+        1 AS imported, 0 AS user_hashes, browser_ids FROM browser_links WHERE member={visitor:String}`
+  }
+  if (operation === 'analytics.visitor_accounts') return `${links} SELECT * FROM (${sql})`
+  return `${links} ${sql}`
+}
+
+export function historySql(sql: string, operation = ''): string {
+  const mapBrowsers = [
+    'analytics.visitor_identity',
+    'analytics.visitor_search',
+    'analytics.visitor_search_filtered',
+    'analytics.visitor_accounts',
+  ].includes(operation)
   if (sql.includes('{site_ids:Array(UUID)}'))
     return sql.replaceAll('FROM metrics_1d', 'FROM ' + cards)
   if (sql.includes('FROM crawler_hits_15m'))
     sql = sql.replace("'' AS crawler_name", 'max(t.crawler_name) AS crawler_name')
   if (sql.includes('FROM session_rollups_1d'))
     sql = sql.replace('cur.bucket_start AS bucket', 'toStartOfDay(cur.bucket_start) AS bucket')
-  return sql.replace(/\bFROM\s+(\w+)\b/g, (match: string, table: string) => {
+  const compiled = sql.replace(/\bFROM\s+(\w+)\b/g, (match: string, table: string) => {
     switch (table) {
       case 'crawler_hits_15m':
         return 'FROM ' + crawlerHits.traffic
       case 'events_raw':
-        return 'FROM ' + raw.traffic
+        return 'FROM ' + (mapBrowsers ? mappedEvents : raw.traffic)
       case 'session_facts_versions':
         return 'FROM ' + facts.traffic
       case 'visitor_first_seen':
@@ -153,6 +194,7 @@ export function historySql(sql: string): string {
       )
     return 'FROM ' + rollup(parts[1]!, parts[2]!)
   })
+  return mapBrowsers ? visitorSql(compiled, operation) : compiled
 }
 
 const credits = `history_payment_credits(site={site_id:UUID},run={history_run:UUID},boundary=${boundary})`

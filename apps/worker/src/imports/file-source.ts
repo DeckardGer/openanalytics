@@ -38,7 +38,7 @@ export async function snapshotFile(runId: string, file: string, maxBytes: number
 // let the two chunks use different identities.
 export async function snapshotAliases(
   runId: string,
-  load: () => Promise<Map<string, string>>,
+  load: () => Promise<Map<string, string[]>>,
   identity: string,
 ) {
   const path = join(directory(runId), 'aliases.json')
@@ -49,7 +49,7 @@ export async function snapshotAliases(
       // An old array-only snapshot predates cookie seeding. Even with no
       // progress recorded, an insert may have committed before lease loss.
       if (snapshot.identity !== identity || !Array.isArray(snapshot.aliases)) throw new Error()
-      return new Map<string, string>(snapshot.aliases)
+      return new Map<string, string[]>(snapshot.aliases)
     } catch {
       throw new ImportRunFailure('upload_unverifiable', 'Invalid alias snapshot')
     }

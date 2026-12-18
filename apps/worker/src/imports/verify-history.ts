@@ -46,11 +46,12 @@ interface Profile {
   }
 }
 
-type Activity = Omit<BrowserActivity, 'browser' | 'accounts' | 'trail'>
+type Activity = Omit<BrowserActivity, 'browser' | 'accounts' | 'steps' | 'hints'>
 interface Expected extends Activity {
   id: string
   user: string
   orders: string[]
+  firstActivity: number
   trail: string
   inferred: boolean
 }
@@ -111,6 +112,7 @@ export async function readProfiles(
     const all = [...pages, ...goals.map((g) => instant(g.timestamp))]
     const times = all.filter(inRange).sort((a, b) => a - b)
     const orders: string[] = []
+    const paymentTimes: number[] = []
     for (const g of h.completedGoals) {
       if (
         g.type !== 'payment' ||
@@ -120,11 +122,14 @@ export async function readProfiles(
       )
         continue
       const order = digest(g.providerRefId)
-      if (!ordersSeen.has(order)) orders.push(order)
+      if (!ordersSeen.has(order)) {
+        orders.push(order)
+        paymentTimes.push(instant(g.timestamp))
+      }
       ordersSeen.add(order)
     }
     if (!times.length && !orders.length) continue
-    const first = times[0] ?? 0
+    const seenTimes = [...times, ...paymentTimes].sort((a, b) => a - b)
     const selected = goals.filter((g) => inRange(instant(g.timestamp)))
     const views = pages.filter(inRange)
     const inferred = times.length !== all.length || !Number.isSafeInteger(h.visitCount)
@@ -165,8 +170,9 @@ export async function readProfiles(
       pageviews: views.length,
       goals: selected.length,
       conversions: selected.filter((g) => conversions.includes(g.name)).length,
-      first,
-      last: times.at(-1) ?? 0,
+      firstActivity: times[0] ?? 0,
+      first: seenTimes[0] ?? 0,
+      last: seenTimes.at(-1) ?? 0,
       firstPage: views.sort((a, b) => a - b)[0] ?? 0,
       source: row.source || row.referrer || refSourceOf({ query: { ref: row.ref } })?.domain || '',
     })
@@ -211,78 +217,116 @@ function report(a: Activity, payments: number) {
   }
 }
 
+// Resolve a browser exactly as Visitors does: frozen cookie links first,
+// then the group's sole sign-in. Live aliases are evidence for locating
+// activity, never proof that the dashboard actually joins two profiles.
+function indexPeople(observed: Observed) {
+  const groups = new Map<string, string>()
+  for (const { browser, links } of observed.owners) {
+    if (!links.length) continue
+    for (const id of [browser, ...links]) {
+      const previous = groups.get(id)
+      groups.set(id, previous === undefined || previous === browser ? browser : '')
+    }
+  }
+  const group = (id: string) => groups.get(id) || id
+  const accounts = new Map<string, Set<string>>()
+  for (const b of observed.browsers) {
+    const id = group(b.browser)
+    const users = accounts.get(id) ?? new Set<string>()
+    for (const user of b.accounts) users.add(user)
+    accounts.set(id, users)
+  }
+  function owner(browser: string) {
+    const id = group(browser)
+    const users = accounts.get(id)
+    return users?.size === 1 ? [...users][0]! : id
+  }
+  const people = new Map<string, { browsers: BrowserActivity[]; payments: Observed['payments'] }>()
+  function person(id: string) {
+    const data = people.get(id) ?? { browsers: [], payments: [] }
+    people.set(id, data)
+    return data
+  }
+  for (const b of observed.browsers) if (b.steps.length) person(owner(b.browser)).browsers.push(b)
+  for (const p of observed.payments) person(owner(p.buyer)).payments.push(p)
+  const aliases = new Map<string, string[]>()
+  for (const { digest, browser } of observed.aliases) {
+    const ids = aliases.get(digest) ?? []
+    ids.push(browser)
+    aliases.set(digest, ids)
+  }
+  return { owner, people, aliases }
+}
+
+function combine(browsers: BrowserActivity[], payments: Observed['payments']) {
+  const activity = empty()
+  const hints = new Set<string>()
+  for (const b of browsers) {
+    add(activity, b)
+    for (const hint of b.hints) hints.add(hint)
+  }
+  activity.sessions = hints.size
+  for (const { at } of payments) {
+    if (!activity.first || at < activity.first) activity.first = at
+    activity.last = Math.max(activity.last, at)
+  }
+  return activity
+}
+
 export function compareHistory(
   { siteId, key, cutover }: HistoryWindow & { key: IdentityKey },
   profiles: Expected[],
   observed: Observed,
 ) {
   const owners = new Map(observed.owners.map((r) => [r.session, r.browser]))
-  const accounts = new Map<string, string>()
-  const trails = new Map<string, string>()
-  const prefixes = new Map<string, string>()
-  const people = new Map<string, Activity>()
-  const orders = new Map<string, string[]>()
+  const { owner, people, aliases } = indexPeople(observed)
+  const matched = new Set<string>()
   const actual = empty(),
     expected = empty()
-  // Like Visitors, expand only an unambiguous identify link. Never use
-  // an email address as proof that two profiles are the same person.
-  for (const b of observed.browsers) {
-    const person = b.accounts.length === 1 ? b.accounts[0]! : b.browser
-    accounts.set(b.browser, person)
-    if (/^v_[a-f0-9]{64}$/.test(b.browser)) prefixes.set(person, b.browser.slice(0, 14))
-    // A merged account can have several partial trails. Don't claim an
-    // exact sequence match when only per-browser order is available.
-    trails.set(person, trails.has(person) ? '' : b.trail)
-    const a = people.get(person) ?? empty()
-    add(a, b)
-    add(actual, b)
-    people.set(person, a)
-  }
-  for (const { buyer, order } of observed.payments) {
-    const person = accounts.get(buyer) ?? buyer
-    const list = orders.get(person) ?? []
-    list.push(order)
-    orders.set(person, list)
-    if (!people.has(person)) people.set(person, empty())
-  }
-  const matched = new Set<string>()
   let paymentCount = 0
+  const prefix = (ids: string[]) =>
+    ids.find((id) => /^v_[a-f0-9]{64}$/.test(id))?.slice(0, 14) ?? null
   const visitors = profiles.map((p) => {
     add(expected, p)
     paymentCount += p.orders.length
     const seed = seededVisitor(p.id, siteId, key)
-    const historical = p.first > 0 && p.first < cutover
+    const first = p.firstActivity
+    const historical = first > 0 && first < cutover
     const stored = historical
-      ? owners.get(historyHash(p.id, siteId, key, 'session:' + p.first))
+      ? owners.get(historyHash(p.id, siteId, key, 'session:' + first))
       : undefined
     const legacy = stored === 'v_' + historyHash(p.id, siteId, key, 'visitor')
-    const browser = stored && !legacy ? stored : seed
     const user = p.user ? externalUserIdHash({ siteId, key, externalUserId: p.user }).userId : ''
-    const person = user || accounts.get(browser) || browser
-    const via = user ? 'identify' : browser !== seed ? 'alias' : 'seed'
+    const candidates = [seed, ...(aliases.get(p.id) ?? [])]
+    if (stored && !legacy) candidates.push(stored)
+    const ids = [...new Set([...candidates.map(owner), user].filter((id) => id && people.has(id)))]
+    for (const id of ids) matched.add(id)
+    const browsers = ids.flatMap((id) => people.get(id)!.browsers)
+    const payments = ids.flatMap((id) => people.get(id)!.payments)
+    const paid = payments.map((p) => p.order)
+    const browser = browsers.find((b) => b.browser === seed)?.browser ?? browsers[0]?.browser
+    const via = user ? 'identify' : browser && browser !== seed ? 'alias' : 'seed'
     const datafast = report(p, p.orders.length)
-    const paid = orders.get(person) ?? []
-    const openanalytics = report(people.get(person) ?? empty(), paid.length)
+    const openanalytics = report(combine(browsers, payments), paid.length)
     const mismatches: string[] = Object.keys(datafast).filter(
       (k) =>
         datafast[k as keyof typeof datafast] !== openanalytics[k as keyof typeof openanalytics],
     )
-    if (p.orders.slice().sort().join() !== paid.slice().sort().join())
-      mismatches.push('paymentReferences')
+    if (p.orders.slice().sort().join() !== paid.sort().join()) mismatches.push('paymentReferences')
     if (historical && (!stored || legacy)) mismatches.push('historyIdentity')
-    if (user && (historical || accounts.has(browser)) && accounts.get(browser) !== user)
-      mismatches.push('identify')
-    if (trails.has(person) && trails.get(person) !== p.trail)
-      mismatches.push(trails.get(person) ? 'activityOrder' : 'multipleBrowsers')
-    if (!people.has(person)) mismatches.push('missingVisitor')
-    matched.add(person)
+    if (user && !ids.includes(user)) mismatches.push('identify')
+    if (ids.length > 1) mismatches.push('splitVisitor')
+    if (!ids.length) mismatches.push('missingVisitor')
+    const steps = browsers
+      .flatMap((b) => b.steps)
+      .sort(([a, x], [b, y]) => a - b || (x < y ? -1 : x > y ? 1 : 0))
+    if (steps.length && digest(steps.map((step) => step[1]).join('')) !== p.trail)
+      mismatches.push('activityOrder')
     return {
-      visitor: p.id.slice(0, 12),
-      visitorPrefix:
-        accounts.get(browser) === person && /^v_[a-f0-9]{64}$/.test(browser)
-          ? browser.slice(0, 14)
-          : (prefixes.get(person) ?? null),
-      owner: short(person),
+      visitor: historyHash(p.id, siteId, key, 'parity-report').slice(0, 12),
+      visitorPrefix: prefix([browser ?? '', ...browsers.map((b) => b.browser)]),
+      owners: ids.map(short),
       via,
       inferred: p.inferred,
       datafast,
@@ -290,27 +334,66 @@ export function compareHistory(
       mismatches,
     }
   })
-  const extra = [...people]
-    .filter(([id]) => !matched.has(id))
-    .map(([id, a]) => ({
-      owner: short(id),
-      visitorPrefix: prefixes.get(id) ?? null,
-      openanalytics: report(a, orders.get(id)?.length ?? 0),
-      mismatches: ['openanalyticsOnly'],
-    }))
-  const datafast = report(expected, paymentCount)
-  const openanalytics = report(actual, observed.payments.length)
+  const extra = []
+  for (const [id, { browsers, payments }] of people) {
+    const activity = combine(browsers, payments)
+    add(actual, activity)
+    if (!matched.has(id))
+      extra.push({
+        owner: short(id),
+        visitorPrefix: prefix(browsers.map((b) => b.browser)),
+        openanalytics: report(activity, payments.length),
+        mismatches: ['openanalyticsOnly'],
+      })
+  }
+  const reasons: Record<string, number> = {}
+  for (const row of [...visitors, ...extra])
+    for (const reason of row.mismatches) reasons[reason] = (reasons[reason] ?? 0) + 1
+  const ok = visitors.filter((v) => !v.mismatches.length).length
+  const mismatched = visitors.length - ok + extra.length
   return {
     visitors,
     extra,
+    exitCode: mismatched ? 2 : 0,
     aggregate: {
       profiles: profiles.length,
       people: people.size,
-      mismatched: visitors.filter((v) => v.mismatches.length).length + extra.length,
-      datafast,
-      openanalytics,
+      matched: ok,
+      mismatched,
+      reasons,
+      datafast: report(expected, paymentCount),
+      openanalytics: report(actual, observed.payments.length),
     },
   }
+}
+
+const reasonLabels: Record<string, string> = {
+  sessions: 'Different visit count',
+  pageviews: 'Different pageview count',
+  goals: 'Different goal count',
+  conversions: 'Different conversion count',
+  payments: 'Different payment count',
+  firstSeen: 'Different first activity time',
+  lastSeen: 'Different last activity time',
+  firstTouch: 'Different first traffic source',
+  paymentReferences: 'Different payment references',
+  historyIdentity: 'Missing imported session or old visitor ID',
+  identify: 'Account could not be linked',
+  splitVisitor: 'Activity split across separate profiles',
+  missingVisitor: 'No matching OpenAnalytics visitor',
+  activityOrder: 'Different pages, goals or activity order',
+  openanalyticsOnly: 'No matching DataFast visitor',
+}
+
+export function historySummary(result: ReturnType<typeof compareHistory>) {
+  const { profiles, matched, reasons } = result.aggregate
+  const noun = profiles === 1 ? 'visitor' : 'visitors'
+  return [
+    `Compared ${profiles} DataFast ${noun}. ${matched} matched, ${profiles - matched} differed. ${result.extra.length} only in OpenAnalytics.`,
+    ...Object.entries(reasons).map(
+      ([reason, count]) => `  ${count} — ${reasonLabels[reason] ?? reason}`,
+    ),
+  ]
 }
 
 async function main() {
@@ -371,10 +454,11 @@ async function main() {
       keyVersion: env.ANONYMOUS_IDENTITY_KEY_VERSION,
     }
     const result = compareHistory({ ...scope, key }, input, observed)
+    for (const line of historySummary(result)) console.log(line)
     for (const row of result.visitors) console.log(JSON.stringify(row))
     for (const row of result.extra) console.log(JSON.stringify(row))
     console.log(JSON.stringify({ window, aggregate: result.aggregate }))
-    if (result.aggregate.mismatched) process.exitCode = 2
+    process.exitCode = result.exitCode
   } finally {
     await pool.end()
   }

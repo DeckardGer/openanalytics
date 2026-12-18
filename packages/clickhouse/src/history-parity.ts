@@ -1,7 +1,10 @@
 import { ClickHouseLogLevel, createClient } from '@clickhouse/client'
-import { DATAFAST_ALIAS_EVENT, LINKING_EVENT_NAMES } from '@openanalytics/contracts'
+import { DATAFAST_ALIAS_EVENT } from '@openanalytics/contracts'
 import { PAID_CHARGE_STATUSES } from '@openanalytics/domain'
-import type { ImportedAggregatesWriterOptions } from './imported-aggregates.ts'
+import {
+  DATAFAST_ALIASES_SQL,
+  type ImportedAggregatesWriterOptions,
+} from './imported-aggregates.ts'
 
 export interface HistoryWindow {
   siteId: string
@@ -13,7 +16,8 @@ export interface HistoryWindow {
 
 export interface BrowserActivity {
   browser: string
-  trail: string
+  steps: [number, string][]
+  hints: string[]
   accounts: string[]
   sessions: number
   pageviews: number
@@ -48,7 +52,6 @@ export async function readHistoryParity(
         cutover,
         end,
         alias: DATAFAST_ALIAS_EVENT,
-        linking: [...LINKING_EVENT_NAMES],
         paid: [...PAID_CHARGE_STATUSES],
       },
     })
@@ -60,25 +63,28 @@ export async function readHistoryParity(
   const events =
     'anonymous_id,user_id,session_id,type,name,page_path,occurred_at,utm_source,referrer_domain'
   try {
-    // Read the staged decision, never today's alias signals. The archive's
-    // session id is independent of the browser id, even for shared browsers.
-    const owners = await read<{ session: string; browser: string }>(`
-      SELECT session_id AS session,anonymous_id AS browser FROM history_sessions
+    // Live signals locate candidates, including visitors new after cutover.
+    // Only the frozen links and real identify rows prove a combined profile.
+    const aliases = await read<{ digest: string; browser: string }>(`
+      SELECT digest,browser FROM (${DATAFAST_ALIASES_SQL}) WHERE first_alias < ${to}`)
+    const owners = await read<{ session: string; browser: string; links: string[] }>(`
+      SELECT session_id AS session,anonymous_id AS browser,linked_browsers AS links FROM history_sessions
       WHERE site_id={site:UUID} AND import_run_id={run:UUID}
         AND session_start >= ${from} AND session_start < ${boundary}`)
+    // Keep timestamps and opaque step hashes so interleaved browsers can
+    // be merged in time order without exporting private paths or names.
     const browsers = await read<BrowserActivity>(`
       SELECT anonymous_id AS browser,
-        lower(hex(SHA256(arrayStringConcat(arrayMap(x -> x.2, arraySort(groupArrayIf(
-          (occurred_at,lower(hex(SHA256(concat(type,':',if(type='page_view',page_path,name)))))),
-          type IN ('page_view','custom_event','conversion')
-        ))))))) AS trail,
+        groupArrayIf((toUnixTimestamp64Milli(occurred_at),
+          lower(hex(SHA256(concat(type,':',if(type='page_view',page_path,name)))))), type!='identify') AS steps,
         groupUniqArrayIf(user_id,type='identify' AND user_id!='') AS accounts,
-        uniqExactIf(session_id,session_id!='') AS sessions,
+        groupUniqArrayIf(session_id,type!='identify' AND session_id!='') AS hints,
+        length(hints) AS sessions,
         countIf(type='page_view') AS pageviews,
         countIf(type IN ('custom_event','conversion')) AS goals,
-        countIf(type='conversion' AND name NOT IN {linking:Array(String)}) AS conversions,
-        toUnixTimestamp64Milli(min(occurred_at)) AS first,
-        toUnixTimestamp64Milli(max(occurred_at)) AS last,
+        countIf(type='conversion') AS conversions,
+        toUnixTimestamp64Milli(minIf(occurred_at,type!='identify')) AS first,
+        toUnixTimestamp64Milli(maxIf(occurred_at,type!='identify')) AS last,
         toUnixTimestamp64Milli(minIf(occurred_at,type='page_view')) AS firstPage,
         argMinIf(if(utm_source='',referrer_domain,utm_source),occurred_at,type='page_view') AS source
       FROM (
@@ -87,11 +93,13 @@ export async function readHistoryParity(
           AND occurred_at >= ${from} AND occurred_at < ${boundary}
         UNION ALL SELECT ${events} FROM events_raw WHERE site_id={site:UUID}
           AND occurred_at >= ${boundary} AND occurred_at < ${to}
-      ) WHERE name!={alias:String} GROUP BY anonymous_id`)
-    const payments = await read<{ buyer: string; order: string }>(`
+      ) WHERE type IN ('page_view','identify') OR
+          (type IN ('custom_event','conversion') AND name!={alias:String} AND NOT startsWith(lower(name),'oa:'))
+      GROUP BY anonymous_id`)
+    const payments = await read<{ buyer: string; order: string; at: number }>(`
       SELECT if(a.owner='',f.external_user_hash,a.owner) AS buyer,
-        lower(hex(SHA256(f.order_id))) AS "order"
-      FROM (SELECT object_id,external_user_hash,order_id FROM revenue_events FINAL
+        toUnixTimestamp64Milli(f.occurred_at) AS at, lower(hex(SHA256(f.order_id))) AS "order"
+      FROM (SELECT object_id,external_user_hash,order_id,occurred_at FROM revenue_events FINAL
         WHERE site_id={site:UUID} AND provider='polar' AND object_kind='charge'
           AND status IN {paid:Array(String)} AND occurred_at >= ${from} AND occurred_at < ${to}) AS f
       LEFT JOIN (
@@ -103,7 +111,7 @@ export async function readHistoryParity(
         ) GROUP BY object_id
       ) AS a ON a.object_id=f.object_id
       WHERE buyer!=''`)
-    return { owners, browsers, payments }
+    return { aliases, owners, browsers, payments }
   } finally {
     await client.close()
   }

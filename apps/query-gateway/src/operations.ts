@@ -167,7 +167,7 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
   summary: string
   requiresSiteScope: boolean
   params: TSchema
-  sql: string
+  sql: string | ((withBrowserLinks: boolean) => string)
   maxRows: number
   cacheable?: boolean
   cacheProfile?: 'default' | 'finalized'
@@ -188,7 +188,8 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
   bind: (params: z.infer<TSchema>) => Record<string, QueryParameterValue>
 }): QueryOperation {
   const policy = historyReadPolicy(definition.id)
-  const template = definition.sql
+  const template = typeof definition.sql === 'string' ? definition.sql : definition.sql(false)
+  const historyTemplate = typeof definition.sql === 'string' ? definition.sql : definition.sql(true)
   const expanded = template.replaceAll(LIVE_PAYMENTS, () => revenueSelectedPaymentsSql())
   const expandVisits = (statement: string, history: boolean) =>
     statement.replaceAll(SEGMENT_VISITS, () => {
@@ -205,7 +206,7 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
     policy === 'payments'
       ? expandVisits(paymentSessionsSql(expanded), true)
       : policy === 'range' || policy === 'lookback'
-        ? historySql(template).replaceAll(LIVE_PAYMENTS, () =>
+        ? historySql(historyTemplate, definition.id).replaceAll(LIVE_PAYMENTS, () =>
             paymentSessionsSql(revenueSelectedPaymentsSql()),
           )
         : sql
@@ -2830,65 +2831,74 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
         "  argMaxIf(er.user_id, er.occurred_at, er.type = 'identify' AND er.user_id != '') AS user_id,",
         "  uniqExactIf(er.user_id, er.type = 'identify' AND er.user_id != '') AS user_hashes,",
       ]
-  const candidates = [
-    'SELECT',
-    '  er.anonymous_id AS visitor,',
-    ...identityColumns,
-    ...VISITOR_SUMMARY_COLUMNS,
-    'FROM events_raw AS er',
-    ...(filtered
-      ? [
-          ownedEventJoin(''),
-          'LEFT JOIN (',
-          '  SELECT anonymous_id, argMax(user_id, occurred_at) AS latest, uniqExact(user_id) AS hashes',
-          '  FROM events_raw WHERE site_id = {site_id:UUID}',
-          "    AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-          "    AND occurred_at < toDateTime64({to:String}, 3, 'UTC')",
-          "    AND type = 'identify' AND user_id != ''",
-          '  GROUP BY anonymous_id',
-          ') AS ids ON ids.anonymous_id = er.anonymous_id',
-        ]
-      : []),
-    'WHERE er.site_id = {site_id:UUID}',
-    RAW_IN_RANGE,
-    "  AND er.anonymous_id != ''",
-    "  AND ({visitor_prefix:String} = '' OR startsWith(er.anonymous_id, {visitor_prefix:String}))",
-    '  AND (empty({user_ids:Array(String)}) OR er.anonymous_id IN (',
-    '    SELECT ix.anonymous_id FROM events_raw AS ix',
-    '    WHERE ix.site_id = {site_id:UUID}',
-    "      AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
-    "      AND ix.type = 'identify'",
-    '      AND ix.user_id IN {user_ids:Array(String)}',
-    '  ))',
-    // Filtered: only the events of the sessions the filter set selects, so the
-    // counts are the filtered sessions' — the rule every filtered read keeps.
-    ...(filtered ? ["  AND er.session_id != ''", '  AND own.selected = 1'] : []),
-    'GROUP BY visitor',
-    "HAVING ({kind:String} != 'identified' OR user_id != '')",
-    '  AND ({email_search:UInt8} = 0 OR (user_hashes = 1 AND user_id IN {user_ids:Array(String)}))',
-    "  AND ({kind:String} != 'revenue' OR visitor IN (",
-    indentSql(REVENUE_VISITOR_KEYS, '    '),
-    // Through its identify() user only when it signed in as one: a shared
-    // id is not whoever signed in on it last, and is not paying as them.
-    "  ) OR (user_id != '' AND user_hashes <= 1 AND user_id IN (",
-    indentSql(REVENUE_VISITOR_KEYS, '    '),
-    '  )))',
-    // Choose the most recently active matching browser before applying the
-    // cursor. Otherwise older devices would reappear on subsequent pages.
-    'ORDER BY last_seen DESC, visitor ASC',
-    "LIMIT 1 BY if(user_hashes = 1, user_id, ''), if(user_hashes = 1, '', visitor)",
-  ].join('\n')
-  const sql = [
-    'SELECT * FROM (',
-    indentSql(candidates, '  '),
-    ') AS found',
-    "WHERE (last_seen < toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
-    "    OR (last_seen = toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
-    '      AND visitor > {cursor_visitor:String}))',
-    'ORDER BY last_seen DESC, visitor ASC',
-    'LIMIT {limit:UInt32}',
-  ].join('\n')
+  const candidates = (linked: boolean) =>
+    [
+      'SELECT',
+      '  er.anonymous_id AS visitor,',
+      ...(linked ? ['  any(er.browser_ids) AS browser_ids,'] : []),
+      ...identityColumns,
+      ...VISITOR_SUMMARY_COLUMNS,
+      'FROM events_raw AS er',
+      ...(filtered
+        ? [
+            ownedEventJoin(''),
+            'LEFT JOIN (',
+            '  SELECT anonymous_id, argMax(user_id, occurred_at) AS latest, uniqExact(user_id) AS hashes',
+            '  FROM events_raw WHERE site_id = {site_id:UUID}',
+            "    AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+            "    AND occurred_at < toDateTime64({to:String}, 3, 'UTC')",
+            "    AND type = 'identify' AND user_id != ''",
+            '  GROUP BY anonymous_id',
+            ') AS ids ON ids.anonymous_id = er.anonymous_id',
+          ]
+        : []),
+      'WHERE er.site_id = {site_id:UUID}',
+      RAW_IN_RANGE,
+      "  AND er.anonymous_id != ''",
+      linked
+        ? "  AND ({visitor_prefix:String} = '' OR arrayExists(id -> startsWith(id, {visitor_prefix:String}), er.browser_ids))"
+        : "  AND ({visitor_prefix:String} = '' OR startsWith(er.anonymous_id, {visitor_prefix:String}))",
+      '  AND (empty({user_ids:Array(String)}) OR er.anonymous_id IN (',
+      '    SELECT ix.anonymous_id FROM events_raw AS ix',
+      '    WHERE ix.site_id = {site_id:UUID}',
+      "      AND ix.occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+      "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
+      "      AND ix.type = 'identify'",
+      '      AND ix.user_id IN {user_ids:Array(String)}',
+      '  ))',
+      // Filtered: only the events of the sessions the filter set selects, so the
+      // counts are the filtered sessions' — the rule every filtered read keeps.
+      ...(filtered ? ["  AND er.session_id != ''", '  AND own.selected = 1'] : []),
+      'GROUP BY visitor',
+      "HAVING ({kind:String} != 'identified' OR user_id != '')",
+      '  AND ({email_search:UInt8} = 0 OR (user_hashes = 1 AND user_id IN {user_ids:Array(String)}))',
+      linked
+        ? "  AND ({kind:String} != 'revenue' OR arrayExists(id -> id IN ("
+        : "  AND ({kind:String} != 'revenue' OR visitor IN (",
+      indentSql(REVENUE_VISITOR_KEYS, '    '),
+      // Through its identify() user only when it signed in as one: a shared
+      // id is not whoever signed in on it last, and is not paying as them.
+      linked
+        ? "  ), browser_ids) OR (user_id != '' AND user_hashes <= 1 AND user_id IN ("
+        : "  ) OR (user_id != '' AND user_hashes <= 1 AND user_id IN (",
+      indentSql(REVENUE_VISITOR_KEYS, '    '),
+      '  )))',
+      // Choose the most recently active matching browser before applying the
+      // cursor. Otherwise older devices would reappear on subsequent pages.
+      'ORDER BY last_seen DESC, visitor ASC',
+      "LIMIT 1 BY if(user_hashes = 1, user_id, ''), if(user_hashes = 1, '', visitor)",
+    ].join('\n')
+  const sql = (linked: boolean) =>
+    [
+      'SELECT * FROM (',
+      indentSql(candidates(linked), '  '),
+      ') AS found',
+      "WHERE (last_seen < toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
+      "    OR (last_seen = toDateTime64({cursor_last_seen:String}, 3, 'UTC')",
+      '      AND visitor > {cursor_visitor:String}))',
+      'ORDER BY last_seen DESC, visitor ASC',
+      'LIMIT {limit:UInt32}',
+    ].join('\n')
 
   const shape = visitorSearchShape()
   const params = filtered
@@ -3070,47 +3080,50 @@ const visitorAccountsOperation = defineOperation({
       visitors: z.array(z.string().min(1).max(128)).min(1).max(VISITOR_SEARCH_MAX_ROWS),
     })
     .superRefine(profileSpan),
-  sql: [
-    'WITH pairs AS (',
-    '  SELECT anonymous_id, user_id, max(occurred_at) AS last_identified,',
-    '    count() OVER (PARTITION BY anonymous_id) AS hashes',
-    '  FROM events_raw WHERE site_id = {site_id:UUID}',
-    "    AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
-    "    AND occurred_at < toDateTime64({to:String}, 3, 'UTC')",
-    "    AND type = 'identify' AND user_id != '' AND anonymous_id != ''",
-    '  GROUP BY anonymous_id, user_id',
-    '), ranked AS (',
-    '  SELECT user_id,',
-    `    groupArraySorted(${VISITOR_IDENTITY_MAX_ROWS})((`,
-    '      anonymous_id NOT IN {visitors:Array(String)} OR hashes != 1,',
-    '      -toUnixTimestamp64Milli(last_identified), anonymous_id, hashes)) AS links',
-    '  FROM pairs WHERE user_id IN {user_ids:Array(String)} GROUP BY user_id',
-    '  HAVING countIf(anonymous_id IN {visitors:Array(String)} AND hashes = 1) = 1',
-    '), members AS (',
-    '  SELECT user_id, links[1].3 AS representative,',
-    `    arrayJoin(arraySlice(arrayFilter(x -> x.4 = 1, links), 1, ${VISITOR_IDENTITY_MAX_IDS})).3 AS member_id`,
-    '  FROM ranked',
-    '), buckets AS (',
-    '  SELECT m.representative AS representative, m.user_id AS account,',
-    '    er.session_id AS hint, toDate(er.occurred_at) AS day,',
-    "    if(er.session_id = '', er.anonymous_id, '') AS browser_key,",
-    '    groupUniqArray(er.anonymous_id) AS member_ids',
-    '  FROM events_raw AS er',
-    '  INNER JOIN members AS m ON m.member_id = er.anonymous_id',
-    '  WHERE er.site_id = {site_id:UUID}',
-    RAW_IN_RANGE,
-    '  GROUP BY representative, account, hint, day, browser_key',
-    ')',
-    'SELECT b.representative AS visitor, b.account AS user_id,',
-    '  groupUniqArrayArray(b.member_ids) AS visitors,',
-    ...VISITOR_SUMMARY_COLUMNS,
-    'FROM events_raw AS er',
-    'INNER JOIN buckets AS b ON b.hint = er.session_id AND b.day = toDate(er.occurred_at)',
-    "  AND b.browser_key = if(er.session_id = '', er.anonymous_id, '')",
-    'WHERE er.site_id = {site_id:UUID}',
-    RAW_IN_RANGE,
-    'GROUP BY b.representative, b.account',
-  ].join('\n'),
+  sql: (linked) =>
+    [
+      'WITH pairs AS (',
+      '  SELECT anonymous_id, user_id, max(occurred_at) AS last_identified,',
+      '    count() OVER (PARTITION BY anonymous_id) AS hashes',
+      '  FROM events_raw WHERE site_id = {site_id:UUID}',
+      "    AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')",
+      "    AND occurred_at < toDateTime64({to:String}, 3, 'UTC')",
+      "    AND type = 'identify' AND user_id != '' AND anonymous_id != ''",
+      '  GROUP BY anonymous_id, user_id',
+      '), ranked AS (',
+      '  SELECT user_id,',
+      `    groupArraySorted(${VISITOR_IDENTITY_MAX_ROWS})((`,
+      '      anonymous_id NOT IN {visitors:Array(String)} OR hashes != 1,',
+      '      -toUnixTimestamp64Milli(last_identified), anonymous_id, hashes)) AS links',
+      '  FROM pairs WHERE user_id IN {user_ids:Array(String)} GROUP BY user_id',
+      '  HAVING countIf(anonymous_id IN {visitors:Array(String)} AND hashes = 1) = 1',
+      '), members AS (',
+      '  SELECT user_id, links[1].3 AS representative,',
+      `    arrayJoin(arraySlice(arrayFilter(x -> x.4 = 1, links), 1, ${VISITOR_IDENTITY_MAX_IDS})).3 AS member_id`,
+      '  FROM ranked',
+      '), buckets AS (',
+      '  SELECT m.representative AS representative, m.user_id AS account,',
+      '    er.session_id AS hint, toDate(er.occurred_at) AS day,',
+      "    if(er.session_id = '', er.anonymous_id, '') AS browser_key,",
+      linked
+        ? '    groupUniqArrayArray(er.browser_ids) AS member_ids'
+        : '    groupUniqArray(er.anonymous_id) AS member_ids',
+      '  FROM events_raw AS er',
+      '  INNER JOIN members AS m ON m.member_id = er.anonymous_id',
+      '  WHERE er.site_id = {site_id:UUID}',
+      RAW_IN_RANGE,
+      '  GROUP BY representative, account, hint, day, browser_key',
+      ')',
+      'SELECT b.representative AS visitor, b.account AS user_id,',
+      '  groupUniqArrayArray(b.member_ids) AS visitors,',
+      ...VISITOR_SUMMARY_COLUMNS,
+      'FROM events_raw AS er',
+      'INNER JOIN buckets AS b ON b.hint = er.session_id AND b.day = toDate(er.occurred_at)',
+      "  AND b.browser_key = if(er.session_id = '', er.anonymous_id, '')",
+      'WHERE er.site_id = {site_id:UUID}',
+      RAW_IN_RANGE,
+      'GROUP BY b.representative, b.account',
+    ].join('\n'),
   maxRows: VISITOR_SEARCH_MAX_ROWS,
   cacheable: false,
   bind: (params) => ({

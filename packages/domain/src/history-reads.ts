@@ -27,7 +27,6 @@ const range = new Set([
   'session_source_tuples',
   'recent_visitors',
   'visitor_trail',
-  'visitor_accounts',
   'visitor_profile',
   'visitor_timeline',
   'sites_all_time',
@@ -40,6 +39,7 @@ const range = new Set([
 const lookback = new Set([
   ...twins(['visitor_types', 'funnel_session', 'funnel_visitor', 'revenue_events_before_purchase']),
   'visitor_identity',
+  'visitor_accounts',
   'visitor_search',
   'visitor_search_filtered',
   'visitor_revenue_entries',
