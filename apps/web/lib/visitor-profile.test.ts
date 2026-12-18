@@ -74,7 +74,7 @@ describe("idKindNote", () => {
       "Cookieless visitor: this ID changes at UTC midnight, so the profile covers one day of one browser."
     );
     expect(idKindNote("daily", 3)).toBe(
-      "Cookieless visitor, signed in: 3 more daily IDs are linked through identify() and included here."
+      "This ID changes at UTC midnight. The profile also includes 3 other visitor IDs linked through identify()."
     );
     expect(idKindNote("stable", 0)).toBe(
       "Cookie visitor: the same browser across days, with consent."

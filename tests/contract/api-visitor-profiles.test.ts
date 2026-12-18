@@ -520,6 +520,38 @@ describe('visitor search on the dashboard', () => {
 })
 
 describe('the visitor profile on the dashboard', () => {
+  it('labels one identified visitor as an account even without other browser ids', async () => {
+    const visitor = 'imported123'
+    overrides['analytics.visitor_identity'] = [
+      { visitor, user_id: HASHED, user_hashes: '1', imported: 1 },
+    ]
+    const { app } = buildApp()
+    for (const suffix of ['', `&context=${contextOf(HASHED)}`]) {
+      const res = await app.fetch(
+        new Request(dashboard(`visitor-profile?hash=${visitor}${suffix}`), { headers: asSession }),
+      )
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as Profile
+      expect(body.visitor).toBe(visitor)
+      expect(body.identity).toMatchObject({
+        id_kind: 'daily',
+        is_account: true,
+        linked_visitors: [],
+      })
+      expect(JSON.stringify(body)).not.toContain(HASHED)
+    }
+  })
+
+  it('requires a resolved user even when the summary contains sign-ins', async () => {
+    overrides['analytics.visitor_identity'] = []
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    const body = (await res.json()) as Profile
+    expect(body.identity).toMatchObject({ identified: true, is_account: false })
+  })
+
   it('serves a viewer identity, acquisition, sessions, events and goals — and no money', async () => {
     membershipRole.value = 'viewer'
     const { app } = buildApp()
@@ -531,6 +563,7 @@ describe('the visitor profile on the dashboard', () => {
     expect(body['found']).toBe(true)
     expect(body['identity']).toEqual({
       id_kind: 'stable',
+      is_account: true,
       identified: true,
       linked_visitors: ['older-day-id'],
       ambiguous: false,
@@ -950,6 +983,7 @@ describe('a shared anonymous id is never one person', () => {
     )
     const body = (await res.json()) as Profile
     expect(body.identity.ambiguous).toBe(true)
+    expect(body.identity.is_account).toBe(false)
     expect(body.identity.linked_visitors).toEqual([])
     expect(gatewayParams['analytics.visitor_timeline']!['visitors']).toEqual(['v_cookie123'])
     // No account's identify() hash is a revenue key of a shared id.
@@ -974,6 +1008,7 @@ describe('a shared anonymous id is never one person', () => {
     const body = (await res.json()) as Profile
     expect(gatewayParams['analytics.visitor_identity']!['context']).toBe(context)
     expect(body.identity.ambiguous).toBe(true)
+    expect(body.identity.is_account).toBe(false)
     expect(body.identity.linked_visitors).toEqual(['older-day-id'])
     expect(gatewayParams['analytics.visitor_payments']!['keys']).toEqual([
       'v_cookie123',

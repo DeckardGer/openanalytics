@@ -30,6 +30,16 @@ export default function IdentifyPage() {
         </p>
       </DocSection>
 
+      <DocSection title="Profile labels">
+        <p>
+          A profile shows <strong>Account</strong> when the visitor ID links
+          to one signed-in user in the selected range. This also applies to
+          imported visitor timelines. Anonymous and shared IDs keep their{" "}
+          <strong>Cookie ID</strong> or <strong>Cookieless ID</strong> label.
+          Shared IDs also carry a warning, even when opened from a search.
+        </p>
+      </DocSection>
+
       <DocSection title="Showing who they are: customer emails">
         <p>
           Out of the box a signed-in visitor is a generated name and a hash,

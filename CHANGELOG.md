@@ -14,6 +14,9 @@ Releases before 0.6.0 have their notes on the
 
 - Dashboard panels omit import and estimate badges for visitor timelines.
   Daily totals keep their badges, and API metadata is unchanged.
+- Visitor profiles show **Account** when they follow one signed-in user
+  on an unambiguous browser ID. The new `identity.is_account` flag leaves
+  the browser ID and `id_kind` unchanged.
 
 ### Fixed
 

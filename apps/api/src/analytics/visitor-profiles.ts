@@ -761,6 +761,7 @@ export async function visitorProfile(
     found,
     identity: {
       id_kind: idKindOf(req.visitor),
+      is_account: followed !== undefined && !ambiguous,
       identified: ownHashes.size > 0 || num(row['identifies']) > 0,
       linked_visitors: ids.slice(1),
       ambiguous,

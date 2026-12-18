@@ -449,9 +449,9 @@ const SCOPE_COPY: Record<string, string> = {
   // Worded precisely: the cookieless id rotates daily, so this journey is that
   // day's activity — calling it "their 30-day journey" would promise tracking
   // the product deliberately does not do.
-  anonymous_day: "This visitor's activity that day",
-  anonymous_stable: "Visits from the same browser within the attribution window",
-  identified: "Visits linked through the customer ID",
+  anonymous_day: "Visits matched to this cookieless ID that day",
+  anonymous_stable: "Visits matched to this cookie ID within the attribution window",
+  identified: "Visits linked to the same signed-in account",
 };
 
 function JourneyDialog({
@@ -532,14 +532,14 @@ function JourneyDialog({
                   {transaction.email}
                 </p>
               ) : null}
-              {/* The buyer's profile, when the charge matched a visitor:
-                  every session and payment of theirs, not just this one. */}
+              {/* The profile resolves the browser ID independently of this
+                  payment's attribution window and identity scope. */}
               {transaction.visitor ? (
                 <Link
                   className="mt-1 inline-block text-xs font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
                   href={profileHref(slug, transaction.visitor)}
                 >
-                  Visitor profile
+                  View profile
                 </Link>
               ) : null}
             </div>
