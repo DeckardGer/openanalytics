@@ -50,6 +50,8 @@ Releases before 0.6.0 have their notes on the
 
 ### Changed
 
+- A visitor profile reads newest first throughout: each session's events now
+  run latest at the top, like the sessions themselves, instead of oldest first.
 - The AI crawlers card, read API and MCP tools count IP-verified hits by
   default. See all offers Unknown and Unverified separately. API clients
   that need the old totals can pass `verdicts=verified,unknown`.

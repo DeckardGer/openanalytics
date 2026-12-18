@@ -135,15 +135,16 @@ describe("timelineEntries", () => {
         entry("i3", "identify", "2026-07-23T14:12:30.000Z"),
       ])
     ).map((row) => (row as { event_id: string }).event_id);
-    expect(ids).toEqual(["p1", "i1", "p2", "c1"]);
+    // Newest first, like the sessions around it.
+    expect(ids).toEqual(["c1", "p2", "i1", "p1"]);
   });
 
-  it("leaves a session without repeats as it is", () => {
+  it("lists a session's events newest first, the same order as the sessions", () => {
     const entries = [
       entry("p1", "page_view", "2026-07-23T14:00:00.000Z"),
       entry("i1", "identify", "2026-07-23T14:00:01.000Z"),
     ];
-    expect(timelineEntries(session(entries))).toEqual(entries);
+    expect(timelineEntries(session(entries))).toEqual([...entries].reverse());
   });
 });
 

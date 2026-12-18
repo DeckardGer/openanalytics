@@ -119,13 +119,17 @@ export function sessionSummary(session: VisitorProfileSession): string {
 export function timelineEntries(
   session: VisitorProfileSession
 ): VisitorProfileSession["entries"] {
+  // The first sign-in is found in time order, then the session reads newest
+  // first, the same way the profile lists its sessions.
   let signedIn = false;
-  return session.entries.filter((entry) => {
-    if (entry.type !== "identify") return true;
-    if (signedIn) return false;
-    signedIn = true;
-    return true;
-  });
+  return session.entries
+    .filter((entry) => {
+      if (entry.type !== "identify") return true;
+      if (signedIn) return false;
+      signedIn = true;
+      return true;
+    })
+    .reverse();
 }
 
 export function acquisitionLabel(
