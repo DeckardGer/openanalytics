@@ -17,6 +17,10 @@ and SELECT plus ALTER DELETE for maintenance on `history_crawler_hits`.
 Upgrade all services before importing. Older workers retry site deletions
 until upgraded to deletion vocabulary 6.
 
+**Upgrade note** — If you pinned `BOT_RULESET_VERSION`, remove the override
+or set it to `3` before upgrading. Services reject a mismatched version at
+startup. The default updates automatically.
+
 ### Added
 
 - Add `--crawlers` to a DataFast visitor timeline export to include daily
@@ -32,13 +36,23 @@ until upgraded to deletion vocabulary 6.
   that need the old totals can pass `verdicts=verified,unknown`.
 - Googlebot and Bingbot now count under Indexing, including existing hits.
   Applebot remains under Indexing even when DataFast labels it Training.
-
 - Visitors shows one row per unambiguous signed-in account, with the same
   totals and date range as its profile. Anonymous and shared browsers keep
   separate rows. Visitor search API and MCP rows now include `is_account`.
 - Selecting a visitor on the Live Globe opens their profile directly.
+- The tracker skips events and realtime presence when the browser explicitly
+  reports WebDriver automation. Use a regular browser to verify an installation.
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.
+
+### Fixed
+
+- With advance visitor consent, the tracker waits up to 10 seconds for site
+  configuration. A slow response can now put the landing page, campaign and
+  later conversions under one cookie ID. An early exit, timeout or failed
+  request sends the view cookieless and a late response keeps that identity.
+- The collector counts visits from TikTok and Douyin in-app browsers.
+  Bot ruleset v3 still filters Bytespider and other known crawlers.
 
 ## [0.17.0] - 2026-12-18
 

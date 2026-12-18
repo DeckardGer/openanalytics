@@ -143,6 +143,9 @@ export function settle(): Promise<void> {
 
 /** A fresh DOM between tests: storage, URL and any leftover globals. */
 export function resetBrowser(url = '/pricing?utm_source=google'): void {
+  // happy-dom advertises WebDriver by default. Model an ordinary browser
+  // unless a test explicitly opts into automation.
+  Object.defineProperty(window.navigator, 'webdriver', { configurable: true, value: false })
   window.localStorage.clear()
   window.sessionStorage.clear()
   window.history.replaceState(null, '', url)

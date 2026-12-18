@@ -6,11 +6,64 @@ const opted = { config: { cookie: true }, visitorConsent: true }
 const name = 'oa_v_' + TRACKING_KEY
 beforeEach(() => resetBrowser())
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   delete (window.navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl
   delete (window.navigator as { doNotTrack?: string }).doNotTrack
   document.cookie = name + '=;Domain=example.com;Path=/;Max-Age=-1'
 })
+
+it('keeps the landing view, signup, identify and presence together when config takes 4s', () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://search.example.org/')
+  const h = createHarness({ visitorConsent: true })
+  h.advance(4000)
+  vi.advanceTimersByTime(4000)
+  h.tracker.track('signup')
+  h.runTimers()
+  expect(document.cookie).toBe('')
+  h.tracker.applyConfig({ cookie: true })
+  h.tracker.identify('customer')
+  h.tracker.flush()
+  vi.advanceTimersByTime(10_000)
+  expect(h.events().map((event) => event['type'])).toEqual([
+    'page_view',
+    'custom_event',
+    'identify',
+  ])
+  expect(h.events()[0]).toMatchObject({
+    referrer: 'https://search.example.org/',
+    page: { url: 'https://shop.example.com/pricing?utm_source=google' },
+  })
+  const id = h.batches().at(-1)?.body['client_visitor_id']
+  expect(id).toMatch(/^[a-f0-9]{32}$/)
+  expect(h.heartbeats()).toHaveLength(1)
+  expect(h.sent.every((request) => request.body['client_visitor_id'] === id)).toBe(true)
+  h.stop()
+})
+
+it.each(['timeout', 'pagehide', 'network failure'])(
+  'sends the landing view once and stays cookieless after %s even if config arrives later',
+  (fallback) => {
+    vi.useFakeTimers()
+    const h = createHarness({ visitorConsent: true })
+    if (fallback === 'pagehide') window.dispatchEvent(new Event('pagehide'))
+    else if (fallback === 'network failure') h.tracker.applyConfig({ cookie: null })
+    else vi.advanceTimersByTime(10_000)
+    expect(h.batches()[0]?.via).toBe(fallback === 'pagehide' ? 'beacon' : 'fetch')
+    expect(h.eventsOfType('page_view')).toHaveLength(1)
+    h.tracker.applyConfig({ cookie: true })
+    h.tracker.track('signup')
+    h.tracker.flush()
+    h.fireHeartbeatInterval()
+    vi.advanceTimersByTime(10_000)
+    expect(h.eventsOfType('page_view')).toHaveLength(1)
+    expect(h.eventsOfType('custom_event')).toHaveLength(1)
+    expect(h.sent.every((request) => !request.body['client_visitor_id'])).toBe(true)
+    expect(document.cookie).toBe('')
+    h.stop()
+  },
+)
 
 it('requires both permission and site opt-in, never retroactively linking pre-consent events', () => {
   const off = createHarness({ ...opted, config: { cookie: false } })

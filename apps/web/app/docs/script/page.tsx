@@ -103,7 +103,10 @@ export default function ScriptOptionsPage() {
           visible. Pageviews and
           outbound clicks send immediately by default, because the page may be
           gone a moment later. With advance cookie consent the first pageview
-          waits up to 1.5 seconds for configuration. Other events batch for
+          waits up to 10 seconds for configuration. If the wait expires, the
+          request fails or the tab becomes hidden first, the tracker sends
+          the view cookieless and ignores late cookie permission for that
+          page load. Other events batch for
           about a second. The tracker uses sendBeacon to send pending events
           when a tab closes, so nothing is lost to navigation.
         </p>
