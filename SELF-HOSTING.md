@@ -1361,8 +1361,15 @@ caching a granted tag in shared HTML. This lets the landing view wait for site
 config (up to 1.5 seconds). Earlier events, early exits, failed config loads and
 offline retries can count cookieless. A later grant never relabels prior events.
 `oa.consent("granted")` alone does not grant visitor storage. A general denial
-also revokes visitor storage. GPC blocks this identity even with
-`data-respect-gpc="false"`, and the collector drops `Sec-GPC: 1` traffic.
+also revokes visitor storage.
+
+By default the tracker honours Global Privacy Control (GPC) and Do Not Track
+(DNT). The collector also returns cookieless config and drops requests with
+`Sec-GPC: 1` by default. Setting `data-respect-gpc="false"` on the tag and
+`INGEST_RESPECT_GPC=false` on the collector allows measurement of GPC visitors.
+In cookie mode this also gives them the first-party cookie after visitor
+storage consent. For DNT, `data-respect-dnt="false"` on the tag alone has the
+same effect. Neither setting overrides strict storage or a consent denial.
 
 The tracker generates 128 random bits using Web Crypto. It saves
 `oa_v_<tracking key>` for 365 days with `Path=/`, `SameSite=Lax` and `Secure`

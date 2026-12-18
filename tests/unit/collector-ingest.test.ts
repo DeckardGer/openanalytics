@@ -2045,6 +2045,16 @@ describe('visitor identity', () => {
     expect(h.realtime.visitors).toHaveLength(3)
   })
 
+  it('keeps cookie identity with GPC enforcement off, including on a DNT request', async () => {
+    const h = harness({ settings, policy: loadPolicy({ INGEST_RESPECT_GPC: 'false' }) })
+    const body = batchOf([pageView()], { client_visitor_id: token })
+    await h.post('/v1/events', body)
+    await h.post('/v1/events', body, { 'sec-gpc': '1', dnt: '1' })
+    const [first, second] = ids(h)
+    expect(first).toMatch(/^v_[a-f0-9]{64}$/)
+    expect(second).toBe(first)
+  })
+
   it('ignores unrequested tokens and uses the daily id when consent is absent', async () => {
     const h = harness()
     const opted = harness({ settings })

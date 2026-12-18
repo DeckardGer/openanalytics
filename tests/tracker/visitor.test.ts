@@ -8,6 +8,7 @@ beforeEach(() => resetBrowser())
 afterEach(() => {
   vi.restoreAllMocks()
   delete (window.navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl
+  delete (window.navigator as { doNotTrack?: string }).doNotTrack
   document.cookie = name + '=;Domain=example.com;Path=/;Max-Age=-1'
 })
 
@@ -94,21 +95,36 @@ it('never puts the raw token in retry storage or sends it after withdrawal', asy
   h.stop()
 })
 
-it('keeps strict storage and GPC cookieless even with a permissive collection policy', () => {
+it('keeps strict storage cookieless', () => {
   const writes = vi.spyOn(document, 'cookie', 'set')
   const strict = createHarness({ ...opted, storage: 'none' })
   expect(strict.sent.every((s) => !s.body['client_visitor_id'])).toBe(true)
-  strict.stop()
-  Object.defineProperty(window.navigator, 'globalPrivacyControl', {
-    value: true,
-    configurable: true,
-  })
-  const h = createHarness({ ...opted, privacyPolicy: { respectGpc: false } })
-  expect(h.sent.every((s) => !s.body['client_visitor_id'])).toBe(true)
   expect(writes).not.toHaveBeenCalled()
   expect(window.localStorage.getItem(name)).toBeNull()
-  h.stop()
+  strict.stop()
 })
+
+it.each([
+  ['globalPrivacyControl', true, 'respectGpc'],
+  ['doNotTrack', '1', 'respectDnt'],
+] as const)(
+  'honours %s=%s for cookie identity unless the site disables %s',
+  (signal, value, flag) => {
+    Object.defineProperty(window.navigator, signal, { value, configurable: true })
+    const blocked = createHarness(opted)
+    expect(blocked.sent).toHaveLength(0)
+    expect(document.cookie).toBe('')
+    expect(window.localStorage.getItem(name)).toBeNull()
+    blocked.stop()
+
+    const allowed = createHarness({ ...opted, privacyPolicy: { [flag]: false } })
+    const id = eventBatchSchema.parse(allowed.batches()[0]?.body).client_visitor_id
+    expect(id).toMatch(/^[a-f0-9]{32}$/)
+    expect(document.cookie).toContain(name + '=' + id)
+    expect(allowed.heartbeats()[0]?.body['client_visitor_id']).toBe(id)
+    allowed.stop()
+  },
+)
 
 it('continues to collect cookieless if both browser storage getters throw', () => {
   vi.spyOn(document, 'cookie', 'get').mockImplementation(() => {

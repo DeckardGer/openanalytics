@@ -8,6 +8,14 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- In cookie mode, visitors who grant storage consent and send GPC now
+  receive the first-party cookie when both the tag and collector have GPC
+  enforcement disabled. The defaults still honour GPC and DNT.
+
 ## [0.16.0] - 2026-12-18
 
 **Upgrade notes (minor)** — Back up first. Apply Postgres 0066

@@ -49,7 +49,7 @@ export default function TroubleshootingPage() {
       <DocSection title="Numbers are lower than my other tool">
         <DocList
           items={[
-            "Privacy-signal visitors are absent by design: someone sending GPC or DNT is not measured at all, while cookie-based tools count them. Respecting the opt-out is the product working.",
+            "The tracker honours GPC and DNT by default. Visitors sending these signals may appear in other tools that ignore them.",
             "Bots are filtered before billing and before charts.",
             "Visitors here means people, counted with a daily identifier: a tool that counts cookie lifetimes or device installs will read higher on the same traffic.",
           ]}
