@@ -1111,6 +1111,11 @@ Two things worth knowing before you rely on any of it:
 
 ### Upgrades and going back
 
+If you pinned `BOT_RULESET_VERSION`, remove the override or set it to `3`
+before upgrading. Services check the version at startup. The default follows
+the build. Ruleset v3 counts TikTok and Douyin in-app browsers while keeping
+Bytespider filtered.
+
 ```sh
 git fetch --tags
 git checkout v0.8.0            # the release you are moving to

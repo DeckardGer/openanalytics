@@ -10,6 +10,10 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+**Upgrade note** — If you pinned `BOT_RULESET_VERSION`, remove the override
+or set it to `3` before upgrading. Services reject a mismatched version at
+startup. The default updates automatically.
+
 ### Changed
 
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
@@ -21,6 +25,8 @@ Releases before 0.6.0 have their notes on the
   configuration. A slow response can now put the landing page, campaign and
   later conversions under one cookie ID. An early exit, timeout or failed
   request sends the view cookieless and a late response keeps that identity.
+- The collector counts visits from TikTok and Douyin in-app browsers.
+  Bot ruleset v3 still filters Bytespider and other known crawlers.
 
 ## [0.17.0] - 2026-12-18
 

@@ -88,6 +88,7 @@ describe('bot ruleset v1', () => {
   it('leaves ordinary browsers alone', () => {
     const humans = [
       CHROME,
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
       IPHONE_SAFARI,
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:143.0) Gecko/20100101 Firefox/143.0',
       'Mozilla/5.0 (Linux; Android 15; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36',
@@ -141,6 +142,44 @@ describe('bot ruleset v1', () => {
     // variable for exactly that reason.
     expect(loadPolicy({}).BOT_RULESET_VERSION).toBe(BOT_RULESET_VERSION)
     expect(() => loadPolicy({ BOT_RULESET_VERSION: String(BOT_RULESET_VERSION + 1) })).toThrow()
+  })
+})
+
+describe('ruleset v3: ByteDance in-app browsers', () => {
+  const android =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A.240505.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.67 Mobile Safari/537.36'
+  const ios =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
+  const tiktok =
+    android + ' musical_ly_2024007030 AppName/musical_ly ByteLocale/en-US BytedanceWebview/d8a21c6'
+
+  it.each([
+    ['TikTok Android', tiktok],
+    [
+      'TikTok iOS',
+      ios + ' trill_38.1.0 NetType/WIFI ByteLocale/en WKWebView/1 BytedanceWebview/d8a21c6',
+    ],
+    [
+      'Douyin Android',
+      android +
+        ' aweme_330800 JsSdk/1.0 AppName/aweme ByteLocale/zh-CN BytedanceWebview/d8a21c6 TTWebView/0881130048402',
+    ],
+    [
+      'Douyin iOS',
+      ios +
+        ' aweme_36.7.0 Region/CN NetType/WIFI ByteLocale/zh WKWebView/1 Bullet/1 aweme/36.7.0 BytedanceWebview/d8a21c6 AnnieX/1',
+    ],
+  ])('counts %s as a visitor', (_, ua) => {
+    expect(classifyUserAgent(ua).bot).toBe(false)
+  })
+
+  it('still filters Bytespider and other automation alongside a WebView token', () => {
+    const crawler =
+      'Mozilla/5.0 (compatible; Bytespider; https://zhanzhang.toutiao.com/) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.0.0 Safari/537.36'
+    for (const ua of [crawler, tiktok + ' Bytespider', 'ByteDance/1.0']) {
+      expect(classifyUserAgent(ua)).toMatchObject({ bot: true, signature: 'bytespider' })
+    }
+    expect(classifyUserAgent(tiktok + ' HeadlessChrome/138.0').reason).toBe('headless_browser')
   })
 })
 

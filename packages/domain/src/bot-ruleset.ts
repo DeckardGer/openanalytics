@@ -1,5 +1,5 @@
 /**
- * Bot filter, ruleset v2 (docs snapshot 05, G-005).
+ * Bot filter, ruleset v3 (docs snapshot 05, G-005).
  *
  * G-005 fixes the rule and leaves the signatures to engineering: known
  * bot/crawler/headless user-agent signatures, plus an empty or absent user
@@ -30,6 +30,8 @@ import { classifyCrawler } from './crawler-directory.ts'
 /**
  * Bumped by PR whenever what counts as a bot changes (G-005).
  *
+ * v3: distinguish TikTok and Douyin WebViews from Bytespider.
+ *
  * v2: every crawler the crawler directory names is a bot (see
  * `classifyUserAgent`). v1's own signatures already caught most of them through
  * the generic `…bot` token, but not the user-triggered fetchers whose tokens
@@ -38,7 +40,7 @@ import { classifyCrawler } from './crawler-directory.ts'
  * v1 never saw them; a site forwarding user agents through server-side ingest
  * would have counted each as a visitor.
  */
-export const BOT_RULESET_VERSION = 2
+export const BOT_RULESET_VERSION = 3
 
 export type BotReason = 'missing_user_agent' | 'known_bot' | 'headless_browser'
 
@@ -65,8 +67,6 @@ const signature = (
 ): BotSignature => ({ name, pattern, reason })
 
 /**
- * Ruleset v1.
- *
  * Ordered: a named crawler is reported under its own name rather than under the
  * generic token, so the security counter says which crawler.
  */
@@ -87,7 +87,9 @@ export const BOT_SIGNATURES: readonly BotSignature[] = [
   signature('semrushbot', /semrushbot|siteauditbot/i),
   signature('mj12bot', /mj12bot|majestic/i),
   signature('dotbot', /\bdotbot\b/i),
-  signature('bytespider', /bytespider|bytedance/i),
+  // Only exempt the WebView token here. NOT_A_BOT would also bypass a real
+  // Bytespider, headless or crawler-directory match elsewhere in the UA.
+  signature('bytespider', /bytespider|bytedance(?!webview\b)/i),
   signature('amazonbot', /amazonbot/i),
   signature('archive-org', /ia_archiver|archive\.org_bot/i),
 
