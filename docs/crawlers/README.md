@@ -34,7 +34,7 @@ curl -X POST "$OA_COLLECTOR_URL/v1/server/crawler-hits" \
 # {"accepted":1,"duplicate":0,"ignored":0}
 ```
 
-The hit appears in the dashboard's AI crawlers card within about a minute.
+The test hit carries no `ip`, so it cannot be verified: it appears within about a minute under the AI crawlers card's **See all → Unknown**, not in the card's verified totals. Send the crawler's real address as `ip` to see it counted.
 
 ## What the sender does, and does not do
 

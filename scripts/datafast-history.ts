@@ -223,8 +223,10 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
         crawlers?: { id: string; requestCount: number }[]
       }[]
     >(endpoint, query)
+    if (!Array.isArray(data) || !Array.isArray(data[0]?.timeseries))
+      throw new ExportError('Invalid DataFast crawler summary')
     const summary = data[0]
-    const point = summary?.timeseries[0]
+    const point = summary.timeseries[0]
     if (
       data.length !== 1 ||
       summary?.domain !== domain ||
@@ -285,52 +287,60 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
         if (!p.hasMore || first) return { rows, more: p.hasMore }
       }
     }
-    // DataFast's offset paging is not stable across pages: a busy day can
-    // repeat one page at a boundary and drop another. A day that fits one
-    // response is read as is; a longer one is read one crawler at a time,
-    // which also gives each crawler its own exact status codes.
-    let raw: RawPage[]
-    const whole = await listing({}, true)
-    if (!whole.more) raw = whole.rows
-    else {
-      const crawlers = summary.crawlers ?? []
-      if (!crawlers.length) throw new ExportError('Invalid DataFast crawler summary')
-      const merged = new Map<string, RawPage>()
-      for (const c of crawlers) {
-        const { rows } = await listing({ crawlerId: c.id })
-        const sum = rows.reduce((n, r) => n + r.requestCount, 0)
-        if (sum !== c.requestCount)
-          throw new ExportError(
-            `DataFast crawler ${c.id} on ${date}: expected ${c.requestCount}, received ${sum}`,
-          )
-        for (const r of rows) {
-          if (r.crawlers?.length !== 1 || r.crawlers[0]?.id !== c.id)
-            throw new ExportError('DataFast crawler filter returned another crawler')
-          const into = merged.get(r.id)
-          if (!into) {
-            merged.set(r.id, {
-              ...r,
-              crawlers: [...r.crawlers],
-              statusCodes: r.statusCodes.map((s) => ({ ...s })),
-            })
+    // DataFast's offset paging is not stable: a busy day can repeat one page
+    // at a boundary and drop another, even for one crawler. So a range that
+    // does not fit one response is never paged: it is split in half by time,
+    // again until every piece fits, and the pieces are merged by page.
+    function merge(into: Map<string, RawPage>, rows: RawPage[]) {
+      for (const r of rows) {
+        const have = into.get(r.id)
+        if (!have) {
+          into.set(r.id, {
+            ...r,
+            crawlers: r.crawlers.map((c) => ({ ...c })),
+            statusCodes: r.statusCodes.map((x) => ({ ...x })),
+          })
+          continue
+        }
+        have.requestCount += r.requestCount
+        if (have.ipVerifiedRequests !== undefined || r.ipVerifiedRequests !== undefined)
+          have.ipVerifiedRequests = (have.ipVerifiedRequests ?? 0) + (r.ipVerifiedRequests ?? 0)
+        if (have.userAgentOnlyRequests !== undefined || r.userAgentOnlyRequests !== undefined)
+          have.userAgentOnlyRequests =
+            (have.userAgentOnlyRequests ?? 0) + (r.userAgentOnlyRequests ?? 0)
+        for (const c of r.crawlers as Record<string, unknown>[]) {
+          const same = (have.crawlers as Record<string, unknown>[]).find((x) => x['id'] === c['id'])
+          if (!same) {
+            have.crawlers.push({ ...(c as { id: string }) })
             continue
           }
-          into.requestCount += r.requestCount
-          if (into.ipVerifiedRequests !== undefined || r.ipVerifiedRequests !== undefined)
-            into.ipVerifiedRequests = (into.ipVerifiedRequests ?? 0) + (r.ipVerifiedRequests ?? 0)
-          if (into.userAgentOnlyRequests !== undefined || r.userAgentOnlyRequests !== undefined)
-            into.userAgentOnlyRequests =
-              (into.userAgentOnlyRequests ?? 0) + (r.userAgentOnlyRequests ?? 0)
-          into.crawlers.push(...r.crawlers)
-          for (const s of r.statusCodes) {
-            const same = into.statusCodes.find((t) => t.statusCode === s.statusCode)
-            if (same) same.requestCount += s.requestCount
-            else into.statusCodes.push({ ...s })
-          }
+          for (const key of ['requestCount', 'ipVerifiedRequests', 'userAgentOnlyRequests'])
+            same[key] = Number(same[key] ?? 0) + Number(c[key] ?? 0)
+        }
+        for (const x of r.statusCodes) {
+          const same = have.statusCodes.find((t) => t.statusCode === x.statusCode)
+          if (same) same.requestCount += x.requestCount
+          else have.statusCodes.push({ ...x })
         }
       }
-      raw = [...merged.values()]
     }
+    const merged = new Map<string, RawPage>()
+    async function window(from: number, to: number, whole: boolean) {
+      const bounds = whole
+        ? {}
+        : { startAt: new Date(from).toISOString(), endAt: new Date(to).toISOString() }
+      const first = await listing(bounds, true)
+      if (!first.more) return merge(merged, first.rows)
+      // A minute that still overflows one response cannot be split further.
+      if (to - from < 60_000) return merge(merged, (await listing(bounds)).rows)
+      const mid = from + Math.floor((to - from + 1) / 2)
+      await window(from, mid - 1, false)
+      await window(mid, to, false)
+    }
+    const dayStart = zonedDateStart(date, timezone)
+    const next = new Date(Date.parse(date + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10)
+    await window(dayStart, zonedDateStart(next, timezone) - 1, true)
+    const raw = [...merged.values()]
     const pages: HistoryCrawlerPage[] = []
     for (const row of raw) {
       const parsed = historyCrawlerPage.safeParse(row)
@@ -545,7 +555,13 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
         const day: Awaited<ReturnType<typeof crawlerDay>> = cached
           ? JSON.parse(readFileSync(cache, 'utf8'))
           : await crawlerDay(date, zone)
-        if (day.crawlerDay !== date || !Number.isSafeInteger(day.requestCount))
+        if (
+          !day ||
+          typeof day !== 'object' ||
+          !Array.isArray(day.pages) ||
+          day.crawlerDay !== date ||
+          !Number.isSafeInteger(day.requestCount)
+        )
           throw new ExportError('Invalid crawler cache')
         const pages = day.pages.map((page) => historyCrawlerPage.parse(page))
         const received = pages.reduce((sum, p) => sum + p.requestCount, 0)
