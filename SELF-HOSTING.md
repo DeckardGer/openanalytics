@@ -1113,8 +1113,11 @@ profiles. Allow time for ingestion and payment attribution to finish.
 The first lines show how many DataFast visitors matched, how many differed,
 how many appeared only in OpenAnalytics and the number of differences by
 reason. A visitor can have several reasons. JSON details follow for each
-visitor, extra OpenAnalytics profiles and totals. Exit status 0 means all
-matched, 2 means differences and 1 means the command failed.
+visitor, extra OpenAnalytics profiles and totals. Exit status 0 means every
+DataFast visitor matched, 2 means at least one differed and 1 means the
+command failed. People only OpenAnalytics saw, such as a browser that blocked
+DataFast's script, are listed but do not change the exit status: a DataFast
+visitor whose activity landed in such a browser fails on its own row.
 
 The checker finds the seeded browser, the staged session owner, all live
 browser aliases for the digest through the comparison interval and any

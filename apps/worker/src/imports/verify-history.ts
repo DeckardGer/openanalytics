@@ -350,7 +350,11 @@ export function compareHistory(
   for (const row of [...visitors, ...extra])
     for (const reason of row.mismatches) reasons[reason] = (reasons[reason] ?? 0) + 1
   const ok = visitors.filter((v) => !v.mismatches.length).length
-  const mismatched = visitors.length - ok + extra.length
+  // The gate is DataFast visitors. A person only OpenAnalytics saw (a browser
+  // that blocked DataFast's script, or a bot one filter kept) is listed in
+  // `extra` but does not fail the check: a DataFast visitor whose activity sits
+  // in such an unlinked browser already fails on its own row.
+  const mismatched = visitors.length - ok
   return {
     visitors,
     extra,

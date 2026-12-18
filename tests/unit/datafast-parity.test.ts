@@ -192,7 +192,18 @@ it('compares private profile activity with actual history, flags extra browsers 
     expect(changed.visitors[0]?.mismatches).toEqual(
       expect.arrayContaining(['pageviews', 'payments']),
     )
-    expect(changed.aggregate.mismatched).toBe(2)
+    // Only DataFast visitors that differ count; an OpenAnalytics-only person
+    // (for example a browser that blocked DataFast) is reported, not failed.
+    expect(changed.aggregate.mismatched).toBe(1)
+    expect(changed.extra).toHaveLength(1)
+    const extraOnly = compareHistory(scope, input.profiles, {
+      ...actual,
+      browsers: [...actual.browsers, { ...actual.browsers[0]!, browser: 'only-oa' }],
+    })
+    expect(extraOnly.visitors.every((v) => !v.mismatches.length)).toBe(true)
+    expect(extraOnly.extra).toHaveLength(1)
+    expect(extraOnly.aggregate.mismatched).toBe(0)
+    expect(extraOnly.exitCode).toBe(0)
     expect(changed.aggregate.openanalytics.pageviews).toBe(3)
     for (const value of [
       visitorId,
