@@ -284,27 +284,43 @@ export interface SanitizedUrl {
 // tracker's oa_ checkout reference and non-path labels get no exemption.
 const UUID_IN_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
-// Dates, versions and product numbers are common in slugs. Count switches
-// between case and digits *within* words, never across slug separators.
+// Dates, versions and product numbers are common in slugs, and so are
+// CamelCase names, but a token is built from short random pieces. Split each
+// word into its natural pieces (`Get|User|Profile`, `i|Phone`, `16`) and count
+// only the breaks that touch a piece of one or two characters: `aB3dE5` is
+// all such breaks, `iPhone-16-Pro` has one. `.` and `~` join token parts the
+// way `-` joins a slug, so a signed token is read as one run.
+const PATH_RUN = /[A-Za-z0-9._~+/=-]{20,}/g
+const WORD_PIECE = /[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+/g
+
+function shortBreaks(word: string): number {
+  const pieces = word.match(WORD_PIECE) ?? [word]
+  let breaks = 0
+  for (let i = 1; i < pieces.length; i++)
+    if (pieces[i - 1]!.length <= 2 || pieces[i]!.length <= 2) breaks++
+  return breaks
+}
+
 function looksLikePathToken(value: string): boolean {
   if (UUID_IN_PATH.test(value) || /[a-f0-9]{32}/i.test(value)) return true
-  for (const [run] of value.matchAll(/[A-Za-z0-9_+/-]{20,}={0,2}/g)) {
-    if (/[+/=]/.test(run)) return true
-    let switches = 0
-    for (const [word] of run.matchAll(/[A-Za-z0-9]+/g)) {
-      if (/^[A-Z][a-z]+$/.test(word)) continue
-      const changes = (word.match(/[a-z]+|[A-Z]+|[0-9]+/g)?.length ?? 1) - 1
-      if (
-        word.length >= 20 &&
-        /[a-z]/i.test(word) &&
-        /[0-9]/.test(word) &&
-        (changes >= 3 || new Set(word).size >= 12)
-      )
-        return true
-      switches += changes
+  for (const [run] of value.matchAll(PATH_RUN)) {
+    // Standard base64 carries `/` (decoded %2F) and ends in `=` padding.
+    if (/\/|={1,2}$/.test(run) && /[0-9]/.test(run)) return true
+    const words = run.match(/[A-Za-z0-9]+/g) ?? []
+    // Hex split into chunks: no slug word of eight or more is a-f letters alone.
+    const hex = words.filter((word) => word.length >= 8 && /^[0-9a-f]+$/i.test(word)).join('')
+    if (hex.length >= 24 && /[a-f]/i.test(hex) && /[0-9]/.test(hex)) return true
+    let breaks = 0
+    for (const word of words) {
+      const own = shortBreaks(word)
+      if (word.length >= 16 && /[a-z]/i.test(word) && /[0-9]/.test(word)) {
+        const letterDigit = (word.match(/[A-Za-z]+|[0-9]+/g)?.length ?? 1) - 1
+        // A random lowercase run has consonant clusters no English word has.
+        if (letterDigit >= 4 || own >= 4 || /[bcdfghjklmnpqrstvwxz]{5}/.test(word)) return true
+      }
+      breaks += own
     }
-    // Base64url can contain short chunks and no digits at all.
-    if (switches >= 6) return true
+    if (breaks >= 5) return true
   }
   return false
 }

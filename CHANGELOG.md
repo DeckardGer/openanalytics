@@ -36,8 +36,9 @@ Releases before 0.6.0 have their notes on the
 
 - **Privacy fix.** Browser events, server events and crawler hits redact email
   addresses and credential-like path segments before storage. DataFast
-  timelines use the same rule. Canonical UUIDs and ordinary slugs containing
-  dates, versions or product numbers remain visible.
+  timelines use the same rule, including signed tokens joined by `.` or `~`.
+  Canonical UUIDs and ordinary slugs containing dates, versions, product
+  numbers, CamelCase names or `+` remain visible.
   Existing live data is unchanged.
 
 ### Added
