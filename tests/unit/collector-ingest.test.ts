@@ -1426,6 +1426,19 @@ describe('POST /v1/realtime/heartbeat', () => {
     context: { sdk: 'web', sdk_version: '2.0.0' },
   })
 
+  it('passes the GeoIP location to event and heartbeat presence only', async () => {
+    const geo = () => ({ country: 'FI', city: 'Helsinki', lat: 60.2, lng: 24.9 })
+    const h = harness({ geo })
+    const headers = { 'x-real-ip': '203.0.113.10' }
+    await h.post('/v1/events', batchOf([pageView()]), headers)
+    await h.post('/v1/realtime/heartbeat', heartbeat(), headers)
+    expect(h.realtime.touches).toMatchObject([geo(), geo()])
+    expect(JSON.stringify(h.queue.batches)).not.toMatch(/"lat"|"lng"|60\.2|24\.9/)
+    expect(JSON.stringify([h.queue.batches, h.realtime.touches])).not.toContain(
+      headers['x-real-ip'],
+    )
+  })
+
   it('answers 204 only after the realtime write succeeded', async () => {
     const h = harness()
 
@@ -1999,7 +2012,7 @@ describe('server-side exclusions', () => {
   })
 
   it('records that countries resolve from the GeoIP database, at most once in a while', async () => {
-    const geo = () => ({ country: 'DE', city: null })
+    const geo = () => ({ country: 'DE', city: null, lat: null, lng: null })
     const h = harness({ geo })
     await h.post('/v1/events', batchOf([pageView()]), { 'x-real-ip': '198.51.100.1' })
     await h.post('/v1/events', batchOf([pageView()]), { 'x-real-ip': '198.51.100.1' })

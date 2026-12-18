@@ -8,6 +8,7 @@ import {
   publicOverviewFixture,
   publicSiteIdentityFixture,
   realtimeSnapshotFixture,
+  realtimeSnapshotSchema,
   siteInviteFixture,
 } from "@openanalytics/contracts";
 import type {
@@ -634,7 +635,7 @@ export const MOCK_PERFORMANCE: AnalyticsPerformanceResponse = {
   ],
 };
 
-export const MOCK_REALTIME_SNAPSHOT = realtimeSnapshotFixture;
+export const MOCK_REALTIME_SNAPSHOT = realtimeSnapshotSchema.parse(realtimeSnapshotFixture);
 
 /**
  * Revenue (M12, ADR-0033) — the connected reading the card was designed for.

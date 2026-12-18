@@ -571,6 +571,8 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
           at: acceptedAt,
           country: visitor.country,
           city: visitor.city,
+          lat: kept[position]?.geo?.lat ?? null,
+          lng: kept[position]?.geo?.lng ?? null,
           deviceType: visitor.deviceType,
           browser: visitor.browser,
           os: visitor.os,

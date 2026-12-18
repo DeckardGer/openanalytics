@@ -15115,10 +15115,12 @@ export interface components {
          *     the rest null. `null` means *not recorded*, which is a different
          *     statement from the `unknown` bucket.
          *
-         *     There is deliberately **no city on this row**. ADR-0024 admits a city to
-         *     the private snapshot as an aggregate, which names nobody; a per-visitor
-         *     city joined to that visitor's own path, browser and OS is a different
-         *     disclosure and this surface does not make it.
+         *     All site members and OAuth clients with `realtime:read` receive the
+         *     city and approximate location from the GeoIP database, rounded to
+         *     0.1° (about 10 km). Both coordinates are null without a named city
+         *     and a complete location. Treat missing `city`, `lat` or `lng` as null
+         *     and ignore unknown fields on this row during rolling upgrades.
+         *     Public snapshots never include this row.
          */
         RealtimePresentVisitor: {
             /** @description Site-scoped visitor hash, daily by default. */
@@ -15127,10 +15129,17 @@ export interface components {
             path: string | null;
             /** @description A two-letter country code, the literal `unknown`, or null. */
             country: string | null;
+            city?: string | null;
+            /** @description Approximate GeoIP latitude rounded to 0.1°. */
+            lat?: number | null;
+            /** @description Approximate GeoIP longitude rounded to 0.1°. */
+            lng?: number | null;
             /** @enum {string|null} */
             device_type: "desktop" | "mobile" | "tablet" | "unknown" | null;
             browser: string | null;
             os: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * @description One page view on the private realtime feed (ADR-0024).

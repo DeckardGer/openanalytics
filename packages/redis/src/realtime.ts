@@ -130,14 +130,10 @@ export interface PresenceTouchInput {
   readonly browser?: string | null
   /** OS family from the UA classifier — never the user-agent string. */
   readonly os?: string | null
-  /**
-   * GeoLite2 city name, or null/undefined when geo is unknown (ADR-0024).
-   *
-   * Private-surface data only: it reaches the private snapshot's city breakdown
-   * and nothing else. The public snapshot is a separate schema that carries
-   * `active_visitors` alone (D-213), so a city cannot reach it by a shared edit.
-   */
+  /** City and rounded GeoIP location for the private snapshot only. */
   readonly city?: string | null
+  readonly lat?: number | null
+  readonly lng?: number | null
   /**
    * Makes this touch an entry on the site's rolling page-view feed (ADR-0024).
    *
@@ -223,9 +219,7 @@ export interface PresenceFeedEntry {
  * from the presence metadata HASH — the same fields the feed is composed from —
  * so this list cannot carry anything presence does not already hold.
  *
- * Deliberately no city. ADR-0024 admitted a city to the private snapshot as an
- * *aggregate*, which names nobody; a per-visitor city beside that visitor's own
- * path, browser and OS is a different disclosure (ADR-0035, D3).
+ * City and rounded coordinates are confined to private presence, never the feed.
  *
  * `visitor` carries the same D-102 rotation caveat the feed's does: the hash
  * rotates at UTC midnight, so a session crossing it appears under two unlinkable
@@ -236,6 +230,9 @@ export interface PresenceVisitor {
   readonly lastSeenMs: number
   readonly path: string | null
   readonly country: string | null
+  readonly city: string | null
+  readonly lat: number | null
+  readonly lng: number | null
   readonly deviceType: string | null
   readonly browser: string | null
   readonly os: string | null
@@ -444,16 +441,28 @@ function presentVisitors(
       return typeof value === 'string' && value.length > 0 ? value : null
     }
 
+    // Older hashes have a city but no coordinates. Never turn a missing
+    // field into zero or expose an incomplete or over-precise pair.
+    const city = label('city')
+    const lat = Number(label('lat') ?? NaN)
+    const lng = Number(label('lng') ?? NaN)
+    const located =
+      city !== null &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180 &&
+      Number.isInteger(lat * 10) &&
+      Number.isInteger(lng * 10)
     visitors.push({
       visitorId: row.visitorId,
       lastSeenMs,
       path: label('path'),
       country: label('country'),
+      city,
+      lat: located ? lat : null,
+      lng: located ? lng : null,
       deviceType: label('device_type'),
       browser: label('browser'),
       os: label('os'),
-      // No `city`, deliberately — ADR-0035 D3. The metadata holds one; an
-      // aggregate over the active set names nobody and a per-visitor one does.
     })
   }
 
@@ -593,13 +602,10 @@ export interface RealtimeCache {
   /**
    * Records liveness for a visitor; pure realtime state, never billed.
    *
-   * Every metadata field is optional so existing callers (a heartbeat with no
-   * page, an early batch) compile unchanged. When present, `page`, `country`,
-   * `deviceType`, `browser`, `os` and `city` populate the visitor's metadata HASH
-   * and page-history LIST, and every touch publishes a tiny "changed" notice on
-   * the site's updates channel. No raw IP and no user-agent string is ever
-   * accepted here (docs snapshot 02 §17); the city ADR-0024 admits is the coarse
-   * GeoLite2 label, and it feeds the private snapshot only.
+   * Optional metadata updates the visitor HASH and page history. Each touch
+   * publishes a tiny "changed" notice on the site's updates channel. City and
+   * rounded coordinates feed the private snapshot only. No raw IP or user-agent
+   * string is accepted here (docs snapshot 02 §17).
    */
   touchVisitor(input: PresenceTouchInput): Promise<void>
 
@@ -721,6 +727,7 @@ return values
  *       [5] pagePath, [6] pageHistoryMax, [7] publishPayload,
  *       [8] hasFeed('0'|'1'), [9] feedEntry, [10] feedMax, [11] feedWindowMs,
  *       [12] metaFieldCount, then [13..] flattened field,value pairs for the HASH.
+ *       Empty values clear obsolete fields in the same atomic touch.
  *
  * The ZSET is scored by time and trimmed on write, so the active set stays
  * bounded without a sweeper. The page list only grows when the newest path
@@ -759,8 +766,14 @@ redis.call('PEXPIRE', presence, window_ms)
 
 if meta_field_count > 0 then
   local hset_args = {}
-  for i = 1, meta_field_count * 2 do
-    hset_args[i] = ARGV[12 + i]
+  for i = 1, meta_field_count * 2, 2 do
+    local field, value = ARGV[12 + i], ARGV[13 + i]
+    if value == '' then
+      redis.call('HDEL', meta, field)
+    else
+      table.insert(hset_args, field)
+      table.insert(hset_args, value)
+    end
   end
   redis.call('HSET', meta, unpack(hset_args))
   redis.call('PEXPIRE', meta, window_ms)
@@ -1103,15 +1116,25 @@ export function createRealtimeCache(options: RealtimeCacheOptions): RealtimeCach
       const scoreMs = input.at.getTime()
 
       // `last_seen_ms` is always known; the rest is set only when supplied, so a
-      // touch never overwrites a known country/page with a blank.
+      // liveness-only touch never blanks a known location or page.
       const metaFields: string[] = ['last_seen_ms', String(scoreMs)]
       if (input.page?.path) metaFields.push('path', input.page.path)
       if (input.page?.title) metaFields.push('title', input.page.title)
-      if (input.country) metaFields.push('country', input.country)
+      // Replace the location together so a different city cannot inherit
+      // the previous pin. A liveness-only touch leaves known geo intact.
+      if (input.country || input.city) {
+        metaFields.push('country', input.country ?? '', 'city', input.city ?? '')
+        const located = input.city && input.lat != null && input.lng != null
+        metaFields.push(
+          'lat',
+          located ? String(input.lat) : '',
+          'lng',
+          located ? String(input.lng) : '',
+        )
+      }
       if (input.deviceType) metaFields.push('device_type', input.deviceType)
       if (input.browser) metaFields.push('browser', input.browser)
       if (input.os) metaFields.push('os', input.os)
-      if (input.city) metaFields.push('city', input.city)
 
       const hasPage = input.page?.path ? '1' : '0'
       const pagePath = input.page?.path ?? ''

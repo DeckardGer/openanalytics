@@ -8,6 +8,18 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Added
+
+- With a City-schema GeoIP database on the host, every dashboard member can
+  see each live visitor’s city on the Live Globe. Pins use the approximate
+  location from the GeoIP database, rounded to 0.1° (about 10 km). OAuth
+  and MCP clients with `realtime:read` receive the same city and location
+  in private snapshots. Public share links and embeds never expose these
+  per-visitor details. If a dashboard tab was open before the upgrade,
+  refresh it once to keep the live board and globe updating.
+
 ## [0.18.0] - 2026-12-18
 
 **Upgrade notes (minor, 0.18.0)**

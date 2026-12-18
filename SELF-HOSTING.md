@@ -561,7 +561,17 @@ The database is never committed: a 60 MB download that unpacks to about 125 MB,
 out of date within a month, and a database in git history is in git history
 forever.
 
-City-level detail stays opt-in per site in the dashboard regardless of this.
+With a City-schema GeoIP database, every dashboard member can see each live
+visitor’s city on the **Live Globe**. Pins use the approximate location from
+the GeoIP database, rounded to 0.1° (about 10 km). The database estimates
+the location of the visitor’s network block. The collector discards the
+client address and keeps the rounded coordinates only in short-lived realtime
+presence. OAuth clients with `realtime:read` receive the same details.
+Public share links and embeds never show individual visitors’ locations.
+
+If the city or either coordinate is missing, the globe shows a country pin.
+Visitors without a known country appear in the location unknown count.
+Existing pins update on the next event or heartbeat.
 
 ### Putting your own proxy in front
 
@@ -2412,8 +2422,8 @@ reached, and — for an owner — what they paid. The same reads are on `/v1/rea
 and as the MCP tools `visitor_search` and `visitor`.
 
 Select an avatar on the **Live Globe** to open its visitor profile directly.
-The globe uses only the anonymous visitor ID from realtime presence. Profile
-permissions apply when the profile opens.
+The profile link uses only the anonymous visitor ID from realtime presence.
+Profile permissions apply when the profile opens.
 
 **Who sees what.** Any member of a site can search and open profiles, as any
 member can open a visitor on the realtime board. Lifetime value, payments,

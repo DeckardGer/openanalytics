@@ -152,9 +152,12 @@ The base product, inherited from upstream:
   segments in page URLs are replaced with `[redacted]` before storage, in
   browser events, server events, crawler hits and imports. Canonical UUIDs and
   ordinary slugs stay readable.
-- **Local geolocation.** City-level location is opt-in per site and resolved
-  against a database on your own disk; no lookup leaves the host. None is
-  bundled; `infra/selfhost/geoip/fetch-dbip.sh` downloads one.
+- **Local geolocation.** City pins require a City-schema GeoIP database on
+  the host. Every dashboard member and OAuth client with `realtime:read` can
+  see each live visitor’s city and approximate location from the GeoIP
+  database, rounded to 0.1° (about 10 km). Public pages and embeds never show
+  individual visitors’ locations. Lookups stay on the host. No database is
+  bundled. Run `infra/selfhost/geoip/fetch-dbip.sh` to download one.
 - **Automation is skipped.** The tracker sends nothing from a browser that
   reports WebDriver automation.
 

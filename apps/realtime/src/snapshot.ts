@@ -63,20 +63,16 @@ export function toPrivateSnapshot(presence: PresenceSnapshot, generatedAt: Date)
   }
 }
 
-/**
- * One present visitor as the wire row (ADR-0035, D3).
- *
- * The device label takes the same coercion the breakdown and the feed take, so
- * an out-of-vocabulary value cannot push a row the contract's enum forbids. Note
- * what is *not* copied across: the presence metadata holds a city and this row
- * does not carry one, which is the D3 decision expressed where it is enforced.
- */
+/** Only private snapshots include present visitors and their approximate GeoIP location. */
 function toPresentVisitor(entry: PresenceVisitor): RealtimePresentVisitor {
   return {
     visitor: entry.visitorId,
     last_seen_at: new Date(entry.lastSeenMs).toISOString(),
     path: entry.path,
     country: entry.country,
+    city: entry.city,
+    lat: entry.lat,
+    lng: entry.lng,
     device_type: entry.deviceType === null ? null : toDeviceType(entry.deviceType),
     browser: entry.browser,
     os: entry.os,

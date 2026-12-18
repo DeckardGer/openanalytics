@@ -351,7 +351,9 @@ describe('first-party proxy — a forwarded address the site vouches for', () =>
     const h = harness({
       geo: (address) => {
         seen.push(address)
-        return address === VISITOR_IP ? { country: 'NL', city: 'Utrecht' } : null
+        return address === VISITOR_IP
+          ? { country: 'NL', city: 'Utrecht', lat: 52.1, lng: 5.1 }
+          : null
       },
     })
     // `CF-IPCountry` here describes the proxy's connection to us — it is the
@@ -359,6 +361,7 @@ describe('first-party proxy — a forwarded address the site vouches for', () =>
     await h.post('/v1/events', batch(), { ...proxied(), 'cf-ipcountry': 'US' })
     expect(seen).toEqual([VISITOR_IP])
     expect(h.events()[0]?.context).toMatchObject({ country: 'NL', city: 'Utrecht' })
+    expect(h.realtime.touches[0]).toMatchObject({ city: 'Utrecht', lat: 52.1, lng: 5.1 })
   })
 
   it('matches the site’s IP exclusions against the forwarded address', async () => {
