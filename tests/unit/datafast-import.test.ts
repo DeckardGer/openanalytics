@@ -179,7 +179,7 @@ it('refuses a stalled page and retries the unfinished day on resume', async () =
   expect(calls.some((url) => url.pathname.endsWith('/overview'))).toBe(true)
 })
 
-it('clears country login referrals in previously exported daily sources', async () => {
+it('canonicalizes legacy daily referrers and clears country login referrals', async () => {
   const rows = []
   for await (const batch of datafastImportAdapter.parseEntry({
     report: 'sources',
@@ -187,8 +187,14 @@ it('clears country login referrals in previously exported daily sources', async 
     lines: (async function* () {
       yield 'date,source,referrer,utm_source,utm_medium,utm_campaign,utm_content,utm_term,pageviews,visitors,visits,visit_duration,bounces'
       yield '2024-01-01,,accounts.google.co.uk,,,,,,1,1,1,1,1'
+      yield '2024-01-01,,WWW.Google.COM.:443,,,,,,1,1,1,1,1'
+      yield '2024-01-01,,www.www.example.org,,,,,,1,1,1,1,1'
     })(),
   }))
     rows.push(...batch.rows)
-  expect(rows).toMatchObject([{ referrer: '' }])
+  expect(rows).toMatchObject([
+    { referrer: '' },
+    { referrer: 'google.com' },
+    { referrer: 'www.example.org' },
+  ])
 })

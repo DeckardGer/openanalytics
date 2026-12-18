@@ -542,12 +542,11 @@ async function* parseEntry<R extends ImportedReport>(
     const text = (name: string): string => {
       const scrubbed = scrubImportDimensionDetailed(at(name))
       if (scrubbed.truncated) truncated += 1
-      if (
-        datafast &&
-        name === 'referrer' &&
-        isRedirectReferrer(canonicalReferrerHost(scrubbed.value))
-      )
-        return ''
+      if (name === 'referrer') {
+        // Older DataFast CSVs can contain the original spelling of a redirect host.
+        const host = canonicalReferrerHost(scrubbed.value)
+        return datafast && isRedirectReferrer(host) ? '' : host
+      }
       return scrubbed.value
     }
     const count = (name: string): number => parseCount(at(name), where)
@@ -625,10 +624,7 @@ function rowFor(
       return {
         date,
         source: text('source'),
-        // Through the same canonicaliser the live referrer path uses, so an
-        // imported `www.google.com` merges with a live `google.com` instead of
-        // sitting beside it as a second acquisition source.
-        referrer: canonicalReferrerHost(text('referrer')),
+        referrer: text('referrer'),
         utmSource: text('utm_source'),
         utmMedium: text('utm_medium'),
         utmCampaign: text('utm_campaign'),
