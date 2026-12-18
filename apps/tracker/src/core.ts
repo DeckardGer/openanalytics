@@ -275,7 +275,10 @@ export function createTracker(options: TrackerOptions): Tracker {
   let waiting = granted && !options.config && !strict
   const token = (clear = false) =>
     strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear)
-  const blocked = () => config.disabled || !privacy.mayCollect()
+  // Keep the public API installed for automated page tests. The browser's
+  // explicit signal stays local and suppresses events, retries and presence.
+  const automated = win.navigator?.webdriver === true
+  const blocked = () => automated || config.disabled || !privacy.mayCollect()
   const visitorId = () => (granted && config.cookie && !blocked() ? token() : undefined)
   const transport = createTransport({
     blocked,

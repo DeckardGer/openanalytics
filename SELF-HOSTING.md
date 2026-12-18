@@ -1277,6 +1277,11 @@ services by hand:
 
 ### The tracker
 
+The tracker skips events and heartbeats when `navigator.webdriver === true`.
+The check stays in the browser. A WebDriver test can call the tracker API
+and load configuration, but to verify a visit in the dashboard use a regular
+browser. Linux, a search referrer and a visit without clicks are all allowed.
+
 New live events and DataFast imports treat these checkout, billing and
 sign-in hosts like self-referrals. They contribute no referrer and a return
 from one of them cannot revive a leftover `ref` tag or click ID. Explicit

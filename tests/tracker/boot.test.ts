@@ -397,6 +397,36 @@ it('waits for site config on a pre-consented page so the landing view and first 
   expect(batches().flatMap(eventTypes)).toEqual(['page_view'])
 })
 
+it.each([true, false, undefined])(
+  'only suppresses a Linux Chrome visit when webdriver is explicitly true (received %s)',
+  async (webdriver) => {
+    Object.defineProperty(navigator, 'webdriver', { configurable: true, value: webdriver })
+    const ua = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue(
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
+      )
+    const referrer = vi
+      .spyOn(document, 'referrer', 'get')
+      .mockReturnValue('https://www.google.com/')
+    setCapabilities({ cookie: true })
+    const tracker = bootBundle({ 'data-visitor-consent': 'granted' })
+    await settle()
+    tracker.track('signup')
+    window.dispatchEvent(new Event('pagehide'))
+    ua.mockRestore()
+    referrer.mockRestore()
+    if (webdriver) {
+      expect(sent.filter((request) => request.payload)).toHaveLength(0)
+      expect(document.cookie).toBe('')
+      expect(localStorage.getItem('oa.retry')).toBeNull()
+    } else {
+      expect(batches().flatMap(eventTypes)).toContain('page_view')
+      expect(sent.some((request) => request.url.endsWith('/heartbeat'))).toBe(true)
+    }
+  },
+)
+
 it('keeps the public API and wire names intact in the minified browser bundle', async () => {
   setCapabilities({ cookie: true })
   const tracker = bootBundle({ 'data-visitor-consent': 'granted' })

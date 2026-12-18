@@ -16,6 +16,8 @@ startup. The default updates automatically.
 
 ### Changed
 
+- The tracker skips events and realtime presence when the browser explicitly
+  reports WebDriver automation. Use a regular browser to verify an installation.
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.
 
