@@ -87,6 +87,8 @@ Releases before 0.6.0 have their notes on the
 
 ### Fixed
 
+- The tab bar's lit buttons use a solid fill, so a hovered button next to the
+  active one no longer shows a brighter sliver where their circles overlap.
 - Overview figures fit their columns, and share posters no longer carry the Open Analytics signature.
 - DataFast exports and staging use live referrer hosts for visits and payment
   sources. Re-stage an existing ZIP to merge `www.` variants in Sources.

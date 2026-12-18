@@ -109,12 +109,22 @@ const MENU_LINKS: { label: string; icon: IconComponent; tab: string }[] = [
 ];
 
 /**
+ * The bar's ground, and the fill of a lit button on it: the colour 10% white
+ * makes on that ground, written solid. Round buttons sit edge to edge and the
+ * active one grows a touch, so a translucent fill was painted twice where two
+ * circles met and the overlap showed as a brighter sliver. Tailwind needs the
+ * literal classes, so `bg-[#26262a]` and `bg-[#3c3c3f]` are spelled out below.
+ */
+export const BAR_GROUND = "#26262a";
+export const BAR_LIFT = "#3c3c3f";
+
+/**
  * One pill in the menu face, worn by a link, a button and an anchor alike.
  * The three used to carry the same forty characters of class three times; the
  * responsive padding is the reason they finally became a constant.
  */
 const MENU_ITEM_CLASS =
-  "flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-[9px] py-[7px] text-[13px] font-medium text-white/80 outline-none transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/40 sm:px-3";
+  "flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-[9px] py-[7px] text-[13px] font-medium text-white/80 outline-none transition-colors hover:bg-[#3c3c3f] hover:text-white focus-visible:ring-2 focus-visible:ring-white/40 sm:px-3";
 
 /** Tooltip anchors: the tabs, then the chat and more buttons. */
 
@@ -1059,8 +1069,8 @@ export function TabBar() {
                           "transition-colors duration-300 ease-out active:scale-95",
                           "focus-visible:ring-2 focus-visible:ring-ring",
                           active
-                            ? "bg-white/10 text-white shadow-sm"
-                            : "text-white/40 hover:bg-white/10 hover:text-white/70"
+                            ? "bg-[#3c3c3f] text-white shadow-sm"
+                            : "text-white/40 hover:bg-[#3c3c3f] hover:text-white/70"
                         )}
                       >
                         <tab.icon
@@ -1138,7 +1148,7 @@ export function TabBar() {
 
                   <button
                     aria-label="More"
-                    className="relative flex cursor-pointer items-center rounded-full p-[9px] text-white/40 outline-none transition-colors duration-300 ease-out hover:bg-white/10 hover:text-white/70 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+                    className="relative flex cursor-pointer items-center rounded-full p-[9px] text-white/40 outline-none transition-colors duration-300 ease-out hover:bg-[#3c3c3f] hover:text-white/70 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
                     onClick={() => {
                       setHovered(null);
                       setSurface("menu");
@@ -1168,7 +1178,7 @@ export function TabBar() {
                 >
                   <button
                     aria-label="Back"
-                    className="flex cursor-pointer items-center rounded-full p-[9px] text-white/40 outline-none transition-colors hover:bg-white/10 hover:text-white/70 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+                    className="flex cursor-pointer items-center rounded-full p-[9px] text-white/40 outline-none transition-colors hover:bg-[#3c3c3f] hover:text-white/70 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
                     onClick={close}
                     type="button"
                   >
@@ -1233,7 +1243,7 @@ export function TabBar() {
                 >
                   <button
                     aria-label="Back"
-                    className="flex cursor-pointer items-center rounded-full p-[9px] text-white/40 outline-none transition-colors hover:bg-white/10 hover:text-white/70 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+                    className="flex cursor-pointer items-center rounded-full p-[9px] text-white/40 outline-none transition-colors hover:bg-[#3c3c3f] hover:text-white/70 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
                     onClick={close}
                     type="button"
                   >
@@ -1293,7 +1303,7 @@ export function TabBar() {
                 >
                   <button
                     aria-label="Close chat"
-                    className="flex cursor-pointer items-center rounded-full p-[9px] text-white/40 outline-none transition-colors hover:bg-white/10 hover:text-white/70 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+                    className="flex cursor-pointer items-center rounded-full p-[9px] text-white/40 outline-none transition-colors hover:bg-[#3c3c3f] hover:text-white/70 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
                     onClick={close}
                     type="button"
                   >
