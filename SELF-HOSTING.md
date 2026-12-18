@@ -1249,6 +1249,20 @@ services by hand:
 
 ### The tracker
 
+New live events and DataFast imports treat these checkout, billing and
+sign-in hosts like self-referrals. They contribute no referrer and a return
+from one of them cannot revive a leftover `ref` tag or click ID. Explicit
+UTM fields still apply.
+
+- Polar uses `polar.sh`, `buy.polar.sh` and `sandbox.polar.sh`.
+- Stripe uses `checkout.stripe.com`, `buy.stripe.com`, `billing.stripe.com`,
+  `invoice.stripe.com` and `connect.stripe.com`.
+- Google sign-in uses `accounts.google.com`.
+
+The list matches exact canonical hosts. Other hosts such as `google.com`
+and `github.com` remain eligible. Stored live events, sessions and rollups
+keep their existing referrers. No rebuild is needed.
+
 `oa.js` is built once per `up` by the `tracker-build` container into a volume
 Caddy serves. It is cached for an hour and never versioned: a fixed filename
 means a fix reaches every visitor within an hour without anyone editing a

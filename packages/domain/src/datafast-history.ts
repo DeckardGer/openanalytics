@@ -1,4 +1,5 @@
 import { normalizeCustomerEmail } from './customer-email.ts'
+import { canonicalReferrerHost, isRedirectReferrer } from './referrer.ts'
 import { scrubImportDimension } from './import-adapter.ts'
 import { isIP } from 'node:net'
 import { z } from 'zod'
@@ -55,25 +56,31 @@ export const historyPayment = z.strictObject({
   at: z.number().int().positive(),
 })
 
-export const historyVisitor = z.strictObject({
-  id: z.string().regex(/^[a-f0-9]{64}$/),
-  payments: z.array(historyPayment).max(100000).optional(),
-  email: z.string().transform(normalizeCustomerEmail).optional(),
-  user: z.string().trim().max(128),
-  first: z.number().int().nonnegative(),
-  country: label,
-  region: label,
-  city: label,
-  browser: label,
-  os: label,
-  device: label,
-  referrer: label,
-  source: label,
-  medium: label,
-  campaign: label,
-  term: label,
-  content: label,
-  ref: label,
-  events: z.array(event).max(100000),
-})
+export const historyVisitor = z
+  .strictObject({
+    id: z.string().regex(/^[a-f0-9]{64}$/),
+    payments: z.array(historyPayment).max(100000).optional(),
+    email: z.string().transform(normalizeCustomerEmail).optional(),
+    user: z.string().trim().max(128),
+    first: z.number().int().nonnegative(),
+    country: label,
+    region: label,
+    city: label,
+    browser: label,
+    os: label,
+    device: label,
+    referrer: label,
+    source: label,
+    medium: label,
+    campaign: label,
+    term: label,
+    content: label,
+    ref: label,
+    events: z.array(event).max(100000),
+  })
+  .transform((row) =>
+    isRedirectReferrer(canonicalReferrerHost(row.referrer))
+      ? { ...row, referrer: '', ref: '' }
+      : row,
+  )
 export type HistoryVisitor = z.infer<typeof historyVisitor>

@@ -31,6 +31,7 @@ const rows: Record<string, unknown[]> = {
   referrers: [
     { referrer: 'Direct/None', visitors: 2 },
     { referrer: 'Google', visitors: 3 },
+    { referrer: 'https://buy.polar.sh/checkout', visitors: 1 },
   ],
   goals: [{ goal: 'join', visitors: 2, completions: 4 }],
 }
@@ -106,6 +107,7 @@ it('exports one complete DST day, follows pagination and round-trips all reports
     sources: [
       { referrer: '', visitors: 2 },
       { referrer: 'google.com', visitors: 3 },
+      { referrer: '', visitors: 1 },
     ],
     geography: [{ country: 'US', visitors: 4 }],
     devices: [{ device: 'desktop' }],

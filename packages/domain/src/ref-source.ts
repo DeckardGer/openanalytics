@@ -1,4 +1,4 @@
-import { canonicalReferrerHost } from './referrer.ts'
+import { canonicalReferrerHost, isRedirectReferrer } from './referrer.ts'
 import { PII_REDACTED, type SanitizedUrl } from './event-sanitize.ts'
 
 /**
@@ -206,12 +206,12 @@ export function refSourceOf(sanitized: Pick<SanitizedUrl, 'query'> | null): RefS
 
   if (raw.includes('/') || raw.includes(':')) {
     const host = canonicalReferrerHost(hostInside(raw))
-    return HOSTNAME.test(host) ? { domain: host, value } : null
+    return HOSTNAME.test(host) && !isRedirectReferrer(host) ? { domain: host, value } : null
   }
 
   if (raw.includes('.')) {
     const host = canonicalReferrerHost(raw)
-    return HOSTNAME.test(host) ? { domain: host, value } : null
+    return HOSTNAME.test(host) && !isRedirectReferrer(host) ? { domain: host, value } : null
   }
 
   // `Object.hasOwn`, not a bare index: the table is a plain object, so

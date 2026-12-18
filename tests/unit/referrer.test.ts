@@ -145,3 +145,32 @@ describe('resolveReferrer — self-referral is not a source', () => {
     }
   })
 })
+
+it('treats only known checkout and sign-in redirects as self-referrals', () => {
+  for (const host of [
+    'polar.sh',
+    'buy.polar.sh',
+    'sandbox.polar.sh',
+    'checkout.stripe.com',
+    'buy.stripe.com',
+    'billing.stripe.com',
+    'invoice.stripe.com',
+    'connect.stripe.com',
+    'accounts.google.com',
+  ]) {
+    expect(resolveReferrer('https://' + host.toUpperCase() + '.:443/return', SITE), host).toEqual({
+      domain: null,
+      path: null,
+      isSelf: true,
+    })
+  }
+  for (const host of [
+    'google.com',
+    'github.com',
+    'stripe.com',
+    'blog.polar.sh',
+    'accounts.google.com.example.net',
+  ]) {
+    expect(resolveReferrer('https://' + host, SITE).domain).toBe(host)
+  }
+})

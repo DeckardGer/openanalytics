@@ -17,6 +17,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { timezoneOffsetMinutes } from '@openanalytics/contracts'
 import { PII_REDACTED, redactSensitiveText } from '../packages/domain/src/event-sanitize.ts'
+import { canonicalReferrerHost, isRedirectReferrer } from '../packages/domain/src/referrer.ts'
 import { isCalendarDate } from '../packages/domain/src/import-runs.ts'
 import { EXCLUSION_COUNTRY_CODES } from '../packages/domain/src/iso-countries.ts'
 
@@ -200,7 +201,19 @@ const reports: Record<string, Report> = {
   referrers: {
     table: 'sources',
     columns: 'source,referrer,utm_source,utm_medium,utm_campaign,utm_content,utm_term,' + measures,
-    values: (r) => ['', referrer(r['referrer']), '', '', '', '', '', ...visitors(r)],
+    values: (r) => {
+      const host = referrer(r['referrer'])
+      return [
+        '',
+        isRedirectReferrer(canonicalReferrerHost(host)) ? '' : host,
+        '',
+        '',
+        '',
+        '',
+        '',
+        ...visitors(r),
+      ]
+    },
   },
   countries: {
     table: 'locations',

@@ -783,3 +783,24 @@ it('keeps each fetched profile whole beside its cache, outside the archive', asy
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+it('drops checkout and sign-in redirects from new and cached acquisitions, including ref tags', () => {
+  for (const host of ['polar.sh', 'accounts.google.com', 'checkout.stripe.com']) {
+    const row = timeline(
+      profile,
+      { referrer: 'https://' + host + '/return', ref: 'reddit' },
+      start,
+      end,
+      'example.org',
+    )
+    for (const parsed of [
+      row,
+      historyVisitor.parse({ ...row, referrer: host, ref: 'reddit' }),
+      { ...row, ref: host },
+    ]) {
+      const result = reconstruct(parsed, 'site', 'run', key)
+      expect(result.sessions[0]?.referrer_domain).toBe('')
+      expect(result.events[0]).toMatchObject({ referrer_domain: '', ref_source: '' })
+    }
+  }
+})
