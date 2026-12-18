@@ -87,6 +87,7 @@ Releases before 0.6.0 have their notes on the
 
 ### Fixed
 
+- Overview figures fit their columns, and share posters no longer carry the Open Analytics signature.
 - DataFast exports and staging use live referrer hosts for visits and payment
   sources. Re-stage an existing ZIP to merge `www.` variants in Sources.
 - Live and imported traffic treat Google Accounts country domains as sign-in

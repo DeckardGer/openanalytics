@@ -4,12 +4,6 @@ import {
   type DitherColor,
   type Rgb,
 } from "@/components/dither-kit/palette";
-import {
-  BAND_HEIGHT,
-  BAND_TOPS,
-  BASE_TOP,
-  RING_PATH,
-} from "@/components/ui/logo";
 
 /**
  * The share posters: a 1200×630 picture of what a card has on screen, drawn
@@ -18,21 +12,16 @@ import {
  * Five posters since 2026-09-06 (Abbas, from the poster lab at
  * `/playground/posters`): the overview's figures and chart, the top
  * sources, the top countries, the people on the site right now, and the
- * top pages. The lab's question was how the site's brand and ours share
- * one picture without competing on one line, and the answer is the same
- * on every poster: the site's mark and name are the headline, the period
- * stands in the top-right corner, and we are a small tab grown out of the
- * bottom edge, centred, mark and name. Two arrangements of the site's
- * half: the **headline** (overview, sources, countries), across the top;
- * and the **rail** (realtime, pages), a column on the left with the
- * period under the name and the numbers to the right of a hairline.
+ * top pages. The overview, sources and countries show the site's mark
+ * and name across the top with the period in the top-right corner.
+ * Realtime and pages put them in a rail to the left of the numbers.
  *
  * Not a screenshot, on purpose. The dashboard is exactly the kind of page
  * DOM-to-image libraries fail on (squircle clip paths, backdrop blur, a
  * palette in `oklch()` and `color-mix()`), and a card cropped out of a
  * dashboard is a poor social image anyway. So this draws a purpose-built
  * composition from the numbers the cards already hold, at one fixed size,
- * in the product's own type and mark.
+ * in the dashboard's own type.
  *
  * Pure: no React, no fetch, no DOM beyond the context it is handed and the
  * scratch canvas it makes beside that context's own for the chart. The
@@ -203,8 +192,6 @@ export type PosterLook = {
   liveCountries: boolean;
 };
 
-const BRAND_NAME = "Open Analytics";
-
 const MARGIN = 72;
 const RIGHT = POSTER_WIDTH - MARGIN;
 const CONTENT_WIDTH = RIGHT - MARGIN;
@@ -229,8 +216,6 @@ type Palette = {
   muted: string;
   faint: string;
   hairline: string;
-  /** A surface a notch off the ground: the stamp pill, a track, a tile. */
-  card: string;
   pill: string;
   /** An unlit dot in the realtime crowd. */
   dotOff: string;
@@ -239,10 +224,6 @@ type Palette = {
   live: string;
   /** The initial tile when a site has no favicon: the brand primary. */
   tile: string;
-  /** Our mark, wherever it signs: its own blue on the light ground
-   * (Abbas, 2026-09-06), and the muted ink on the dark one, where the blue
-   * would sink into the charcoal and a signature should not shout. */
-  mark: string;
 };
 
 /**
@@ -261,13 +242,11 @@ const THEMES: Record<PosterTheme, Palette> = {
     muted: "#6d6d6d",
     faint: "#9a9a9a",
     hairline: "rgba(41,41,41,0.1)",
-    card: "#ffffff",
     pill: "rgba(41,41,41,0.06)",
     dotOff: "rgba(41,41,41,0.1)",
     accent: "#305dde",
     live: "#10b981",
     tile: "#305dde",
-    mark: "#305dde",
   },
   dark: {
     ground: "#26262a",
@@ -275,36 +254,16 @@ const THEMES: Record<PosterTheme, Palette> = {
     muted: "#a1a1a8",
     faint: "#77777f",
     hairline: "rgba(255,255,255,0.1)",
-    card: "#303036",
     pill: "rgba(255,255,255,0.08)",
     dotOff: "rgba(255,255,255,0.1)",
     accent: "#6b95ff",
     live: "#34d399",
     tile: "#296ff0",
-    mark: "#a1a1a8",
   },
 };
 
 function font(weight: number, size: number, family: string): string {
   return `${weight} ${size}px ${family}`;
-}
-
-/** The brand mark, from the same geometry `Logo` renders. */
-function drawMark(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  size: number,
-  color: string
-): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(size / 512, size / 512);
-  ctx.clip(new Path2D(RING_PATH), "evenodd");
-  ctx.fillStyle = color;
-  for (const top of BAND_TOPS) ctx.fillRect(0, top, 512, BAND_HEIGHT);
-  ctx.fillRect(0, BASE_TOP, 512, 512 - BASE_TOP);
-  ctx.restore();
 }
 
 function roundedRect(
@@ -341,14 +300,7 @@ function text(
   ctx.fillText(value, x, y);
 }
 
-/**
- * The width `value` will take in `fontSpec` at `spacing`. `text()` leaves
- * the context's letter spacing at whatever it last drew with, and a
- * measurement taken after a figure drawn at minus a pixel and a fraction
- * per letter came out short: the stamp's pill was sized off it and its
- * name ran past its end (Abbas, 2026-09-06). So nothing here measures
- * without first stating both.
- */
+/** Match both font and letter spacing, since the last draw leaves both set. */
 function width(
   ctx: CanvasRenderingContext2D,
   value: string,
@@ -708,12 +660,7 @@ function filtersPill(
 
 /* Frames ------------------------------------------------------------------ */
 
-/**
- * The headline: the site across the top, the period in the corner. The
- * signature itself is `stampSignature`, drawn after the body, since the
- * chart runs under it and a pill painted first was painted over (Abbas,
- * 2026-09-06). Returns where the body may start.
- */
+/** Draw the site and period across the top and return where the body starts. */
 function headlineFrame(
   ctx: CanvasRenderingContext2D,
   model: PosterModel,
@@ -722,10 +669,7 @@ function headlineFrame(
   family: string
 ): number {
   brandLine(ctx, model, look, palette, family, MARGIN, 60, 48, 40, 16);
-  // The period in the top-right corner, where our brand stood before the
-  // stamp (Abbas, 2026-09-06): the window on one line, its dates under.
-  // There whatever the brand switches say; with both off the left is
-  // simply empty rather than the period moving over to fill it.
+  // The period stays in the top-right corner even when the site is hidden.
   text(ctx, model.period.label, RIGHT, 80, font(500, 18, family), palette.ink, "right");
   text(ctx, model.period.dates, RIGHT, 104, font(400, 15, family), palette.muted, "right");
   const lastLine = 108;
@@ -735,91 +679,6 @@ function headlineFrame(
     bodyTop = Math.max(bodyTop, lastLine + 18 + 30 + 28);
   }
   return bodyTop;
-}
-
-/**
- * A tab growing out of the bottom edge: rounded at the top, and at the
- * foot curving *outward* into the edge on both sides, the way a label
- * pulled up out of a slot carries a little of the slot with it. The
- * outline runs along the visible back only; the foot is the edge itself.
- */
-function tabPath(
-  ctx: CanvasRenderingContext2D,
-  left: number,
-  right: number,
-  top: number,
-  bottom: number,
-  corner: number,
-  fillet: number
-): void {
-  ctx.beginPath();
-  ctx.moveTo(left - fillet, bottom);
-  // A quadratic with its control on the corner bends toward the corner:
-  // the concave fillet, not a convex one.
-  ctx.quadraticCurveTo(left, bottom, left, bottom - fillet);
-  ctx.lineTo(left, top + corner);
-  ctx.arcTo(left, top, left + corner, top, corner);
-  ctx.lineTo(right - corner, top);
-  ctx.arcTo(right, top, right, top + corner, corner);
-  ctx.lineTo(right, bottom - fillet);
-  ctx.quadraticCurveTo(right, bottom, right + fillet, bottom);
-}
-
-/**
- * The stamp itself: bottom centre, flush with the bottom edge, a tab
- * grown out of it rather than a pill floating above it (Abbas,
- * 2026-09-06). Mark and our name; the domain rode beside them for a day
- * and came off, since the name is the signature and the domain made the
- * tab a footer.
- *
- * In the poster's own theme: the card surface a notch off the ground, the
- * ink, the mark's own colour. It wore the other theme's colours for a
- * minute and came back (Abbas, 2026-09-06): the tab is part of the
- * picture, not a badge stuck on it.
- */
-function stampSignature(
-  ctx: CanvasRenderingContext2D,
-  palette: Palette,
-  family: string
-): void {
-  const nameFont = font(500, 15, family);
-  const nameWidth = width(ctx, BRAND_NAME, nameFont);
-  const markSize = 20;
-  const padX = 18;
-  const gap = 10;
-  const tabWidth = padX + markSize + gap + nameWidth + padX;
-  const height = 46;
-  const corner = 16;
-  const fillet = 12;
-  const left = (POSTER_WIDTH - tabWidth) / 2;
-  const right = left + tabWidth;
-  const top = POSTER_HEIGHT - height;
-  const bottom = POSTER_HEIGHT;
-
-  ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.1)";
-  ctx.shadowBlur = 6 * POSTER_SCALE;
-  ctx.shadowOffsetY = -1 * POSTER_SCALE;
-  tabPath(ctx, left, right, top, bottom, corner, fillet);
-  ctx.closePath();
-  ctx.fillStyle = palette.card;
-  ctx.fill();
-  ctx.restore();
-
-  ctx.save();
-  tabPath(ctx, left, right, top + 0.5, bottom, corner, fillet);
-  ctx.strokeStyle = palette.hairline;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.restore();
-
-  // The contents sit a touch above the tab's centre: the bottom is the
-  // picture's edge, and a line resting on an edge reads as cut off.
-  const centre = top + height / 2 - 2;
-  let cursor = left + padX;
-  drawMark(ctx, cursor, centre - markSize / 2, markSize, palette.mark);
-  cursor += markSize + gap;
-  text(ctx, BRAND_NAME, cursor, centre + 5, nameFont, palette.ink);
 }
 
 /** The rail: realtime and pages. The body's column is fixed. */
@@ -880,6 +739,29 @@ function railFrame(
 
 /* Bodies ------------------------------------------------------------------ */
 
+/** Find the largest whole-pixel size that fits every formatted value. */
+function metricSize(
+  ctx: CanvasRenderingContext2D,
+  metrics: readonly PosterMetric[],
+  column: number,
+  family: string
+): number {
+  const fits = (size: number) => {
+    const spec = font(500, size, family);
+    const spacing = `${-size / 60}px`;
+    return metrics.every(({ value }) => width(ctx, value, spec, spacing) <= column);
+  };
+  let high = metrics.length <= 2 ? 96 : metrics.length === 3 ? 80 : 72;
+  if (fits(high)) return high;
+  let low = 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 function overviewBody(
   ctx: CanvasRenderingContext2D,
   model: PosterModel,
@@ -894,12 +776,13 @@ function overviewBody(
   // without a chart they drop to the vertical centre of what is left.
   const count = model.metrics.length;
   if (count > 0) {
-    const size = count <= 2 ? 96 : count === 3 ? 80 : 72;
+    const gutter = 24;
+    const column = (CONTENT_WIDTH - (count - 1) * gutter) / count;
+    const size = metricSize(ctx, model.metrics, column, family);
     const labelY = chart ? bodyTop + 14 : 336;
     const valueY = labelY + size * 0.92;
-    const column = CONTENT_WIDTH / count;
     model.metrics.forEach((metric, index) => {
-      const x = MARGIN + index * column;
+      const x = MARGIN + index * (column + gutter);
       text(
         ctx,
         metric.label.toUpperCase(),
@@ -1103,9 +986,6 @@ function realtimeBody(
   // Where they are: up to three pills under the count, each a flag, a name
   // and a count, and no more than fit before the right margin.
   const pillHeight = 40;
-  // Right under the count's caption rather than on the rail's floor: they
-  // are part of the count's sentence, and on the floor they crowded the
-  // tab growing out of the edge below (Abbas, 2026-09-06).
   const pillTop = captionY + 44;
   const flag = 24;
   const nameFont = font(500, 17, family);
@@ -1186,8 +1066,6 @@ export function drawPoster(
       realtimeBody(ctx, model, look, palette, family);
       break;
   }
-  // Last, over everything: the chart runs under it on the overview.
-  stampSignature(ctx, palette, family);
 }
 
 /** `kanba-co-sources-last-30-days.png`: the site, the poster, the range. */
