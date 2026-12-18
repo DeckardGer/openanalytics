@@ -9095,8 +9095,9 @@ export interface paths {
          *     links instead. A linked id that itself signed in as several users is
          *     never part of a profile. Without `identify()`,
          *     a cookieless visitor's profile is the one UTC day their id lived —
-         *     `identity.id_kind` says which kind of id this is, and the dashboard says
-         *     so. No IP address, city or raw user id is part of a profile.
+         *     `identity.id_kind` describes the browser id. The dashboard shows
+         *     Account when `identity.is_account` is true. No IP address, city or
+         *     raw or hashed user id is part of a profile.
          *
          *     **Acquisition** is the first page view of the profile in the range: its
          *     referrer, tags, entry page and channel. For a cookieless visitor that is
@@ -19264,6 +19265,12 @@ export interface components {
             id_kind: components["schemas"]["VisitorIdKind"];
             /** @description Whether any of the profile's ids called `identify()` in the range. */
             identified: boolean;
+            /**
+             * @description True when the profile follows one identified user and the requested
+             *     browser id is unambiguous in this range. False for shared ids even
+             *     with a search context. The browser id and `id_kind` stay unchanged.
+             */
+            is_account?: boolean;
             /**
              * @description The address kept for the `identify()` user this profile follows.
              *     Absent for profiles containing reconstructed identities and

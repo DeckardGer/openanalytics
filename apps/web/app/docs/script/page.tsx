@@ -43,7 +43,7 @@ export default function ScriptOptionsPage() {
             ],
             [
               <Code key="visitor">data-visitor-consent=&quot;granted&quot;</Code>,
-              "Use only with prior permission on this page. Enables persistent identity only if the site also opted in. Strict storage and GPC override it.",
+              "Use only with prior permission on this page. Enables persistent identity only if the site also opted in. Strict storage and honoured opt-out signals still block it.",
             ],
             [
               <Code key="f">data-storage=&quot;none&quot;</Code>,
@@ -64,13 +64,13 @@ export default function ScriptOptionsPage() {
           ]}
         />
         <DocNote>
-          One attribute is weaker than it looks, on purpose:{" "}
-          <Code>data-respect-gpc=&quot;false&quot;</Code> cannot make GPC
-          visitors countable. Our servers discard any request carrying the
-          Sec-GPC header regardless of the snippet, so the attribute only
-          controls whether the browser bothers sending. The DNT attribute
-          works as written; GPC is the signal with legal force, and it is
-          enforced on both ends.
+          By default the collector also drops requests with <Code>Sec-GPC: 1</Code>.
+          To measure GPC visitors, set <Code>data-respect-gpc=&quot;false&quot;</Code>{" "}
+          on the tag and <Code>INGEST_RESPECT_GPC=false</Code> on the collector.
+          In cookie mode these visitors also get the first-party cookie once they
+          grant visitor storage consent. For DNT, setting{" "}
+          <Code>data-respect-dnt=&quot;false&quot;</Code> on the tag alone has the
+          same effect.
         </DocNote>
       </DocSection>
 

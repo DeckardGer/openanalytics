@@ -249,7 +249,9 @@ export function ProvenanceChips({
   meta: Pick<AnalyticsMeta, "data_sources" | "accuracy" | "reconstructed"> | null | undefined;
   className?: string;
 }) {
-  if (!meta) return null;
+  // Reconstructed visitor timelines keep their API provenance without
+  // the dashboard warnings for daily aggregates.
+  if (!meta || meta.reconstructed) return null;
   const imported = includesImported(meta);
   const accuracy = meta.accuracy === "exact" ? null : ACCURACY_COPY[meta.accuracy];
   if (!imported && !accuracy) return null;
@@ -269,11 +271,7 @@ export function ProvenanceChips({
       {accuracy ? (
         <Badge
           size="sm"
-          title={
-            meta.reconstructed
-              ? "Sessions and acquisition are inferred from imported visitor activity."
-              : accuracy.title
-          }
+          title={accuracy.title}
           variant={meta.accuracy === "estimated" ? "warning" : "secondary"}
         >
           {accuracy.label}

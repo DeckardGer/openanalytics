@@ -108,7 +108,7 @@ export function VisitorProfileView() {
   const params = useParams<{ site: string; visitor: string }>();
   const slug = params.site ? decodeURIComponent(params.site) : "";
   const visitor = params.visitor ? decodeURIComponent(params.visitor) : "";
-  // Opened from a user-id search: follow that user, even on a shared ID.
+  // Opened from a user ID or email search: follow that user, even on a shared ID.
   const context = identityContextFrom(useSearchParams().get("context"));
   const [days, setDays] = React.useState<number>(90);
 
@@ -196,10 +196,12 @@ function ProfileBody({
   profile: VisitorProfile;
   slug: string;
   days: number;
-  /** Opened from a user-id search, with that row's identity context. */
+  /** Opened from a user ID or email search, with that row's identity context. */
   openedForUser: boolean;
 }) {
   const { identity, activity, acquisition } = profile;
+  const kind = identity.is_account ? "account" : identity.id_kind;
+  const dailyOnly = kind === "daily" && identity.linked_visitors.length === 0;
   const countryNames = React.useMemo(
     () => new Intl.DisplayNames(["en"], { type: "region" }),
     []
@@ -235,7 +237,7 @@ function ProfileBody({
             </Badge>
           )}
           <Badge size="sm" variant="outline">
-            {identity.id_kind === "stable" ? "Cookie ID" : "Cookieless ID"}
+            {kind === "account" ? "Account" : kind === "stable" ? "Cookie ID" : "Cookieless ID"}
           </Badge>
           {profile.revenue ? (
             <Badge icon={<CoinsDollarIcon />} size="sm" variant="success">
@@ -244,7 +246,7 @@ function ProfileBody({
           ) : null}
         </div>
         <p className="max-w-md text-xs leading-5 text-muted-foreground">
-          {idKindNote(identity.id_kind, identity.linked_visitors.length)}
+          {idKindNote(kind, identity.linked_visitors.length)}
         </p>
         {identity.ambiguous ? (
           <p className="max-w-md text-xs leading-5 text-muted-foreground">
@@ -259,8 +261,10 @@ function ProfileBody({
         <div className="flex flex-col items-center gap-2 py-10 text-center">
           <p className="text-sm font-medium">Nothing in the last {days} days</p>
           <p className="max-w-sm text-sm leading-6 text-muted-foreground">
-            This visitor has no activity in the range. A cookieless ID only
-            ever covers one day, so an older one has nothing newer to show.
+            {kind === "account"
+              ? "This account has no activity in the range."
+              : "This visitor has no activity in the range."}
+            {dailyOnly ? " A cookieless ID covers just one UTC day." : null}
           </p>
         </div>
       ) : (
@@ -320,7 +324,7 @@ function ProfileBody({
                 <Stat label="Entry page" value={<span className="font-mono">{acquisition.entry_page || "/"}</span>} />
                 <Stat label="Campaign" value={acquisition.utm_campaign || "—"} />
               </div>
-              {identity.id_kind === "daily" && identity.linked_visitors.length === 0 ? (
+              {dailyOnly ? (
                 <p className="text-xs text-muted-foreground">
                   The first page of this cookieless ID&apos;s day, not necessarily of
                   the person&apos;s first visit.

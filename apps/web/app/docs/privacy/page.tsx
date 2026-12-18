@@ -96,7 +96,7 @@ export default function PrivacyDocsPage() {
             "Where it is stored: one Postgres table of your install, keyed by the hash the analytics store already holds. Not in ClickHouse, not in the event stream, not in an export, not in a log.",
             "Who sees it: owners and admins signed in to the dashboard. Not viewers, public dashboards, API keys, OAuth applications, the MCP tools or the assistant.",
             "How long: until an owner or admin deletes the stored emails, or the site is deleted. Turning the setting off stops storing and showing them and deletes nothing.",
-            "Opt-out signals still apply: a visitor who sends Global Privacy Control, or who denied consent, is not measured, so no identify and no address from their browser is stored. A payment provider's address for a paying customer does not come from the browser and is stored while the setting is on.",
+            "When consent is denied or an opt-out signal blocks collection, the browser sends no identify event or address. A payment provider's address for a paying customer does not come from the browser and is stored while the setting is on.",
             "Your backups contain what your database contains. An address deleted here stays in a backup taken before until that backup expires.",
           ]}
         />
@@ -105,9 +105,9 @@ export default function PrivacyDocsPage() {
       <DocSection title="Opt-out signals">
         <DocList
           items={[
-            "Global Privacy Control: a visitor sending GPC is not measured. Honoured in the browser and again at our servers, so no snippet configuration can override it. Only the install's operator can turn the server half off (INGEST_RESPECT_GPC=false on the collector); a site then also needs data-respect-gpc=\"false\" on the snippet. GPC is a legally binding opt-out in some places, so that is a decision to make on purpose.",
+            "Global Privacy Control (GPC) blocks measurement by default in both the tracker and the collector. Only the install's operator can turn the server half off (INGEST_RESPECT_GPC=false on the collector); a site then also needs data-respect-gpc=\"false\" on the snippet. In cookie mode this also enables first-party cookies for GPC visitors who grant visitor storage consent. GPC is a legally binding opt-out in some places, so that is a decision to make on purpose.",
             "Do Not Track: honoured by default; a per-site setting on the snippet.",
-            "One consequence worth knowing: privacy-signal visitors are simply absent from your numbers, which is one reason totals can sit below cookie-based tools.",
+            "By default, privacy-signal visitors are absent from your numbers, which is one reason totals can sit below cookie-based tools.",
           ]}
         />
       </DocSection>

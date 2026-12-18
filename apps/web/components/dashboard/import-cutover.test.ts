@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { ImportedGapNote } from "./data-state"
+import { ImportedGapNote, ProvenanceChips } from "./data-state"
 import type { ImportRun } from "@/lib/api"
 
 /*
@@ -156,3 +156,27 @@ it("reserves missing city and device notes for aggregate imports", () => {
     }))).not.toBe("")
   }
 })
+
+it("omits badges and tooltips for timeline history alone or blended with live traffic", () => {
+  for (const data_sources of [["imported" as const], ["imported" as const, "live" as const]]) {
+    const html = renderToStaticMarkup(createElement(ProvenanceChips, {
+      meta: { data_sources, accuracy: "estimated", reconstructed: true },
+    }));
+    expect(html).toBe("");
+  }
+});
+
+it("keeps daily import badges and explains estimates", () => {
+  const html = renderToStaticMarkup(createElement(ProvenanceChips, {
+    meta: { data_sources: ["live", "imported"], accuracy: "estimated" },
+  }));
+  expect(html).toContain("Includes imported data");
+  expect(html).toContain("Estimated");
+  expect(html).toContain("This range blends imported days");
+  const day = renderToStaticMarkup(createElement(ProvenanceChips, {
+    meta: { data_sources: ["imported"], accuracy: "provider_defined" },
+  }));
+  expect(day).toContain("Includes imported data");
+  expect(day).toContain("own numbers");
+  expect(day).not.toContain("Estimated");
+});

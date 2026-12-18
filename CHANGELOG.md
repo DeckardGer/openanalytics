@@ -10,6 +10,14 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+### Changed
+
+- Dashboard panels omit import and estimate badges for visitor timelines.
+  Daily totals keep their badges, and API metadata is unchanged.
+- Visitor profiles show **Account** when they follow one signed-in user
+  on an unambiguous browser ID. The new `identity.is_account` flag leaves
+  the browser ID and `id_kind` unchanged.
+
 ### Fixed
 
 - DataFast imports use the payer's goal-search referrer and campaign for
@@ -20,6 +28,9 @@ Releases before 0.6.0 have their notes on the
 - New live events and DataFast imports ignore known Polar and Stripe
   checkout and account redirects and Google sign-in as referrers.
   Stored live data keeps its referrers. No rollup rebuild is needed.
+- In cookie mode, visitors who grant storage consent and send GPC now
+  receive the first-party cookie when both the tag and collector have GPC
+  enforcement disabled. The defaults still honour GPC and DNT.
 
 ## [0.16.0] - 2026-12-18
 

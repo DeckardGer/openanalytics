@@ -644,6 +644,12 @@ Choose **visitor timelines** for journeys, funnels and cross-day visitor
 counts, or **daily totals** for a smaller, aggregate-only import. Each
 publication replaces the previous import in full. Do not combine the ZIPs.
 
+Dashboard panels show **Includes imported data** for daily totals and
+**Estimated** when totals are approximate, such as across the cutover.
+Visitor timelines show neither badge, including in ranges with live data.
+The API still reports `reconstructed: true` and `accuracy: estimated` for
+these timelines because sessions and acquisition are inferred.
+
 #### Visitor timelines (worker file only)
 
 **Upgrading to 0.16.0 (minor).** Back up and apply migrations through
@@ -1392,8 +1398,15 @@ caching a granted tag in shared HTML. This lets the landing view wait for site
 config (up to 1.5 seconds). Earlier events, early exits, failed config loads and
 offline retries can count cookieless. A later grant never relabels prior events.
 `oa.consent("granted")` alone does not grant visitor storage. A general denial
-also revokes visitor storage. GPC blocks this identity even with
-`data-respect-gpc="false"`, and the collector drops `Sec-GPC: 1` traffic.
+also revokes visitor storage.
+
+By default the tracker honours Global Privacy Control (GPC) and Do Not Track
+(DNT). The collector also returns cookieless config and drops requests with
+`Sec-GPC: 1` by default. Setting `data-respect-gpc="false"` on the tag and
+`INGEST_RESPECT_GPC=false` on the collector allows measurement of GPC visitors.
+In cookie mode this also gives them the first-party cookie after visitor
+storage consent. For DNT, `data-respect-dnt="false"` on the tag alone has the
+same effect. Neither setting overrides strict storage or a consent denial.
 
 The tracker generates 128 random bits using Web Crypto. It saves
 `oa_v_<tracking key>` for 365 days with `Path=/`, `SameSite=Lax` and `Secure`
@@ -2308,12 +2321,18 @@ visitor's ID **plus every other ID the same `identify()` user was seen under**
 signed in as **more than one** user (a shared device, or cookieless visitors
 behind one network address) is not one person. Its profile is marked as
 shared, is that ID alone, and carries only the money attributed to the ID
-itself; no other user's IDs, activity or payments are pulled in. Opened from a
-user-id search result, the profile follows only the user you searched for. An
-ID that is itself shared is never linked into anyone's profile.
-A cookieless ID changes at UTC midnight, so without `identify()` a cookieless
-profile is one day of one browser, and the dashboard says so. Cookie mode
-(`v_…` IDs, with consent) covers the same browser across days. No profile
+itself. A user ID or email search can narrow the links to one user, but the
+browser still carries a shared-ID warning. A shared ID is never linked into
+another profile.
+
+**Account** means the profile follows one signed-in user and the requested
+browser ID is unambiguous in the selected range. This applies to imported
+timelines and live visits, whether opened from Visitors, Revenue or search.
+Other profiles show **Cookie ID** (`v_…`, the same browser across days with
+consent) or **Cookieless ID** (rotates at UTC midnight). The API reports
+`identity.is_account` separately from the browser's `identity.id_kind`.
+
+No profile
 carries an IP address, a city or a user id (an email address only under
 [customer emails](#customer-emails)), and no event in it carries an
 order, checkout, payment or reference id: those properties are stored for

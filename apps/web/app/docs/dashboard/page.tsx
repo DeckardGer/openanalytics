@@ -305,7 +305,7 @@ export default function DashboardDocsPage() {
             "AI crawlers and Google Search Console. A crawler hit is reported by your server and belongs to no visit, and Search Console’s numbers are Google’s, per query and page. While a filter is on these cards say “not filtered”.",
             "Realtime. It shows everyone on the site now, before there is a finished visit to select.",
             "Visits recorded without a session, such as events sent from your server. They belong to no visit, so they are outside every filtered view; this is why a filtered total can be a little lower than you expect.",
-            "Imported history. Days imported from another provider carry no visits, so a filtered range that reaches into them shows live data only.",
+            "Daily totals carry no individual visits, so filtered reports skip those imported days. DataFast visitor timelines support filters.",
             "A custom event’s “last seen” and sample are blank under a filter: they are kept per event, not per visit.",
           ]}
         />

@@ -74,18 +74,21 @@ export function searchBodyFor(input: {
 
 /** What a profile can honestly cover, given the kind of id it is keyed on. */
 export function idKindNote(
-  kind: VisitorProfile["identity"]["id_kind"],
+  kind: VisitorProfile["identity"]["id_kind"] | "account",
   linked: number
 ): string {
+  if (kind === "account") {
+    return "This profile follows one signed-in account across its visitor IDs in the selected range.";
+  }
   if (kind === "stable") {
     return "Cookie visitor: the same browser across days, with consent.";
   }
   if (linked === 0) {
     return "Cookieless visitor: this ID changes at UTC midnight, so the profile covers one day of one browser.";
   }
-  return `Cookieless visitor, signed in: ${linked} more daily ${
-    linked === 1 ? "ID is" : "IDs are"
-  } linked through identify() and included here.`;
+  return `This ID changes at UTC midnight. The profile also includes ${linked} other visitor ${
+    linked === 1 ? "ID" : "IDs"
+  } linked through identify().`;
 }
 
 export function sessionSummary(session: VisitorProfileSession): string {
@@ -214,6 +217,7 @@ export const MOCK_VISITOR_PROFILE: VisitorProfile = {
   identity: {
     id_kind: "stable",
     identified: true,
+    is_account: true,
     email: "ana@example.com",
     linked_visitors: [],
     ambiguous: false,

@@ -88,7 +88,7 @@ const SEARCH_MODES: readonly {
     label: "Visitor ID",
     inputLabel: "Visitor ID",
     placeholder: "A visitor ID, or its first 6 characters",
-    hint: "Cookieless visitor IDs change at UTC midnight; cookie-mode IDs start with v_ and last across days.",
+    hint: "Cookieless IDs change at UTC midnight. Cookie IDs start with v_ and last across days. Either can open an Account profile when linked to one signed-in user.",
   },
 ];
 
