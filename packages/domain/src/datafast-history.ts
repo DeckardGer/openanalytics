@@ -3,25 +3,12 @@ import { canonicalReferrerHost, isRedirectReferrer } from './referrer.ts'
 import { scrubImportDimension } from './import-adapter.ts'
 import { isIP } from 'node:net'
 import { z } from 'zod'
-import { redactSensitiveText, PII_REDACTED } from './event-sanitize.ts'
+import { redactPathSegments, sanitizePagePath } from './event-sanitize.ts'
 
 // Validate again at the worker boundary. The ZIP is operator-supplied, and
 // private contact and payment fields must never be spread into analytics rows.
 export function historyLabel(value: string): string {
-  return value
-    .split('/')
-    .map((part) => {
-      let plain = part
-      try {
-        plain = decodeURIComponent(part)
-      } catch {
-        /* Check malformed escapes literally. */
-      }
-      return isIP(plain.replace(/^\[|\]$/g, '')) || redactSensitiveText(plain) !== plain
-        ? PII_REDACTED
-        : part
-    })
-    .join('/')
+  return redactPathSegments(value)
 }
 const label = z.string().max(256).transform(scrubImportDimension).transform(historyLabel)
 const event = z
@@ -37,7 +24,7 @@ const event = z
       .string()
       .max(4096)
       .regex(/^(?:\/[^?#\r\n]*)?$/)
-      .transform(historyLabel),
+      .transform(sanitizePagePath),
     goal: label,
     /**
      * Import this goal as a conversion (a goal in OpenAnalytics) rather than
@@ -66,13 +53,14 @@ const sourceFields = {
   ref: label,
 }
 
-function withoutRedirect<T extends { referrer: string; ref: string }>(row: T): T {
-  return isRedirectReferrer(canonicalReferrerHost(row.referrer))
-    ? { ...row, referrer: '', ref: '' }
-    : row
+function normalizeAcquisition<T extends { referrer: string; ref: string }>(row: T): T {
+  // Both the exporter and worker parse this schema, including the payer's
+  // own acquisition and headers in older archives.
+  const referrer = canonicalReferrerHost(row.referrer)
+  return isRedirectReferrer(referrer) ? { ...row, referrer: '', ref: '' } : { ...row, referrer }
 }
 
-export const historyPaymentSource = z.strictObject(sourceFields).transform(withoutRedirect)
+export const historyPaymentSource = z.strictObject(sourceFields).transform(normalizeAcquisition)
 
 export const historyVisitor = z
   .strictObject({
@@ -91,7 +79,7 @@ export const historyVisitor = z
     paymentSource: historyPaymentSource.optional(),
     events: z.array(event).max(100000),
   })
-  .transform(withoutRedirect)
+  .transform(normalizeAcquisition)
 export type HistoryVisitor = z.infer<typeof historyVisitor>
 
 // Project provider responses onto a small allowlist before caching or staging.
@@ -127,7 +115,7 @@ export const historyCrawlerPage = z
           .string()
           .max(4096)
           .regex(/^\/[^?#\r\n]*$/)
-          .transform(historyLabel),
+          .transform(sanitizePagePath),
       ),
     requestCount: count.positive(),
     ipVerifiedRequests: count.optional(),

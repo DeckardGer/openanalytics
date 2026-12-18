@@ -852,17 +852,16 @@ describeIfClickHouse('revenue reads under a session filter', () => {
 
   it('lists the transactions of the selected visits, refunds beside their charge, page by page', async () => {
     const filters = FILTER_SETS['a session attribute']!
-    // Every object of the range whose payment's visit is selected, failed
-    // charge included: the list shows what happened, the totals what moved.
+    // Exclude unpaid charges before pagination, keeping refunds and disputes.
     const want = OBJECTS.filter((object) => {
       const visit = inRange(object.at) ? visitOf(object) : null
-      return visit !== null && selects(visit, filters)
+      return object.status !== 'failed' && visit !== null && selects(visit, filters)
     })
       .sort((a, b) => (a.at < b.at ? 1 : -1))
       .map((object) => object.id)
     // The renewal c11 and r2, the refund of the June visit's earlier charge,
     // are US payments like any other: their visit is found by id.
-    expect(want).toEqual(['c11', 'd2', 'r2', 'r1', 'c9', 'c8', 'c3', 'c1'])
+    expect(want).toEqual(['c11', 'd2', 'r2', 'r1', 'c9', 'c3', 'c1'])
 
     const first = await run('analytics.filtered_revenue_transactions', {
       ...(await params(filters)),

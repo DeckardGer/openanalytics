@@ -197,6 +197,10 @@ describeIfPostgres('migration 0056: the attribution history replay', () => {
     copyMigrations('0056')
     const result = await migratePostgres({ connectionString: scoped, directory, logger })
     expect(result.applied).toContain('0056')
+    // Exercise current repository code only after the upgrade reaches the
+    // current schema, including the paid-rollup flag on the lease row.
+    copyMigrations('9999')
+    await migratePostgres({ connectionString: scoped, directory, logger })
   }, 120_000)
 
   afterAll(async () => {

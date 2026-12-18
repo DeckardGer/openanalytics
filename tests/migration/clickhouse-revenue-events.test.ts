@@ -252,6 +252,15 @@ describeIfClickHouse('revenue_events (ClickHouse 0016)', () => {
   })
 
   describe('versioning and the argMax read rule', () => {
+    // These checks need both physical versions. A background merge can
+    // otherwise discard the superseded row between the insert and the read.
+    beforeAll(async () => {
+      await client.command({ query: 'SYSTEM STOP MERGES revenue_events' })
+    })
+    afterAll(async () => {
+      await client.command({ query: 'SYSTEM START MERGES revenue_events' })
+    })
+
     it('supersedes a lower version before any merge has run', async () => {
       const siteId = randomUUID()
       await store.insertRows([

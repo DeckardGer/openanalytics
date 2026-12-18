@@ -10,16 +10,33 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
-**Upgrade notes (minor)** — Back up, apply Postgres 0067 and ClickHouse
-0038, and recreate ClickHouse with the matching image for the new import
-grant. Custom installations need INSERT for ingest, SELECT for the reader
-and SELECT plus ALTER DELETE for maintenance on `history_crawler_hits`.
-Upgrade all services before importing. Older workers retry site deletions
-until upgraded to deletion vocabulary 6.
+**Upgrade notes (minor, 0.18.0)**
 
-**Upgrade note** — If you pinned `BOT_RULESET_VERSION`, remove the override
-or set it to `3` before upgrading. Services reject a mismatched version at
-startup. The default updates automatically.
+1. Back up before upgrading. Remove any explicit `BOT_RULESET_VERSION`
+   override or set it to `3`. Services reject a mismatched version at startup.
+2. Apply Postgres migrations 0067, 0068 and 0069, plus ClickHouse
+   migrations 0038 and 0039.
+   Recreate ClickHouse with the matching image. Custom installs need INSERT
+   for ingest, SELECT for the reader and SELECT plus ALTER DELETE for
+   maintenance on `history_crawler_hits`. Upgrade all services before
+   importing. Older workers retry site deletions until they support
+   deletion vocabulary 6.
+3. The worker automatically recomputes both historical revenue rollup
+   grains using paid charges and replays attribution in batches. Allow
+   this to finish before comparing totals.
+4. To add DataFast crawler history, repeat the timeline export with
+   `--crawlers`. To recover previously redacted visitor UUID paths, rerun
+   with `--rebuild-offline` using the original options and private raw
+   profiles. Keep `--crawlers` for a combined ZIP once all crawler days
+   are cached. For referrer corrections alone, reuse the existing ZIP.
+   Stage the ZIP as a new run, review it and publish it.
+
+### Security
+
+- **Privacy fix.** Browser events, server events and crawler hits redact email
+  addresses and credential-like path segments before storage. DataFast
+  timelines use the same rule. Canonical UUID segments remain visible.
+  Existing live data is unchanged.
 
 ### Added
 
@@ -28,6 +45,8 @@ startup. The default updates automatically.
   and rollback cover both histories. Existing visitor caches can be reused.
   Charts use days across the cutover. Error counts by crawler or verification
   are proportional estimates.
+- DataFast timeline exports support `--rebuild-offline` to recover UUID paths
+  from private raw profiles and rebuild the ZIP without network access.
 
 ### Changed
 
@@ -42,11 +61,26 @@ startup. The default updates automatically.
 - Selecting a visitor on the Live Globe opens their profile directly.
 - The tracker skips events and realtime presence when the browser explicitly
   reports WebDriver automation. Use a regular browser to verify an installation.
+- Revenue now counts only paid charges across visitor and site reports,
+  payments, attribution and sale alerts. Pending charges previously counted
+  before the provider confirmed payment, overstating revenue. They now enter
+  on settlement. Refunds remain separate. Postgres and ClickHouse migrations
+  run on upgrade. The worker automatically rebuilds both historical rollup
+  grains and replays attribution in batches.
+- Visitor profiles default to all retained history, including published
+  DataFast timelines. Links from Visitors keep the selected range. Search
+  keeps its 92-day limit. On `/v1/read`, omitting `days` on a profile uses
+  the configured read range ceiling.
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.
 
 ### Fixed
 
+- DataFast exports and staging use live referrer hosts for visits and payment
+  sources. Re-stage an existing ZIP to merge `www.` variants in Sources.
+- Live and imported traffic treat Google Accounts country domains as sign-in
+  returns. Checkout exclusions still match only the listed Stripe and Polar
+  hosts.
 - With advance visitor consent, the tracker waits up to 10 seconds for site
   configuration. A slow response can now put the landing page, campaign and
   later conversions under one cookie ID. An early exit, timeout or failed

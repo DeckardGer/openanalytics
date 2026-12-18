@@ -565,8 +565,7 @@ async function evaluateRevenue(deps: AlertsEvaluatorDeps, ctx: RuleContext): Pro
       })
     : []
   if (scan) chargeCursor = advanceCursor(chargeCursor, fresh, seenBefore)
-  // Held charges as they are now: the hint may have arrived, the charge may
-  // have been refunded into a status that is no longer announced (then absent).
+  // Recheck payment status and invoice hints before announcing a held sale.
   const held =
     previouslyHeld.length === 0
       ? []

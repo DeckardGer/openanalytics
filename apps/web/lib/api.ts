@@ -2169,7 +2169,7 @@ export function searchVisitors(
 }
 
 /**
- * One visitor's profile over the last `days` days (1–92). `context` is a
+ * One visitor's profile over all time or the last `days` days. `context` is a
  * user-id search row's `identity_context`: the profile follows that user only.
  */
 export function getVisitorProfile(

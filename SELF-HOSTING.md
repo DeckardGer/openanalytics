@@ -652,8 +652,8 @@ these timelines because sessions and acquisition are inferred.
 
 #### Visitor timelines (worker file only)
 
-**Upgrading for crawler history (minor).** Back up, migrate through Postgres
-0067 and ClickHouse 0038, then recreate ClickHouse with the matching image
+**Upgrading for crawler history (0.18.0).** Back up, migrate through Postgres
+0069 and ClickHouse 0039, then recreate ClickHouse with the matching image
 (`docker compose up -d --force-recreate clickhouse`). For custom grants on
 `history_crawler_hits`, give ingest INSERT, the reader SELECT, and maintenance
 SELECT and ALTER DELETE. Postgres 0067 raises the site-deletion vocabulary
@@ -768,6 +768,33 @@ in private `*.profile.json` files. Rerun the export in the same directory
 to include these fields without fetching profiles again. Older cache entries
 without a profile file contribute neither field. Delete private copies,
 including the ZIP, when you finish checking the import.
+
+DataFast traffic and payment sources use the same host as live tracking.
+For example, `www.google.com` and `google.com` share one Sources row and
+filter. To correct referrers in existing history, stage the original ZIP
+as a new run, review it and publish. A new export is unnecessary for
+referrer changes alone.
+
+**Rebuild a cached timeline offline.** To recover UUID paths that an earlier
+export replaced with `[redacted]`, build the updated checkout and repeat
+the original command with `--rebuild-offline`. Keep the original domain,
+dates, directory, website ID (if supplied) and conversion choices.
+To include crawler history, keep `--crawlers` as well. Each day needs its
+cached `crawlers-YYYY-MM-DD.json` file. Fetch missing days first by running
+the export with `--crawlers` online.
+
+```sh
+pnpm run build
+node scripts/datafast-history.ts example.org 2026-01-01 2026-07-01 \
+  "$HOME/example-history" WEBSITE_ID --rebuild-offline
+```
+
+This mode needs no credentials and makes no network requests. It requires
+`history.json`, `discovery.json`, `payment-sources.json` and each private
+`<digest>.profile.json`. It replaces the converted `<digest>.json` files
+and publishes the ZIP only after a complete rebuild. A missing raw profile
+stops the rebuild. A redacted path cannot be recovered from the ZIP alone.
+Copy the rebuilt ZIP, stage it as a new run, review and publish.
 
 For historical Polar credit, enable **Attributed revenue** before syncing
 the orders. Wait for the sync and the live attribution worker to process
@@ -1324,6 +1351,13 @@ The check stays in the browser. A WebDriver test can call the tracker API
 and load configuration, but to verify a visit in the dashboard use a regular
 browser. Linux, a search referrer and a visit without clicks are all allowed.
 
+**Path privacy.** Browser events, server events, crawler hits and DataFast
+timelines replace email addresses, IP addresses and credential-like path
+segments with `[redacted]`. A complete hexadecimal UUID in 8-4-4-4-12 form
+is preserved. The collector applies the rule to both the stored page URL
+and its path. The change affects newly ingested data and imports staged
+after upgrade. Previously stored live URLs are unchanged.
+
 New live events and DataFast imports treat these checkout, billing and
 sign-in hosts like self-referrals. They contribute no referrer and a return
 from one of them cannot revive a leftover `ref` tag or click ID. Explicit
@@ -1332,10 +1366,12 @@ UTM fields still apply.
 - Polar uses `polar.sh`, `buy.polar.sh` and `sandbox.polar.sh`.
 - Stripe uses `checkout.stripe.com`, `buy.stripe.com`, `billing.stripe.com`,
   `invoice.stripe.com` and `connect.stripe.com`.
-- Google sign-in uses `accounts.google.com`.
+- Google sign-in uses `accounts.google.com` and the corresponding country
+  hosts, including `accounts.google.mk`, `accounts.google.co.uk` and
+  `accounts.google.com.au`.
 
-The list matches exact canonical hosts. Other hosts such as `google.com`
-and `github.com` remain eligible. Stored live events, sessions and rollups
+The list matches exact canonical hosts. Other hosts such as `google.com`,
+`accounts.google.evil.com` and `github.com` remain eligible. Stored live events, sessions and rollups
 keep their existing referrers. No rebuild is needed.
 
 `oa.js` is built once per `up` by the `tracker-build` container into a volume
@@ -1507,7 +1543,7 @@ they do in the dashboard. The read tools:
 | `new_vs_returning`                                                                                 | `analytics:read` | New, returning and unknown visitors of a range, at most 92 days                                                               |
 | `ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`                                        | `analytics:read` | AI crawler hits by purpose and crawler, the pages they fetched, and crawled vs. sent visitors                                 |
 | `funnel_results`                                                                                   | `analytics:read` | A stored funnel by id, or ad-hoc steps: counts and conversion per step                                                        |
-| `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's profile over up to 92 days                                                 |
+| `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's profile up to the read range ceiling                                       |
 | `visitor_search`                                                                                   | `analytics:read` | Find visitors by your own `identify()` user id or a visitor id, or browse recent, identified or paying ones                   |
 | `list_funnels`, `list_event_definitions`, `list_widgets`, `share_settings`                         | `analytics:read` | A site's saved funnels, event definitions, widgets and share settings                                                         |
 | `list_mentions`                                                                                    | `analytics:read` | Public X posts that mention a site, newest first                                                                              |
@@ -1639,6 +1675,19 @@ The Ad campaigns card and `ads_campaigns` read revenue for the 499
 whose value ranks below them shows no revenue.
 
 ### Revenue from Polar
+
+Revenue, visitor payments, buyer counts, attribution and sale alerts require
+a paid charge. Stripe reports `succeeded` and Polar reports `paid`. A pending
+charge starts counting on settlement in its original occurrence bucket.
+Partially and fully refunded charges keep their gross. Separate refunds
+reduce net revenue in the period of the refund.
+
+**Upgrade** runs the Postgres and ClickHouse migrations automatically. On its
+first claim for each existing site, the upgraded worker schedules both
+`revenue_15m` and `revenue_1d` for recomputation from current `revenue_events`
+facts. The worker processes older buckets a month per pass and replays old
+attribution in bounded batches. Historical reports may disagree while this
+runs. No manual backfill or new configuration is required.
 
 A site's owner can connect Polar in Settings → Integrations, the same way as
 Stripe: an access token first, then (optional, recommended) a webhook. Besides
@@ -2394,7 +2443,12 @@ few requests at a time. On a bare host with a public address, set
 you put your own proxy in front of the collector, refuse `/internal/*` there as
 `infra/selfhost/nginx.conf.example` does.
 
-**What a profile can cover.** A profile reaches back at most 92 days and is the
+**What a profile can cover.** The dashboard defaults to **All time**,
+starting with the earlier of the first retained event across the linked IDs
+and the published timeline import's start in its reporting timezone. The picker can narrow this
+to 7, 30 or 90 days. Search and browse keep their 92-day limit. A profile
+covers up to 50 IDs and shows the newest 1,000 timeline entries, with
+truncation reported separately from the full activity totals. It follows the
 visitor's ID **plus every other ID the same `identify()` user was seen under**
 — with one exception that protects your users from each other: an ID that
 signed in as **more than one** user (a shared device, or cookieless visitors
@@ -2433,7 +2487,7 @@ with such a step answers the same `400` until the step is edited. An event
 definition that declares its properties is an allowlist on all of them.
 
 **Limits.** On `/v1/read` the visitor reads are held to `READ_MAX_RANGE_DAYS`
-like every other read, the default `days` included. On the dashboard, search is
+and a profile with no `days` uses that ceiling. On the dashboard, search is
 throttled per person (30 a minute). Person-level responses are sent
 `Cache-Control: private, no-store`.
 

@@ -14,7 +14,7 @@ import {
   type ImportedRow,
   type ParseEntryInput,
 } from '../import-adapter.ts'
-import { canonicalReferrerHost } from '../referrer.ts'
+import { canonicalReferrerHost, isRedirectReferrer } from '../referrer.ts'
 
 /**
  * The Plausible import adapter (ADR-0032, D2/D11; provider facts verified
@@ -482,6 +482,7 @@ function unknownColumnCount(report: ImportedReport, index: ReadonlyMap<string, n
 
 async function* parseEntry<R extends ImportedReport>(
   input: ParseEntryInput<R>,
+  datafast = false,
 ): AsyncIterable<ImportRowBatch<R>> {
   const report = input.report
   const range = declaredRange(report, input.entryName)
@@ -541,6 +542,12 @@ async function* parseEntry<R extends ImportedReport>(
     const text = (name: string): string => {
       const scrubbed = scrubImportDimensionDetailed(at(name))
       if (scrubbed.truncated) truncated += 1
+      if (
+        datafast &&
+        name === 'referrer' &&
+        isRedirectReferrer(canonicalReferrerHost(scrubbed.value))
+      )
+        return ''
       return scrubbed.value
     }
     const count = (name: string): number => parseCount(at(name), where)
@@ -707,4 +714,5 @@ function rowFor(
 export const datafastImportAdapter: ImportAdapter = {
   ...plausibleImportAdapter,
   providerId: 'datafast',
+  parseEntry: (input) => parseEntry(input, true),
 }

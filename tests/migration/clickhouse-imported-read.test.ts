@@ -1002,19 +1002,27 @@ describeIfClickHouse('the imported read path', () => {
     expect(segments[0]?.['source']).toBe('google.com')
     expect(Number(segments[0]?.['visitors'])).toBe(20)
     expect(Number(segments[0]?.['revenue_minor'])).toBeGreaterThan(0)
-    for (const status of ['failed', 'cancelled']) {
+    for (const [index, status] of ['failed', 'cancelled', 'pending', 'void'].entries()) {
       await client.insert({
         table: 'revenue_events',
         format: 'JSONEachRow',
-        values: [{ ...facts[0], version: status === 'failed' ? 2 : 3, status }],
+        values: [{ ...facts[0], version: index + 2, status }],
       })
       expect(await journey('order')).toMatchObject({ matched_via: 'none' })
       expect(await journey('renewal')).toMatchObject({ matched_via: 'none' })
+      if (status === 'pending') {
+        expect(
+          (await read('visitor_payments', { keys: [user] })).map((r) => r['object_id']).sort(),
+        ).toEqual(['renewal', 'unmatched'])
+        expect(
+          Number((await read('visitor_lifetime_revenue', { keys: [user] }))[0]?.['amount_minor']),
+        ).toBe(1000)
+      }
     }
     await client.insert({
       table: 'revenue_events',
       format: 'JSONEachRow',
-      values: [{ ...facts[0], version: 4 }],
+      values: [{ ...facts[0], version: 6 }],
     })
     const earlier = {
       object_id: 'earlier',
@@ -1096,6 +1104,13 @@ describeIfClickHouse('the imported read path', () => {
         })
       ).rows
     }
+    const whole = { to: '2024-07-01T00:00:00.000Z' }
+    const linked = await read('visitor_identity', { ...whole, visitor: 'v_imported' })
+    expect(linked).toHaveLength(1)
+    const all = { ...whole, visitors: ['v_imported'] }
+    expect(Number((await read('visitor_profile', all))[0]?.['rows'])).toBe(1)
+    expect(await read('visitor_timeline', all)).toMatchObject([{ type: 'identify' }])
+    await expect(read('visitor_search', whole)).rejects.toThrow()
     for (const rows of [
       await read('recent_visitors', { limit: 5 }),
       await read('visitor_search'),

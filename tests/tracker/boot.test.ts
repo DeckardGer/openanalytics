@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { runInThisContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { classifyUserAgent } from '@openanalytics/domain'
 import { CONFIG_CACHE_TTL_MS } from '../../apps/tracker/src/config.ts'
 import { ROUTE_SETTLE_MS } from '../../apps/tracker/src/constants.ts'
 import type { Tracker } from '../../apps/tracker/src/core.ts'
@@ -397,15 +398,21 @@ it('waits for site config on a pre-consented page so the landing view and first 
   expect(batches().flatMap(eventTypes)).toEqual(['page_view'])
 })
 
-it.each([true, false, undefined])(
-  'only suppresses a Linux Chrome visit when webdriver is explicitly true (received %s)',
-  async (webdriver) => {
+const chrome =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'
+const tiktok =
+  'Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Chrome/138.0.0.0 Mobile Safari/537.36 musical_ly_2024007030 AppName/musical_ly BytedanceWebview/d8a21c6'
+
+it.each(
+  [chrome, tiktok].flatMap((agent) =>
+    [true, false, undefined].map((webdriver) => ({ agent, webdriver })),
+  ),
+)(
+  'suppresses a visitor allowed by the bot rules only for explicit WebDriver ($agent, $webdriver)',
+  async ({ agent, webdriver }) => {
+    expect(classifyUserAgent(agent).bot).toBe(false)
     Object.defineProperty(navigator, 'webdriver', { configurable: true, value: webdriver })
-    const ua = vi
-      .spyOn(navigator, 'userAgent', 'get')
-      .mockReturnValue(
-        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
-      )
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent)
     const referrer = vi
       .spyOn(document, 'referrer', 'get')
       .mockReturnValue('https://www.google.com/')

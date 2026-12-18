@@ -1020,6 +1020,22 @@ describe('POST /v1/server/crawler-hits', () => {
     expect(h.queue.batches).toHaveLength(0)
   })
 
+  it('redacts both page fields and crawler hits sent by url or path', async () => {
+    const h = harness()
+    const url = 'https://shop.example.com/u/jane@example.com'
+    await h.post('/v1/server/events', { events: [pageView({ url })] })
+    await h.post('/v1/server/crawler-hits', {
+      hits: [
+        hit({ path: '/reset/abc123def456ghi789jkl012mno345' }),
+        hit({ hit_id: 'url', path: undefined, url }),
+      ],
+    })
+    expect
+      .soft(h.events()[0]?.page)
+      .toMatchObject({ path: '/u/[redacted]', url: 'https://shop.example.com/u/[redacted]' })
+    expect(h.hits().map((r) => r.path)).toEqual(['/reset/[redacted]', '/u/[redacted]'])
+  })
+
   it('keeps the path and drops the query string', async () => {
     const h = harness()
     await h.post('/v1/server/crawler-hits', {

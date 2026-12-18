@@ -766,7 +766,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'visitor',
     title: 'Visitor Profile',
     description:
-      'One visitor’s profile over the last days (1 to 92, default 90): identity (whether they signed in with identify(), first and last seen, latest country, device, browser and OS — never an IP or a user id), acquisition (first referrer, utm tags, entry page and channel), every session newest first with its page views and events in order (tracker events such as scroll depth and outbound clicks come with a `label` in words), and the goals (conversions) they reached. Takes the `visitor` id from a recent_visitors or visitor_search row (and, from a user_id search row, its `identity_context` as `context`). "The visitor" includes every other anonymous id the same identify() user was seen under (`identity.linked_visitors`) — except when the id signed in as several users (`identity.ambiguous`, a shared device), which is never expanded unless `context` names the user. Event properties never include order, checkout, payment or reference ids. A cookieless id without identify() covers one UTC day only (`identity.id_kind` is `daily`). An unknown id answers `found: false`. An owner whose grant includes revenue:read also gets the lifetime `revenue` marker; individual payments are not returned by any tool. Needs a person’s credential: a site API key is refused.',
+      'One visitor’s profile over the configured read range or a shorter number of days: identity (whether they signed in with identify(), first and last seen, latest country, device, browser and OS — never an IP or a user id), acquisition (first referrer, utm tags, entry page and channel), every session newest first with its page views and events in order (tracker events such as scroll depth and outbound clicks come with a `label` in words), and the goals (conversions) they reached. Takes the `visitor` id from a recent_visitors or visitor_search row (and, from a user_id search row, its `identity_context` as `context`). "The visitor" includes every other anonymous id the same identify() user was seen under (`identity.linked_visitors`) — except when the id signed in as several users (`identity.ambiguous`, a shared device), which is never expanded unless `context` names the user. Event properties never include order, checkout, payment or reference ids. A cookieless id without identify() covers one UTC day only (`identity.id_kind` is `daily`). An unknown id answers `found: false`. An owner whose grant includes revenue:read also gets the lifetime `revenue` marker; individual payments are not returned by any tool. Needs a person’s credential: a site API key is refused.',
     path: '/read/analytics/visitor-profile',
     params: [
       {
@@ -776,7 +776,7 @@ const mcpTools: McpToolDefinition[] = [
       },
       {
         name: 'days',
-        description: 'How many days back to look, 1 to 92. Defaults to 90.',
+        description: 'Days back to look. Defaults to the configured read limit.',
         required: false,
       },
       {

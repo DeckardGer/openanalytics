@@ -11,12 +11,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { isIP } from 'node:net'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { timezoneOffsetMinutes } from '@openanalytics/contracts'
-import { PII_REDACTED, redactSensitiveText } from '../packages/domain/src/event-sanitize.ts'
+import { redactPathSegments } from '../packages/domain/src/event-sanitize.ts'
 import { canonicalReferrerHost, isRedirectReferrer } from '../packages/domain/src/referrer.ts'
 import { isCalendarDate } from '../packages/domain/src/import-runs.ts'
 import { EXCLUSION_COUNTRY_CODES } from '../packages/domain/src/iso-countries.ts'
@@ -42,24 +41,6 @@ function count(value: unknown): number {
 function label(value: unknown): string {
   if (typeof value !== 'string') throw new ExportError('Invalid DataFast dimension')
   return value.replace(/[\r\n]/g, ' ').trim()
-}
-
-// Check decoded path segments without changing how ordinary URLs are spelled.
-function safeDimension(value: string): string {
-  return value
-    .split('/')
-    .map((part) => {
-      let decoded = part
-      try {
-        decoded = decodeURIComponent(part)
-      } catch {
-        // A literal percent sign still needs the plain-text checks.
-      }
-      if (isIP(decoded.replace(/^\[|\]$/g, '')) || redactSensitiveText(decoded) !== decoded)
-        return PII_REDACTED
-      return part
-    })
-    .join('/')
 }
 
 function nextDay(date: string): string {
@@ -202,17 +183,8 @@ const reports: Record<string, Report> = {
     table: 'sources',
     columns: 'source,referrer,utm_source,utm_medium,utm_campaign,utm_content,utm_term,' + measures,
     values: (r) => {
-      const host = referrer(r['referrer'])
-      return [
-        '',
-        isRedirectReferrer(canonicalReferrerHost(host)) ? '' : host,
-        '',
-        '',
-        '',
-        '',
-        '',
-        ...visitors(r),
-      ]
+      const host = canonicalReferrerHost(referrer(r['referrer']))
+      return ['', isRedirectReferrer(host) ? '' : host, '', '', '', '', '', ...visitors(r)]
     },
   },
   countries: {
@@ -266,8 +238,12 @@ async function fetchDay(options: Options, date: string, timezone: string) {
       for (const row of data) {
         const cells = report
           .values(row)
-          .map((v) =>
-            typeof v === 'number' ? v : '"' + safeDimension(v).replaceAll('"', '""') + '"',
+          .map((v, index) =>
+            typeof v === 'number'
+              ? v
+              : '"' +
+                redactPathSegments(v, endpoint === 'pages' && index === 1).replaceAll('"', '""') +
+                '"',
           )
         csv += date + ',' + cells.join(',') + '\n'
       }

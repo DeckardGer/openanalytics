@@ -110,17 +110,9 @@ import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
  * or three journeys from the same visitor and every "sessions that converted"
  * number would be inflated by the customer's card trouble.
  *
- * So the charges of one order compete and exactly one wins, deterministically:
- *
- *   0. a `failed`/`canceled` charge is **not eligible at all** — see
- *      `canOwnJourney`, which also explains why that single rule is what keeps a
- *      rolling horizon from ever producing two journeys for one order;
- *   1. then highest **status rank** — money that moved (`succeeded`, `refunded`,
- *      `partially_refunded`) beats `pending`, which beats an unknown status;
- *   2. then the **latest** `occurred_at`, because the attempt that stuck is the
- *      last one;
- *   3. then the lexicographically smallest `object_id`, purely so the answer
- *      cannot depend on read order.
+ * Only settled charges compete. The latest occurrence wins, with the
+ * lexicographically smallest object id breaking a tie. An unpaid retry
+ * cannot take the journey even after a paid sibling leaves the horizon.
  *
  * The losers get `matched_via = 'none'` and `confidence = 'none'` with no
  * journey. The ADR's row shape is unchanged — there is no "reason" column and
@@ -129,9 +121,7 @@ import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
  * distinction is recoverable at read time from the shared `order_id` on the
  * fact, which is where a UI would want it anyway.
  *
- * A charge with an empty `order_id` competes with nobody and is its own group —
- * but rule 0 still applies to it, because "a failed charge earns no journey" is
- * about the charge and not about its siblings.
+ * A paid charge with an empty `order_id` competes with nobody.
  *
  * ## The window (D2a) and the honesty flag
  *
@@ -171,7 +161,8 @@ import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
  */
 
 /**
- * v2. A model change is a recompute under a higher value (D2b).
+ * v3. Only paid charges may own or pass on a journey.
+ * A model change is a recompute under a higher value (D2b).
  *
  * 1 → 2: a subscription's later payments inherit from its anchor, the signals
  * are tried in the order "the one that has a journey", the checkout reference
@@ -180,7 +171,7 @@ import { STABLE_VISITOR_PREFIX } from './anonymous-identity.ts'
  * `modelVersion` makes visible: the rolling pass rewrites the recent ones and
  * the history replay (Postgres 0056) walks the rest.
  */
-export const REVENUE_ATTRIBUTION_MODEL_VERSION = 2
+export const REVENUE_ATTRIBUTION_MODEL_VERSION = 3
 
 /**
  * The generation a site's history must have been replayed under.
@@ -399,69 +390,12 @@ export interface RevenueAttributionPlan {
   readonly matchedVia: Readonly<Record<RevenueMatchedVia, number>>
 }
 
-/**
- * Status rank for the one-journey-per-order tie-break.
- *
- * Deliberately coarse and deliberately a total order over the three classes
- * rather than a list of statuses: an unknown status (a provider adds one, an
- * adapter widens) ranks 0 and therefore loses to anything known, which is the
- * safe direction — a charge whose meaning we do not understand should not take
- * a journey away from one we do.
- */
-function statusRank(status: string): number {
-  switch (status) {
-    case 'succeeded':
-    case 'refunded':
-    case 'partially_refunded':
-      return 3
-    case 'pending':
-      return 2
-    case 'failed':
-    case 'canceled':
-      return 1
-    default:
-      return 0
-  }
-}
+// Stripe and Polar keep the original gross after a refund. The refund
+// itself is a separate fact. A new or unknown status must not imply payment.
+export const PAID_CHARGE_STATUSES = ['paid', 'succeeded', 'partially_refunded', 'refunded'] as const
 
-/**
- * A charge that failed outright never owns a journey, sibling or no sibling.
- *
- * Two independent reasons, and it is worth having both written down because the
- * second one is not obvious:
- *
- * 1. **On its own merits.** A `failed`/`canceled` charge moved no money and
- *    never will. A journey exists to explain revenue; attaching one to an
- *    attempt that produced none says a purchase happened where none did, and it
- *    would make "sessions that converted" count declined cards.
- * 2. **It closes the horizon-split hole.** The run's rolling floor advances a
- *    little on every pass, so an order whose charges straddle it can lose its
- *    older, succeeded charge from the charge set while keeping a later failed
- *    sibling. With ownership decided only among the charges present, that
- *    sibling would be promoted and get a journey — while the succeeded charge's
- *    stored row, now below the floor and never re-read, keeps its own. Two
- *    journey rows for one order, and no pass would ever correct it. Barring
- *    rank-1 charges from ownership removes the only realizable shape of that
- *    promotion.
- *
- * An **unknown** status (rank 0) may still own. Barring it would mean a provider
- * adding a status the adapter has not learned yet silently stops producing
- * journeys, which is the failure mode with no symptom; it still loses every
- * contest to a status we do understand, which is the safe half of the trade.
- *
- * Residual, accepted and stated rather than papered over: an order whose
- * succeeded charge drops below the floor while an **unknown-status** sibling
- * remains would still promote that sibling. It needs a provider status the
- * adapter does not map, on a retry of a PaymentIntent that already succeeded, on
- * exactly the pass where the floor crosses between the two — and the alternative
- * fix (widening the charge read to cover every charge of every order in the
- * horizon) costs an unbounded second scan on every pass of every site to prevent
- * it. `pending` is deliberately still allowed to own, because an async payment
- * method (SEPA, iDEAL) is `pending` for days and its journey has to exist before
- * it settles.
- */
-function canOwnJourney(charge: AttributableCharge): boolean {
-  return statusRank(charge.status) !== 1
+export function isPaidCharge(status: string): boolean {
+  return PAID_CHARGE_STATUSES.some((paid) => paid === status)
 }
 
 /**
@@ -475,7 +409,7 @@ function selectJourneyOwners(charges: readonly AttributableCharge[]): Set<string
   const owners = new Set<string>()
 
   for (const charge of charges) {
-    if (!canOwnJourney(charge)) continue
+    if (!isPaidCharge(charge.status)) continue
     if (charge.orderId === '') {
       // No order: competes with nobody.
       owners.add(charge.objectId)
@@ -491,9 +425,6 @@ function selectJourneyOwners(charges: readonly AttributableCharge[]): Set<string
 }
 
 function beats(candidate: AttributableCharge, incumbent: AttributableCharge): boolean {
-  const candidateRank = statusRank(candidate.status)
-  const incumbentRank = statusRank(incumbent.status)
-  if (candidateRank !== incumbentRank) return candidateRank > incumbentRank
   if (candidate.occurredAtMs !== incumbent.occurredAtMs) {
     return candidate.occurredAtMs > incumbent.occurredAtMs
   }

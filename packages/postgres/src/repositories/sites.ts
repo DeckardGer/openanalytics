@@ -1241,6 +1241,7 @@ export interface SiteBasics {
    */
   readonly publishedImportRunId: string | null
   readonly importCutoverDate: string | null
+  readonly historyStartDate?: string | null
   readonly historyTimezone?: string | null
   readonly crawlerHistory?: boolean
   /**
@@ -1267,6 +1268,7 @@ export async function getSiteBasics(db: Database, siteId: string): Promise<SiteB
       publishedImportRunId: sites.publishedImportRunId,
       importCutoverDate: importRuns.cutoverDate,
       crawlerHistory: sql<boolean>`${importRuns.summary} #> '{reports,crawlers}' IS NOT NULL`,
+      historyStartDate: sql<string | null>`${importRuns.summary} #>> '{date_range,from}'`,
       historyTimezone: sql<
         string | null
       >`CASE WHEN ${importRuns.summary} #> '{reports,events}' IS NOT NULL THEN ${importRuns.summary} ->> 'source_timezone' END`,

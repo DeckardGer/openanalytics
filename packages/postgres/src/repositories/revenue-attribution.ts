@@ -100,6 +100,7 @@ export async function claimRevenueAttributionSite(
       // impossible. The column default stays 0 so the migration is additive
       // with no backfill.
       rollupGenerationSeq: 1,
+      paidRollupSeeded: true,
       ...(input.replayGeneration === undefined ? {} : { replayGeneration: input.replayGeneration }),
     })
     .onConflictDoUpdate({
@@ -108,6 +109,15 @@ export async function claimRevenueAttributionSite(
         claimedBy: input.claimedBy,
         leaseExpiresAt,
         updatedAt: now,
+        // An old worker cannot consume the upgrade before the paid rule ships.
+        // First upgraded claim seeds the normal bounded re-roll atomically.
+        paidRollupSeeded: true,
+        rollupRecomputeFrom: sql`CASE WHEN ${revenueAttributionState.paidRollupSeeded}
+          THEN ${revenueAttributionState.rollupRecomputeFrom}
+          ELSE LEAST(${revenueAttributionState.rollupRecomputeFrom}, (
+            SELECT min((o.normalized->>'occurred_at')::timestamptz)
+            FROM revenue_objects o WHERE o.site_id = ${input.siteId}::uuid
+          )) END`,
         // Bumped by the claim, so the number belongs to the run that won it and
         // to no other. A loser's `ON CONFLICT` predicate matches nothing and it
         // gets neither the row nor a generation.

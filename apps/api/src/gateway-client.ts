@@ -88,6 +88,7 @@ interface EventHistory {
   siteId: string
   run: string
   cutover: string
+  start?: string
 }
 const histories = new AsyncLocalStorage<{ current?: EventHistory }>()
 function needsHistory(operation: string, params: Record<string, unknown>, cutover: string) {
@@ -117,6 +118,7 @@ export function bindPublishedImport(site: {
   importCutoverDate: string | null
   historyTimezone?: string | null
   crawlerHistory?: boolean
+  historyStartDate?: string | null
 }): ImportPointer | null {
   const { siteId, publishedImportRunId: run, importCutoverDate: date, historyTimezone: zone } = site
   if (!run || !date) return null
@@ -128,6 +130,9 @@ export function bindPublishedImport(site: {
     run,
     crawlers: site.crawlerHistory === true,
     cutover: new Date(zonedDateStart(date, zone)).toISOString(),
+    ...(site.historyStartDate && {
+      start: new Date(zonedDateStart(site.historyStartDate, zone)).toISOString(),
+    }),
   }
   // Keep aggregate branches empty for event imports.
   return null

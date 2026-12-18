@@ -1,6 +1,6 @@
 import { CLICK_ID_SOURCES } from './click-id.ts'
 import { REF_SOURCE_ALIASES } from './ref-source.ts'
-import { canonicalReferrerHost } from './referrer.ts'
+import { canonicalReferrerHost, GOOGLE_SEARCH } from './referrer.ts'
 
 /**
  * The channel a visit arrived through: one answer per sources tuple, and the
@@ -183,14 +183,6 @@ const NOT_SEARCH_HOSTS: readonly string[] = Object.freeze([
   'news.yahoo.com',
   'mail.yahoo.com',
 ])
-
-/**
- * Google's search properties, apex only: `google.com`, a two-letter country
- * domain (`google.de`), or one under `co.`/`com.` (`google.co.uk`,
- * `google.com.tr`). Generic TLDs are not search: `google.org` is the charity,
- * `google.dev` the developer site.
- */
-const GOOGLE_SEARCH = /^google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/
 
 /** Bare utm values a person writes for a search engine. */
 const SEARCH_ENGINE_TAGS: readonly string[] = Object.freeze([

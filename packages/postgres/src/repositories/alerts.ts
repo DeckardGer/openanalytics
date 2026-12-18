@@ -1,4 +1,4 @@
-import { ALERT_RULE_KINDS, alertRuleDefaults } from '@openanalytics/domain'
+import { PAID_CHARGE_STATUSES, ALERT_RULE_KINDS, alertRuleDefaults } from '@openanalytics/domain'
 import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import type { Database, Executor } from '../client.ts'
 import { newId } from '../ids.ts'
@@ -1827,6 +1827,11 @@ const chargeFact = (row: ChargeRow): AlertChargeFact => ({
   cursor: { at: row.seen_text, provider: row.provider, id: row.object_id },
 })
 
+const PAID_CHARGE = sql`(o.normalized->>'status') IN (${sql.join(
+  PAID_CHARGE_STATUSES.map((status) => sql`${status}`),
+  sql`, `,
+)})`
+
 /** The columns of a charge fact, and the invoice hint joined the way the read
  * side joins it — on the charge id, or on the order — so the purchase kind is
  * the dashboard's. */
@@ -1841,7 +1846,7 @@ const CHARGE_SELECT = sql`
          o.normalized->>'order_id' AS order_id,
          inv.billing_reason, inv.subscription_id AS invoice_subscription_id,
          inv.billing_reason IS NOT NULL AS has_invoice,
-         o.first_seen_at, o.first_seen_at::text AS seen_text
+         o.first_seen_at, o.updated_at::text AS seen_text
     FROM revenue_objects o
     LEFT JOIN LATERAL (
       SELECT i.billing_reason, i.subscription_id
@@ -1856,9 +1861,8 @@ const CHARGE_SELECT = sql`
 `
 
 /**
- * The next page of paid charges after `after`, in `(first_seen_at, provider,
- * object_id)` order, first seen before `seenBefore` and occurring at or after
- * `occurredFrom`.
+ * Scan by update time so settlement after a pending observation is visible.
+ * The alert key deduplicates subsequent updates to the same payment.
  *
  * A **keyset** page: the caller stores the last row's `cursor` and passes it
  * back, so each fact is read once however many share a timestamp. The scan
@@ -1886,12 +1890,12 @@ export async function listAlertCharges(
       ${CHARGE_SELECT}
        WHERE o.site_id = ${input.siteId}::uuid
          AND o.object_kind = 'charge'
-         AND (o.first_seen_at, o.provider, o.object_id)
+         AND (o.updated_at, o.provider, o.object_id)
              > (${input.after.at}::timestamptz, ${input.after.provider}, ${input.after.id})
-         AND o.first_seen_at < ${input.seenBefore}
-         AND (o.normalized->>'status') IN ('succeeded', 'paid')
+         AND o.updated_at < ${input.seenBefore}
+         AND ${PAID_CHARGE}
          AND (o.normalized->>'occurred_at')::timestamptz >= ${input.occurredFrom}
-       ORDER BY o.first_seen_at, o.provider, o.object_id
+       ORDER BY o.updated_at, o.provider, o.object_id
        LIMIT ${input.limit}
     `),
   )
@@ -1919,7 +1923,7 @@ export async function listAlertChargesByKey(
        WHERE o.site_id = ${input.siteId}::uuid
          AND o.object_kind = 'charge'
          AND (o.provider, o.object_id) IN (${pairs})
-         AND (o.normalized->>'status') IN ('succeeded', 'paid')
+         AND ${PAID_CHARGE}
     `),
   )
   return rows.map(chargeFact)

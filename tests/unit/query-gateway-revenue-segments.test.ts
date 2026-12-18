@@ -156,7 +156,9 @@ describe('the SQL', () => {
       expect(sql).toMatch(/conversion_source != 'unavailable'/)
       expect(sql).toMatch(/countIf\([^)]*conversion_source = 'unavailable'\)/)
       expect(sql).toMatch(/att\.visitor_id != ''/)
-      expect(sql).toMatch(/cur\.status NOT IN \('failed', 'canceled', 'cancelled'\)/)
+      expect(sql).toMatch(
+        /cur\.status IN \('paid', 'succeeded', 'partially_refunded', 'refunded'\)/,
+      )
     }
   })
 

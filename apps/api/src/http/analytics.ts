@@ -466,10 +466,17 @@ export function personLevelResponse(c: Context): void {
  * The visitor-profile query as the service takes it: the trailing range,
  * the visitor, and the identity context a user-id search row handed out.
  */
-export function visitorProfileQuery(query: Record<string, string | undefined>, now: Date) {
+export function visitorProfileQuery(
+  query: Record<string, string | undefined>,
+  now: Date,
+  defaultDays?: number,
+) {
+  const days = parseProfileDays(query['days'], now) ?? defaultDays
   const context = parseProfileContext(query['context'])
   return {
-    ...trailingDays(parseProfileDays(query['days']), now),
+    ...(days === undefined
+      ? { from: new Date(0).toISOString(), to: now.toISOString(), allTime: true }
+      : trailingDays(days, now)),
     visitor: parseVisitorHash(query),
     ...(context === undefined ? {} : { context }),
   }

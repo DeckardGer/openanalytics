@@ -157,6 +157,9 @@ it('treats only known checkout and sign-in redirects as self-referrals', () => {
     'invoice.stripe.com',
     'connect.stripe.com',
     'accounts.google.com',
+    'accounts.google.mk',
+    'accounts.google.co.uk',
+    'accounts.google.com.au',
   ]) {
     expect(resolveReferrer('https://' + host.toUpperCase() + '.:443/return', SITE), host).toEqual({
       domain: null,
@@ -170,6 +173,11 @@ it('treats only known checkout and sign-in redirects as self-referrals', () => {
     'stripe.com',
     'blog.polar.sh',
     'accounts.google.com.example.net',
+    'accounts.google.evil.com',
+    'accounts.google.evil.mk',
+    'login.accounts.google.mk',
+    'checkout.stripe.mk',
+    'buy.polar.co.uk',
   ]) {
     expect(resolveReferrer('https://' + host, SITE).domain).toBe(host)
   }

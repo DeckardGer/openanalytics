@@ -598,8 +598,10 @@ describeIfClickHouse('AI crawler hits (ClickHouse 0033)', () => {
       'example.org',
     )
     const day = { crawlerDay: range.from, requestCount: 10 }
+    const uuid = '3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77'
+    const path = `/pricing/${uuid}/[redacted]`
     const page = {
-      path: '/pricing?private=query',
+      path: `/pricing/${uuid}/jane%40example.org?private=query`,
       requestCount: 10,
       statusCodes: [{ statusCode: 404, requestCount: 10 }],
       crawlers: [
@@ -657,6 +659,7 @@ describeIfClickHouse('AI crawler hits (ClickHouse 0033)', () => {
         await expect(stage(frames, progress)).rejects.toThrow('Invalid DataFast history')
       const live = {
         site_id: siteId,
+        path,
         crawler: 'bingbot',
         company: 'microsoft',
         purpose: 'other',
@@ -692,7 +695,7 @@ describeIfClickHouse('AI crawler hits (ClickHouse 0033)', () => {
       })
       expect(
         (await readCrawlerPages(published, { ...req, purpose: 'index', limit: 10 })).items,
-      ).toEqual([{ path: '/pricing', hits: 8, crawlers: 1, error_hits: 7 }])
+      ).toEqual([{ path, hits: 8, crawlers: 1, error_hits: 7 }])
       expect(
         (await readCrawlerReferrals(published, { ...req, limit: 10 })).companies.find(
           (c) => c.company === 'microsoft',

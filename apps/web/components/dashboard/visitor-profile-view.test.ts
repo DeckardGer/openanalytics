@@ -5,16 +5,18 @@ import type { VisitorProfile } from "@/lib/api";
 import { MOCK_VISITOR_PROFILE } from "@/lib/visitor-profile";
 import { VisitorProfileView } from "./visitor-profile-view";
 
+let query: string;
 let profile: VisitorProfile;
 vi.mock("next/navigation", () => ({
   useParams: () => ({ site: "demo", visitor: profile.visitor }),
-  useSearchParams: () => new URLSearchParams("days=30"),
+  useSearchParams: () => new URLSearchParams(query),
 }));
 vi.mock("@/lib/use-api", () => ({
   useApi: () => ({ phase: "ready", data: profile }),
 }));
 
-function render(identity: Partial<VisitorProfile["identity"]>, found = true) {
+function render(identity: Partial<VisitorProfile["identity"]>, found = true, search = "") {
+  query = search;
   profile = {
     ...MOCK_VISITOR_PROFILE,
     found,
@@ -47,5 +49,18 @@ it("keeps the browser label and limits daily notes to cookieless profiles", () =
 });
 
 it("opens on the range selected on the Visitors board", () => {
-  expect(render({})).toMatch(/aria-pressed="true"[^>]*>30d</);
+  expect(render({ is_account: true }, true, "days=30")).toMatch(/aria-pressed="true"[^>]*>30d</);
+});
+
+it("opens all time and offers shorter ranges", () => {
+  const html = render({}, false);
+  expect(html).toMatch(/aria-pressed="true"[^>]*>All time</);
+  for (const days of [7, 30, 90]) expect(html).toContain(`>${days}d<`);
+  expect(html).not.toContain("Nothing in the last");
+});
+
+it("keeps the range when following another browser on the same account", () => {
+  const account = { is_account: true, linked_visitors: ["v_other"] };
+  expect(render(account)).toContain('href="/dashboard/demo/visitors/v_other"');
+  expect(render(account, true, "days=7")).toContain('href="/dashboard/demo/visitors/v_other?days=7"');
 });

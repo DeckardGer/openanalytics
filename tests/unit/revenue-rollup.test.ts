@@ -130,11 +130,26 @@ describe('the sign rule (ADR-0033, D2d)', () => {
     expect(bucket.unconvertedCount).toBe(0)
   })
 
-  it('counts a pending charge, because the money is genuinely in flight', () => {
-    const bucket = quarterBucket([fact({ status: 'pending' })])
-    expect(bucket.chargeCount).toBe(1)
-    expect(bucket.chargeGrossMinor).toBe(10_000)
-  })
+  it.each(['pending', 'void', 'failed', 'canceled', 'cancelled', 'draft', 'unknown'])(
+    'excludes an unpaid %s charge at both grains',
+    (status) => {
+      for (const unit of ['15m', '1d'] as const) {
+        const buckets = aggregateRevenueBuckets(
+          [
+            fact({ status }),
+            fact({ status, conversionSource: 'unavailable' }),
+            fact({ status: 'paid' }),
+          ],
+          unit,
+        )
+        expect([...buckets.values()][0]).toMatchObject({
+          chargeCount: 1,
+          chargeGrossMinor: 10000,
+          unconvertedCount: 0,
+        })
+      }
+    },
+  )
 
   it('closes the net identity across every kind', () => {
     const bucket = quarterBucket([

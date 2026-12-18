@@ -738,8 +738,8 @@ describeIfPostgres('alerts (migration 0057)', () => {
     options: { occurredAt: Date; firstSeenAt: string; subscriptionId?: string; status?: string },
   ) => {
     await pool.query(
-      `INSERT INTO revenue_objects (id, site_id, provider, object_id, object_kind, snapshot_at, payload_hash, normalized, first_seen_at)
-       VALUES ($1, $2, 'stripe', $3, 'charge', $4, 'h', $5, $6::timestamptz)`,
+      `INSERT INTO revenue_objects (id, site_id, provider, object_id, object_kind, snapshot_at, payload_hash, normalized, first_seen_at, updated_at)
+       VALUES ($1, $2, 'stripe', $3, 'charge', $4, 'h', $5, $6::timestamptz, $6::timestamptz)`,
       [
         newId(),
         siteId,
@@ -768,6 +768,44 @@ describeIfPostgres('alerts (migration 0057)', () => {
       ],
     )
   }
+
+  it('sees settlement after the alert cursor passed a pending charge', async () => {
+    const siteId = await makeSite()
+    const occurredAt = new Date('2026-01-01T01:00:00Z')
+    for (const status of [
+      'pending',
+      'paid',
+      'void',
+      'failed',
+      'canceled',
+      'partially_refunded',
+      'refunded',
+    ])
+      await insertCharge(siteId, status, {
+        status,
+        occurredAt,
+        firstSeenAt: occurredAt.toISOString(),
+      })
+    const cut = new Date('2026-01-01T02:00:00Z')
+    const page = (start: Date, end: Date) =>
+      listAlertCharges(db, {
+        siteId,
+        after: alertFactCursorAt(start),
+        seenBefore: end,
+        occurredFrom: occurredAt,
+        limit: 20,
+      })
+    expect
+      .soft((await page(occurredAt, cut)).map((r) => r.objectId))
+      .toEqual(['paid', 'partially_refunded', 'refunded'])
+    await pool.query(
+      `UPDATE revenue_objects SET normalized = normalized || '{"status":"paid"}'::jsonb, updated_at = '2026-01-01T03:00:00Z' WHERE site_id=$1 AND object_id='pending'`,
+      [siteId],
+    )
+    expect(await page(cut, new Date('2026-01-01T04:00:00Z'))).toMatchObject([
+      { objectId: 'pending', status: 'paid' },
+    ])
+  })
 
   it('keeps a backfilled charge out, and labels a charge by its invoice hint', async () => {
     const siteId = await makeSite()

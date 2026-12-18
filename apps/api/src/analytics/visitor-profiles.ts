@@ -19,7 +19,7 @@ import {
   type OutputPropertyValue,
   type ResolvedAnalyticsFilter,
 } from '@openanalytics/domain'
-import { reconstructedTraffic, type AnalyticsGateway } from '../gateway-client.ts'
+import { currentHistory, reconstructedTraffic, type AnalyticsGateway } from '../gateway-client.ts'
 import { identifyLookupUnavailable, type IdentifyHasher } from '../identify-lookup.ts'
 import { EMAIL_SEARCH_MAX_USERS, type CustomerEmailDirectory } from './customer-emails.ts'
 import { purchaseKindOrNull } from './subscriptions.ts'
@@ -59,7 +59,6 @@ type Schemas = components['schemas']
 
 export const VISITOR_SEARCH_MAX_DAYS = 92
 export const VISITOR_SEARCH_DEFAULT_DAYS = 30
-export const VISITOR_PROFILE_DEFAULT_DAYS = 90
 const VISITOR_SEARCH_DEFAULT_LIMIT = 50
 /** The tracker's own ceiling on an `identify()` id (`EXTERNAL_USER_ID_MAX_LENGTH`). */
 export const VISITOR_USER_ID_MAX_LENGTH = 128
@@ -127,6 +126,7 @@ export interface VisitorSearchInput {
 }
 
 export interface VisitorProfileInput {
+  readonly allTime?: boolean
   readonly siteId: string
   readonly cacheEpoch?: number | undefined
   readonly from: string
@@ -160,11 +160,11 @@ export function trailingDays(days: number, now: Date): { from: string; to: strin
   }
 }
 
-export function parseProfileDays(raw: string | undefined): number {
-  if (raw === undefined) return VISITOR_PROFILE_DEFAULT_DAYS
+export function parseProfileDays(raw: string | undefined, now: Date): number | undefined {
+  if (raw === undefined) return undefined
   const days = Number(raw)
-  if (!Number.isInteger(days) || days < 1 || days > VISITOR_SEARCH_MAX_DAYS) {
-    throw invalid('days', `days must be an integer in [1, ${VISITOR_SEARCH_MAX_DAYS}]`)
+  if (!Number.isSafeInteger(days) || days < 1 || days * 86_400_000 > now.getTime()) {
+    throw invalid('days', 'days must be a positive integer within the supported date range')
   }
   return days
 }
@@ -751,10 +751,22 @@ export async function visitorProfile(
   const moneyKeys = { site_id: req.siteId, keys }
   const query = (operation: string, params: Record<string, unknown>) =>
     deps.gateway.query<Record<string, unknown>>(operation, params, scope)
+  // Discover the first event across the complete, bounded identity set.
+  // Imported events cannot precede the archive's local start date.
   const summaryRead = query('analytics.visitor_profile', set)
+  const timelineRead = async () => {
+    if (req.allTime) {
+      const first = iso((await summaryRead).rows[0]?.['first_seen'])
+      const start = currentHistory()?.start
+      if (first && !isEpoch(first)) range.from = first
+      if (start && (isEpoch(range.from) || Date.parse(start) < Date.parse(range.from)))
+        range.from = start
+    }
+    return query('analytics.visitor_timeline', { ...set, ...range })
+  }
   const [summary, timeline, lifetime, payments, subscriptions, addresses] = await Promise.all([
     summaryRead,
-    query('analytics.visitor_timeline', set),
+    timelineRead(),
     req.includeRevenue
       ? query('analytics.visitor_lifetime_revenue', moneyKeys)
       : Promise.resolve(null),

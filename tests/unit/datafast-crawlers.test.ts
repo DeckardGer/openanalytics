@@ -94,3 +94,12 @@ it('rejects inconsistent crawler, status and verification counts and strips priv
   })
   expect(JSON.stringify(crawlerRows(privatePage))).not.toMatch(/192\.0\.2|private/)
 })
+
+it('keeps UUIDs and redacts private segments on every imported crawler row', () => {
+  const uuid = '3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77'
+  const path = `/docs/${uuid}/jane%40example.org/192.0.2.1/abc123def456ghi789jkl012mno345?private`
+  const rows = crawlerRows(historyCrawlerPage.parse({ ...page, path }))
+  expect([...new Set(rows.map((row) => row.path))]).toEqual([
+    `/docs/${uuid}/[redacted]/[redacted]/[redacted]`,
+  ])
+})

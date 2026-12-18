@@ -5605,8 +5605,8 @@ export interface paths {
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
-                 * @description How many days back a visitor profile reaches, ending now. Capped at the
-                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 * @description Days back from now. Omit for all available history on the dashboard
+                 *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
                 /**
@@ -5657,9 +5657,8 @@ export interface paths {
          *     `revenue:read`, absent for anyone else.
          *
          *     A person's read, not a key's: a private key gets `403`. `days`,
-         *     default included, is held to this surface's configured range ceiling
-         *     (`READ_MAX_RANGE_DAYS`): past it is `400` `RANGE_TOO_LARGE`, and the
-         *     default of 90 needs a narrower `days` under a ceiling below 90.
+         *     defaults to the configured range ceiling (`READ_MAX_RANGE_DAYS`).
+         *     Longer ranges return `400` `RANGE_TOO_LARGE`.
          *
          *     Requires the `analytics:read` scope.
          */
@@ -9067,8 +9066,8 @@ export interface paths {
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
-                 * @description How many days back a visitor profile reaches, ending now. Capped at the
-                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 * @description Days back from now. Omit for all available history on the dashboard
+                 *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
                 /**
@@ -9085,8 +9084,8 @@ export interface paths {
         };
         /**
          * One visitor's profile — identity, acquisition, sessions, events, goals and money.
-         * @description Everything the site knows about one visitor over the last `days` days
-         *     (1–92, default 90): who (the generated name is the client's, drawn
+         * @description All retained activity for one visitor, optionally limited to the last
+         *     `days` days: who (the generated name is the client's, drawn
          *     from `visitor`), when, from where they first came, every session with
          *     its pages and events, the goals they reached, and — for an owner — what
          *     they paid.
@@ -12384,7 +12383,7 @@ export interface paths {
          *     (a trial's zero-value start order is neither). A
          *     charge whose invoice is not known yet reads as a one-off until it is.
          *     A charge with no usable exchange rate counts in `unconverted_orders`
-         *     (any kind) and never as zero revenue. Failed and canceled charges are
+         *     (any kind) and never as zero revenue. Unpaid charges are
          *     neither revenue nor orders.
          *
          *     **Visitors, conversion rate and revenue per visitor** come from the
@@ -12663,7 +12662,7 @@ export interface paths {
          *     exchange rate is counted in `unconverted_orders` and is missing from
          *     the revenue, never folded in as zero. So `average_order_value_minor`
          *     is revenue over the converted orders that produced it, `orders -
-         *     unconverted_orders`. Failed, canceled and unattributed charges count
+         *     unconverted_orders`. Unpaid and unattributed charges count
          *     nowhere.
          *
          *     **Only buyers who are visitors of the range.** A purchase counts when
@@ -14773,7 +14772,8 @@ export interface components {
         /**
          * @description Page context. The tracker strips the fragment and sensitive query keys
          *     before sending; the server sanitizes again and derives `path` and the
-         *     UTM/referrer split itself.
+         *     UTM/referrer split itself. Email and credential-like path segments
+         *     become `[redacted]` in both URL and path. Canonical UUIDs are kept.
          */
         EventPage: {
             /** Format: uri */
@@ -15843,7 +15843,8 @@ export interface components {
             occurred_at?: components["schemas"]["UtcInstant"];
             /**
              * Format: uri
-             * @description The page URL. Required for a `page_view`.
+             * @description The page URL. Required for a `page_view`. The collector applies
+             *     the same path redaction as for browser events.
              */
             url?: string;
             title?: string;
@@ -15938,7 +15939,8 @@ export interface components {
         };
         /**
          * @description One request, as the site's server or edge saw it. One of `path` or `url`
-         *     is required; only the path is kept, without its query string. The
+         *     is required. Only the path is kept, without its query string and
+         *     with the same path redaction as for browser events. The
          *     site's hostname exclusions need the host, so they apply only to a hit
          *     sent with `url`; path and address exclusions apply to either.
          */
@@ -17538,8 +17540,8 @@ export interface components {
              * @description Gross of every charge in the range that moved money. A charge whose
              *     status later became `refunded` or `partially_refunded` is here in
              *     **full** — the refund carries the negative in its own bucket (D2d),
-             *     and deducting on both sides would remove the money twice. A `failed`
-             *     or `canceled` charge is absent entirely and is not counted.
+             *     and deducting on both sides would remove the money twice. Only `paid`,
+             *     `succeeded`, `partially_refunded` and `refunded` charges count.
              */
             charge_gross_minor: number;
             /**
@@ -18461,7 +18463,7 @@ export interface components {
             occurred_at: components["schemas"]["UtcInstant"];
             /**
              * @description The provider's status, normalized to lowercase and otherwise
-             *     untouched. Charges are `succeeded | pending | failed | refunded |
+             *     untouched. Charges are `paid | succeeded | refunded |
              *     partially_refunded`; refunds `succeeded | pending | failed |
              *     canceled`; disputes carry the provider's own lifecycle vocabulary
              *     (`needs_response`, `under_review`, `won`, `lost`, `warning_*`),
@@ -21024,8 +21026,8 @@ export interface components {
          */
         VisitorIdentityContext: string;
         /**
-         * @description How many days back a visitor profile reaches, ending now. Capped at the
-         *     funnel's 92 days: a profile reads the event facts per visitor.
+         * @description Days back from now. Omit for all available history on the dashboard
+         *     or the configured range ceiling on /v1/read.
          */
         VisitorProfileDays: number;
         /**
@@ -26949,8 +26951,8 @@ export interface operations {
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
-                 * @description How many days back a visitor profile reaches, ending now. Capped at the
-                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 * @description Days back from now. Omit for all available history on the dashboard
+                 *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
                 /**
@@ -30456,8 +30458,8 @@ export interface operations {
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
-                 * @description How many days back a visitor profile reaches, ending now. Capped at the
-                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 * @description Days back from now. Omit for all available history on the dashboard
+                 *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
                 /**

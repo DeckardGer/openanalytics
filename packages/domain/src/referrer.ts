@@ -71,11 +71,22 @@ const redirects = new Set([
   'billing.stripe.com',
   'invoice.stripe.com',
   'connect.stripe.com',
-  'accounts.google.com',
 ])
 
+/**
+ * Google's search properties, apex only: `google.com`, a two-letter country
+ * domain (`google.de`), or one under `co.`/`com.` (`google.co.uk`,
+ * `google.com.tr`). Generic TLDs are not search: `google.org` is the charity,
+ * `google.dev` the developer site.
+ */
+export const GOOGLE_SEARCH = /^google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/
+
 export function isRedirectReferrer(canonicalHost: string): boolean {
-  return redirects.has(canonicalHost)
+  const prefix = 'accounts.'
+  return (
+    redirects.has(canonicalHost) ||
+    (canonicalHost.startsWith(prefix) && GOOGLE_SEARCH.test(canonicalHost.slice(prefix.length)))
+  )
 }
 
 const SELF_REFERRER: ReferrerAttribution = { domain: null, path: null, isSelf: true }
