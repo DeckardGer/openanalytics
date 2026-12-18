@@ -87,6 +87,7 @@ interface EventHistory {
   siteId: string
   run: string
   cutover: string
+  start?: string
 }
 const histories = new AsyncLocalStorage<{ current?: EventHistory }>()
 function needsHistory(operation: string, params: Record<string, unknown>, cutover: string) {
@@ -115,13 +116,21 @@ export function bindPublishedImport(site: {
   publishedImportRunId: string | null
   importCutoverDate: string | null
   historyTimezone?: string | null
+  historyStartDate?: string | null
 }): ImportPointer | null {
   const { siteId, publishedImportRunId: run, importCutoverDate: date, historyTimezone: zone } = site
   if (!run || !date) return null
   if (!zone) return { runId: run, cutoverDate: date }
   const context = histories.getStore()
   if (!context) throw new Error('Missing analytics request context')
-  context.current = { siteId, run, cutover: new Date(zonedDateStart(date, zone)).toISOString() }
+  context.current = {
+    siteId,
+    run,
+    cutover: new Date(zonedDateStart(date, zone)).toISOString(),
+    ...(site.historyStartDate && {
+      start: new Date(zonedDateStart(site.historyStartDate, zone)).toISOString(),
+    }),
+  }
   // Keep aggregate branches empty for event imports.
   return null
 }

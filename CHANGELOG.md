@@ -12,6 +12,10 @@ Releases before 0.6.0 have their notes on the
 
 ### Changed
 
+- Visitor profiles now open on all retained history, including published
+  DataFast timelines. Search keeps its 92-day limit. On `/v1/read`, omitting
+  `days` on a profile uses the configured read range ceiling.
+
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.
 

@@ -90,7 +90,15 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
       parameters,
       signal: new AbortController().signal,
       queryId: randomUUID(),
-      settings: { max_execution_time: 20, max_result_rows: 200_000, result_overflow_mode: 'throw' },
+      settings: {
+        max_threads: 2,
+        max_memory_usage: 600000000,
+        max_bytes_before_external_group_by: 250000000,
+        max_bytes_before_external_sort: 250000000,
+        max_execution_time: 20,
+        max_result_rows: 200_000,
+        result_overflow_mode: 'throw',
+      },
     })
     return [...result.rows]
   }
@@ -620,6 +628,34 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
     ).toThrow()
   })
 
+  it('keeps a full year across 22 browsers under the dashboard read limits', async () => {
+    const site_id = randomUUID()
+    const range = { site_id, from: '2025-07-08T00:00:00.000Z', to: TO }
+    const ids = Array.from({ length: 22 }, (_, i) => 'browser-' + i)
+    await insert(
+      'events_raw',
+      ids.flatMap((anonymous_id, i) => {
+        const base = {
+          site_id,
+          anonymous_id,
+          session_id: anonymous_id,
+          occurred_at: i === 0 ? FROM : '2025-08-01T00:00:00.000Z',
+        }
+        return [
+          raw({ ...base, type: 'identify', user_id: 'account' }),
+          raw({ ...base, page_path: '/old' }),
+        ]
+      }),
+    )
+    const links = await run('analytics.visitor_identity', { ...range, visitor: ids[0] })
+    const visitors = links.map((row) => row['visitor'])
+    expect(new Set(visitors)).toEqual(new Set(ids))
+    const [summary] = await run('analytics.visitor_profile', { ...range, visitors })
+    expect(Number(summary?.['pageviews'])).toBe(22)
+    expect(await run('analytics.visitor_timeline', { ...range, visitors })).toHaveLength(44)
+    await expect(run('analytics.visitor_search', range)).rejects.toThrow()
+  })
+
   it('resolves the identity set through identify(), the asked-for id first', async () => {
     const rows = await run('analytics.visitor_identity', {
       site_id: site,
@@ -794,14 +830,8 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
     )
   })
 
-  /**
-   * `analytics.visitor_identity` read `events_raw` five times and now reads it
-   * once. The statement it replaced is kept here, verbatim, as the definition
-   * of "the same answer": every id of a site with shared devices, rotated ids,
-   * re-identifications and ids that never signed in, with and without every
-   * identity context, has to come back row for row and in the same order.
-   */
-  describe('the identity set in one pass', () => {
+  // Compare the bounded plan with the original unrestricted reference.
+  describe('the identity set across shared devices and rotated ids', () => {
     const OWN = [
       'SELECT own.user_id FROM events_raw AS own',
       'WHERE own.site_id = {site_id:UUID}',
@@ -928,9 +958,9 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
       return result.rows.map((row) => ({ ...row, imported: 0 }))
     }
 
-    it('reads events_raw once', () => {
+    it('bounds the identity window to candidates before counting shared hashes', () => {
       const sql = findOperation('analytics.visitor_identity')!.sql
-      expect(sql.match(/\bevents_raw\b/g)).toHaveLength(1)
+      expect(sql).toContain('ix.anonymous_id IN (SELECT candidate FROM candidates)')
     })
 
     it('answers every id, with and without every identity context, as the five-pass statement did', async () => {

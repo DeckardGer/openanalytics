@@ -45,3 +45,10 @@ it("keeps the browser label and limits daily notes to cookieless profiles", () =
   expect(shared).toContain(">Cookie ID<");
   expect(shared).not.toContain(">Account<");
 });
+
+it("opens all time and offers shorter ranges", () => {
+  const html = render({}, false);
+  expect(html).toMatch(/aria-pressed="true"[^>]*>All time</);
+  for (const days of [7, 30, 90]) expect(html).toContain(`>${days}d<`);
+  expect(html).not.toContain("Nothing in the last");
+});

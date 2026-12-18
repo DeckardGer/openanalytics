@@ -57,7 +57,7 @@ import {
  * did not convert to the reporting currency — said in words, never as `0`.
  */
 
-const DAY_CHOICES = [7, 30, 90] as const;
+const DAY_CHOICES = [7, 30, 90, "all"] as const;
 
 const DATE = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
@@ -110,14 +110,14 @@ export function VisitorProfileView() {
   const visitor = params.visitor ? decodeURIComponent(params.visitor) : "";
   // Opened from a user ID or email search: follow that user, even on a shared ID.
   const context = identityContextFrom(useSearchParams().get("context"));
-  const [days, setDays] = React.useState<number>(90);
+  const [days, setDays] = React.useState<number | "all">("all");
 
   const profile = useApi(
     () =>
       resolveSiteSlugCached(slug).then((found) =>
         getVisitorProfile(found.site_id, {
           hash: visitor,
-          days,
+          ...(days === "all" ? {} : { days }),
           ...(context === undefined ? {} : { context }),
         })
       ),
@@ -153,7 +153,7 @@ export function VisitorProfileView() {
               onClick={() => setDays(choice)}
               type="button"
             >
-              {choice}d
+              {choice === "all" ? "All time" : `${choice}d`}
             </button>
           ))}
         </div>
@@ -195,7 +195,7 @@ function ProfileBody({
 }: {
   profile: VisitorProfile;
   slug: string;
-  days: number;
+  days: number | "all";
   /** Opened from a user ID or email search, with that row's identity context. */
   openedForUser: boolean;
 }) {
@@ -259,7 +259,9 @@ function ProfileBody({
 
       {!profile.found ? (
         <div className="flex flex-col items-center gap-2 py-10 text-center">
-          <p className="text-sm font-medium">Nothing in the last {days} days</p>
+          <p className="text-sm font-medium">
+            {days === "all" ? "No activity found" : `Nothing in the last ${days} days`}
+          </p>
           <p className="max-w-sm text-sm leading-6 text-muted-foreground">
             {kind === "account"
               ? "This account has no activity in the range."

@@ -5605,8 +5605,8 @@ export interface paths {
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
-                 * @description How many days back a visitor profile reaches, ending now. Capped at the
-                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 * @description Days back from now. Omit for all available history on the dashboard
+                 *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
                 /**
@@ -5657,9 +5657,8 @@ export interface paths {
          *     `revenue:read`, absent for anyone else.
          *
          *     A person's read, not a key's: a private key gets `403`. `days`,
-         *     default included, is held to this surface's configured range ceiling
-         *     (`READ_MAX_RANGE_DAYS`): past it is `400` `RANGE_TOO_LARGE`, and the
-         *     default of 90 needs a narrower `days` under a ceiling below 90.
+         *     defaults to the configured range ceiling (`READ_MAX_RANGE_DAYS`).
+         *     Longer ranges return `400` `RANGE_TOO_LARGE`.
          *
          *     Requires the `analytics:read` scope.
          */
@@ -9059,8 +9058,8 @@ export interface paths {
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
-                 * @description How many days back a visitor profile reaches, ending now. Capped at the
-                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 * @description Days back from now. Omit for all available history on the dashboard
+                 *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
                 /**
@@ -9077,8 +9076,8 @@ export interface paths {
         };
         /**
          * One visitor's profile — identity, acquisition, sessions, events, goals and money.
-         * @description Everything the site knows about one visitor over the last `days` days
-         *     (1–92, default 90): who (the generated name is the client's, drawn
+         * @description All retained activity for one visitor, optionally limited to the last
+         *     `days` days: who (the generated name is the client's, drawn
          *     from `visitor`), when, from where they first came, every session with
          *     its pages and events, the goals they reached, and — for an owner — what
          *     they paid.
@@ -21006,8 +21005,8 @@ export interface components {
          */
         VisitorIdentityContext: string;
         /**
-         * @description How many days back a visitor profile reaches, ending now. Capped at the
-         *     funnel's 92 days: a profile reads the event facts per visitor.
+         * @description Days back from now. Omit for all available history on the dashboard
+         *     or the configured range ceiling on /v1/read.
          */
         VisitorProfileDays: number;
         /**
@@ -26931,8 +26930,8 @@ export interface operations {
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
-                 * @description How many days back a visitor profile reaches, ending now. Capped at the
-                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 * @description Days back from now. Omit for all available history on the dashboard
+                 *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
                 /**
@@ -30438,8 +30437,8 @@ export interface operations {
                  */
                 hash: components["parameters"]["VisitorHash"];
                 /**
-                 * @description How many days back a visitor profile reaches, ending now. Capped at the
-                 *     funnel's 92 days: a profile reads the event facts per visitor.
+                 * @description Days back from now. Omit for all available history on the dashboard
+                 *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
                 /**

@@ -1359,7 +1359,7 @@ export function createReadKeyRoutes(deps: ReadKeyDeps): Hono<Env> {
     personLevelResponse(c)
     const query = c.req.query()
     refuseFilters(query, 'A visitor profile')
-    const profile = visitorProfileQuery(query, new Date())
+    const profile = visitorProfileQuery(query, new Date(), deps.cost.maxRangeDays)
     refuseResolvedRange(profile)
     return c.json(
       await analytics().visitorProfile({

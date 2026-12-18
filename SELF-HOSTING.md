@@ -1451,7 +1451,7 @@ they do in the dashboard. The read tools:
 | `new_vs_returning`                                                                                 | `analytics:read` | New, returning and unknown visitors of a range, at most 92 days                                                               |
 | `ai_crawlers`, `ai_crawled_pages`, `ai_crawled_vs_referred`                                        | `analytics:read` | AI crawler hits by purpose and crawler, the pages they fetched, and crawled vs. sent visitors                                 |
 | `funnel_results`                                                                                   | `analytics:read` | A stored funnel by id, or ad-hoc steps: counts and conversion per step                                                        |
-| `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's profile over up to 92 days                                                 |
+| `recent_visitors`, `visitor`                                                                       | `analytics:read` | Visitors of the last 1–24 hours, and one visitor's profile up to the read range ceiling                                       |
 | `visitor_search`                                                                                   | `analytics:read` | Find visitors by your own `identify()` user id or a visitor id, or browse recent, identified or paying ones                   |
 | `list_funnels`, `list_event_definitions`, `list_widgets`, `share_settings`                         | `analytics:read` | A site's saved funnels, event definitions, widgets and share settings                                                         |
 | `list_mentions`                                                                                    | `analytics:read` | Public X posts that mention a site, newest first                                                                              |
@@ -2319,7 +2319,12 @@ few requests at a time. On a bare host with a public address, set
 you put your own proxy in front of the collector, refuse `/internal/*` there as
 `infra/selfhost/nginx.conf.example` does.
 
-**What a profile can cover.** A profile reaches back at most 92 days and is the
+**What a profile can cover.** The dashboard opens **All time**, starting with
+the earlier of the first retained event across the linked IDs and the published
+timeline import's start in its reporting timezone. The picker can narrow this
+to 7, 30 or 90 days. Search and browse keep their 92-day limit. A profile
+covers up to 50 IDs and shows the newest 1,000 timeline entries, with
+truncation reported separately from the full activity totals. It follows the
 visitor's ID **plus every other ID the same `identify()` user was seen under**
 — with one exception that protects your users from each other: an ID that
 signed in as **more than one** user (a shared device, or cookieless visitors
@@ -2349,7 +2354,7 @@ with such a step answers the same `400` until the step is edited. An event
 definition that declares its properties is an allowlist on all of them.
 
 **Limits.** On `/v1/read` the visitor reads are held to `READ_MAX_RANGE_DAYS`
-like every other read, the default `days` included. On the dashboard, search is
+and a profile with no `days` uses that ceiling. On the dashboard, search is
 throttled per person (30 a minute). Person-level responses are sent
 `Cache-Control: private, no-store`.
 

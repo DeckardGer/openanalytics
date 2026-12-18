@@ -626,9 +626,34 @@ describe('the visitor profile on the dashboard', () => {
       'older-day-id',
       HASHED,
     ])
-    // The default reach is 90 days, ending now.
-    const range = gatewayParams['analytics.visitor_profile'] as { from: string; to: string }
-    expect(Date.parse(range.to) - Date.parse(range.from)).toBe(90 * 86_400_000)
+    expect(gatewayParams['analytics.visitor_timeline']!['from']).toBe('2026-07-01T10:00:00.000Z')
+  })
+
+  it('includes the published import from its local midnight, and honors explicit longer ranges', async () => {
+    const saved = siteBasics.value
+    siteBasics.value = Object.assign(
+      { ...saved },
+      {
+        publishedImportRunId: SITE,
+        historyTimezone: 'Asia/Tokyo',
+        importCutoverDate: '2026-06-30',
+        historyStartDate: '2026-01-01',
+      },
+    )
+    try {
+      const { app } = buildApp()
+      const profile = (days = '') =>
+        app.fetch(
+          new Request(dashboard('visitor-profile?hash=v_cookie123' + days), { headers: asSession }),
+        )
+      expect((await profile()).status).toBe(200)
+      expect(gatewayParams['analytics.visitor_timeline']!['from']).toBe('2025-12-31T15:00:00.000Z')
+      expect((await profile('&days=180')).status).toBe(200)
+      const range = gatewayParams['analytics.visitor_profile'] as { from: string; to: string }
+      expect(Date.parse(range.to) - Date.parse(range.from)).toBe(180 * 86_400_000)
+    } finally {
+      siteBasics.value = saved
+    }
   })
 
   it('labels each payment by its stored purchase kind, a trial start included', async () => {
@@ -671,8 +696,8 @@ describe('the visitor profile on the dashboard', () => {
     expect(MONEY_OPERATIONS.filter((op) => gatewayCalls.includes(op))).toEqual([])
   })
 
-  it('refuses a missing hash, a range past 92 days and a filter, before the gateway', async () => {
-    for (const query of ['days=30', 'hash=v1&days=93', 'hash=v1&filters=%5B%5D1']) {
+  it('refuses a missing hash, a non-positive range and a filter, before the gateway', async () => {
+    for (const query of ['days=30', 'hash=v1&days=0', 'hash=v1&filters=%5B%5D1']) {
       const { app } = buildApp()
       const res = await app.fetch(
         new Request(dashboard(`visitor-profile?${query}`), { headers: asSession }),
@@ -1151,17 +1176,23 @@ describe('profile money and caps', () => {
 describe('the read surface’s range ceiling covers the visitor reads', () => {
   const asToken = { authorization: `Bearer ${OAUTH_TOKEN}`, 'x-oa-site': SITE }
 
-  it('refuses the profile’s default 90 days under a 30-day ceiling', async () => {
+  it('limits the default profile to the read ceiling and refuses a longer range', async () => {
     const { app } = buildApp({ maxRangeDays: 30 })
     const res = await app.fetch(
       new Request('http://api.test/v1/read/analytics/visitor-profile?hash=v_cookie123', {
         headers: asToken,
       }),
     )
-    expect(res.status).toBe(400)
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('RANGE_TOO_LARGE')
-    expect(gatewayCalls.filter((op) => op.startsWith('analytics.visitor_'))).toEqual([])
-
+    expect(res.status).toBe(200)
+    const range = gatewayParams['analytics.visitor_profile'] as { from: string; to: string }
+    expect(Date.parse(range.to) - Date.parse(range.from)).toBe(30 * 86_400_000)
+    const wide = await app.fetch(
+      new Request('http://api.test/v1/read/analytics/visitor-profile?hash=v_cookie123&days=31', {
+        headers: asToken,
+      }),
+    )
+    expect(wide.status).toBe(400)
+    expect(await wide.json()).toMatchObject({ error: { code: 'RANGE_TOO_LARGE' } })
     const narrow = await app.fetch(
       new Request('http://api.test/v1/read/analytics/visitor-profile?hash=v_cookie123&days=30', {
         headers: asToken,

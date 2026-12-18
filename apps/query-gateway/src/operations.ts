@@ -2669,8 +2669,8 @@ const recentVisitorOperations: readonly QueryOperation[] = [
 // uses the filter slots defined further down this module.
 // ---------------------------------------------------------------------------
 
-/** The widest raw-event span a profile or a search reads — the funnel's cap. */
-export const VISITOR_PROFILE_MAX_SPAN_MS = 92 * MS_PER_DAY
+/** Search scans a population. Profiles are bounded by the identity set. */
+export const VISITOR_SEARCH_MAX_SPAN_MS = 92 * MS_PER_DAY
 const VISITOR_SEARCH_MAX_ROWS = 100
 /** Most anonymous ids one profile spans (the visitor plus identify() links). */
 export const VISITOR_IDENTITY_MAX_IDS = 50
@@ -2691,10 +2691,14 @@ function profileSpan(value: { from: string; to: string }, ctx: z.core.$Refinemen
     ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
     return
   }
-  if (toMs - fromMs > VISITOR_PROFILE_MAX_SPAN_MS) {
+}
+
+function searchSpan(value: { from: string; to: string }, ctx: z.core.$RefinementCtx): void {
+  profileSpan(value, ctx)
+  if (Date.parse(value.to) - Date.parse(value.from) > VISITOR_SEARCH_MAX_SPAN_MS) {
     ctx.addIssue({
       code: 'custom',
-      message: `visitor profile range span exceeds the ${VISITOR_PROFILE_MAX_SPAN_MS}ms maximum`,
+      message: `visitor search range span exceeds the ${VISITOR_SEARCH_MAX_SPAN_MS}ms maximum`,
     })
   }
 }
@@ -2858,8 +2862,8 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
 
   const shape = visitorSearchShape()
   const params = filtered
-    ? z.strictObject({ ...shape, filters: filtersParamSchema }).superRefine(profileSpan)
-    : z.strictObject(shape).superRefine(profileSpan)
+    ? z.strictObject({ ...shape, filters: filtersParamSchema }).superRefine(searchSpan)
+    : z.strictObject(shape).superRefine(searchSpan)
 
   return defineOperation({
     id: filtered ? 'analytics.visitor_search_filtered' : 'analytics.visitor_search',
@@ -2937,19 +2941,29 @@ const visitorIdentityOperation = defineOperation({
       context: z.union([z.literal(''), z.string().regex(/^[0-9a-f]{64}$/)]).default(''),
     })
     .superRefine(profileSpan),
-  // One pass over the range's identify rows, where this used to be five (two
-  // copies of "the hashes this id signed in as", the ids of those hashes
-  // twice, and the hashes of those ids). The pairs are grouped once; the two
-  // questions that used to be subqueries are asked of the grouped rows:
-  //
-  //   user_hashes  how many pairs the id has, which is its distinct hashes
-  //   own          whether the pair's hash is one the asked-for id signed in
-  //                as (and the one the identity context names, when given)
-  //
-  // What it holds instead of re-reading: one row per (id, hash) pair of the
-  // range, for the whole site, until the outer filter keeps the few that are
-  // this visitor's. Measured on 200k events: 968k rows read before, 200k now.
+  // An all-time window over every (browser, user) on the site would retain
+  // unrelated identities. Find the newest candidates first, always keeping
+  // the requested id. Count *all* hashes on just these browsers so shared
+  // devices are still detected, including when a context narrows the search.
   sql: [
+    `WITH candidates AS (
+       SELECT anonymous_id AS candidate FROM events_raw
+       WHERE site_id = {site_id:UUID} AND type = 'identify' AND anonymous_id != ''
+         AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')
+         AND occurred_at < toDateTime64({to:String}, 3, 'UTC')
+         AND user_id IN (
+           SELECT user_id FROM events_raw
+           WHERE site_id = {site_id:UUID} AND type = 'identify'
+             AND anonymous_id = {visitor:String} AND user_id != ''
+             AND occurred_at >= toDateTime64({from:String}, 3, 'UTC')
+             AND occurred_at < toDateTime64({to:String}, 3, 'UTC')
+             AND ({context:String} = '' OR lower(hex(SHA256(concat('${IDENTITY_CONTEXT_PREFIX}', user_id)))) = {context:String})
+           GROUP BY user_id ORDER BY max(occurred_at) DESC, user_id LIMIT ${VISITOR_IDENTITY_MAX_ROWS + 1}
+         )
+       GROUP BY anonymous_id
+       ORDER BY (candidate = {visitor:String}) DESC, max(occurred_at) DESC, candidate ASC
+       LIMIT ${VISITOR_IDENTITY_MAX_ROWS + 1}
+     )`,
     'SELECT',
     '  p.visitor AS visitor,',
     '  p.user_id AS user_id,',
@@ -2979,7 +2993,7 @@ const visitorIdentityOperation = defineOperation({
     "      AND ix.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
     "      AND ix.type = 'identify'",
     "      AND ix.user_id != ''",
-    "      AND ix.anonymous_id != ''",
+    '      AND ix.anonymous_id IN (SELECT candidate FROM candidates)',
     '    GROUP BY ix.anonymous_id, ix.user_id',
     '  ) AS g',
     ') AS p',

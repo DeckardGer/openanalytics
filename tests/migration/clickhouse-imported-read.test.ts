@@ -1096,6 +1096,13 @@ describeIfClickHouse('the imported read path', () => {
         })
       ).rows
     }
+    const whole = { to: '2024-07-01T00:00:00.000Z' }
+    const linked = await read('visitor_identity', { ...whole, visitor: 'v_imported' })
+    expect(linked).toHaveLength(1)
+    const all = { ...whole, visitors: ['v_imported'] }
+    expect(Number((await read('visitor_profile', all))[0]?.['rows'])).toBe(1)
+    expect(await read('visitor_timeline', all)).toMatchObject([{ type: 'identify' }])
+    await expect(read('visitor_search', whole)).rejects.toThrow()
     for (const rows of [
       await read('recent_visitors', { limit: 5 }),
       await read('visitor_search'),
