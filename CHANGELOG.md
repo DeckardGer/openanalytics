@@ -8,7 +8,7 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.18.0] - 2026-12-18
 
 **Upgrade notes (minor, 0.18.0)**
 
@@ -38,7 +38,8 @@ Releases before 0.6.0 have their notes on the
   addresses and credential-like path segments before storage. DataFast
   timelines use the same rule, including signed tokens joined by `.` or `~`.
   Canonical UUIDs and ordinary slugs containing dates, versions, product
-  numbers, CamelCase names or `+` remain visible.
+  numbers, CamelCase names, `+`, CVE ids or package versions
+  (`react@18.3.1`) remain visible.
   Existing live data is unchanged.
 
 ### Added
@@ -79,6 +80,8 @@ Releases before 0.6.0 have their notes on the
   Visitors keep the selected range. Search keeps its 92-day limit. On
   `/v1/read`, omitting `days` on a profile uses the configured read range
   ceiling.
+- The README describes this repository as the maintained line of
+  OpenAnalytics and lists what it adds over upstream.
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.
 
