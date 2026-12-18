@@ -644,6 +644,12 @@ Choose **visitor timelines** for journeys, funnels and cross-day visitor
 counts, or **daily totals** for a smaller, aggregate-only import. Each
 publication replaces the previous import in full. Do not combine the ZIPs.
 
+Dashboard panels show **Includes imported data** for daily totals and
+**Estimated** when totals are approximate, such as across the cutover.
+Visitor timelines show neither badge, including in ranges with live data.
+The API still reports `reconstructed: true` and `accuracy: estimated` for
+these timelines because sessions and acquisition are inferred.
+
 #### Visitor timelines (worker file only)
 
 **Upgrading to 0.16.0 (minor).** Back up and apply migrations through

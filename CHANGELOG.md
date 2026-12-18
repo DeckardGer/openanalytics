@@ -10,6 +10,11 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+### Changed
+
+- Dashboard panels omit import and estimate badges for visitor timelines.
+  Daily totals keep their badges, and API metadata is unchanged.
+
 ### Fixed
 
 - In cookie mode, visitors who grant storage consent and send GPC now
