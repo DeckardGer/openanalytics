@@ -30,6 +30,7 @@ Releases before 0.6.0 have their notes on the
    profiles. Keep `--crawlers` for a combined ZIP once all crawler days
    are cached. For referrer corrections alone, reuse the existing ZIP.
    Stage the ZIP as a new run, review it and publish it.
+5. The tracker (`oa.js`) changed. On manual deploys, recreate `tracker-build`.
 
 ### Security
 
