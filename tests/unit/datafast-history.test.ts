@@ -989,6 +989,7 @@ it('adds daily crawlers to a visitor cache, checking every cursor and day before
             userAgentOnlyRequests: problem === 'verified' ? requestCount - 1 : 0,
             // DataFast's own format for a day bucket, as seen on the live API.
             timeseries: [{ date: date + ' 00:00:00', requestCount }],
+            crawlers: [{ id: 'OpenAI::ChatGPT-User::answer_fetch', requestCount }],
           },
         ])
       }
@@ -1042,6 +1043,128 @@ it('adds daily crawlers to a visitor cache, checking every cursor and day before
     expect(text.match(/ChatGPT-User/g)).toHaveLength(102)
     expect(text).toContain('"statusCode":200')
     expect(text).toContain('"crawlerDay":"2025-01-02"')
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('reads a day longer than one response one crawler at a time, so unstable paging cannot repeat or drop a page', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  const opts = {
+    domain: 'example.org',
+    from: '2025-01-01',
+    cutover: '2025-01-02',
+    token: 'dft_synthetic',
+    websiteId: 'site',
+    directory,
+  }
+  const pause = async () => {}
+  const result = (data: unknown, pagination: unknown = { total: 1, offset: 0 }) =>
+    Response.json({ status: 'success', data, pagination })
+  const chatgpt = 'OpenAI::ChatGPT-User::answer_fetch'
+  const amazon = 'Amazon::Amazonbot::training'
+  const row = (n: number, crawler: string, status: number) => ({
+    id: 'example.org::/p' + n,
+    path: '/p' + n,
+    hostname: opts.domain,
+    requestCount: 1,
+    ipVerifiedRequests: 1,
+    userAgentOnlyRequests: 0,
+    statusCodes: [{ statusCode: status, requestCount: 1 }],
+    crawlers: [
+      {
+        id: crawler,
+        company: crawler.split('::')[0],
+        userAgent: crawler.split('::')[1],
+        category: crawler.split('::')[2],
+        requestCount: 1,
+        ipVerifiedRequests: 1,
+        userAgentOnlyRequests: 0,
+      },
+    ],
+  })
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const q = url.searchParams
+    if (url.pathname.endsWith('/metadata'))
+      return result([{ domain: opts.domain, timezone: 'Australia/Perth' }])
+    if (url.pathname.endsWith('/goals')) return result([], { total: 0, offset: 0 })
+    if (url.pathname.endsWith('/visitors')) return result([{ visitorId }])
+    if (url.pathname.endsWith('/bot-traffic'))
+      return result([
+        {
+          domain: opts.domain,
+          websiteId: 'site',
+          totalRequests: 102,
+          ipVerifiedRequests: 102,
+          userAgentOnlyRequests: 0,
+          timeseries: [{ date: '2025-01-01 00:00:00', requestCount: 102 }],
+          crawlers: [
+            { id: chatgpt, requestCount: 101 },
+            { id: amazon, requestCount: 1 },
+          ],
+        },
+      ])
+    if (url.pathname.endsWith('/pages')) {
+      const offset = Number(q.get('offset'))
+      const crawler = q.get('crawlerId')
+      // Unfiltered, the provider repeats /p99 on its second page.
+      if (!crawler) {
+        const data = offset
+          ? [row(99, chatgpt, 200), row(100, chatgpt, 200)]
+          : Array.from({ length: 100 }, (_, i) => row(i, chatgpt, 200))
+        return result(data, {
+          offset,
+          limit: 100,
+          hasMore: !offset,
+          nextOffset: offset ? null : 100,
+        })
+      }
+      if (crawler === amazon)
+        return result([row(5, amazon, 404)], {
+          offset,
+          limit: 100,
+          hasMore: false,
+          nextOffset: null,
+        })
+      const data = offset
+        ? [row(100, chatgpt, 200)]
+        : Array.from({ length: 100 }, (_, i) => row(i, chatgpt, 200))
+      return result(data, {
+        offset,
+        limit: 100,
+        hasMore: !offset,
+        nextOffset: offset ? null : 100,
+      })
+    }
+    return result(profile)
+  })
+  try {
+    const zip = await exportHistory({ ...opts, crawlers: true }, pause)
+    const lines = execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    const header = lines.find((line) => line['crawlerDay'] === '2025-01-01')
+    expect(header).toMatchObject({ requestCount: 102 })
+    const pages = lines.filter((line) => Array.isArray(line['crawlers'])) as {
+      path: string
+      requestCount: number
+      crawlers: { userAgent: string }[]
+      statusCodes: { statusCode: number; requestCount: number }[]
+    }[]
+    expect(pages).toHaveLength(101)
+    expect(pages.reduce((n, p) => n + p.requestCount, 0)).toBe(102)
+    const shared = pages.find((p) => p.path === '/p5')!
+    expect(shared.requestCount).toBe(2)
+    expect(shared.crawlers.map((c) => c.userAgent).sort()).toEqual(['Amazonbot', 'ChatGPT-User'])
+    // Each crawler's own status codes, summed: no apportioning needed.
+    expect(shared.statusCodes).toEqual(
+      expect.arrayContaining([
+        { statusCode: 200, requestCount: 1 },
+        { statusCode: 404, requestCount: 1 },
+      ]),
+    )
   } finally {
     vi.unstubAllGlobals()
     rmSync(directory, { recursive: true, force: true })

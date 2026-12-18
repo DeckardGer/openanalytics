@@ -220,6 +220,7 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
         ipVerifiedRequests: number
         userAgentOnlyRequests: number
         timeseries: { date: string; requestCount: number }[]
+        crawlers?: { id: string; requestCount: number }[]
       }[]
     >(endpoint, query)
     const summary = data[0]
@@ -237,42 +238,104 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
           point.requestCount !== summary.totalRequests))
     )
       throw new ExportError('Invalid DataFast crawler summary')
-    const pages: HistoryCrawlerPage[] = []
-    const ids = new Set<string>()
-    let total: number | undefined
-    for (;;) {
-      const offset = pages.length
-      const { data: rows, pagination: p } = await get<{ id: string }[]>(endpoint + '/pages', {
-        ...query,
-        limit: '100',
-        offset: String(offset),
-      })
-      const next = offset + rows.length
-      // This endpoint documents hasMore/nextOffset, unlike visitor search.
-      // If a provider version also reports total, it must agree throughout.
-      if (
-        !Array.isArray(rows) ||
-        !p ||
-        p.offset !== offset ||
-        p.limit !== 100 ||
-        rows.length > 100 ||
-        typeof p.hasMore !== 'boolean' ||
-        (p.hasMore ? rows.length !== 100 || p.nextOffset !== next : p.nextOffset !== null) ||
-        (offset > 0 && p.total !== total) ||
-        (p.total !== undefined &&
-          (!Number.isSafeInteger(p.total) || (p.hasMore ? p.total <= next : p.total !== next)))
-      )
-        throw new ExportError('Invalid DataFast crawler pagination')
-      total = p.total
-      for (const row of rows) {
-        if (!row.id || typeof row.id !== 'string' || ids.has(row.id))
-          throw new ExportError('Duplicate or missing DataFast crawler page')
-        ids.add(row.id)
-        const parsed = historyCrawlerPage.safeParse(row)
-        if (!parsed.success) throw new ExportError('Invalid DataFast crawler page')
-        pages.push(parsed.data)
+    type RawPage = {
+      id: string
+      requestCount: number
+      ipVerifiedRequests?: number
+      userAgentOnlyRequests?: number
+      crawlers: { id: string }[]
+      statusCodes: { statusCode: number; requestCount: number }[]
+    }
+    // One strictly checked listing. `first` stops after the first response.
+    async function listing(extra: Record<string, string>, first = false) {
+      const rows: RawPage[] = []
+      const ids = new Set<string>()
+      let total: number | undefined
+      for (;;) {
+        const offset = rows.length
+        const { data: page, pagination: p } = await get<RawPage[]>(endpoint + '/pages', {
+          ...query,
+          ...extra,
+          limit: '100',
+          offset: String(offset),
+        })
+        const next = offset + page.length
+        // This endpoint documents hasMore/nextOffset, unlike visitor search.
+        // If a provider version also reports total, it must agree throughout.
+        if (
+          !Array.isArray(page) ||
+          !p ||
+          p.offset !== offset ||
+          p.limit !== 100 ||
+          page.length > 100 ||
+          typeof p.hasMore !== 'boolean' ||
+          (p.hasMore ? page.length !== 100 || p.nextOffset !== next : p.nextOffset !== null) ||
+          (offset > 0 && p.total !== total) ||
+          (p.total !== undefined &&
+            (!Number.isSafeInteger(p.total) || (p.hasMore ? p.total <= next : p.total !== next)))
+        )
+          throw new ExportError('Invalid DataFast crawler pagination')
+        total = p.total
+        for (const row of page) {
+          if (!row?.id || typeof row.id !== 'string' || ids.has(row.id))
+            throw new ExportError('Duplicate or missing DataFast crawler page')
+          ids.add(row.id)
+          rows.push(row)
+        }
+        if (!p.hasMore || first) return { rows, more: p.hasMore }
       }
-      if (!p.hasMore) break
+    }
+    // DataFast's offset paging is not stable across pages: a busy day can
+    // repeat one page at a boundary and drop another. A day that fits one
+    // response is read as is; a longer one is read one crawler at a time,
+    // which also gives each crawler its own exact status codes.
+    let raw: RawPage[]
+    const whole = await listing({}, true)
+    if (!whole.more) raw = whole.rows
+    else {
+      const crawlers = summary.crawlers ?? []
+      if (!crawlers.length) throw new ExportError('Invalid DataFast crawler summary')
+      const merged = new Map<string, RawPage>()
+      for (const c of crawlers) {
+        const { rows } = await listing({ crawlerId: c.id })
+        const sum = rows.reduce((n, r) => n + r.requestCount, 0)
+        if (sum !== c.requestCount)
+          throw new ExportError(
+            `DataFast crawler ${c.id} on ${date}: expected ${c.requestCount}, received ${sum}`,
+          )
+        for (const r of rows) {
+          if (r.crawlers?.length !== 1 || r.crawlers[0]?.id !== c.id)
+            throw new ExportError('DataFast crawler filter returned another crawler')
+          const into = merged.get(r.id)
+          if (!into) {
+            merged.set(r.id, {
+              ...r,
+              crawlers: [...r.crawlers],
+              statusCodes: r.statusCodes.map((s) => ({ ...s })),
+            })
+            continue
+          }
+          into.requestCount += r.requestCount
+          if (into.ipVerifiedRequests !== undefined || r.ipVerifiedRequests !== undefined)
+            into.ipVerifiedRequests = (into.ipVerifiedRequests ?? 0) + (r.ipVerifiedRequests ?? 0)
+          if (into.userAgentOnlyRequests !== undefined || r.userAgentOnlyRequests !== undefined)
+            into.userAgentOnlyRequests =
+              (into.userAgentOnlyRequests ?? 0) + (r.userAgentOnlyRequests ?? 0)
+          into.crawlers.push(...r.crawlers)
+          for (const s of r.statusCodes) {
+            const same = into.statusCodes.find((t) => t.statusCode === s.statusCode)
+            if (same) same.requestCount += s.requestCount
+            else into.statusCodes.push({ ...s })
+          }
+        }
+      }
+      raw = [...merged.values()]
+    }
+    const pages: HistoryCrawlerPage[] = []
+    for (const row of raw) {
+      const parsed = historyCrawlerPage.safeParse(row)
+      if (!parsed.success) throw new ExportError('Invalid DataFast crawler page')
+      pages.push(parsed.data)
     }
     return {
       crawlerDay: date,
