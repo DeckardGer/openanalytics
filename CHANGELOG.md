@@ -42,9 +42,10 @@ Releases before 0.6.0 have their notes on the
 
 - Add `--crawlers` to a DataFast visitor timeline export to include daily
   requests by path, crawler and verification. The same review, publication
-  and rollback cover both histories. Existing visitor caches can be reused.
-  Charts use days across the cutover. Error counts by crawler or verification
-  are proportional estimates.
+  and rollback cover both histories. Busy days use hourly crawler counts
+  to skip empty hours and verify paged results. Existing visitor caches can
+  be reused. Charts use days across the cutover. Error counts by crawler or
+  verification are proportional estimates.
 - DataFast timeline exports support `--rebuild-offline` to recover UUID paths
   from private raw profiles and rebuild the ZIP without network access.
 

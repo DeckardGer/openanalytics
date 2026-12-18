@@ -728,7 +728,11 @@ node scripts/datafast-history.ts example.org 2026-01-01 2026-07-01 \
 The exporter reuses visitor profiles. It fetches the [bot traffic summary and
 pages](https://datafa.st/docs/api/website/bot-traffic) for each local date,
 up to 100 paths per page, and checks the pagination and daily request total.
-Allow at least two extra requests per day. Rerun to resume from completed
+Allow at least two extra requests per day. Busy days are split by crawler
+and then by hour. The exporter uses hourly counts to skip empty hours
+when available. Otherwise it checks every hour. If one hour needs multiple
+pages, the exporter removes duplicates and checks the total against DataFast
+before saving the day. Rerun to resume from completed
 `crawlers-YYYY-MM-DD.json` files. A mismatch stops before replacing the ZIP.
 Use the same worker commands below. Review lists days, distinct crawlers and
 requests across **all** verification levels. Publish and roll back both
