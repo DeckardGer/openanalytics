@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  boolean,
   bigint,
   check,
   integer,
@@ -244,6 +245,9 @@ export const revenueObjects = pgTable(
     unique('revenue_objects_site_object_key').on(t.siteId, t.provider, t.objectId),
     index('revenue_objects_site_updated_idx').on(t.siteId, t.updatedAt.desc()),
     // The alerts evaluator's keyset scan (migration 0057).
+    index('revenue_objects_alert_updated_idx')
+      .on(t.siteId, t.updatedAt, t.provider, t.objectId)
+      .where(sql`object_kind = 'charge'`),
     index('revenue_objects_alert_scan_idx')
       .on(t.siteId, t.firstSeenAt, t.provider, t.objectId)
       .where(sql`object_kind = 'charge'`),
@@ -441,6 +445,7 @@ export const revenueAttributionState = pgTable(
      * a rollup that ran ahead of the projection cannot declare the job done.
      */
     rollupRecomputeFrom: instant('rollup_recompute_from'),
+    paidRollupSeeded: boolean('paid_rollup_seeded').notNull().default(false),
     /**
      * The per-site swap-generation counter (migration 0037).
      *

@@ -628,6 +628,74 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
     ).toThrow()
   })
 
+  it('counts only settled charges at visitor and site level, including pending to paid', async () => {
+    const site_id = randomUUID()
+    const range = { site_id, from: FROM, to: TO }
+    const statuses = [
+      'paid',
+      'succeeded',
+      'partially_refunded',
+      'refunded',
+      'pending',
+      'void',
+      'failed',
+      'canceled',
+      'cancelled',
+      'draft',
+    ]
+    const facts = statuses.map((status) => ({
+      site_id,
+      object_id: status,
+      occurred_at: at(FROM),
+      status,
+    }))
+    await insert(
+      'events_raw',
+      statuses.map((anonymous_id) => raw({ site_id, anonymous_id, occurred_at: FROM })),
+    )
+    await insert(
+      'revenue_events',
+      facts.map((f) => charge(f)),
+    )
+    await insert(
+      'revenue_attributions',
+      facts.map(({ site_id, object_id, occurred_at }) =>
+        attribution({
+          site_id,
+          object_id,
+          occurred_at,
+          visitor_id: object_id,
+          lt_referrer_domain: 'google.com',
+        }),
+      ),
+    )
+    const check = async (count: number) => {
+      const expected = statuses.slice(0, count).sort()
+      const keyed = { site_id, keys: statuses }
+      const ids = async (op: string, params: Record<string, unknown>, key: string) =>
+        (await run('analytics.' + op, params)).map((r) => r[key]).sort()
+      expect.soft(await ids('visitor_payments', keyed, 'object_id')).toEqual(expected)
+      expect.soft(await ids('visitor_lifetime_revenue', keyed, 'visitor_key')).toEqual(expected)
+      expect
+        .soft(await ids('visitor_search', { ...range, kind: 'revenue' }, 'visitor'))
+        .toEqual(expected)
+      expect
+        .soft(
+          await ids(
+            'revenue_transactions',
+            { ...range, cursor_occurred_at: TO, cursor_object_id: '', limit: 100 },
+            'object_id',
+          ),
+        )
+        .toEqual(expected)
+      const totals = await run('analytics.revenue_attribution_last_referrer_domain', range)
+      expect.soft(totals.reduce((sum, r) => sum + Number(r['revenue_minor']), 0)).toBe(count * 1000)
+    }
+    await check(4)
+    await insert('revenue_events', [charge({ ...facts[4], version: 2, status: 'paid' })])
+    await check(5)
+  })
+
   it('keeps a full year across 22 browsers under the dashboard read limits', async () => {
     const site_id = randomUUID()
     const range = { site_id, from: '2025-07-08T00:00:00.000Z', to: TO }

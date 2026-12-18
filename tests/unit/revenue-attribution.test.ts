@@ -319,8 +319,8 @@ describe('one journey per order (the (session, order) grain)', () => {
   })
 
   it('breaks a same-status tie on the later occurrence, then on the object id', () => {
-    const early = charge({ objectId: 'ch_b', status: 'pending', occurredAtMs: CHARGE_AT - 10_000 })
-    const late = charge({ objectId: 'ch_a', status: 'pending', occurredAtMs: CHARGE_AT })
+    const early = charge({ objectId: 'ch_b', status: 'paid', occurredAtMs: CHARGE_AT - 10_000 })
+    const late = charge({ objectId: 'ch_a', status: 'paid', occurredAtMs: CHARGE_AT })
 
     const plan = planRevenueAttributions({
       charges: [early, late],
@@ -335,8 +335,8 @@ describe('one journey per order (the (session, order) grain)', () => {
     // Identical timestamps: the lexicographically smaller id wins.
     const tied = planRevenueAttributions({
       charges: [
-        charge({ objectId: 'ch_z', status: 'pending' }),
-        charge({ objectId: 'ch_a', status: 'pending' }),
+        charge({ objectId: 'ch_z', status: 'paid' }),
+        charge({ objectId: 'ch_a', status: 'paid' }),
       ],
       conversions: [conversion()],
       sessions: [session()],
@@ -394,18 +394,18 @@ describe('one journey per order (the (session, order) grain)', () => {
     expect(only(plan).matchedVia).toBe('none')
   })
 
-  it('still lets a pending charge own a journey, for async payment methods', () => {
-    // SEPA and iDEAL sit `pending` for days. Their journey has to exist before
-    // settlement, so `pending` is deliberately NOT barred.
-    const plan = planRevenueAttributions({
-      charges: [charge({ status: 'pending' })],
-      conversions: [conversion()],
-      sessions: [session()],
-      stored: [],
-    })
-
-    expect(only(plan).matchedVia).toBe('conversion_event')
-  })
+  it.each(['pending', 'void', 'failed', 'canceled', 'cancelled'])(
+    'does not give a %s charge a journey before settlement',
+    (status) => {
+      const plan = planRevenueAttributions({
+        charges: [charge({ status })],
+        conversions: [conversion()],
+        sessions: [session()],
+        stored: [],
+      })
+      expect(only(plan).matchedVia).toBe('none')
+    },
+  )
 
   it('does not make charges with no order id compete', () => {
     const plan = planRevenueAttributions({
@@ -1200,6 +1200,6 @@ describe('the subscription anchor prefers touches (model 2)', () => {
       stored: [],
     })
     expect(only(plan).subscriptionId).toBe('sub_1')
-    expect(only(plan).modelVersion).toBe(2)
+    expect(only(plan).modelVersion).toBe(3)
   })
 })

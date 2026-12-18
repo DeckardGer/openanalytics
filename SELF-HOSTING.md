@@ -1584,6 +1584,19 @@ whose value ranks below them shows no revenue.
 
 ### Revenue from Polar
 
+Revenue, visitor payments, buyer counts, attribution and sale alerts require
+a paid charge. Stripe reports `succeeded` and Polar reports `paid`. A pending
+charge starts counting on settlement in its original occurrence bucket.
+Partially and fully refunded charges keep their gross. Separate refunds
+reduce net revenue in the period of the refund.
+
+**Upgrade** runs the Postgres and ClickHouse migrations automatically. On its
+first claim for each existing site, the upgraded worker schedules both
+`revenue_15m` and `revenue_1d` for recomputation from current `revenue_events`
+facts. The worker processes older buckets a month per pass and replays old
+attribution in bounded batches. Historical reports may disagree while this
+runs. No manual backfill or new configuration is required.
+
 A site's owner can connect Polar in Settings → Integrations, the same way as
 Stripe: an access token first, then (optional, recommended) a webhook. Besides
 payments and refunds, the connection reads Polar's subscriptions, so the

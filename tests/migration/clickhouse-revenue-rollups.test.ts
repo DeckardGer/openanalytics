@@ -356,6 +356,37 @@ describeIfClickHouse('ClickHouse migration 0018 — the revenue rollups', () => 
       expect(Number(raw[0]?.n)).toBe(1)
     })
 
+    it('replaces old gross at both grains and adds a settled charge once', async () => {
+      const site_id = randomUUID()
+      const statuses = [
+        'paid',
+        'partially_refunded',
+        'refunded',
+        'pending',
+        'void',
+        'failed',
+        'canceled',
+      ]
+      const rows = statuses.map((object_id) => factRow({ site_id, object_id }))
+      // Simulate existing buckets that included every attempt.
+      await insertFacts(rows)
+      await runRollup(site_id)
+      await insertFacts(rows.map((row) => ({ ...row, version: 2, status: row.object_id })))
+      for (const count of [3, 4]) {
+        if (count === 4)
+          await insertFacts([
+            factRow({ site_id, object_id: 'pending', status: 'paid', version: 3 }),
+          ])
+        expect((await runRollup(site_id)).changed).toBe(2)
+        for (const table of ['revenue_15m', 'revenue_1d']) {
+          expect(await currentBuckets(table, site_id)).toMatchObject([
+            { charge: count * 10800, net: count * 10260 },
+          ])
+        }
+        expect((await runRollup(site_id)).changed).toBe(0)
+      }
+    })
+
     it('re-versions a fact and the bucket follows', async () => {
       const siteId = randomUUID()
       await insertFacts([factRow({ site_id: siteId, object_id: 'ch_1' })])

@@ -12,6 +12,13 @@ Releases before 0.6.0 have their notes on the
 
 ### Changed
 
+- Revenue now counts only paid charges across visitor and site reports,
+  payments, attribution and sale alerts. Pending charges previously counted
+  before the provider confirmed payment, overstating revenue. They now enter
+  on settlement. Refunds remain separate. Postgres and ClickHouse migrations
+  run on upgrade. The worker automatically rebuilds both historical rollup
+  grains and replays attribution in batches.
+
 - Visitor profiles now open on all retained history, including published
   DataFast timelines. Search keeps its 92-day limit. On `/v1/read`, omitting
   `days` on a profile uses the configured read range ceiling.

@@ -381,7 +381,7 @@ function resetDefaultMocks(): void {
     // The claim mints the swap generation, so a stolen lease cannot tie.
     rollupGenerationSeq: 7,
     // The ordinary state: this site's history is already under this model.
-    replayGeneration: 2,
+    replayGeneration: 3,
     replayCursor: null,
   }))
   advanceMock.mockResolvedValue(undefined)
@@ -1210,12 +1210,12 @@ describe('the history replay (Postgres 0056)', () => {
 
   it('tells discovery and the claim which generation this worker computes under', async () => {
     await run(fakes())
-    expect(listSitesMock.mock.calls[0]?.[1]).toMatchObject({ replayGeneration: 2 })
-    expect(claimMock.mock.calls[0]?.[1]).toMatchObject({ replayGeneration: 2 })
+    expect(listSitesMock.mock.calls[0]?.[1]).toMatchObject({ replayGeneration: 3 })
+    expect(claimMock.mock.calls[0]?.[1]).toMatchObject({ replayGeneration: 3 })
   })
 
   it('does nothing for a site already replayed under this generation', async () => {
-    dueClaim({ replayGeneration: 2, replayCursor: null })
+    dueClaim({ replayGeneration: 3, replayCursor: null })
     const built = fakes()
     await run(built)
     expect(built.recorded.replayReads).toHaveLength(0)
@@ -1309,12 +1309,12 @@ describe('the history replay (Postgres 0056)', () => {
     await run(built)
     expect(built.recorded.replayReads).toHaveLength(0)
     expect(built.recorded.staleReads).toEqual([
-      { siteId: SITE_A, beforeMs: HORIZON_FLOOR, modelVersion: 2 },
+      { siteId: SITE_A, beforeMs: HORIZON_FLOOR, modelVersion: 3 },
     ])
     expect(advanceReplayMock.mock.calls[0]?.[1]).toMatchObject({
       claimGeneration: 7,
       cursor: null,
-      completeGeneration: 2,
+      completeGeneration: 3,
     })
   })
 
@@ -1359,7 +1359,7 @@ describe('the history replay (Postgres 0056)', () => {
     await run(built)
     expect(built.recorded.replayReads).toHaveLength(0)
     expect(built.recorded.inserted).toHaveLength(0)
-    expect(advanceReplayMock.mock.calls[0]?.[1]).toMatchObject({ completeGeneration: 2 })
+    expect(advanceReplayMock.mock.calls[0]?.[1]).toMatchObject({ completeGeneration: 3 })
   })
 })
 
@@ -1385,7 +1385,7 @@ describe('a change too deep to read inline goes to the replay', () => {
       claimedBy: 'worker-1',
       claimGeneration: 7,
       from: new Date(changedAt),
-      requiredGeneration: 2,
+      requiredGeneration: 3,
     })
     // The ordinary pass did NOT widen to a year: it read its rolling window.
     const attributionRead = built.recorded.factReads[0]!

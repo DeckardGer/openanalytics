@@ -12375,7 +12375,7 @@ export interface paths {
          *     (a trial's zero-value start order is neither). A
          *     charge whose invoice is not known yet reads as a one-off until it is.
          *     A charge with no usable exchange rate counts in `unconverted_orders`
-         *     (any kind) and never as zero revenue. Failed and canceled charges are
+         *     (any kind) and never as zero revenue. Unpaid charges are
          *     neither revenue nor orders.
          *
          *     **Visitors, conversion rate and revenue per visitor** come from the
@@ -12654,7 +12654,7 @@ export interface paths {
          *     exchange rate is counted in `unconverted_orders` and is missing from
          *     the revenue, never folded in as zero. So `average_order_value_minor`
          *     is revenue over the converted orders that produced it, `orders -
-         *     unconverted_orders`. Failed, canceled and unattributed charges count
+         *     unconverted_orders`. Unpaid and unattributed charges count
          *     nowhere.
          *
          *     **Only buyers who are visitors of the range.** A purchase counts when
@@ -17529,8 +17529,8 @@ export interface components {
              * @description Gross of every charge in the range that moved money. A charge whose
              *     status later became `refunded` or `partially_refunded` is here in
              *     **full** — the refund carries the negative in its own bucket (D2d),
-             *     and deducting on both sides would remove the money twice. A `failed`
-             *     or `canceled` charge is absent entirely and is not counted.
+             *     and deducting on both sides would remove the money twice. Only `paid`,
+             *     `succeeded`, `partially_refunded` and `refunded` charges count.
              */
             charge_gross_minor: number;
             /**
@@ -18452,7 +18452,7 @@ export interface components {
             occurred_at: components["schemas"]["UtcInstant"];
             /**
              * @description The provider's status, normalized to lowercase and otherwise
-             *     untouched. Charges are `succeeded | pending | failed | refunded |
+             *     untouched. Charges are `paid | succeeded | refunded |
              *     partially_refunded`; refunds `succeeded | pending | failed |
              *     canceled`; disputes carry the provider's own lifecycle vocabulary
              *     (`needs_response`, `under_review`, `won`, `lost`, `warning_*`),

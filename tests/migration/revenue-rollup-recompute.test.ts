@@ -240,6 +240,23 @@ describeIfPostgres('reporting currency and the rollup re-roll marker', () => {
     }
   })
 
+  it('seeds both grains once on the first upgraded claim for an existing site', async () => {
+    const siteId = await makeSite()
+    await apply(siteId, 'ch_old', '2026-07-31T10:00:00.000Z')
+    await pool.query(
+      'INSERT INTO revenue_attribution_state (site_id,computed_through) VALUES ($1,now())',
+      [siteId],
+    )
+    const claim = () =>
+      claimRevenueAttributionSite(db, { siteId, claimedBy: 'new-worker', leaseTtlMs: 60000 })
+    expect((await claim())?.rollupRecomputeFrom?.toISOString()).toBe('2026-07-31T10:00:00.000Z')
+    await pool.query(
+      'UPDATE revenue_attribution_state SET rollup_recompute_from=null WHERE site_id=$1',
+      [siteId],
+    )
+    expect((await claim())?.rollupRecomputeFrom).toBeNull()
+  })
+
   describe('resetRevenueProjection (CP3’s TODO(CP5), closed)', () => {
     it('bumps version so a restated fact SUPERSEDES rather than ties', async () => {
       const siteId = await makeSite()

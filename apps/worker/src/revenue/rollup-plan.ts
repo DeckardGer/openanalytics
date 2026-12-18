@@ -1,3 +1,4 @@
+import { isPaidCharge } from '@openanalytics/domain'
 import type {
   CurrentRevenueEvent,
   RevenueBucketAggregate,
@@ -57,12 +58,8 @@ import type {
  * the same eligibility rule CP4's matcher already applies when it decides which
  * charge owns a journey.
  *
- * **A `pending` object counts.** An asynchronous payment method sits `pending`
- * for days and the money is genuinely in flight; if it later fails, the fact
- * gains a new version, the bucket is recomputed and the money leaves again.
- * That round trip is exactly what the versioned-fact-plus-generation-swap design
- * exists to make possible, and refusing to count `pending` would trade a correct
- * revision for a permanent understatement.
+ * Only paid charges contribute. Settlement updates the current version and
+ * causes the worker to revisit the original occurrence bucket.
  *
  * **An unconverted fact contributes ZERO to every money column and to every kind
  * count.** `conversion_source = 'unavailable'` means D2c found no usable rate,
@@ -81,15 +78,7 @@ export const REVENUE_ROLLUP_UNIT_MS: Readonly<Record<RevenueRollupUnit, number>>
   '1d': MS_PER_DAY,
 }
 
-/**
- * Statuses that moved no money, on any kind.
- *
- * A closed set rather than an allowlist, and that direction is deliberate: an
- * unknown status the provider invents next quarter is counted rather than
- * dropped. Losing a customer's revenue to a vocabulary change is a worse failure
- * than counting a status we have not learned about yet, and the versioned fact
- * makes the correction a recompute.
- */
+// Adjustments retain their existing provider-specific lifecycle rules.
 const NO_MONEY_STATUSES: ReadonlySet<string> = new Set(['failed', 'canceled', 'cancelled'])
 
 /** What a dispute did to the money, from its provider status. */
@@ -181,7 +170,8 @@ function chInstant(ms: number): string {
 
 /** Applies one fact's contribution to a bucket, per the sign rule above. */
 export function applyFactToMeasures(target: MutableMeasures, fact: RollupFact): void {
-  if (NO_MONEY_STATUSES.has(fact.status.trim().toLowerCase())) return
+  const status = fact.status.trim().toLowerCase()
+  if (fact.objectKind === 'charge' ? !isPaidCharge(status) : NO_MONEY_STATUSES.has(status)) return
 
   // Zeroed reporting amounts that mean "unknown". Counted, never summed.
   if (fact.conversionSource === 'unavailable') {

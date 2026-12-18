@@ -9,6 +9,7 @@ import {
   utcInstantSchema,
 } from '@openanalytics/contracts'
 import {
+  PAID_CHARGE_STATUSES,
   DEFAULT_ANALYTICS_QUERY_CONFIG,
   historyReadPolicy,
   FILTER_OPERATORS,
@@ -2447,8 +2448,8 @@ const visitorTrailOperation = defineOperation({
 // merge, seen from the read side).
 //
 // Only converted, attributed charges count: refunds and disputes have no
-// visitor row of their own, an unmatched charge has an empty visitor_id, a
-// failed/canceled charge is never eligible for attribution, and an
+// visitor row of their own, an unmatched charge has an empty visitor_id, an
+// unpaid charge is never eligible for attribution, and an
 // unconverted amount belongs in the summary's per-currency remainder — folded
 // in as zero it would understate a real payment.
 //
@@ -2494,10 +2495,12 @@ const VISITOR_REVENUE_ATTRIBUTIONS = [
   '  GROUP BY ra.site_id, ra.provider, ra.object_id',
 ].join('\n')
 
-const ELIGIBLE_CHARGE = [
-  "WHERE cur.object_kind = 'charge'",
-  "  AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
-].join('\n')
+// Apply status only to the latest version of each object. Refunds and
+// disputes have their own lifecycle and keep the original sign rules.
+const PAID_STATUSES_SQL = `('${PAID_CHARGE_STATUSES.join("', '")}')`
+const PAID_CHARGE = `cur.status IN ${PAID_STATUSES_SQL}`
+const REVENUE_MOVED = `if(cur.object_kind = 'charge', ${PAID_CHARGE}, cur.status NOT IN ('failed', 'canceled', 'cancelled'))`
+const ELIGIBLE_CHARGE = ["WHERE cur.object_kind = 'charge'", `  AND ${PAID_CHARGE}`].join('\n')
 const VISITOR_REVENUE_ELIGIBLE = ELIGIBLE_CHARGE + "\n  AND att.visitor_id != ''"
 
 const visitorRevenueOperation = defineOperation({
@@ -2766,7 +2769,7 @@ const REVENUE_VISITOR_KEYS = [
   '  GROUP BY ra.site_id, ra.provider, ra.object_id',
   ') AS att ON att.provider = cur.provider AND att.object_id = cur.object_id',
   "WHERE cur.object_kind = 'charge'",
-  "  AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
+  `  AND ${PAID_CHARGE}`,
   "  AND buyer != ''",
 ].join('\n')
 
@@ -3518,7 +3521,7 @@ const revenueUnconvertedOperation = defineOperation({
     "WHERE cur.conversion_source = 'unavailable'",
     // The same eligibility rule the rollup applies: an object that moved no
     // money is not a remainder, it is nothing.
-    "  AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
+    `  AND ${REVENUE_MOVED}`,
     'GROUP BY cur.currency',
     'ORDER BY charge_gross_minor DESC, currency ASC',
     `LIMIT ${REVENUE_UNCONVERTED_MAX_ROWS}`,
@@ -3598,6 +3601,7 @@ const REVENUE_TRANSACTIONS_MAX_ROWS = 201
  * returns, for the `IN` filters that keep attribution and session reads to
  * this page.
  */
+const TRANSACTION_ELIGIBLE = `(argMax(re.object_kind, re.version) != 'charge' OR argMax(re.status, re.version) IN ${PAID_STATUSES_SQL})`
 const REVENUE_TRANSACTIONS_PAGE_KEYS = [
   'SELECT pg.object_id FROM (',
   ' SELECT',
@@ -3611,6 +3615,7 @@ const REVENUE_TRANSACTIONS_PAGE_KEYS = [
   "   OR (re.occurred_at = toDateTime64({cursor_occurred_at:String}, 3, 'UTC')",
   '    AND re.object_id < {cursor_object_id:String}))',
   ' GROUP BY re.site_id, re.provider, re.object_id',
+  ` HAVING ${TRANSACTION_ELIGIBLE}`,
   ' ORDER BY occurred_at DESC, object_id DESC',
   ' LIMIT {limit:UInt32}',
   ') AS pg',
@@ -3677,11 +3682,12 @@ function revenueTransactionsSql(filtered: boolean): string {
     "         OR (re.occurred_at = toDateTime64({cursor_occurred_at:String}, 3, 'UTC')",
     '             AND re.object_id < {cursor_object_id:String}))',
     '  GROUP BY re.site_id, re.provider, re.object_id',
+    `  HAVING ${TRANSACTION_ELIGIBLE}`,
     // Filtered: the objects whose payment's visit the filter selects. A refund
     // or a dispute is listed beside its charge, by the charge's visit.
     ...(filtered
       ? [
-          `  HAVING if(object_kind = 'charge' OR parent_object_id = '', object_id, parent_object_id) IN (${revenueSelectedPaymentsSql()})`,
+          `  AND if(object_kind = 'charge' OR parent_object_id = '', object_id, parent_object_id) IN (${revenueSelectedPaymentsSql()})`,
         ]
       : []),
     '  ORDER BY occurred_at DESC, object_id DESC',
@@ -4238,10 +4244,7 @@ const ATTRIBUTION_CHARGE_FACTS = [
   ...purchaseKindJoins('facts.object_id', 'facts.order_id').map((line) => `  ${line}`),
 ].join('\n')
 
-const ATTRIBUTION_CHARGE_ELIGIBLE = [
-  "cur.object_kind = 'charge'",
-  "cur.status NOT IN ('failed', 'canceled', 'cancelled')",
-]
+const ATTRIBUTION_CHARGE_ELIGIBLE = ["cur.object_kind = 'charge'", PAID_CHARGE]
 
 function defineRevenueAttribution(definition: {
   touch: RevenueAttributionTouch
@@ -5203,7 +5206,7 @@ const revenuePurchaseKindsOperation = defineOperation({
     '  ) AS cur',
     ...purchaseKindJoins('cur.object_id', 'cur.order_id').map((line) => `  ${line}`),
     "  WHERE cur.object_kind = 'charge'",
-    "    AND cur.status NOT IN ('failed', 'canceled', 'cancelled')",
+    `    AND ${PAID_CHARGE}`,
     ') AS kinds',
     'GROUP BY kinds.purchase_kind',
     'ORDER BY kinds.purchase_kind',
@@ -5502,7 +5505,7 @@ function ltvCustomersSql(options: { withMoves: boolean; filtered?: boolean }): s
     '        cur.customer_ref AS customer_ref,',
     '        cur.parent_object_id AS parent_object_id,',
     '        cur.order_ref AS order_ref,',
-    "        toUInt8(cur.status NOT IN ('failed', 'canceled', 'cancelled')) AS moved,",
+    `        toUInt8(${REVENUE_MOVED}) AS moved,`,
     // The D2d sign rule, per object. A won dispute was withdrawn and
     // reinstated, an early-fraud warning moved nothing.
     '        toInt64(multiIf(',
@@ -8657,9 +8660,6 @@ const FILTERED_REVENUE_FACTS = [
   "    AND re.occurred_at <  toDateTime64({to:String}, 3, 'UTC')",
   '  GROUP BY re.site_id, re.provider, re.object_id',
 ].join('\n')
-
-/** The rollup's eligibility rule: an object that moved no money is nothing. */
-const REVENUE_MOVED = "cur.status NOT IN ('failed', 'canceled', 'cancelled')"
 
 /**
  * The rollup's measures, computed from the facts of the selected visits.

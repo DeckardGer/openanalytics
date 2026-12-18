@@ -1002,11 +1002,11 @@ describeIfClickHouse('the imported read path', () => {
     expect(segments[0]?.['source']).toBe('google.com')
     expect(Number(segments[0]?.['visitors'])).toBe(20)
     expect(Number(segments[0]?.['revenue_minor'])).toBeGreaterThan(0)
-    for (const status of ['failed', 'cancelled']) {
+    for (const [index, status] of ['failed', 'cancelled', 'pending', 'void'].entries()) {
       await client.insert({
         table: 'revenue_events',
         format: 'JSONEachRow',
-        values: [{ ...facts[0], version: status === 'failed' ? 2 : 3, status }],
+        values: [{ ...facts[0], version: index + 2, status }],
       })
       expect(await journey('order')).toMatchObject({ matched_via: 'none' })
       expect(await journey('renewal')).toMatchObject({ matched_via: 'none' })
@@ -1014,7 +1014,7 @@ describeIfClickHouse('the imported read path', () => {
     await client.insert({
       table: 'revenue_events',
       format: 'JSONEachRow',
-      values: [{ ...facts[0], version: 4 }],
+      values: [{ ...facts[0], version: 6 }],
     })
     const earlier = {
       object_id: 'earlier',
