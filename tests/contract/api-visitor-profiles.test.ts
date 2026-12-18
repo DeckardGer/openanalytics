@@ -632,7 +632,7 @@ describe('the visitor profile on the dashboard', () => {
     expect(gatewayParams['analytics.visitor_timeline']!['from']).toBe('2026-07-01T10:00:00.000Z')
   })
 
-  it('includes the published import from its local midnight, and honors explicit longer ranges', async () => {
+  it('starts at the first live or imported event across linked IDs and honors explicit ranges', async () => {
     const saved = siteBasics.value
     siteBasics.value = Object.assign(
       { ...saved },
@@ -649,14 +649,39 @@ describe('the visitor profile on the dashboard', () => {
         app.fetch(
           new Request(dashboard('visitor-profile?hash=v_cookie123' + days), { headers: asSession }),
         )
-      expect((await profile()).status).toBe(200)
-      expect(gatewayParams['analytics.visitor_timeline']!['from']).toBe('2025-12-31T15:00:00.000Z')
+      const live = await profile()
+      expect(live.status).toBe(200)
+      const body = await live.json()
+      expect(body.meta).not.toHaveProperty('reconstructed')
+      expect(body.meta).not.toHaveProperty('data_sources')
+      expect(gatewayParams['analytics.visitor_timeline']!['from']).toBe('2026-07-01T10:00:00.000Z')
+      overrides['analytics.visitor_profile'] = [
+        { ...rowsFor('analytics.visitor_profile')[0], first_seen: '2026-03-02 08:00:00.000' },
+      ]
+      expect(await (await profile()).json()).toMatchObject({
+        meta: { reconstructed: true, data_sources: ['live', 'imported'] },
+      })
+      expect(gatewayParams['analytics.visitor_timeline']!['from']).toBe('2026-03-02T08:00:00.000Z')
       expect((await profile('&days=180')).status).toBe(200)
       const range = gatewayParams['analytics.visitor_profile'] as { from: string; to: string }
       expect(Date.parse(range.to) - Date.parse(range.from)).toBe(180 * 86_400_000)
     } finally {
       siteBasics.value = saved
     }
+  })
+
+  it('skips the all-time timeline for a visitor with no events', async () => {
+    overrides['analytics.visitor_profile'] = [{ rows: 0, first_seen: '1970-01-01 00:00:00.000' }]
+    const { app } = buildApp()
+    const res = await app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123'), { headers: asSession }),
+    )
+    expect(gatewayCalls).not.toContain('analytics.visitor_timeline')
+    expect(await res.json()).toMatchObject({
+      found: false,
+      sessions: [],
+      truncation: { timeline: false },
+    })
   })
 
   it('labels each payment by its stored purchase kind, a trial start included', async () => {

@@ -70,9 +70,11 @@ Releases before 0.6.0 have their notes on the
   run on upgrade. The worker automatically rebuilds both historical rollup
   grains and replays attribution in batches.
 - Visitor profiles default to all retained history, including published
-  DataFast timelines. Links from Visitors keep the selected range. Search
-  keeps its 92-day limit. On `/v1/read`, omitting `days` on a profile uses
-  the configured read range ceiling.
+  DataFast timelines. Each timeline starts at the first event across linked
+  IDs. Live-only profiles no longer report imported activity. Links from
+  Visitors keep the selected range. Search keeps its 92-day limit. On
+  `/v1/read`, omitting `days` on a profile uses the configured read range
+  ceiling.
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.
 

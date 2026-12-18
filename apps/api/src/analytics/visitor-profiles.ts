@@ -19,7 +19,7 @@ import {
   type OutputPropertyValue,
   type ResolvedAnalyticsFilter,
 } from '@openanalytics/domain'
-import { currentHistory, reconstructedTraffic, type AnalyticsGateway } from '../gateway-client.ts'
+import { reconstructedTraffic, type AnalyticsGateway } from '../gateway-client.ts'
 import { identifyLookupUnavailable, type IdentifyHasher } from '../identify-lookup.ts'
 import { EMAIL_SEARCH_MAX_USERS, type CustomerEmailDirectory } from './customer-emails.ts'
 import { purchaseKindOrNull } from './subscriptions.ts'
@@ -752,15 +752,14 @@ export async function visitorProfile(
   const query = (operation: string, params: Record<string, unknown>) =>
     deps.gateway.query<Record<string, unknown>>(operation, params, scope)
   // Discover the first event across the complete, bounded identity set.
-  // Imported events cannot precede the archive's local start date.
+  // The summary already covers both live and imported events.
   const summaryRead = query('analytics.visitor_profile', set)
   const timelineRead = async () => {
     if (req.allTime) {
-      const first = iso((await summaryRead).rows[0]?.['first_seen'])
-      const start = currentHistory()?.start
+      const row = (await summaryRead).rows[0]
+      if (!row || !num(row['rows'])) return { rows: [], meta: { truncated: false } }
+      const first = iso(row['first_seen'])
       if (first && !isEpoch(first)) range.from = first
-      if (start && (isEpoch(range.from) || Date.parse(start) < Date.parse(range.from)))
-        range.from = start
     }
     return query('analytics.visitor_timeline', { ...set, ...range })
   }

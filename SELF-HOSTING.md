@@ -2444,10 +2444,11 @@ you put your own proxy in front of the collector, refuse `/internal/*` there as
 `infra/selfhost/nginx.conf.example` does.
 
 **What a profile can cover.** The dashboard defaults to **All time**,
-starting with the earlier of the first retained event across the linked IDs
-and the published timeline import's start in its reporting timezone. The picker can narrow this
-to 7, 30 or 90 days. Search and browse keep their 92-day limit. A profile
-covers up to 50 IDs and shows the newest 1,000 timeline entries, with
+starting at the first retained event across the linked IDs in live data or
+a published timeline import. A visitor first seen after the import cutover
+has a live-only timeline. The picker can narrow this to 7, 30 or 90 days.
+Search and browse keep their 92-day limit. A profile covers up to 50 IDs
+and shows the newest 1,000 timeline entries, with
 truncation reported separately from the full activity totals. It follows the
 visitor's ID **plus every other ID the same `identify()` user was seen under**
 — with one exception that protects your users from each other: an ID that
