@@ -788,7 +788,21 @@ describeIfClickHouse('the imported read path', () => {
       providerRefId,
       at,
     }))
-    const lines = [range, { ...header, payments }, ...events, { events: events.length }]
+    const paymentSource = {
+      referrer: 'google.com',
+      source: 'search',
+      medium: 'cpc',
+      campaign: 'spring',
+      content: 'ad',
+      term: 'tools',
+      ref: '',
+    }
+    const lines = [
+      range,
+      { ...header, payments, paymentSource },
+      ...events,
+      { events: events.length },
+    ]
     const facts = ['order', 'live', 'renewal', 'unmatched'].map((object_id, i) => ({
       site_id: siteId,
       provider: 'polar',
@@ -803,6 +817,7 @@ describeIfClickHouse('the imported read path', () => {
       reporting_gross_minor: 500,
       conversion_source: 'native',
       external_user_hash: user,
+      customer_hash: i % 2 === 0 ? user : '',
     }))
     await client.insert({ table: 'revenue_events', format: 'JSONEachRow', values: facts })
     const attrs = facts.map(
@@ -814,6 +829,7 @@ describeIfClickHouse('the imported read path', () => {
         occurred_at,
         subscription_id,
         visitor_id: object_id === 'live' ? 'other' : '',
+        lt_referrer_domain: object_id === 'live' ? 'live.example' : '',
         matched_via: object_id === 'live' ? 'client_reference' : 'none',
       }),
     )
@@ -855,19 +871,34 @@ describeIfClickHouse('the imported read path', () => {
     }
     const journey = async (object_id: string, generation = runId) =>
       (await read('revenue_transaction_journey', { object_id }, generation))[0]
-    expect(await journey('order')).toMatchObject({
+    const credit = await journey('order')
+    expect(JSON.parse(String(credit?.['journey']))).toMatchObject([
+      { entry_page: '/first', referrer_domain: '', utm_source: 'newsletter' },
+      { entry_page: '/last', referrer_domain: '', utm_source: 'newsletter' },
+    ])
+    expect(credit).toMatchObject({
       matched_via: 'import',
       ft_entry_page: '/first',
       lt_entry_page: '/last',
-      ft_utm_source: 'newsletter',
-      lt_utm_campaign: 'winter',
+      ft_referrer_domain: 'google.com',
+      lt_referrer_domain: 'google.com',
+      ft_utm_source: 'search',
+      lt_utm_campaign: 'spring',
     })
     expect(await journey('renewal')).toMatchObject({
       matched_via: 'subscription',
       ft_entry_page: '/first',
+      lt_referrer_domain: 'google.com',
     })
-    expect(await journey('live')).toMatchObject({ matched_via: 'client_reference' })
-    expect(await journey('order', randomUUID())).toMatchObject({ matched_via: 'none' })
+    expect(await journey('live')).toMatchObject({
+      matched_via: 'client_reference',
+      lt_referrer_domain: 'live.example',
+    })
+    expect(await journey('order', randomUUID())).toMatchObject({
+      matched_via: 'none',
+      lt_referrer_domain: '',
+    })
+    expect(await journey('order')).toEqual(credit)
     expect(
       (await read('visitor_payments', { keys: [user] })).map((r) => r['object_id']).sort(),
     ).toEqual(['order', 'renewal', 'unmatched'])
@@ -892,13 +923,85 @@ describeIfClickHouse('the imported read path', () => {
     expect(transactions.find((t) => t['object_id'] === 'order')).toMatchObject({
       matched_via: 'import',
     })
+    const traffic = await read('sources_day', {
+      ...dates,
+      ...operationParamsFor('analytics.sources_day', null, 'UTC'),
+    })
+    expect(traffic).toMatchObject([
+      { referrer_domain: '', utm_source: 'newsletter', utm_campaign: 'winter' },
+    ])
+    expect(Number(traffic[0]?.['views'])).toBe(2)
+    const visits = await read('session_source_tuples', dates)
+    expect(visits).toMatchObject([{ referrer_domain: '', utm_source: 'newsletter' }])
+    expect(Number(visits[0]?.['sessions'])).toBe(2)
+    for (const touch of ['first', 'last']) {
+      const sources = await read('revenue_attribution_' + touch + '_referrer_domain', dates)
+      expect(Number(sources.find((r) => r['value'] === 'google.com')?.['revenue_minor'])).toBe(1000)
+    }
+    const channels = await read('lifetime_value_acquisition_touch_tuples', {
+      ...dates,
+      as_of: dates.to,
+    })
+    expect(channels).toContainEqual(
+      expect.objectContaining({
+        referrer_domain: 'google.com',
+        utm_source: 'search',
+        utm_medium: 'cpc',
+      }),
+    )
     const campaigns = await read('filtered_revenue_attribution_last_utm_campaign', {
       ...dates,
+      filters: [{ dimension: 'utm_source', operator: 'is', values: ['search'] }],
+    })
+    expect(Number(campaigns.find((r) => r['value'] === 'spring')?.['revenue_minor'])).toBe(1000)
+    const tuples = await read('payment_source_tuples', dates)
+    expect(tuples).toContainEqual(
+      expect.objectContaining({
+        referrer_domain: 'google.com',
+        utm_source: 'search',
+        utm_medium: 'cpc',
+      }),
+    )
+    const byChannel = await read('filtered_revenue_transactions', {
+      ...dates,
+      limit: 10,
+      cursor_occurred_at: dates.to,
+      cursor_object_id: '',
+      filters: [
+        { dimension: 'source_tuple', operator: 'is', values: ['google.com\u001fsearch\u001fcpc'] },
+        { dimension: 'entry_page', operator: 'is', values: ['/last'] },
+      ],
+    })
+    expect(byChannel.map((r) => r['object_id']).sort()).toEqual(['order', 'renewal'])
+    const byVisit = await read('filtered_revenue_transactions', {
+      ...dates,
+      limit: 10,
+      cursor_occurred_at: dates.to,
+      cursor_object_id: '',
       filters: [{ dimension: 'utm_source', operator: 'is', values: ['newsletter'] }],
     })
-    expect(Number(campaigns.find((r) => r['value'] === 'winter')?.['revenue_minor'])).toBe(1000)
-    const sources = await read('revenue_attribution_first_utm_source', dates)
-    expect(Number(sources.find((r) => r['value'] === 'newsletter')?.['revenue_minor'])).toBe(1000)
+    expect(byVisit).toEqual([])
+    // The segment report hides rows below 20 actual visitors. Supply those
+    // visits independently of the payer and keep their denominator intact.
+    await client.insert({
+      table: 'history_sessions',
+      format: 'JSONEachRow',
+      values: Array.from({ length: 20 }, (_, i) => ({
+        site_id: siteId,
+        import_run_id: runId,
+        version: 1,
+        visitor_id: 'visitor-' + i,
+        session_id: 'visit-' + i,
+        referrer_domain: 'google.com',
+        device_type: 'unknown',
+        session_start: '2024-01-02 00:00:00.000',
+        finalized: 1,
+      })),
+    })
+    const segments = await read('revenue_segments', { ...dates, prior_value_minor: 0, limit: 10 })
+    expect(segments[0]?.['source']).toBe('google.com')
+    expect(Number(segments[0]?.['visitors'])).toBe(20)
+    expect(Number(segments[0]?.['revenue_minor'])).toBeGreaterThan(0)
     for (const status of ['failed', 'cancelled']) {
       await client.insert({
         table: 'revenue_events',

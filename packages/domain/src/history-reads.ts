@@ -42,6 +42,7 @@ const lookback = new Set([
 ])
 // Even a renewal after cutover can have a historical acquisition session.
 const payments = new Set([
+  'payment_source_tuples',
   ...twins([
     'revenue_transactions',
     'revenue_segments',

@@ -196,7 +196,10 @@ function defineOperation<TSchema extends z.ZodType>(definition: {
         : SEGMENT_SESSIONS
       return history ? historySql(visits) : visits
     })
-  const sql = expandVisits(expanded, false)
+  const sql = expandVisits(expanded, false).replaceAll(
+    '__PAYMENT_VISITS__',
+    'session_facts_versions',
+  )
   const historical =
     policy === 'payments'
       ? expandVisits(paymentSessionsSql(expanded), true)
@@ -8261,71 +8264,78 @@ const filteredCustomEventPropertyOperations: readonly QueryOperation[] = [
  *
  * A channel is computed by `classifyChannel` and stored nowhere, so the api
  * reads the tuples, classifies them with the one function the Sources card
- * uses, and binds the ones that matched as a `source_tuple` clause. This reads
- * the session facts only. It asks for one row more than the cap on purpose:
+ * uses, and binds the ones that matched as a `source_tuple` clause. The payment
+ * variant includes overlapping live visits and the imported credit sources.
+ * It asks for one row more than the cap on purpose:
  * the api refuses a channel filter over a range with more tuples than that,
  * and it can only know by seeing the extra row.
  */
-const sourceTuplesOperation: QueryOperation = defineOperation({
-  id: 'analytics.session_source_tuples',
-  summary:
-    'Distinct entry referrer / utm_source / utm_medium tuples of the sessions in a range, by sessions.',
-  requiresSiteScope: true,
-  params: z
-    .strictObject({
-      site_id: z.uuid(),
-      from: utcInstantSchema,
-      to: utcInstantSchema,
-    })
-    .superRefine((value, ctx) => {
-      // The filtered family's span plus how far before it a selected session
-      // can begin, because this is asked for the window those reads select
-      // sessions in. No alignment rule: it
-      // reads session starts, not buckets, and a minute-grain chart asks too.
-      const fromMs = Date.parse(value.from)
-      const toMs = Date.parse(value.to)
-      if (fromMs >= toMs) {
-        ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
-        // A revenue read resolves channels over the visits its payments can
-        // name, which reach further back than a session cap.
-      } else if (toMs - fromMs > FILTERED_MAX_SPAN_MS + REVENUE_FILTER_REACH_MS) {
-        ctx.addIssue({ code: 'custom', message: 'source tuples range span exceeds the maximum' })
-      }
+function defineSourceTuples(
+  id: 'analytics.session_source_tuples' | 'analytics.payment_source_tuples',
+): QueryOperation {
+  return defineOperation({
+    id,
+    summary:
+      'Distinct entry referrer / utm_source / utm_medium tuples of the sessions in a range, by sessions.',
+    requiresSiteScope: true,
+    params: z
+      .strictObject({
+        site_id: z.uuid(),
+        from: utcInstantSchema,
+        to: utcInstantSchema,
+      })
+      .superRefine((value, ctx) => {
+        // The filtered family's span plus how far before it a selected session
+        // can begin, because this is asked for the window those reads select
+        // sessions in. No alignment rule: it
+        // reads session starts, not buckets, and a minute-grain chart asks too.
+        const fromMs = Date.parse(value.from)
+        const toMs = Date.parse(value.to)
+        if (fromMs >= toMs) {
+          ctx.addIssue({ code: 'custom', message: 'range must be half-open with from < to' })
+          // A revenue read resolves channels over the visits its payments can
+          // name, which reach further back than a session cap.
+        } else if (toMs - fromMs > FILTERED_MAX_SPAN_MS + REVENUE_FILTER_REACH_MS) {
+          ctx.addIssue({ code: 'custom', message: 'source tuples range span exceeds the maximum' })
+        }
+      }),
+    sql: [
+      'SELECT',
+      '  cur.referrer_domain AS referrer_domain,',
+      '  cur.utm_source AS utm_source,',
+      '  cur.utm_medium AS utm_medium,',
+      '  count() AS sessions',
+      'FROM (',
+      // The latest version per session in table order, then the retraction —
+      // the ordered spelling of 0013's read contract, for the reason
+      // `filteredSessionsSql` measures.
+      '  SELECT',
+      '    sfv.referrer_domain AS referrer_domain,',
+      '    sfv.utm_source AS utm_source,',
+      '    sfv.utm_medium AS utm_medium,',
+      '    sfv.retracted AS retracted',
+      id === 'analytics.payment_source_tuples'
+        ? '  FROM __PAYMENT_VISITS__ AS sfv'
+        : '  FROM session_facts_versions AS sfv',
+      '  WHERE sfv.site_id = {site_id:UUID}',
+      "    AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
+      "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
+      '  ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC',
+      '  LIMIT 1 BY sfv.site_id, sfv.session_id',
+      ') AS cur',
+      'WHERE cur.retracted = 0',
+      'GROUP BY referrer_domain, utm_source, utm_medium',
+      'ORDER BY sessions DESC, referrer_domain ASC, utm_source ASC, utm_medium ASC',
+      `LIMIT ${MAX_SOURCE_TUPLES + 1}`,
+    ].join('\n'),
+    maxRows: MAX_SOURCE_TUPLES + 1,
+    bind: (params) => ({
+      site_id: params.site_id,
+      from: toClickHouseInstant(params.from),
+      to: toClickHouseInstant(params.to),
     }),
-  sql: [
-    'SELECT',
-    '  cur.referrer_domain AS referrer_domain,',
-    '  cur.utm_source AS utm_source,',
-    '  cur.utm_medium AS utm_medium,',
-    '  count() AS sessions',
-    'FROM (',
-    // The latest version per session in table order, then the retraction —
-    // the ordered spelling of 0013's read contract, for the reason
-    // `filteredSessionsSql` measures.
-    '  SELECT',
-    '    sfv.referrer_domain AS referrer_domain,',
-    '    sfv.utm_source AS utm_source,',
-    '    sfv.utm_medium AS utm_medium,',
-    '    sfv.retracted AS retracted',
-    '  FROM session_facts_versions AS sfv',
-    '  WHERE sfv.site_id = {site_id:UUID}',
-    "    AND sfv.session_start >= toDateTime64({from:String}, 3, 'UTC')",
-    "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
-    '  ORDER BY sfv.site_id, sfv.session_id, sfv.version DESC',
-    '  LIMIT 1 BY sfv.site_id, sfv.session_id',
-    ') AS cur',
-    'WHERE cur.retracted = 0',
-    'GROUP BY referrer_domain, utm_source, utm_medium',
-    'ORDER BY sessions DESC, referrer_domain ASC, utm_source ASC, utm_medium ASC',
-    `LIMIT ${MAX_SOURCE_TUPLES + 1}`,
-  ].join('\n'),
-  maxRows: MAX_SOURCE_TUPLES + 1,
-  bind: (params) => ({
-    site_id: params.site_id,
-    from: toClickHouseInstant(params.from),
-    to: toClickHouseInstant(params.to),
-  }),
-})
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Revenue under a filter.
@@ -8494,7 +8504,11 @@ function revenueVisitSessionsSql(mode: RevenuePaymentSelection): string {
         ]
       : []),
     '    sfv.retracted AS retracted',
-    '  FROM session_facts_versions AS sfv',
+    // Only this visit supplies the payment's source. Nested lookups for event
+    // ownership and returning visitors always use the original session.
+    mode === 'selected'
+      ? '  FROM __PAYMENT_VISITS__ AS sfv'
+      : '  FROM session_facts_versions AS sfv',
     '  WHERE sfv.site_id = {site_id:UUID}',
     // No lower bound on `session_start`: the visit is named, not searched for.
     "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
@@ -9821,7 +9835,8 @@ const filteredOperations: readonly QueryOperation[] = [
   ...filteredPageSessionOperations,
   ...filteredSessionOperations,
   ...filteredCustomEventPropertyOperations,
-  sourceTuplesOperation,
+  defineSourceTuples('analytics.session_source_tuples'),
+  defineSourceTuples('analytics.payment_source_tuples'),
   ...filteredRevenueOperations,
 ]
 

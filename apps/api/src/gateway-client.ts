@@ -57,7 +57,6 @@ export interface GatewayResult<TRow = Record<string, unknown>> {
  * into SQL and never reaches an operation's parameter schema.
  */
 export interface GatewayQueryOptions {
-  readonly liveAttribution?: boolean
   readonly cacheEpoch?: number | undefined
   /**
    * A deadline for this call alone, overriding the client's configured one.
@@ -262,8 +261,7 @@ export class HttpAnalyticsGateway implements AnalyticsGateway {
       operation,
       params,
       cache_epoch: options.cacheEpoch,
-      ...(!options.liveAttribution &&
-        history &&
+      ...(history &&
         history.siteId === params['site_id'] &&
         needsHistory(operation, params, history.cutover) && {
           history: { run: history.run, cutover: history.cutover },

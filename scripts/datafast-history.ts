@@ -20,6 +20,7 @@ import {
   normalizeCustomerEmail,
   historyVisitor,
   historyPayment,
+  historyPaymentSource,
   type HistoryVisitor,
   isCalendarDate,
   zonedDateStart,
@@ -92,6 +93,19 @@ function backoff(headers: Headers, base: number) {
   )
 }
 
+function acquisitionFields(a: Acquisition, params?: Record<string, string>) {
+  const param = (key: string) => a[key] || params?.[key] || ''
+  return {
+    referrer: referrer(a['referrer'] || ''),
+    source: param('utm_source'),
+    medium: param('utm_medium'),
+    campaign: param('utm_campaign'),
+    content: param('utm_content'),
+    term: param('utm_term'),
+    ref: param('ref') || param('source') || param('via'),
+  }
+}
+
 export function timeline(
   p: Profile,
   a: Acquisition,
@@ -118,7 +132,6 @@ export function timeline(
     if (at >= start && at < end) events.push({ at, path: '', host: '', goal: g.name })
   }
   events.sort((x, y) => x.at - y.at)
-  const param = (key: string) => a[key] || i.params?.[key] || ''
   const first = h.visitorFirstSeenAt || h.firstVisitAt
   return historyVisitor.parse({
     id: digest(p.visitorId),
@@ -130,13 +143,7 @@ export function timeline(
     browser: i.browser?.name ?? '',
     os: i.os?.name ?? '',
     device: i.device?.type ?? '',
-    referrer: referrer(a['referrer'] || ''),
-    source: param('utm_source'),
-    medium: param('utm_medium'),
-    campaign: param('utm_campaign'),
-    content: param('utm_content'),
-    term: param('utm_term'),
-    ref: param('ref') || param('source') || param('via'),
+    ...acquisitionFields(a, i.params),
     events,
   })
 }
@@ -193,19 +200,27 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       )
     }
   }
-  const { data } = await get<{ domain: string; timezone: string }[]>('analytics/metadata')
-  if (data.length !== 1 || data[0]?.domain !== domain)
-    throw new ExportError('Check website and domain')
-  const zone = data[0].timezone,
-    start = zonedDateStart(from, zone),
-    end = zonedDateStart(cutover, zone)
-  if (end > Date.now()) throw new ExportError('Only completed days can be imported.')
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   // Do not chmod an existing directory the caller may use for other files.
   if ((statSync(directory).mode & 0o077) !== 0)
     throw new ExportError('Use a private output directory (0700).')
-  const manifest = JSON.stringify({ version: 1, domain, from, cutover, zone, websiteId })
   const path = join(directory, 'history.json')
+  const discovery = join(directory, 'discovery.json')
+  let zone: string
+  if (existsSync(path) && existsSync(discovery)) {
+    // Discovery and every cached timeline use this exact timezone and range.
+    zone = JSON.parse(readFileSync(path, 'utf8')).zone
+    if (typeof zone !== 'string') throw new ExportError('Invalid history manifest')
+  } else {
+    const { data } = await get<{ domain: string; timezone: string }[]>('analytics/metadata')
+    if (data.length !== 1 || data[0]?.domain !== domain)
+      throw new ExportError('Check website and domain')
+    zone = data[0].timezone
+  }
+  const manifest = JSON.stringify({ version: 1, domain, from, cutover, zone, websiteId })
+  const start = zonedDateStart(from, zone),
+    end = zonedDateStart(cutover, zone)
+  if (end > Date.now()) throw new ExportError('Only completed days can be imported.')
   if (!existsSync(path)) writeFileSync(path, manifest, { flag: 'wx', mode: 0o600 })
   if (readFileSync(path, 'utf8') !== manifest)
     throw new ExportError('Use a fresh directory for a different website or range.')
@@ -251,19 +266,21 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
             new Set(rows.map((r) => r.visitorId)).size +
             ' distinct). Rerun to resume.',
         )
-      for (const row of rows) {
-        if (!row.visitorId) throw new ExportError('Missing visitor id')
-        if (!visitors.has(row.visitorId)) visitors.set(row.visitorId, row.acquisition ?? {})
+      for (const row of rows) if (!row.visitorId) throw new ExportError('Missing visitor id')
+      return rows
+    }
+    async function discover(extra: Record<string, string>) {
+      for (const { visitorId, acquisition } of await list(extra)) {
+        if (!visitors.has(visitorId)) visitors.set(visitorId, acquisition ?? {})
       }
     }
     // Publish discovery atomically, only after all goal pages succeeded.
     // Re-paging a changing result set on resume can skip or duplicate ids.
-    const discovery = join(directory, 'discovery.json')
     if (existsSync(discovery)) {
       const entries: [string, Acquisition][] = JSON.parse(readFileSync(discovery, 'utf8'))
       for (const [id, a] of entries) visitors.set(id, a)
     } else {
-      await list({})
+      await discover({})
       // Normal visitor search is page-based. Union in goal-only visitors too.
       const goals = await pages<{ goal: string }>(
         'analytics/goals',
@@ -274,10 +291,27 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
         },
         '1000',
       )
-      for (const { goal } of goals) if (goal !== 'payment') await list({ completedGoal: goal })
+      for (const { goal } of goals) if (goal !== 'payment') await discover({ completedGoal: goal })
       const pending = join(temp, 'discovery')
       writeFileSync(pending, JSON.stringify([...visitors]), { mode: 0o600 })
       renameSync(pending, discovery)
+    }
+    // DataFast's List visitors docs say completedGoal uses journey analytics,
+    // but neither those nor Analyze goals define which touch acquisition names.
+    // Treat it as the visitor's conversion source, as observed in the referrer
+    // report. Never add visitors or change the acquisition used for traffic.
+    const payerFile = join(directory, 'payment-sources.json')
+    const payers = new Map<string, Acquisition>()
+    if (existsSync(payerFile)) {
+      const entries: [string, Acquisition][] = JSON.parse(readFileSync(payerFile, 'utf8'))
+      for (const [id, a] of entries) payers.set(id, a)
+    } else {
+      for (const { visitorId, acquisition } of await list({ completedGoal: 'payment' })) {
+        if (acquisition && !payers.has(visitorId)) payers.set(visitorId, acquisition)
+      }
+      const pending = join(temp, 'payment-sources')
+      writeFileSync(pending, JSON.stringify([...payers]), { mode: 0o600 })
+      renameSync(pending, payerFile)
     }
     const file = 'datafast-history.ndjson'
     const output = join(temp, file)
@@ -331,7 +365,12 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
             seenPayments.add(ref)
             return [result.data]
           })
-          if (payments.length) header.payments = payments
+          if (payments.length) {
+            header.payments = payments
+            const payer = payers.get(id)
+            // Explicit Direct clears every field, including the profile's UTMs.
+            if (payer) header.paymentSource = historyPaymentSource.parse(acquisitionFields(payer))
+          }
         }
         appendFileSync(output, JSON.stringify(header) + '\n')
         // Marked here, not in the cache: changing the list needs no refetch.

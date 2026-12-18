@@ -48,20 +48,36 @@ import { PII_REDACTED, redactSensitiveText, sanitizeUrl } from './event-sanitize
 export interface ReferrerAttribution {
   /**
    * The grouping key: canonical host, external only. NULL when the referrer is
-   * absent, unusable, or one of the site's own hosts — the three cases a report
-   * renders identically as Direct.
+   * absent, unusable, internal or a known redirect. Reports show these as Direct.
    */
   readonly domain: string | null
   /** The referrer path, kept for drill-down. NULL whenever `domain` is. */
   readonly path: string | null
-  /** True only when the referrer resolved to one of the site's own hosts. */
+  /** Suppress ref and click-id inference on internal and redirect navigations. */
   readonly isSelf: boolean
 }
 
 /** No usable referrer: absent, unparseable, or not http(s). */
 const NO_REFERRER: ReferrerAttribution = { domain: null, path: null, isSelf: false }
 
-/** An internal navigation: the referrer parsed, and it was this site. */
+// Exact canonical hosts only. A checkout or sign-in round trip is part
+// of the existing visit. Other subdomains can still be real sources.
+const redirects = new Set([
+  'polar.sh',
+  'buy.polar.sh',
+  'sandbox.polar.sh',
+  'checkout.stripe.com',
+  'buy.stripe.com',
+  'billing.stripe.com',
+  'invoice.stripe.com',
+  'connect.stripe.com',
+  'accounts.google.com',
+])
+
+export function isRedirectReferrer(canonicalHost: string): boolean {
+  return redirects.has(canonicalHost)
+}
+
 const SELF_REFERRER: ReferrerAttribution = { domain: null, path: null, isSelf: true }
 
 /**
@@ -136,9 +152,9 @@ function pageHostOf(pageUrl: string | null | undefined): string {
  * Resolve a client-sent referrer into the value the pipeline stores.
  *
  * Returns the canonical external domain, or NULL for absent, unusable and
- * self-referrals alike. The three are one value on purpose: a report has one
- * bucket for "arrived with no source", and `isSelf` is carried for tests and
- * diagnostics rather than for storage.
+ * self-referrals (including redirects). A report has one
+ * bucket for "arrived with no source". The collector uses `isSelf` to avoid
+ * inferring a source from a return URL.
  */
 export function resolveReferrer(
   rawReferrer: string | null | undefined,
@@ -152,6 +168,7 @@ export function resolveReferrer(
   const domain = canonicalReferrerHost(sanitized.host)
   if (domain === '') return NO_REFERRER
 
+  if (isRedirectReferrer(domain)) return SELF_REFERRER
   const pageHost = pageHostOf(context.pageUrl)
   if (pageHost !== '' && pageHost === domain) return SELF_REFERRER
 

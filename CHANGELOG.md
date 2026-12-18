@@ -8,6 +8,19 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- DataFast imports use the payer's goal-search referrer and campaign for
+  matched Polar charges and inherited renewals. Revenue filters use the
+  same source. The payment search leaves traffic and journey visits intact.
+  Older ZIPs still work. To update published credit, rerun the export from
+  the same private profile cache, then stage, review and publish the new ZIP.
+- New live events and DataFast imports ignore known Polar and Stripe
+  checkout and account redirects and Google sign-in as referrers.
+  Stored live data keeps its referrers. No rollup rebuild is needed.
+
 ## [0.16.0] - 2026-12-18
 
 **Upgrade notes (minor)** — Back up first. Apply Postgres 0066

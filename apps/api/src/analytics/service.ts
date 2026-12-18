@@ -829,21 +829,24 @@ export class AnalyticsService {
   ): Promise<readonly ResolvedAnalyticsFilter[]> {
     if (!hasChannelFilter(filters)) return filters as readonly ResolvedAnalyticsFilter[]
     const from = new Date(Date.parse(range.from) - reachMs).toISOString()
-    const read = (liveAttribution: boolean) =>
+    const read = (payments: boolean) =>
       this.#gateway.query<Record<string, unknown>>(
-        'analytics.session_source_tuples',
+        payments ? 'analytics.payment_source_tuples' : 'analytics.session_source_tuples',
         { site_id: siteId, from, to: range.to },
-        { cacheEpoch, liveAttribution },
+        { cacheEpoch },
       )
-    // A channel may match only a pre-cutover live payment session. Include
-    // its tuples as well as the ones used by the traffic denominator.
+    // A channel may exist only on a DataFast credit or an overlapping
+    // live payment session. Keep the traffic denominator's tuples too.
     const history = currentHistory()
-    const includeLive =
+    const includePayments =
       history &&
       Date.parse(from) < Date.parse(history.cutover) &&
       reachMs === REVENUE_FILTER_REACH_DAYS * 86_400_000
-    const [traffic, live] = await Promise.all([read(false), includeLive ? read(true) : null])
-    const rows = live ? [...traffic.rows, ...live.rows] : traffic.rows
+    const [traffic, payments] = await Promise.all([
+      read(false),
+      includePayments ? read(true) : null,
+    ])
+    const rows = payments ? [...traffic.rows, ...payments.rows] : traffic.rows
     const tuples = new Map(
       rows.map((row) => {
         const tuple = {
@@ -856,7 +859,7 @@ export class AnalyticsService {
     )
     if (
       traffic.rows.length > MAX_SOURCE_TUPLES ||
-      (live?.rows.length ?? 0) > MAX_SOURCE_TUPLES ||
+      (payments?.rows.length ?? 0) > MAX_SOURCE_TUPLES ||
       tuples.size > MAX_SOURCE_TUPLES
     ) {
       const message = `this range has more than ${MAX_SOURCE_TUPLES} distinct sources, which is too many to filter by channel — narrow the range or filter by source instead`

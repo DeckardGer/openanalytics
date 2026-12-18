@@ -144,12 +144,35 @@ export function historySql(sql: string): string {
   })
 }
 
+const credits = `history_payment_credits(site={site_id:UUID},run={history_run:UUID},boundary=${boundary})`
+// Only payment selection sees this projection. One DataFast acquisition per
+// payer means every credit sharing this last visit has the same source. DISTINCT
+// keeps renewals from multiplying sessions. Missing credit leaves the visit
+// alone, while an explicit Direct replaces all six fields with empty strings.
+const paymentVisits = partition(
+  'session_facts_versions',
+  'session_start',
+  sessionColumns,
+  `SELECT s.* REPLACE (
+     if(c.lt_session_id != '', c.lt_referrer_domain, s.referrer_domain) AS referrer_domain,
+     if(c.lt_session_id != '', c.lt_utm_source, s.utm_source) AS utm_source,
+     if(c.lt_session_id != '', c.lt_utm_medium, s.utm_medium) AS utm_medium,
+     if(c.lt_session_id != '', c.lt_utm_campaign, s.utm_campaign) AS utm_campaign,
+     if(c.lt_session_id != '', c.lt_utm_content, s.utm_content) AS utm_content,
+     if(c.lt_session_id != '', c.lt_utm_term, s.utm_term) AS utm_term)
+   FROM (SELECT ${sessionColumns} FROM ${sessions}) AS s
+   LEFT JOIN (SELECT DISTINCT lt_session_id,lt_referrer_domain,lt_utm_source,lt_utm_medium,
+     lt_utm_campaign,lt_utm_content,lt_utm_term FROM ${credits}) AS c
+   ON s.session_id = c.lt_session_id`,
+)
+
 // Payment filters must still find a live touch that predates cutover. Unlike
 // the traffic denominator, look up session ids on both sides of the boundary.
 export function paymentSessionsSql(sql: string) {
   return sql.replace(
-    /\bFROM\s+(events_raw|session_facts_versions|visitor_first_seen)\b/g,
+    /\bFROM\s+(events_raw|session_facts_versions|visitor_first_seen|__PAYMENT_VISITS__)\b/g,
     (_, name: string) => {
+      if (name === '__PAYMENT_VISITS__') return 'FROM ' + paymentVisits.payments
       const plan =
         name === 'events_raw' ? raw : name === 'session_facts_versions' ? facts : firstSeen
       return 'FROM ' + plan.payments
@@ -170,6 +193,6 @@ export function paymentCreditsSql(sql: string) {
   return sql.replaceAll(
     'FROM revenue_attributions',
     `FROM (SELECT ${attributionColumns} FROM revenue_attributions WHERE ${scope}
-    UNION ALL SELECT ${attributionColumns} FROM history_payment_credits(site={site_id:UUID},run={history_run:UUID},boundary=${boundary}))`,
+    UNION ALL SELECT ${attributionColumns} FROM ${credits})`,
   )
 }

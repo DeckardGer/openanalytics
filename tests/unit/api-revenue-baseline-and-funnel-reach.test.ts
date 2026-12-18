@@ -150,7 +150,11 @@ describe('a filtered funnel resolves a channel over what its payments can reach'
 })
 
 it('marks reconstructed visitor, funnel and revenue traffic, leaving live money alone', async () => {
-  const { gateway, calls } = gatewayWith({})
+  const { gateway, calls } = gatewayWith({
+    'analytics.payment_source_tuples': [
+      { referrer_domain: 'google.com', utm_source: '', utm_medium: '' },
+    ],
+  })
   const service = new AnalyticsService(gateway, { now: () => NOW })
   const req = { ...request(), importPointer: null, limit: 5, includeRevenue: false }
   await bindCallerSignal()(
@@ -184,9 +188,11 @@ it('marks reconstructed visitor, funnel and revenue traffic, leaving live money 
         filters: [{ dimension: 'channel', operator: 'is', values: ['organic_search'] }],
       })
       expect(money.meta.data_sources).toEqual(['live'])
-      expect
-        .soft(calls.filter((c) => c.operation === 'analytics.session_source_tuples'))
-        .toHaveLength(2)
+      expect(
+        calls.find((c) => c.operation === 'analytics.filtered_revenue_segment_totals')?.params[
+          'filters'
+        ],
+      ).toEqual([{ dimension: 'source_tuple', operator: 'is', values: ['google.com\u001f\u001f'] }])
       for (const { meta } of results)
         expect.soft(meta).toMatchObject({ data_sources: ['imported'], reconstructed: true })
     },
