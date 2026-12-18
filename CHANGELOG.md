@@ -8,6 +8,15 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- Google Search Console can be turned on from Coolify and Dokploy: their
+  blueprints now pass `OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID` and
+  `OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET` to the api and the worker. An empty
+  value now reads as unset instead of failing the env check at boot.
+
 ## [0.16.0] - 2026-12-18
 
 **Upgrade notes (minor)** — Back up first. Apply Postgres 0066

@@ -567,6 +567,11 @@ services:
       # A path rather than the value: no Coolify generator makes the 32 bytes
       # this wants. `keygen` writes it; see the note there.
       OA_CREDENTIAL_KEYRING_FILE: /keyring/credential-keyring.json
+      # Google Search Console (Settings → Integrations). Off while empty. See
+      # SELF-HOSTING.md "Google Search Console" for the OAuth client; the
+      # redirect URI is ${SERVICE_URL_API}/v1/marketing/search-console/oauth/callback.
+      GOOGLE_SEARCH_CONSOLE_CLIENT_ID: ${OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID:-}
+      GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: ${OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET:-}
       QUERY_SIGNING_KEY_ID: oa-selfhost-1
       # The default is `disabled`, written for the hosted product. Every
       # first-run screen here depends on it being on.
@@ -748,6 +753,9 @@ services:
       # A path rather than the value: no Coolify generator makes the 32 bytes
       # this wants. `keygen` writes it; see the note there.
       OA_CREDENTIAL_KEYRING_FILE: /keyring/credential-keyring.json
+      # Google Search Console's sync: the same two values as the api's.
+      GOOGLE_SEARCH_CONSOLE_CLIENT_ID: ${OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID:-}
+      GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: ${OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET:-}
       PRODUCT_NAME: Open Analytics
       # A default that boots, because an empty one does not: the schema wants at
       # least three characters and the worker refuses to start without them,

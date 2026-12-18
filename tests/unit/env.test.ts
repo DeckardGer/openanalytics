@@ -126,6 +126,20 @@ describe('service environment', () => {
     ).not.toThrow()
   })
 
+  it.each(['api', 'worker'] as const)(
+    'reads an empty Search Console client on the %s as not configured',
+    (service) => {
+      // A platform blueprint passes `${VAR:-}` through: unset is an empty
+      // string there, and that must leave the integration off, not stop boot.
+      const env = loadServiceEnv(
+        service,
+        testEnv({ GOOGLE_SEARCH_CONSOLE_CLIENT_ID: '', GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET: '' }),
+      )
+      expect(env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID).toBeUndefined()
+      expect(env.GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET).toBeUndefined()
+    },
+  )
+
   it('takes the frontend origin separately from the auth base URL', () => {
     // Two different hosts in production: AUTH_BASE_URL is Better Auth's own base
     // (the api), APP_BASE_URL is the frontend every human-facing link points at.

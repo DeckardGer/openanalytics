@@ -1719,6 +1719,10 @@ sync, and nothing is sent to Google.
 | `GOOGLE_SEARCH_CONSOLE_CLIENT_ID`     | `env/api.env`, `env/worker.env` |
 | `GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET` | `env/api.env`, `env/worker.env` |
 
+On Coolify and Dokploy set `OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID` and
+`OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET` in the environment instead; the
+blueprint passes them to both services, and left empty they keep it off.
+
 They are separate from `GOOGLE_CLIENT_ID`/`_SECRET` (sign-in with Google) on
 purpose, so turning sign-in on does not open a data integration. One OAuth
 client can serve both; paste it into both pairs and register both redirect

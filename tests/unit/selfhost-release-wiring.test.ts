@@ -417,10 +417,23 @@ describe('the Coolify variant against the env templates', () => {
  * written without a default at all, which is the honest spelling: it is not
  * optional, and the platform supplies it.
  */
+/**
+ * The one exception: an optional integration whose every service schema reads
+ * an empty value as unset (`optionalText` in packages/domain/src/env.ts, pinned
+ * by tests/unit/env.test.ts). Empty is then exactly "off", the honest default.
+ * Each name here maps to the variable the services read.
+ */
+const EMPTY_MEANS_OFF = new Set([
+  'OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID',
+  'OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET',
+])
+
 describe('the Coolify variant has no empty defaults', () => {
-  it('never writes ${VAR:-}', () => {
+  it('never writes ${VAR:-} except where empty means off', () => {
     const file = read('infra/selfhost/docker-compose.coolify.yml')
-    const empty = [...file.matchAll(/\$\{([A-Z0-9_]+):-\}/g)].map((m) => m[1])
+    const empty = [...file.matchAll(/\$\{([A-Z0-9_]+):-\}/g)]
+      .map((m) => m[1])
+      .filter((name) => !EMPTY_MEANS_OFF.has(name!))
     expect(empty, `these would boot as an empty string: ${empty.join(', ')}`).toEqual([])
   })
 })
