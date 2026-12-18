@@ -729,6 +729,24 @@ to include these fields without fetching profiles again. Older cache entries
 without a profile file contribute neither field. Delete private copies,
 including the ZIP, when you finish checking the import.
 
+**Rebuild a cached timeline offline.** To recover UUID paths that an earlier
+export replaced with `[redacted]`, build the updated checkout and repeat
+the original command with `--rebuild-offline`. Keep the original domain,
+dates, directory, website ID (if supplied) and conversion choices.
+
+```sh
+pnpm run build
+node scripts/datafast-history.ts example.org 2026-01-01 2026-07-01 \
+  "$HOME/example-history" WEBSITE_ID --rebuild-offline
+```
+
+This mode needs no credentials and makes no network requests. It requires
+`history.json`, `discovery.json`, `payment-sources.json` and each private
+`<digest>.profile.json`. It replaces the converted `<digest>.json` files
+and publishes the ZIP only after a complete rebuild. A missing raw profile
+stops the rebuild. A redacted path cannot be recovered from the ZIP alone.
+Copy the rebuilt ZIP, stage it as a new run, review and publish.
+
 For historical Polar credit, enable **Attributed revenue** before syncing
 the orders. Wait for the sync and the live attribution worker to process
 them before staging. Each charge needs a live attribution row, even when
@@ -1271,6 +1289,13 @@ services by hand:
   a report that the next start completes.
 
 ### The tracker
+
+**Path privacy.** Browser events, server events, crawler hits and DataFast
+timelines replace email addresses, IP addresses and credential-like path
+segments with `[redacted]`. A complete hexadecimal UUID in 8-4-4-4-12 form
+is preserved. The collector applies the rule to both the stored page URL
+and its path. The change affects newly ingested data and imports staged
+after upgrade. Previously stored live URLs are unchanged.
 
 New live events and DataFast imports treat these checkout, billing and
 sign-in hosts like self-referrals. They contribute no referrer and a return

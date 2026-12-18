@@ -12,6 +12,7 @@ import {
   historySql,
 } from '../../apps/query-gateway/src/history.ts'
 import {
+  sanitizeUrl,
   historyReadPolicy,
   historyVisitor,
   externalUserIdHash,
@@ -24,7 +25,7 @@ import {
   removeSnapshot,
   snapshotAliases,
 } from '../../apps/worker/src/imports/file-source.ts'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -929,6 +930,100 @@ it('caches the payment search separately and upgrades a v1 cache with only that 
     expect(calls).toEqual(search)
     expect(await run()).toMatchObject({ paymentSource })
     expect(calls).toHaveLength(0)
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+const bookmark = '/bookmarks/3f2a1c64-9a1a-4e2f-9c1e-2a0f1d3b5c77'
+it.each([
+  [bookmark, bookmark],
+  ['/u/jane@example.com', '/u/[redacted]'],
+  ['/u/jane%40example.com', '/u/[redacted]'],
+  ['/reset/abc123def456ghi789jkl012mno345', '/reset/[redacted]'],
+  [bookmark + '-extra', '/bookmarks/[redacted]'],
+  ['/docs/saving-from-tiktok', '/docs/saving-from-tiktok'],
+  ['/items/123456', '/items/123456'],
+  ['/users/192.0.2.1', '/users/[redacted]'],
+])('keeps live and imported page paths in sync for %s', (path, expected) => {
+  const url = 'https://example.org' + path + '?utm_source=search#ignored'
+  const live = sanitizeUrl(url)
+  expect.soft(live?.path).toBe(expected)
+  expect.soft(live?.url).toBe('https://example.org' + expected + '?utm_source=search')
+  const imported = timeline(
+    {
+      ...profile,
+      activity: {
+        ...profile.activity,
+        pageViewCount: 1,
+        visitedPages: [{ timestamp: new Date(start).toISOString(), url }],
+      },
+    },
+    {},
+    start,
+    end,
+    'example.org',
+  )
+  expect(imported.events[0]?.path).toBe(expected)
+})
+
+it('rebuilds converted paths and the ZIP offline from private profiles, failing closed on incomplete caches', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  const opts = {
+    domain: 'example.org',
+    from: '2025-01-01',
+    cutover: '2025-01-02',
+    directory,
+    token: '',
+    rebuildOffline: true,
+    conversions: ['signup'],
+  }
+  const digest = createHash('sha256').update(visitorId).digest('hex')
+  const save = (name: string, value: unknown) =>
+    writeFileSync(join(directory, name + '.json'), JSON.stringify(value), { mode: 0o600 })
+  const fetch = vi.fn(() => {
+    throw new Error('offline')
+  })
+  vi.stubGlobal('fetch', fetch)
+  const run = () => exportHistory(opts, async () => {})
+  try {
+    save('history', {
+      version: 1,
+      domain: opts.domain,
+      from: opts.from,
+      cutover: opts.cutover,
+      zone: 'Australia/Perth',
+    })
+    save('discovery', [[visitorId, { referrer: 'Google' }]])
+    save('payment-sources', [[visitorId, { referrer: 'Bing' }]])
+    const cached = timeline(profile, {}, start, end, opts.domain)
+    cached.events[0]!.path = '/bookmarks/[redacted]'
+    save(digest, cached)
+    await expect(run()).rejects.toThrow(/profile/i)
+    const raw = {
+      ...profile,
+      activity: {
+        ...profile.activity,
+        visitedPages: profile.activity.visitedPages.map((p, i) =>
+          i === 0 ? { ...p, url: bookmark } : p,
+        ),
+      },
+    }
+    save(digest + '.profile', raw)
+    const zip = await run()
+    expect(JSON.parse(readFileSync(join(directory, digest + '.json'), 'utf8')).events[0].path).toBe(
+      bookmark,
+    )
+    const archive = execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+    expect(archive).toContain(bookmark)
+    expect(archive).toContain('"conversion":true')
+    expect(archive).toContain('"referrer":"bing.com"')
+    expect(archive).not.toContain('metadata')
+    rmSync(join(directory, 'payment-sources.json'))
+    await expect(run()).rejects.toThrow(/offline/i)
+    expect(execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })).toBe(archive)
+    expect(fetch).not.toHaveBeenCalled()
   } finally {
     vi.unstubAllGlobals()
     rmSync(directory, { recursive: true, force: true })

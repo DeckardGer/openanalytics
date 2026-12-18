@@ -57,6 +57,13 @@ type Acquisition = Record<string, string | null>
 type Visitor = { visitorId: string; acquisition?: Acquisition }
 const digest = (id: string) => createHash('sha256').update(id).digest('hex')
 class ExportError extends Error {}
+function readProfile(path: string): Profile {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    throw new ExportError('Invalid cached profile')
+  }
+}
 function instant(value: string) {
   const at = Date.parse(value)
   if (!Number.isFinite(at)) throw new ExportError('Invalid activity timestamp')
@@ -155,6 +162,7 @@ interface Options {
   directory: string
   websiteId?: string | undefined
   token: string
+  rebuildOffline?: boolean
   /** Goal names to import as conversions, so they count as goals. */
   conversions?: readonly string[] | undefined
 }
@@ -167,9 +175,11 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
   const conversions = new Set(opts.conversions ?? [])
   if (!isCalendarDate(from) || !isCalendarDate(cutover) || from >= cutover || from < '1970-01-02')
     throw new ExportError('Expected FROM before CUTOVER, both YYYY-MM-DD.')
-  if (!token || token.startsWith('dft_') !== Boolean(websiteId))
+  if (!opts.rebuildOffline && (!token || token.startsWith('dft_') !== Boolean(websiteId)))
     throw new ExportError('Supply the website ID only for an account token.')
   async function get<T>(path: string, query: Record<string, string> = {}): Promise<Page<T>> {
+    if (opts.rebuildOffline)
+      throw new ExportError('Incomplete offline cache. Resume the original export first.')
     const url = new URL('https://datafa.st/api/v1/' + path)
     url.search = new URLSearchParams(query).toString()
     if (websiteId) url.searchParams.set('websiteId', websiteId)
@@ -325,15 +335,20 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       events = 0
     for (const [id, a] of visitors) {
       const cache = join(directory, digest(id) + '.json')
-      if (!existsSync(cache)) {
-        const { data: p } = await get<Profile>('visitors/' + encodeURIComponent(id))
+      const kept = join(directory, digest(id) + '.profile.json')
+      if (opts.rebuildOffline || !existsSync(cache)) {
+        if (opts.rebuildOffline && !existsSync(kept))
+          throw new ExportError('Missing offline profile. Cannot rebuild this export.')
+        const p = opts.rebuildOffline
+          ? readProfile(kept)
+          : (await get<Profile>('visitors/' + encodeURIComponent(id))).data
         if (p.visitorId !== id) throw new ExportError('Visitor mismatch')
         const row = timeline(p, a, start, end, domain)
         const tmp = join(temp, 'pending')
-        // The whole profile too, outside the archive: a later import can read
-        // fields this one does not, without fetching every visitor again.
-        writeFileSync(tmp, JSON.stringify(p), { mode: 0o600 })
-        renameSync(tmp, join(directory, digest(id) + '.profile.json'))
+        if (!opts.rebuildOffline) {
+          writeFileSync(tmp, JSON.stringify(p), { mode: 0o600 })
+          renameSync(tmp, kept)
+        }
         writeFileSync(tmp, JSON.stringify(row), { mode: 0o600 })
         renameSync(tmp, cache)
       }
@@ -342,14 +357,8 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       // Frame long timelines without exceeding the worker's per-line budget.
       const { events: activity, ...header } = row
       if (activity.length) {
-        const kept = join(directory, row.id + '.profile.json')
         if (existsSync(kept)) {
-          let profile: Profile
-          try {
-            profile = JSON.parse(readFileSync(kept, 'utf8'))
-          } catch {
-            throw new ExportError('Invalid cached profile')
-          }
+          const profile = readProfile(kept)
           if (profile.visitorId !== id || (profile.profile?.userId ?? '').trim() !== row.user)
             throw new ExportError('Profile mismatch')
           const email = normalizeCustomerEmail(profile.profile?.metadata?.email)
@@ -417,11 +426,13 @@ if (import.meta.main) {
     const [domain, from, cutover, out, websiteId] = args.filter((a) => !a.startsWith('--'))
     if (!domain || !from || !cutover || !out)
       throw new ExportError(
-        'Usage: node scripts/datafast-history.ts DOMAIN FROM CUTOVER DIRECTORY [WEBSITE_ID] [--conversions=goal,goal]',
+        'Usage: node scripts/datafast-history.ts DOMAIN FROM CUTOVER DIRECTORY [WEBSITE_ID] [--conversions=goal,goal] [--rebuild-offline]',
       )
-    const token =
-      process.env['DATAFAST_API_KEY'] ??
-      JSON.parse(readFileSync(join(homedir(), '.config/datafast/config.json'), 'utf8')).token
+    const rebuildOffline = args.includes('--rebuild-offline')
+    const token = rebuildOffline
+      ? ''
+      : (process.env['DATAFAST_API_KEY'] ??
+        JSON.parse(readFileSync(join(homedir(), '.config/datafast/config.json'), 'utf8')).token)
     await exportHistory({
       domain,
       from,
@@ -429,6 +440,7 @@ if (import.meta.main) {
       directory: resolve(out),
       websiteId,
       token,
+      rebuildOffline,
       conversions,
     })
     console.log('Export complete. The archive is in the private output directory.')

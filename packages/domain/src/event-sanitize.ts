@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import { EVENT_LIMITS, type EventProperties } from '@openanalytics/contracts'
 
 /**
@@ -274,6 +275,36 @@ export interface SanitizedUrl {
   readonly droppedQueryKeys: readonly string[]
 }
 
+// Inspect decoded segments, but preserve the original escaping and separators.
+// Only a complete UUID in a page path is public by shape. In particular the
+// tracker's oa_ checkout reference and non-path labels get no exemption.
+const PAGE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function redactPathSegments(value: string, keepPageUuids = false): string {
+  return value
+    .split('/')
+    .map((part) => {
+      if (!part || (keepPageUuids && PAGE_UUID.test(part))) return part
+      let plain = part
+      try {
+        plain = decodeURIComponent(part)
+      } catch {
+        // Inspect valid ASCII escapes even next to a malformed escape.
+        plain = part.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        )
+      }
+      return isIP(plain.replace(/^\[|\]$/g, '')) || containsSensitiveText(plain)
+        ? PII_REDACTED
+        : part
+    })
+    .join('/')
+}
+
+export function sanitizePagePath(path: string): string {
+  return redactPathSegments(path, true)
+}
+
 /**
  * Sanitize a page URL.
  *
@@ -299,6 +330,7 @@ export function sanitizeUrl(
   parsed.hash = ''
   parsed.username = ''
   parsed.password = ''
+  parsed.pathname = sanitizePagePath(parsed.pathname)
 
   const extra = options.redactQueryKeys ?? []
   const droppedQueryKeys: string[] = []

@@ -3,25 +3,12 @@ import { canonicalReferrerHost, isRedirectReferrer } from './referrer.ts'
 import { scrubImportDimension } from './import-adapter.ts'
 import { isIP } from 'node:net'
 import { z } from 'zod'
-import { redactSensitiveText, PII_REDACTED } from './event-sanitize.ts'
+import { redactPathSegments, sanitizePagePath } from './event-sanitize.ts'
 
 // Validate again at the worker boundary. The ZIP is operator-supplied, and
 // private contact and payment fields must never be spread into analytics rows.
 export function historyLabel(value: string): string {
-  return value
-    .split('/')
-    .map((part) => {
-      let plain = part
-      try {
-        plain = decodeURIComponent(part)
-      } catch {
-        /* Check malformed escapes literally. */
-      }
-      return isIP(plain.replace(/^\[|\]$/g, '')) || redactSensitiveText(plain) !== plain
-        ? PII_REDACTED
-        : part
-    })
-    .join('/')
+  return redactPathSegments(value)
 }
 const label = z.string().max(256).transform(scrubImportDimension).transform(historyLabel)
 const event = z
@@ -37,7 +24,7 @@ const event = z
       .string()
       .max(4096)
       .regex(/^(?:\/[^?#\r\n]*)?$/)
-      .transform(historyLabel),
+      .transform(sanitizePagePath),
     goal: label,
     /**
      * Import this goal as a conversion (a goal in OpenAnalytics) rather than

@@ -14764,7 +14764,8 @@ export interface components {
         /**
          * @description Page context. The tracker strips the fragment and sensitive query keys
          *     before sending; the server sanitizes again and derives `path` and the
-         *     UTM/referrer split itself.
+         *     UTM/referrer split itself. Email and credential-like path segments
+         *     become `[redacted]` in both URL and path. Canonical UUIDs are kept.
          */
         EventPage: {
             /** Format: uri */
@@ -15834,7 +15835,8 @@ export interface components {
             occurred_at?: components["schemas"]["UtcInstant"];
             /**
              * Format: uri
-             * @description The page URL. Required for a `page_view`.
+             * @description The page URL. Required for a `page_view`. The collector applies
+             *     the same path redaction as for browser events.
              */
             url?: string;
             title?: string;
@@ -15929,7 +15931,8 @@ export interface components {
         };
         /**
          * @description One request, as the site's server or edge saw it. One of `path` or `url`
-         *     is required; only the path is kept, without its query string. The
+         *     is required. Only the path is kept, without its query string and
+         *     with the same path redaction as for browser events. The
          *     site's hostname exclusions need the host, so they apply only to a hit
          *     sent with `url`; path and address exclusions apply to either.
          */

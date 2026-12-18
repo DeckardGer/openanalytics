@@ -10,6 +10,18 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+### Security
+
+- **Privacy fix.** Browser events, server events and crawler hits redact email
+  addresses and credential-like path segments before storage. DataFast
+  timelines use the same rule. Canonical UUID segments remain visible.
+  Existing live data is unchanged.
+
+### Added
+
+- DataFast timeline exports support `--rebuild-offline` to recover UUID paths
+  from private raw profiles and rebuild the ZIP without network access.
+
 ### Changed
 
 - Revenue now counts only paid charges across visitor and site reports,

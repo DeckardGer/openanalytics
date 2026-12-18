@@ -1020,6 +1020,19 @@ describe('POST /v1/events', () => {
     expect(h.queue.enqueued).toHaveLength(0)
   })
 
+  it('redacts path segments in the browser event before enqueueing', async () => {
+    await h.post(
+      '/v1/events',
+      batchOf([pageView({ page: { url: 'https://shop.example.com/u/jane%40example.com' } })]),
+    )
+    const payload = h.queue.enqueued[0]!.payload
+    expect(payload).not.toContain('jane')
+    expect(JSON.parse(payload).page).toMatchObject({
+      path: '/u/[redacted]',
+      url: 'https://shop.example.com/u/[redacted]',
+    })
+  })
+
   describe('referrer hygiene (ADR-0028)', () => {
     const envelopeOf = (harnessed: Harness = h) =>
       persistedEventSchema.parse(JSON.parse(harnessed.queue.enqueued[0]?.payload ?? '{}'))
