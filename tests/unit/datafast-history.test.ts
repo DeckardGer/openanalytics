@@ -998,16 +998,19 @@ it('adds daily crawlers to a visitor cache, checking every cursor and day before
           },
         ])
       }
-      // The first day overflows one response; its two halves each fit.
+      // The first day overflows one response, as does its one crawler over
+      // the whole day; each hour of it fits.
       const more = first && !sub
-      const firstHalf = Date.parse(startAt) < Date.parse('2025-01-01T04:00:00Z')
+      const hour = sub ? (Date.parse(startAt) - Date.parse('2024-12-31T16:00:00Z')) / 3600e3 : -1
       const numbers = !first
         ? [0]
         : !sub
           ? Array.from({ length: 100 }, (_, i) => i)
-          : firstHalf
+          : hour === 0
             ? Array.from({ length: 50 }, (_, i) => i)
-            : Array.from({ length: 51 }, (_, i) => i + 50)
+            : hour === 1
+              ? Array.from({ length: 51 }, (_, i) => i + 50)
+              : []
       const data = numbers.map((n) => ({
         id: 'example.org::/' + (problem === 'duplicate' && sub ? 'same' : n),
         path: '/' + n + '?private=secret',
@@ -1045,7 +1048,7 @@ it('adds daily crawlers to a visitor cache, checking every cursor and day before
     problem = 'sum'
     await expect(run()).rejects.toThrow(/expected 5, received 1/)
     expect(readFileSync(zip)).toEqual(original)
-    expect(calls).toContain('2025-01-01T04:00:00.000Z pages 0')
+    expect(calls).toContain('2024-12-31T17:00:00.000Z pages 0')
     expect(calls.some((c) => c.includes('pages 100'))).toBe(false)
     calls.length = 0
     problem = ''
@@ -1064,7 +1067,7 @@ it('adds daily crawlers to a visitor cache, checking every cursor and day before
   }
 })
 
-it('splits a day that overflows one response by time, never paging, so a repeated or dropped page cannot happen', async () => {
+it('splits a day that overflows one response by crawler and hour, never paging, so a repeated or dropped page cannot happen', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'history-'))
   const opts = {
     domain: 'example.org',
@@ -1117,28 +1120,44 @@ it('splits a day that overflows one response by time, never paging, so a repeate
           ipVerifiedRequests: 103,
           userAgentOnlyRequests: 0,
           timeseries: [{ date: '2025-01-01 00:00:00', requestCount: 103 }],
+          crawlers: [
+            { id: chatgpt, requestCount: 102 },
+            { id: amazon, requestCount: 1 },
+          ],
         },
       ])
     if (url.pathname.endsWith('/pages')) {
       const offset = Number(q.get('offset'))
       const startAt = q.get('startAt')!
-      windows.push(startAt + ' ' + offset)
-      // Unfiltered and whole-day, the provider overflows and its next page
-      // would repeat /p99. Each half of the day fits one response.
+      const id = q.get('crawlerId')
+      windows.push(startAt + ' ' + (id ?? 'all') + ' ' + offset)
+      const full = { offset, limit: 100, hasMore: true, nextOffset: 100 }
+      const done = { offset, limit: 100, hasMore: false, nextOffset: null }
+      // Whole day, every crawler: overflows (and its next page would repeat).
+      if (!id)
+        return result(
+          Array.from({ length: 100 }, (_, i) => row(i, [crawler(chatgpt, 1)], 200)),
+          full,
+        )
+      if (id === amazon) return result([row(5, [crawler(amazon, 1)], 404)], done)
+      // ChatGPT-User over the whole day still overflows; each hour fits.
       if (!startAt.includes('T'))
         return result(
           Array.from({ length: 100 }, (_, i) => row(i, [crawler(chatgpt, 1)], 200)),
-          { offset, limit: 100, hasMore: true, nextOffset: 100 },
+          full,
         )
-      const morning = Date.parse(startAt) < Date.parse('2025-01-01T04:00:00Z')
-      const data = morning
-        ? Array.from({ length: 60 }, (_, i) => row(i, [crawler(chatgpt, 1)], 200))
-        : [
-            ...Array.from({ length: 41 }, (_, i) => row(i + 60, [crawler(chatgpt, 1)], 200)),
-            // /p5 is crawled in both halves, by a second crawler in the afternoon.
-            row(5, [crawler(chatgpt, 1), crawler(amazon, 1)], 404),
-          ]
-      return result(data, { offset, limit: 100, hasMore: false, nextOffset: null })
+      const hour = (Date.parse(startAt) - Date.parse('2024-12-31T16:00:00Z')) / 3600e3
+      const data =
+        hour === 0
+          ? Array.from({ length: 60 }, (_, i) => row(i, [crawler(chatgpt, 1)], 200))
+          : hour === 12
+            ? [
+                ...Array.from({ length: 41 }, (_, i) => row(i + 60, [crawler(chatgpt, 1)], 200)),
+                // /p5 is crawled in both hours.
+                row(5, [crawler(chatgpt, 1)], 404),
+              ]
+            : []
+      return result(data, done)
     }
     return result(profile)
   })
@@ -1169,6 +1188,89 @@ it('splits a day that overflows one response by time, never paging, so a repeate
         { statusCode: 200, requestCount: 1 },
         { statusCode: 404, requestCount: 2 },
       ]),
+    )
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('pages a crawler-hour that still overflows only until it adds up to DataFast’s own total', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  const opts = {
+    domain: 'example.org',
+    from: '2025-01-01',
+    cutover: '2025-01-02',
+    token: 'dft_synthetic',
+    websiteId: 'site',
+    directory,
+  }
+  const result = (data: unknown, pagination: unknown = { total: 1, offset: 0 }) =>
+    Response.json({ status: 'success', data, pagination })
+  const id = 'OpenAI::ChatGPT-User::answer_fetch'
+  const row = (n: number) => ({
+    id: 'example.org::/p' + n,
+    path: '/p' + n,
+    hostname: opts.domain,
+    requestCount: 1,
+    statusCodes: [{ statusCode: 200, requestCount: 1 }],
+    crawlers: [
+      {
+        id,
+        company: 'OpenAI',
+        userAgent: 'ChatGPT-User',
+        category: 'answer_fetch',
+        requestCount: 1,
+        ipVerifiedRequests: 1,
+        userAgentOnlyRequests: 0,
+      },
+    ],
+  })
+  let second = 0
+  let honest = true
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const q = url.searchParams
+    if (url.pathname.endsWith('/metadata'))
+      return result([{ domain: opts.domain, timezone: 'Australia/Perth' }])
+    if (url.pathname.endsWith('/goals')) return result([], { total: 0, offset: 0 })
+    if (url.pathname.endsWith('/visitors')) return result([{ visitorId }])
+    const hourly = (q.get('startAt') ?? '').includes('T')
+    if (url.pathname.endsWith('/bot-traffic'))
+      return result([
+        {
+          domain: opts.domain,
+          websiteId: 'site',
+          totalRequests: 101,
+          ipVerifiedRequests: 101,
+          userAgentOnlyRequests: 0,
+          timeseries: hourly ? [] : [{ date: '2025-01-01 00:00:00', requestCount: 101 }],
+          crawlers: [{ id, requestCount: 101 }],
+        },
+      ])
+    if (!url.pathname.endsWith('/pages')) return result(profile)
+    const offset = Number(q.get('offset'))
+    const firstHour = q.get('startAt') === '2024-12-31T16:00:00.000Z'
+    if (hourly && !firstHour)
+      return result([], { offset, limit: 100, hasMore: false, nextOffset: null })
+    if (!offset)
+      return result(
+        Array.from({ length: 100 }, (_, i) => row(i)),
+        { offset, limit: 100, hasMore: true, nextOffset: 100 },
+      )
+    // The next page first repeats /p99 and drops /p100; asked again, it is right.
+    second++
+    const page = honest && second > 1 ? [row(100)] : [row(99)]
+    return result(page, { offset, limit: 100, hasMore: false, nextOffset: null })
+  })
+  try {
+    const zip = await exportHistory({ ...opts, crawlers: true }, async () => {})
+    const text = execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+    expect(text.match(/"path":"\/p\d+"/g)).toHaveLength(101)
+    honest = false
+    second = 0
+    rmSync(join(directory, 'crawlers-2025-01-01.json'))
+    await expect(exportHistory({ ...opts, crawlers: true }, async () => {})).rejects.toThrow(
+      /do not add up/,
     )
   } finally {
     vi.unstubAllGlobals()

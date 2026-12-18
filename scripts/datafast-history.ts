@@ -325,21 +325,62 @@ export async function exportHistory(opts: Options, pause: (ms: number) => Promis
       }
     }
     const merged = new Map<string, RawPage>()
-    async function window(from: number, to: number, whole: boolean) {
-      const bounds = whole
-        ? {}
-        : { startAt: new Date(from).toISOString(), endAt: new Date(to).toISOString() }
-      const first = await listing(bounds, true)
-      if (!first.more) return merge(merged, first.rows)
-      // A minute that still overflows one response cannot be split further.
-      if (to - from < 60_000) return merge(merged, (await listing(bounds)).rows)
-      const mid = from + Math.floor((to - from + 1) / 2)
-      await window(from, mid - 1, false)
-      await window(mid, to, false)
+    // DataFast stamps a crawler hit with the start of its hour, so more than
+    // one response's worth of pages can share one instant: time alone cannot
+    // split a busy day. Crawler and hour can. A crawler-hour that still
+    // overflows is paged with duplicates dropped, and kept only when it adds
+    // up to DataFast's own total for that crawler and hour.
+    async function exact(extra: Record<string, string>) {
+      const { data: tally } = await get<{ totalRequests: number }[]>(endpoint, {
+        ...query,
+        ...extra,
+      })
+      const want = Array.isArray(tally) ? tally[0]?.totalRequests : undefined
+      if (!Number.isSafeInteger(want)) throw new ExportError('Invalid DataFast crawler summary')
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const seen = new Map<string, RawPage>()
+        for (let offset = 0; ; offset += 100) {
+          const { data: page, pagination: p } = await get<RawPage[]>(endpoint + '/pages', {
+            ...query,
+            ...extra,
+            limit: '100',
+            offset: String(offset),
+          })
+          if (!Array.isArray(page) || !p || typeof p.hasMore !== 'boolean' || offset > 100_000)
+            throw new ExportError('Invalid DataFast crawler pagination')
+          for (const row of page)
+            if (row?.id && typeof row.id === 'string' && !seen.has(row.id)) seen.set(row.id, row)
+          if (!p.hasMore) break
+        }
+        const rows = [...seen.values()]
+        if (rows.reduce((n, r) => n + r.requestCount, 0) === want) return rows
+      }
+      throw new ExportError(`DataFast crawler pages for ${date} do not add up; rerun to resume.`)
     }
-    const dayStart = zonedDateStart(date, timezone)
-    const next = new Date(Date.parse(date + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10)
-    await window(dayStart, zonedDateStart(next, timezone) - 1, true)
+    const whole = await listing({}, true)
+    if (!whole.more) merge(merged, whole.rows)
+    else {
+      if (!summary.crawlers?.length) throw new ExportError('Invalid DataFast crawler summary')
+      const dayStart = zonedDateStart(date, timezone)
+      const next = new Date(Date.parse(date + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10)
+      const dayEnd = zonedDateStart(next, timezone)
+      for (const c of summary.crawlers) {
+        const one = await listing({ crawlerId: c.id }, true)
+        if (!one.more) {
+          merge(merged, one.rows)
+          continue
+        }
+        for (let hour = dayStart; hour < dayEnd; hour += 3_600_000) {
+          const bounds = {
+            crawlerId: c.id,
+            startAt: new Date(hour).toISOString(),
+            endAt: new Date(Math.min(hour + 3_600_000, dayEnd) - 1).toISOString(),
+          }
+          const slice = await listing(bounds, true)
+          merge(merged, slice.more ? await exact(bounds) : slice.rows)
+        }
+      }
+    }
     const raw = [...merged.values()]
     const pages: HistoryCrawlerPage[] = []
     for (const row of raw) {
