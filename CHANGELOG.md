@@ -8,7 +8,7 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.17.0] - 2026-12-18
 
 **Upgrade notes (minor)** — No migrations and no required configuration.
 This is a minor because the tracker (`oa.js`) changed: on an install that set
