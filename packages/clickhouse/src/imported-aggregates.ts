@@ -51,6 +51,7 @@ const historyTables = {
   events: 'history_events',
   sessions: 'history_sessions',
   attributions: 'history_attributions',
+  crawlers: 'history_crawler_hits',
 } as const
 const cleanupTables = [...IMPORTED_AGGREGATE_TABLE_LIST, ...Object.values(historyTables)]
 interface HistoryInsert {

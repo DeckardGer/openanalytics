@@ -652,6 +652,14 @@ these timelines because sessions and acquisition are inferred.
 
 #### Visitor timelines (worker file only)
 
+**Upgrading for crawler history (minor).** Back up, migrate through Postgres
+0067 and ClickHouse 0038, then recreate ClickHouse with the matching image
+(`docker compose up -d --force-recreate clickhouse`). For custom grants on
+`history_crawler_hits`, give ingest INSERT, the reader SELECT, and maintenance
+SELECT and ALTER DELETE. Postgres 0067 raises the site-deletion vocabulary
+to 6. Older workers retry site deletions until upgraded. Upgrade the gateway,
+API, collector and workers before staging a new archive.
+
 **Upgrading to 0.16.0 (minor).** Back up and apply migrations through
 Postgres 0066 and ClickHouse 0037. Recreate the ClickHouse container with
 the matching image so `oa-entrypoint.sh` renders the new grants. In the

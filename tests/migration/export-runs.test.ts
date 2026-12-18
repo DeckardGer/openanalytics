@@ -520,7 +520,7 @@ describeIfPostgres('export runs', () => {
   })
 
   describe('the deletion snapshot and the purge (D9)', () => {
-    it('snapshots 94 targets with the export keys inside the object target', async () => {
+    it('snapshots 95 targets with the export keys inside the object target', async () => {
       const siteId = await makeSite()
       const created = await createExportRun(db, { siteId, requestedByUserId: ownerId })
       if (!created.ok) throw new Error('create failed')
@@ -553,7 +553,7 @@ describeIfPostgres('export runs', () => {
       })
 
       // Includes the three customer email targets and both history tables.
-      expect(targets).toHaveLength(94)
+      expect(targets).toHaveLength(95)
       expect(targets).toHaveLength(SITE_DELETION_TARGETS.length)
       expect(targets.filter((t) => t.store === 'postgres')).toHaveLength(42)
       expect(targets.map((t) => t.target)).toContain('export_runs')

@@ -196,8 +196,8 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     }
   })
 
-  it('has settled on the 94-target snapshot', () => {
-    // 45 ClickHouse + 6 Redis + 42 Postgres + 1 object. The number changed on
+  it('has settled on the 95-target snapshot', () => {
+    // 46 ClickHouse + 6 Redis + 42 Postgres + 1 object. The number changed on
     // purpose — 35 before M11, 38 after its CP1, 46 after CP2, 47 once CP4 added
     // `export_runs` (ADR-0032, D9), 48 once M12 CP1 added `revenue_credentials`,
     // 51 once CP2 added the three ingest tables, 53 once CP3 added
@@ -237,7 +237,8 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     // 0036 isolates reconstructed visitor history from live ingest.
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('history_events')
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('history_sessions')
-    expect(DELETION_CLICKHOUSE_TARGETS).toHaveLength(45)
+    expect(DELETION_CLICKHOUSE_TARGETS).toContain('history_crawler_hits')
+    expect(DELETION_CLICKHOUSE_TARGETS).toHaveLength(46)
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('visitor_first_seen')
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('search_console_rows')
     expect(DELETION_CLICKHOUSE_TARGETS).toContain('crawler_hits')
@@ -308,7 +309,7 @@ describe('the staging vocabulary and the deletion registry (D9)', () => {
     expect(DELETION_POSTGRES_TARGETS).toContain('identity_emails')
     expect(DELETION_POSTGRES_TARGETS).toContain('revenue_customer_email_inbox')
     expect(DELETION_POSTGRES_TARGETS).toHaveLength(42)
-    expect(SITE_DELETION_TARGETS).toHaveLength(94)
+    expect(SITE_DELETION_TARGETS).toHaveLength(95)
   })
 })
 

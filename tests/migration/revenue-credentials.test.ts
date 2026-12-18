@@ -704,7 +704,7 @@ describeIfPostgres('revenue credentials', () => {
         deletionRequestId: started.deletionRequestId,
       })
       // Includes the three customer email targets and both history tables.
-      expect(targets).toHaveLength(94)
+      expect(targets).toHaveLength(95)
       expect(targets).toHaveLength(SITE_DELETION_TARGETS.length)
       expect(targets.filter((t) => t.store === 'postgres')).toHaveLength(42)
       expect(targets.map((t) => t.target)).toContain('revenue_credentials')

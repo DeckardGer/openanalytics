@@ -10,6 +10,13 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+**Upgrade notes (minor)** — Back up, apply Postgres 0067 and ClickHouse
+0038, and recreate ClickHouse with the matching image for the new import
+grant. Custom installations need INSERT for ingest, SELECT for the reader
+and SELECT plus ALTER DELETE for maintenance on `history_crawler_hits`.
+Upgrade all services before importing. Older workers retry site deletions
+until upgraded to deletion vocabulary 6.
+
 ### Changed
 
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the

@@ -254,9 +254,9 @@ describeIfPostgres('site deletion', () => {
       // Still no `stripe` row: a site deletion cancels no subscription, because
       // the site is one of several a payer may fund.
       // Includes customer emails and all four history tables.
-      expect(targets).toHaveLength(94)
+      expect(targets).toHaveLength(95)
       const byStore = (store: string) => targets.filter((t) => t.store === store).length
-      expect(byStore('clickhouse')).toBe(45)
+      expect(byStore('clickhouse')).toBe(46)
       expect(byStore('redis')).toBe(6)
       expect(byStore('postgres')).toBe(42)
       expect(byStore('stripe')).toBe(0)

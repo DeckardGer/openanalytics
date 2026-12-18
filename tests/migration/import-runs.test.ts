@@ -490,7 +490,7 @@ describeIfPostgres('import runs', () => {
   })
 
   describe('the deletion snapshot (ADR-0032, D9)', () => {
-    it('writes 94 targets with an empty key list for a site that never imported', async () => {
+    it('writes 95 targets with an empty key list for a site that never imported', async () => {
       const siteId = await makeSite()
       const started = await startSiteDeletion(db, { siteId, requestedByUserId: ownerId })
       const targets = await listDeletionTargets(db, {
@@ -501,10 +501,10 @@ describeIfPostgres('import runs', () => {
       // and its CP3 amendment). The object target deliberately did not multiply
       // and revenue adds none — provider bodies are never persisted.
       // Includes the three customer email targets and both history tables.
-      expect(targets).toHaveLength(94)
+      expect(targets).toHaveLength(95)
       expect(targets).toHaveLength(SITE_DELETION_TARGETS.length)
       const byStore = (store: string) => targets.filter((t) => t.store === store).length
-      expect(byStore('clickhouse')).toBe(45)
+      expect(byStore('clickhouse')).toBe(46)
       expect(byStore('redis')).toBe(6)
       expect(byStore('postgres')).toBe(42)
       expect(byStore('object')).toBe(1)
