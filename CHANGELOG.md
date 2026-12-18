@@ -8,7 +8,7 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.19.0] - 2026-12-18
 
 **Upgrade notes for 0.19.0 (minor).** Apply ClickHouse migration 0040.
 Do not publish DataFast timeline runs staged before upgrading. They have
