@@ -5715,7 +5715,8 @@ export interface paths {
         /**
          * Change a member's role. Requires the `team:manage` capability.
          * @description Setting the role a member already holds is a no-op success and writes no
-         *     audit row.
+         *     audit row. Revoking the owner role invalidates the member's existing
+         *     realtime streams so they reconnect without per-visitor city detail.
          *
          *     Beyond `team:manage`, one extra rule is enforced: **only a member whose
          *     own role is `owner` may grant or revoke the `owner` role**. Without it an
@@ -15115,10 +15116,10 @@ export interface components {
          *     the rest null. `null` means *not recorded*, which is a different
          *     statement from the `unknown` bucket.
          *
-         *     There is deliberately **no city on this row**. ADR-0024 admits a city to
-         *     the private snapshot as an aggregate, which names nobody; a per-visitor
-         *     city joined to that visitor's own path, browser and OS is a different
-         *     disclosure and this surface does not make it.
+         *     Only site owners receive per-visitor city names and approximate GeoIP
+         *     coordinates. Other members receive null for all three fields. Both
+         *     coordinates are null without a named city and a complete location.
+         *     Public snapshots never include this row.
          */
         RealtimePresentVisitor: {
             /** @description Site-scoped visitor hash, daily by default. */
@@ -15127,6 +15128,11 @@ export interface components {
             path: string | null;
             /** @description A two-letter country code, the literal `unknown`, or null. */
             country: string | null;
+            city: string | null;
+            /** @description GeoIP city latitude rounded to one decimal place. */
+            lat: number | null;
+            /** @description GeoIP city longitude rounded to one decimal place. */
+            lng: number | null;
             /** @enum {string|null} */
             device_type: "desktop" | "mobile" | "tablet" | "unknown" | null;
             browser: string | null;

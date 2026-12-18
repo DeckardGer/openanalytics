@@ -1,5 +1,6 @@
 "use client";
 
+import type { RealtimePresentVisitor } from "@openanalytics/contracts";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import * as React from "react";
@@ -11,12 +12,13 @@ import { profileHref } from "@/lib/visitor-profile";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { useRealtime } from "@/hooks/use-realtime";
 import { countryCentroid } from "@/lib/country-centroids";
+import { countryName } from "@/lib/exclusions";
 
 /**
  * OpenFreeMap globe (MapLibre GL, no API key). The canvas is transparent
  * outside the planet, so the globe floats directly on the page background.
  *
- * Live visitors ride on it as avatar markers, pinned at their country. The
+ * Live visitors appear at their GeoIP city or the country centroid. The
  * markers are `snapshot.present` — the visitors presence itself says are
  * here (ADR-0035, frontend_tasks §28) — so the globe and the realtime board
  * can never disagree about who is online. The old model derived markers from
@@ -30,9 +32,7 @@ import { countryCentroid } from "@/lib/country-centroids";
  * those visitors are neither dropped silently nor pinned somewhere invented:
  * they are counted on a ledge at the globe's edge instead.
  *
- * `country` is per-visitor and nothing finer, so a country-level pin is the
- * honest resolution (the `cities` breakdown is an aggregate top-10 with no
- * per-visitor link). Clicking a marker opens that anonymous ID's profile.
+ * Clicking a marker opens that anonymous ID's profile.
  */
 /**
  * The style pass that turns the stock Liberty style into our globe: English
@@ -238,12 +238,62 @@ export function GlobeMap({ slug }: { slug: string }) {
 /* Live visitors as avatar markers                                     */
 /* ------------------------------------------------------------------ */
 
-type PinnedVisitor = { hash: string; name: string; lngLat: [number, number] };
+type PinnedVisitor = {
+  hash: string;
+  name: string;
+  location: string;
+  lngLat: [number, number];
+};
+
+type GlobeVisitor = Pick<
+  RealtimePresentVisitor,
+  "visitor" | "country" | "city" | "lat" | "lng"
+>;
+
+export function placeVisitors(present: readonly GlobeVisitor[]) {
+  const perLocation = new Map<string, number>();
+  const pinned: PinnedVisitor[] = [];
+  let unplottable = 0;
+  // Two different visitors on the globe never wear one name.
+  const names = anonNames(present.map((row) => row.visitor));
+  for (const row of present) {
+    const { country, city, lat, lng } = row;
+    if (!country || country === "unknown") {
+      unplottable += 1;
+      continue;
+    }
+    const cityPoint: [number, number] | null =
+      city && lat != null && lng != null ? [lng, lat] : null;
+    const center = cityPoint ?? countryCentroid(country);
+    if (!center) {
+      unplottable += 1;
+      continue;
+    }
+
+    // Each rounded city point has its own tighter sunflower spiral. Visitors
+    // awaiting their first GeoIP fix keep the original country spread.
+    const key = cityPoint ? cityPoint.join(",") : country;
+    const index = perLocation.get(key) ?? 0;
+    perLocation.set(key, index + 1);
+    const angle = index * 2.39996;
+    const radius = (cityPoint ? 0.15 : 1.5) * Math.sqrt(index);
+    const region = countryName(country);
+    pinned.push({
+      hash: row.visitor,
+      name: names.get(row.visitor) ?? "",
+      location: city ? `${city}, ${region}` : region,
+      lngLat: [
+        center[0] + radius * Math.cos(angle),
+        Math.max(-90, Math.min(90, center[1] + radius * Math.sin(angle))),
+      ],
+    });
+  }
+  return { visitors: pinned, unplottable };
+}
 
 /**
  * One marker per present visitor, portal-rendered so the avatar stays a React
- * component inside MapLibre's DOM marker. Several visitors from one country
- * fan out in a small spiral around the centroid instead of stacking.
+ * component inside MapLibre's DOM marker.
  *
  * No client-side clock and no online arithmetic: `present` is the online set,
  * server-owned (ADR-0035). A visitor leaves the globe when the next snapshot
@@ -259,38 +309,10 @@ function VisitorMarkers({
   const router = useRouter();
   const { snapshot } = useRealtime(slug);
 
-  const { visitors, unplottable } = React.useMemo(() => {
-    const present = snapshot?.present ?? [];
-    const perCountry = new Map<string, number>();
-    const pinned: PinnedVisitor[] = [];
-    let unplottable = 0;
-    // Two different visitors on the globe never wear one name.
-    const names = anonNames(present.map((row) => row.visitor));
-    for (const row of present) {
-      const country = row.country ?? "unknown";
-      const centroid = countryCentroid(country);
-      if (centroid === null) {
-        // No honest place on the planet — counted on the ledge instead of
-        // being dropped silently or pinned somewhere invented.
-        unplottable += 1;
-        continue;
-      }
-      const index = perCountry.get(country) ?? 0;
-      perCountry.set(country, index + 1);
-      // Sunflower spread: countrymates ring the centroid instead of stacking.
-      const angle = index * 2.39996;
-      const radius = index === 0 ? 0 : 1.5 * Math.sqrt(index);
-      pinned.push({
-        hash: row.visitor,
-        name: names.get(row.visitor) ?? "",
-        lngLat: [
-          centroid[0] + radius * Math.cos(angle),
-          centroid[1] + radius * Math.sin(angle),
-        ],
-      });
-    }
-    return { visitors: pinned, unplottable };
-  }, [snapshot]);
+  const { visitors, unplottable } = React.useMemo(
+    () => placeVisitors(snapshot?.present ?? []),
+    [snapshot]
+  );
 
   /**
    * MapLibre owns the marker containers; React owns their contents. The
@@ -363,7 +385,8 @@ function VisitorMarkers({
         if (!visitor) return null;
         return createPortal(
           <button
-            aria-label={`View profile for ${visitor.name}`}
+            aria-label={`View profile for ${visitor.name} in ${visitor.location}`}
+            title={visitor.location}
             className="group relative block cursor-pointer rounded-full outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
             onClick={(event) => {
               // The map toggles its spin on plain clicks — an avatar pick

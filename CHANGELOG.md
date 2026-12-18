@@ -8,6 +8,13 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Changed
+
+- Site owners now see visitors pinned by city on the Live Globe when a
+  City-schema GeoIP database provides coordinates. Other pins stay at country level.
+
 ## [0.18.0] - 2026-12-18
 
 **Upgrade notes (minor, 0.18.0)**

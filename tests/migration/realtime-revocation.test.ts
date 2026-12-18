@@ -9,6 +9,7 @@ import {
   removeMember,
   resolvePublicShare,
   updatePublicDashboardSettings,
+  updateMemberRole,
   type Database,
   type PublicSurfaceFlags,
 } from '@openanalytics/postgres'
@@ -131,6 +132,20 @@ describeIfPostgres('realtime revocation and public opt-in', () => {
     })
     const off = await resolvePublicShare(db, updated.shareSlug as string)
     expect(isSurfaceShared(off!, 'realtime')).toBe(false)
+  })
+
+  it('revokes an owner stream on demotion, even if the immediate disconnect fails', async () => {
+    const owner = await makeUser()
+    const member = await makeUser()
+    const { siteId } = await createSiteWithOwner(db, {
+      slug: `s-${newId()}`,
+      name: 'S',
+      ownerUserId: owner,
+    })
+    await addMember(db, { siteId, userId: member, role: 'owner' })
+    await updateMemberRole(db, { siteId, userId: member, role: 'admin' })
+    await updateMemberRole(db, { siteId, userId: member, role: 'viewer' })
+    expect(await revocationRows(siteId, member)).toEqual([{ reason: 'owner_removed' }])
   })
 
   it('removeMember writes a revocation row in-tx, and a rolled-back removal leaves none', async () => {

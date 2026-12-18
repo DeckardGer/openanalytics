@@ -79,6 +79,7 @@ function sessionAuthStub(hasSession: boolean): Auth {
 interface CacheState {
   ensureEpochValue: number
   ensureEpochThrows: boolean
+  onSeed?: () => void
   ensureCalls: { siteId: string; subject: string }[]
 }
 
@@ -86,6 +87,7 @@ function fakeCache(state: CacheState): RealtimeCache {
   return {
     ensureEpoch: async (input: { siteId: string; subject: string }) => {
       state.ensureCalls.push(input)
+      state.onSeed?.()
       if (state.ensureEpochThrows) throw new Error('redis down')
       return state.ensureEpochValue
     },
@@ -176,6 +178,36 @@ describe('private realtime token mint', () => {
     expect(body.epoch_check_seconds).toBeLessThanOrEqual(15)
     // expires_at is exactly iat+ttl of the token.
     expect(Math.floor(Date.parse(body.expires_at) / 1000)).toBe(result.claims.exp)
+  })
+
+  it.each(['owner', 'admin', 'viewer'])(
+    'grants per-visitor cities only to owners (%s)',
+    async (role) => {
+      membership.value = { role, isBillingOwner: false }
+      siteBasics.value = { siteId: SITE, slug: 's', name: 'S', status: 'active' }
+      const res = await buildApp({ cache: newCacheState(), signingKey: SIGNING_KEY }).fetch(
+        new Request(privateUrl, { method: 'POST' }),
+      )
+      const result = verify(((await res.json()) as { token: string }).token)
+      expect(result.ok).toBe(true)
+      if (result.ok) expect(result.claims.visitor_city === true).toBe(role === 'owner')
+    },
+  )
+
+  it('does not pair a stale owner role with a newly seeded epoch', async () => {
+    membership.value = { role: 'owner', isBillingOwner: false }
+    siteBasics.value = { siteId: SITE, slug: 's', name: 'S', status: 'active' }
+    const cache = newCacheState({
+      onSeed: () => {
+        membership.value = { role: 'viewer', isBillingOwner: false }
+      },
+    })
+    const res = await buildApp({ cache, signingKey: SIGNING_KEY }).fetch(
+      new Request(privateUrl, { method: 'POST' }),
+    )
+    const result = verify(((await res.json()) as { token: string }).token)
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.claims.visitor_city).not.toBe(true)
   })
 
   it('503 and no token when the epoch seed fails', async () => {

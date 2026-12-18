@@ -280,6 +280,33 @@ describe('PATCH /v1/sites/{site_id}/members/{user_id}', () => {
     expect(calls.updateMemberRole).toHaveLength(2)
   })
 
+  it('disconnects the former owner’s realtime stream on demotion', async () => {
+    const bumpEpochAndPublishDisconnect = vi.fn(async () => 1)
+    const server = createApp({
+      service: createServiceMetadata({ name: 'api', version: '0.0.0-test', environment: 'test' }),
+      logger,
+      env: loadServiceEnv('api', testEnv()),
+      auth,
+      db: {} as Database,
+      realtime: {
+        cache: { bumpEpochAndPublishDisconnect } as unknown as RealtimeCache,
+        rateLimiter: new InProcessRateLimiter({ requestsPerMinute: 60, burst: 120 }),
+      },
+    })
+    const response = await server.fetch(
+      new Request(`http://api.test/v1/sites/${SITE}/members/${SECOND_OWNER}`, {
+        method: 'PATCH',
+        headers: { 'x-test-user': OWNER, 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'viewer' }),
+      }),
+    )
+    expect(response.status).toBe(200)
+    expect(bumpEpochAndPublishDisconnect).toHaveBeenCalledWith({
+      siteId: SITE,
+      subject: SECOND_OWNER,
+    })
+  })
+
   it('lets an admin change a non-owner to a non-owner role', async () => {
     const res = await send('PATCH', `/v1/sites/${SITE}/members/${VIEWER}`, ADMIN, { role: 'admin' })
     expect(res.status).toBe(200)

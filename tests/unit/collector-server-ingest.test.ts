@@ -540,7 +540,9 @@ describe('POST /v1/server/events — what is stored', () => {
     const h = harness({
       geo: (address) => {
         seen.push(address)
-        return address === VISITOR_IP ? { country: 'NL', city: 'Utrecht' } : null
+        return address === VISITOR_IP
+          ? { country: 'NL', city: 'Utrecht', lat: 52.1, lng: 5.1 }
+          : null
       },
     })
     await h.post(
@@ -550,11 +552,14 @@ describe('POST /v1/server/events — what is stored', () => {
       { 'x-real-ip': '192.0.2.1', 'cf-ipcountry': 'US' },
     )
     expect(seen).toEqual([VISITOR_IP])
+    expect(h.realtime.touches[0]).toMatchObject({ city: 'Utrecht', lat: 52.1, lng: 5.1 })
+    expect(h.events()[0]?.context).not.toHaveProperty('lat')
+    expect(h.events()[0]?.context).not.toHaveProperty('lng')
     expect(h.events()[0]?.context).toMatchObject({ country: 'NL', city: 'Utrecht' })
   })
 
   it('keeps an event whose forwarded address does not parse, without geo', async () => {
-    const h = harness({ geo: () => ({ country: 'NL', city: null }) })
+    const h = harness({ geo: () => ({ country: 'NL', city: null, lat: null, lng: null }) })
     const response = await h.post('/v1/server/events', {
       events: [pageView({ ip: '999.999.1.1' })],
     })

@@ -1347,6 +1347,13 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
           role: role satisfies SiteRole,
           actorUserId: actor.id,
         })
+        if (updated.changed && updated.previousRole === 'owner') {
+          await revokeRealtimeAccess(
+            deps.realtime?.cache,
+            { siteId, subject: userId },
+            c.get('logger'),
+          )
+        }
         return c.json({ user_id: updated.userId, role: updated.role })
       } catch (error) {
         ownershipToApiError(error)

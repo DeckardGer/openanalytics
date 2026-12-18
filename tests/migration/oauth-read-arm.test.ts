@@ -611,6 +611,7 @@ describeIfPostgres('the OAuth read arm', () => {
         expect(verified.claims.subject).toBe(ownerId)
         expect(verified.claims.site_id).toBe(siteA)
         expect(verified.claims.scope).toBe('private')
+        expect(verified.claims.visitor_city).toBe(true)
       }
     })
 

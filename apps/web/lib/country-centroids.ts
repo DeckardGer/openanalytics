@@ -3,9 +3,8 @@
  * latitude], hand-tuned toward each country's populated mass rather than its
  * geometric centre (Canada pins near the border belt, not the arctic).
  *
- * Display-grade only: the globe places visitors at country level because the
- * realtime feed carries `country` and nothing finer per visitor. A country
- * not listed simply doesn't get a pin — better absent than in the ocean.
+ * The Live Globe uses these as a fallback when city coordinates are missing.
+ * Visitors without either location are counted on the globe's ledge.
  */
 const CENTROIDS: Record<string, [number, number]> = {
   ad: [1.6, 42.5], ae: [54.3, 24.3], af: [66, 34], ag: [-61.8, 17.1],

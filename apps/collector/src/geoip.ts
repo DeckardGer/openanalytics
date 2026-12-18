@@ -19,12 +19,16 @@ import { normalizeCountry } from './client-identity.ts'
 export interface GeoHint {
   readonly country: string | null
   readonly city: string | null
+  /** Rounded city coordinates for ephemeral presence only. */
+  readonly lat: number | null
+  readonly lng: number | null
 }
 
 export type GeoLookup = (address: string) => GeoHint | null
 
-/** The two fields we read from a City-schema record; everything else ignored. */
+/** The fields we read from a City-schema record; everything else ignored. */
 interface GeoRecordLike {
+  readonly location?: { readonly latitude?: number; readonly longitude?: number }
   readonly country?: { readonly iso_code?: string }
   readonly city?: { readonly names?: { readonly en?: string } }
 }
@@ -35,7 +39,23 @@ export function geoHintFromRecord(record: GeoRecordLike | null | undefined): Geo
   const country = normalizeCountry(record.country?.iso_code)
   const city = record.city?.names?.en?.trim().slice(0, 64) || null
   if (country === null && city === null) return null
-  return { country, city }
+  const { latitude, longitude } = record.location ?? {}
+  // Country-only records can have a location too. Never treat it as a city pin.
+  if (
+    city &&
+    typeof latitude === 'number' &&
+    Math.abs(latitude) <= 90 &&
+    typeof longitude === 'number' &&
+    Math.abs(longitude) <= 180
+  ) {
+    return {
+      country,
+      city,
+      lat: Math.round(latitude * 10) / 10,
+      lng: Math.round(longitude * 10) / 10,
+    }
+  }
+  return { country, city, lat: null, lng: null }
 }
 
 /**

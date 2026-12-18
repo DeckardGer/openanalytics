@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 import type { Context } from 'hono'
+import type { GeoHint, GeoLookup } from './geoip.ts'
 
 /**
  * Where the request's network identity is read, and the only place a raw IP
@@ -85,9 +86,8 @@ function forwardedForAddress(header: string | undefined): string | null {
  * same rotating secret as the anonymous identity, so it cannot be reversed into
  * an address and cannot be correlated with a bucket from another day.
  */
-export interface ClientIdentity {
+export interface ClientIdentity extends GeoHint {
   readonly ipHash: string
-  readonly country: string | null
   /**
    * Where `country` came from: a platform header (`x-vercel-ip-country`,
    * `fly-client-country`, `cf-ipcountry`) or this collector's own GeoIP
@@ -96,7 +96,6 @@ export interface ClientIdentity {
    * did, so only `database` is evidence this install resolves countries.
    */
   readonly countrySource: 'platform' | 'database' | null
-  readonly city: string | null
   /** True when no address could be read; geo and bucketing degrade, not fail. */
   readonly degraded: boolean
 }
@@ -130,7 +129,7 @@ export function normalizeCountry(value: string | undefined): string | null {
 export function readClientIdentity(
   c: Context,
   options: ClientIdentityOptions,
-  geo?: (address: string) => { country: string | null; city: string | null } | null,
+  geo?: GeoLookup,
 ): ClientIdentity {
   const address = readRawClientAddress(c)
 
@@ -151,34 +150,28 @@ export function readClientIdentity(
         ?.slice(0, 64) ?? null)
     : null
 
-  // Platform headers win when a platform provides them; the local database
-  // fills what is left (ADR-0015: on our own host nobody injects geo, so this
-  // is the only source). The address is consumed here and discarded with the
-  // rest of this function's locals.
-  if (address !== null && geo !== undefined && (country === null || city === null)) {
-    const hint = geo(address)
-    if (hint !== null) {
-      if (country === null && hint.country !== null) {
-        country = hint.country
-        countrySource = 'database'
-      }
-      city ??= hint.city
+  // Platform labels win. Only the local database supplies coordinates, and
+  // they must describe the same city and country as the selected labels.
+  const hint = address === null ? null : geo?.(address)
+  if (hint) {
+    if (country === null && hint.country !== null) {
+      country = hint.country
+      countrySource = 'database'
     }
+    city ??= hint.city
   }
+  const matches = hint && city !== null && city === hint.city && country === hint.country
 
-  if (address === null) {
-    // A bucket every anonymous caller shares. Coarse on purpose: it still bounds
-    // the damage one unidentifiable source can do, and it is not a visitor id.
-    return {
-      ipHash: hashAddress('unknown', options),
-      country,
-      countrySource,
-      city,
-      degraded: true,
-    }
+  return {
+    // A single rate-limit bucket for every caller without an address.
+    ipHash: hashAddress(address ?? 'unknown', options),
+    country,
+    countrySource,
+    city,
+    lat: matches ? hint.lat : null,
+    lng: matches ? hint.lng : null,
+    degraded: address === null,
   }
-
-  return { ipHash: hashAddress(address, options), country, countrySource, city, degraded: false }
 }
 
 /**

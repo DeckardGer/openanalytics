@@ -106,6 +106,9 @@ describe('realtime snapshot contract', () => {
       { browsers: [{ browser: 'chrome', visitors: 1 }] },
       { operating_systems: [{ os: 'windows', visitors: 1 }] },
       { cities: [{ city: 'New York', visitors: 1 }] },
+      { city: 'New York' },
+      { lat: 40.7 },
+      { lng: -74 },
       {
         present: [
           {
@@ -113,6 +116,9 @@ describe('realtime snapshot contract', () => {
             last_seen_at: '2026-07-24T11:59:58.000Z',
             path: '/',
             country: 'US',
+            city: 'New York',
+            lat: 40.7,
+            lng: -74,
             device_type: 'desktop',
             browser: 'chrome',
             os: 'windows',
@@ -257,6 +263,9 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
         lastSeenMs: Date.parse('2026-07-24T11:59:58.000Z'),
         path: '/pricing',
         country: 'US',
+        city: 'New York',
+        lat: 40.7,
+        lng: -74,
         deviceType: 'desktop',
         browser: 'chrome',
         os: 'windows',
@@ -267,6 +276,9 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
         lastSeenMs: Date.parse('2026-07-24T11:59:50.000Z'),
         path: null,
         country: null,
+        city: null,
+        lat: null,
+        lng: null,
         deviceType: null,
         browser: null,
         os: null,
@@ -276,19 +288,19 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
   const generatedAt = new Date('2026-07-24T12:00:00.000Z')
 
   it('formats a private snapshot that parses as realtimeSnapshotSchema', () => {
-    const parsed = realtimeSnapshotSchema.safeParse(toPrivateSnapshot(presence, generatedAt))
+    const parsed = realtimeSnapshotSchema.safeParse(toPrivateSnapshot(presence, generatedAt, true))
     expect(parsed.success).toBe(true)
   })
 
   it('formats a private snapshot carrying the ADR-0024 breakdowns', () => {
-    const payload = toPrivateSnapshot(presence, generatedAt)
+    const payload = toPrivateSnapshot(presence, generatedAt, true)
     expect(payload.browsers).toEqual([{ browser: 'chrome', visitors: 25 }])
     expect(payload.operating_systems).toEqual([{ os: 'windows', visitors: 18 }])
     expect(payload.cities).toEqual([{ city: 'New York', visitors: 9 }])
   })
 
   it('formats the feed newest-first, with instants and nulls the schema accepts', () => {
-    const payload = toPrivateSnapshot(presence, generatedAt)
+    const payload = toPrivateSnapshot(presence, generatedAt, true)
     expect(realtimeSnapshotSchema.safeParse(payload).success).toBe(true)
     expect(payload.events[0]).toEqual({
       event_id: 'evt-1',
@@ -311,7 +323,7 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
       ...presence,
       events: [{ ...presence.events[0]!, deviceType: 'smartwatch' }],
     }
-    const payload = toPrivateSnapshot(odd, generatedAt)
+    const payload = toPrivateSnapshot(odd, generatedAt, true)
     expect(payload.events[0]?.device_type).toBe('unknown')
     expect(realtimeSnapshotSchema.safeParse(payload).success).toBe(true)
   })
@@ -337,8 +349,8 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
     expect(Object.keys(payload).sort()).toEqual(['active_visitors', 'generated_at', 'type'])
   })
 
-  it('names present visitors on the private payload, and never their city (ADR-0035)', () => {
-    const payload = toPrivateSnapshot(presence, generatedAt)
+  it('includes city and coordinates only on private present rows', () => {
+    const payload = toPrivateSnapshot(presence, generatedAt, true)
 
     expect(realtimeSnapshotSchema.safeParse(payload).success).toBe(true)
     expect(payload.present).toHaveLength(2)
@@ -347,6 +359,9 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
       last_seen_at: '2026-07-24T11:59:58.000Z',
       path: '/pricing',
       country: 'US',
+      city: 'New York',
+      lat: 40.7,
+      lng: -74,
       device_type: 'desktop',
       browser: 'chrome',
       os: 'windows',
@@ -355,21 +370,19 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
     // whole point: before `present` this person was an anonymous +1.
     expect(payload.present[1]?.path).toBeNull()
 
-    // The presence store holds a city and the row does not carry one. A city
-    // histogram over the active set names nobody; a per-visitor city beside that
-    // visitor's own path, browser and OS is a different disclosure (D3).
-    expect(payload.cities).toEqual([{ city: 'New York', visitors: 9 }])
-    for (const row of payload.present) {
-      expect(Object.keys(row).sort()).toEqual([
-        'browser',
-        'country',
-        'device_type',
-        'last_seen_at',
-        'os',
-        'path',
-        'visitor',
-      ])
-    }
+    expect(payload.present[1]).toMatchObject({ city: null, lat: null, lng: null })
+    expect(toPublicSnapshot(presence, generatedAt)).toEqual({
+      type: 'snapshot',
+      generated_at: generatedAt.toISOString(),
+      active_visitors: presence.activeVisitors,
+    })
+  })
+
+  it('rejects finer than one decimal place on a private city pin', () => {
+    const row = { ...realtimeSnapshotFixture.present[0], lat: 40.7128, lng: -74.006 }
+    expect(
+      realtimeSnapshotSchema.safeParse({ ...realtimeSnapshotFixture, present: [row] }).success,
+    ).toBe(false)
   })
 
   it('bounds the present list on the wire at the documented maximum', () => {
@@ -387,7 +400,7 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
       ...presence,
       devices: [{ deviceType: 'smartwatch', visitors: 1 }],
     }
-    const parsed = realtimeSnapshotSchema.safeParse(toPrivateSnapshot(odd, generatedAt))
+    const parsed = realtimeSnapshotSchema.safeParse(toPrivateSnapshot(odd, generatedAt, true))
     expect(parsed.success).toBe(true)
     if (parsed.success) expect(parsed.data.devices[0]?.device_type).toBe('unknown')
   })

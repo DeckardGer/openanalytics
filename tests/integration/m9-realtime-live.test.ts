@@ -293,6 +293,7 @@ interface MintInput {
   subject: string
   scope: 'private' | 'public'
   epoch: number
+  visitorCity?: boolean
   issuedAt?: Date
   ttlSeconds?: number
 }
@@ -303,6 +304,7 @@ function mintToken(input: MintInput): string {
     siteId: input.siteId,
     subject: input.subject,
     scope: input.scope,
+    visitorCity: input.visitorCity === true,
     epoch: input.epoch,
     siteEpoch: 0,
     issuedAt: input.issuedAt ?? new Date(),
@@ -460,6 +462,8 @@ describeIfValkey('M9 realtime gateway against a live Valkey', () => {
       at: new Date(),
       country: 'US',
       city: 'New York',
+      lat: 40.7,
+      lng: -74,
       deviceType: 'desktop',
       browser: 'chrome',
       os: 'windows',
@@ -564,6 +568,8 @@ describeIfValkey('M9 realtime gateway against a live Valkey', () => {
     expect(Number(frame.id)).toBeGreaterThan(0)
     const snapshot = realtimeSnapshotSchema.parse(JSON.parse(frame.data!))
     expect(snapshot.active_visitors).toBeGreaterThanOrEqual(1)
+    // A private member token without the owner grant still gets country pins.
+    expect(snapshot.present[0]).toMatchObject({ country: 'US', city: null, lat: null, lng: null })
   })
 
   it('drives the full pipeline: a collector touch reaches an open stream via pubsub', async () => {
@@ -768,6 +774,22 @@ describeIfValkey('M9 realtime gateway against a live Valkey', () => {
     expect(body.error.details['reason']).toBe('query_token_rejected')
   })
 
+  it('clears an old pin when a new city has no coordinates', async () => {
+    const site = siteId()
+    const visitor = {
+      siteId: site,
+      visitorId: randomBytes(8).toString('hex'),
+      at: new Date(),
+      country: 'GB',
+    }
+    await testCache.touchVisitor({ ...visitor, city: 'London', lat: 51.5, lng: 0 })
+    const read = () =>
+      testCache.readPresenceSnapshot({ siteId: site, at: new Date(), maxVisitors: 10 })
+    expect((await read()).present[0]).toMatchObject({ city: 'London', lat: 51.5, lng: 0 })
+    await testCache.touchVisitor({ ...visitor, city: 'York' })
+    expect((await read()).present[0]).toMatchObject({ city: 'York', lat: null, lng: null })
+  })
+
   it('serves the private snapshot the ADR-0024 breakdowns and the rolling feed', async () => {
     const site = siteId()
     const subject = userSubject()
@@ -779,12 +801,13 @@ describeIfValkey('M9 realtime gateway against a live Valkey', () => {
     await seedVisitor(site, '/quiet')
 
     const { reader } = await connect({
-      token: mintToken({ siteId: site, subject, scope: 'private', epoch }),
+      token: mintToken({ siteId: site, subject, scope: 'private', visitorCity: true, epoch }),
     })
     const frame = await reader!.nextMatching(isSnapshot)
     const snapshot = realtimeSnapshotSchema.parse(JSON.parse(frame.data!))
 
     expect(snapshot.active_visitors).toBe(3)
+    expect(snapshot.present[0]).toMatchObject({ city: 'New York', lat: 40.7, lng: -74 })
     expect(snapshot.browsers).toEqual([{ browser: 'chrome', visitors: 3 }])
     expect(snapshot.operating_systems).toEqual([{ os: 'windows', visitors: 3 }])
     expect(snapshot.cities).toEqual([{ city: 'New York', visitors: 3 }])

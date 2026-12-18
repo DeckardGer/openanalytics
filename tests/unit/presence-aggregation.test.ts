@@ -133,7 +133,7 @@ describe('presence snapshot aggregation', () => {
     expect(snapshot.cities).toHaveLength(PRESENCE_TOP_N)
   })
 
-  it('names present visitors newest first, bounded, without a city (ADR-0035 D3)', () => {
+  it('reads city coordinates from presence and returns nulls for missing geo', () => {
     const snapshot = aggregatePresenceSnapshot({
       activeVisitors: 3,
       truncated: false,
@@ -148,8 +148,9 @@ describe('presence snapshot aggregation', () => {
             device_type: 'desktop',
             browser: 'chrome',
             os: 'windows',
-            // The store holds one; the row must not.
             city: 'New York',
+            lat: '40.7',
+            lng: '-74',
           }),
         },
         // Present on heartbeats alone, with nothing but liveness recorded. This
@@ -164,6 +165,9 @@ describe('presence snapshot aggregation', () => {
         lastSeenMs: 1_700_000_200_000,
         path: '/pricing',
         country: 'US',
+        city: 'New York',
+        lat: 40.7,
+        lng: -74,
         deviceType: 'desktop',
         browser: 'chrome',
         os: 'windows',
@@ -173,12 +177,32 @@ describe('presence snapshot aggregation', () => {
         lastSeenMs: 1_700_000_100_000,
         path: null,
         country: null,
+        city: null,
+        lat: null,
+        lng: null,
         deviceType: null,
         browser: null,
         os: null,
       },
     ])
-    expect(snapshot.present.every((row) => !('city' in row))).toBe(true)
+  })
+
+  it('keeps old, partial and invalid city metadata on the country fallback', () => {
+    const snapshot = aggregatePresenceSnapshot({
+      activeVisitors: 4,
+      truncated: false,
+      entries: [],
+      present: [{}, { lat: '12' }, { lat: '90.1', lng: '0' }, { lat: '', lng: '' }].map(
+        (pair, i) => ({
+          visitorId: String(i),
+          meta: { last_seen_ms: '1', country: 'US', city: 'New York', ...pair },
+        }),
+      ),
+    })
+    expect(snapshot.present).toHaveLength(4)
+    for (const row of snapshot.present) {
+      expect(row).toMatchObject({ country: 'US', city: 'New York', lat: null, lng: null })
+    }
   })
 
   it('re-applies the present bound on read and drops a visitor with no metadata', () => {

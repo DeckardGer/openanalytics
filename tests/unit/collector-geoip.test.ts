@@ -21,10 +21,39 @@ function fakeContext(headers: Record<string, string>): Context {
 }
 
 describe('geoHintFromRecord', () => {
-  it('maps a City-schema record to a normalized hint', () => {
+  it('rounds a named city location to one decimal place', () => {
     expect(
-      geoHintFromRecord({ country: { iso_code: 'fi' }, city: { names: { en: 'Helsinki' } } }),
-    ).toEqual({ country: 'FI', city: 'Helsinki' })
+      geoHintFromRecord({
+        country: { iso_code: 'au' },
+        city: { names: { en: ' Perth ' } },
+        location: { latitude: -31.9523, longitude: 115.8613 },
+      }),
+    ).toEqual({ country: 'AU', city: 'Perth', lat: -32, lng: 115.9 })
+  })
+
+  it('discards coordinates without a city name', () => {
+    expect(
+      geoHintFromRecord({
+        country: { iso_code: 'au' },
+        city: { names: { en: '  ' } },
+        location: { latitude: -31.9523, longitude: 115.8613 },
+      }),
+    ).toEqual({ country: 'AU', city: null, lat: null, lng: null })
+  })
+
+  it.each([
+    undefined,
+    { latitude: 60.2 },
+    { latitude: 91, longitude: 25 },
+    { latitude: 60, longitude: NaN },
+  ])('keeps the city without a usable coordinate pair (%j)', (location) => {
+    expect(
+      geoHintFromRecord({
+        country: { iso_code: 'fi' },
+        city: { names: { en: 'Helsinki' } },
+        ...(location && { location }),
+      }),
+    ).toEqual({ country: 'FI', city: 'Helsinki', lat: null, lng: null })
   })
 
   it('never invents a country from a placeholder or junk code', () => {
@@ -37,7 +66,7 @@ describe('geoHintFromRecord', () => {
   it('keeps a city even when the country is unusable', () => {
     expect(
       geoHintFromRecord({ country: { iso_code: 'T1' }, city: { names: { en: 'Espoo' } } }),
-    ).toEqual({ country: null, city: 'Espoo' })
+    ).toEqual({ country: null, city: 'Espoo', lat: null, lng: null })
   })
 })
 
@@ -46,9 +75,9 @@ describe('readClientIdentity with a geo lookup', () => {
     const identity = readClientIdentity(
       fakeContext({ 'x-real-ip': '203.0.113.10' }),
       OPTIONS,
-      () => ({ country: 'FI', city: 'Helsinki' }),
+      () => ({ country: 'FI', city: 'Helsinki', lat: 60.2, lng: 24.9 }),
     )
-    expect(identity.country).toBe('FI')
+    expect(identity).toMatchObject({ country: 'FI', lat: 60.2, lng: 24.9 })
     expect(identity.city).toBe('Helsinki')
     expect(identity.degraded).toBe(false)
   })
@@ -57,18 +86,27 @@ describe('readClientIdentity with a geo lookup', () => {
     const identity = readClientIdentity(
       fakeContext({ 'x-real-ip': '203.0.113.10', 'cf-ipcountry': 'DE' }),
       OPTIONS,
-      () => ({ country: 'FI', city: 'Helsinki' }),
+      () => ({ country: 'FI', city: 'Helsinki', lat: 60.2, lng: 24.9 }),
     )
     // Country came from the platform; the lookup still fills the missing city.
-    expect(identity.country).toBe('DE')
+    expect(identity).toMatchObject({ country: 'DE', lat: null, lng: null })
     expect(identity.city).toBe('Helsinki')
+  })
+
+  it('only attaches coordinates when platform labels agree with the database', () => {
+    const geo = () => ({ country: 'FI', city: 'Helsinki', lat: 60.2, lng: 24.9 })
+    const headers = { 'x-real-ip': '203.0.113.10', 'cf-ipcountry': 'FI', 'cf-ipcity': 'Helsinki' }
+    expect(readClientIdentity(fakeContext(headers), OPTIONS, geo)).toMatchObject(geo())
+    expect(
+      readClientIdentity(fakeContext({ ...headers, 'cf-ipcity': 'Espoo' }), OPTIONS, geo),
+    ).toMatchObject({ city: 'Espoo', lat: null, lng: null })
   })
 
   it('never calls the lookup without an address, and degrades honestly', () => {
     let called = 0
     const identity = readClientIdentity(fakeContext({}), OPTIONS, () => {
       called += 1
-      return { country: 'FI', city: null }
+      return { country: 'FI', city: null, lat: null, lng: null }
     })
     expect(called).toBe(0)
     expect(identity.country).toBeNull()

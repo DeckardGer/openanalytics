@@ -32,7 +32,11 @@ function toDeviceType(value: string): RealtimeDeviceType {
   return KNOWN_DEVICE_TYPES.has(value) ? (value as RealtimeDeviceType) : 'unknown'
 }
 
-export function toPrivateSnapshot(presence: PresenceSnapshot, generatedAt: Date): RealtimeSnapshot {
+export function toPrivateSnapshot(
+  presence: PresenceSnapshot,
+  generatedAt: Date,
+  includeVisitorCity: boolean,
+): RealtimeSnapshot {
   return {
     type: 'snapshot',
     generated_at: generatedAt.toISOString(),
@@ -59,24 +63,28 @@ export function toPrivateSnapshot(presence: PresenceSnapshot, generatedAt: Date)
     // into.
     cities: presence.cities.map((city) => ({ city: city.city, visitors: city.visitors })),
     events: presence.events.map(toFeedEvent),
-    present: presence.present.map(toPresentVisitor),
+    present: presence.present.map((entry) => toPresentVisitor(entry, includeVisitorCity)),
   }
 }
 
 /**
  * One present visitor as the wire row (ADR-0035, D3).
  *
- * The device label takes the same coercion the breakdown and the feed take, so
- * an out-of-vocabulary value cannot push a row the contract's enum forbids. Note
- * what is *not* copied across: the presence metadata holds a city and this row
- * does not carry one, which is the D3 decision expressed where it is enforced.
+ * The owner-only snapshot carries the city and rounded GeoIP city coordinates.
+ * Public snapshots never carry either. Device labels follow the feed's coercion.
  */
-function toPresentVisitor(entry: PresenceVisitor): RealtimePresentVisitor {
+function toPresentVisitor(
+  entry: PresenceVisitor,
+  includeVisitorCity: boolean,
+): RealtimePresentVisitor {
   return {
     visitor: entry.visitorId,
     last_seen_at: new Date(entry.lastSeenMs).toISOString(),
     path: entry.path,
     country: entry.country,
+    city: includeVisitorCity ? entry.city : null,
+    lat: includeVisitorCity ? entry.lat : null,
+    lng: includeVisitorCity ? entry.lng : null,
     device_type: entry.deviceType === null ? null : toDeviceType(entry.deviceType),
     browser: entry.browser,
     os: entry.os,

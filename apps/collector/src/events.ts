@@ -483,7 +483,9 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
         // second parser and no second answer. The city is admitted to the
         // realtime store by ADR-0024 and reaches the private snapshot only.
         country: gate.client.country ?? null,
-        city: gate.client.city ?? null,
+        city: gate.client.city,
+        lat: gate.client.lat,
+        lng: gate.client.lng,
         deviceType: visitor.deviceType,
         browser: visitor.browser,
         os: visitor.os,

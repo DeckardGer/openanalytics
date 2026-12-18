@@ -188,16 +188,17 @@ export const REALTIME_PRESENT_MAX_VISITORS = 50
  * null. `null` means *not recorded*, which is a different statement from the
  * `unknown` bucket.
  *
- * **There is no city on this row, deliberately** (ADR-0035, D3). ADR-0024 admits
- * a city to the private snapshot as an *aggregate* — a histogram over the active
- * set, which names nobody. A per-row city joined to that row's own path, browser
- * and OS is a different disclosure, and it is not one this surface makes.
+ * Only the private snapshot names each visitor's city. Coordinates are a
+ * rounded GeoIP pair, absent when the city or either coordinate is missing.
  */
 export const realtimePresentVisitorSchema = z.strictObject({
   visitor: z.string().min(1),
   last_seen_at: utcInstantSchema,
   path: z.string().nullable(),
   country: realtimeCountrySchema.nullable(),
+  city: z.string().nullable(),
+  lat: z.number().min(-90).max(90).multipleOf(0.1).nullable(),
+  lng: z.number().min(-180).max(180).multipleOf(0.1).nullable(),
   device_type: z.enum(REALTIME_DEVICE_TYPES).nullable(),
   browser: z.string().nullable(),
   os: z.string().nullable(),
