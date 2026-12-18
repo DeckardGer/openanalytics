@@ -12,6 +12,7 @@ Releases before 0.6.0 have their notes on the
 
 ### Changed
 
+- Selecting a visitor on the Live Globe opens their profile directly.
 - Charts fade a narrower band at their edges (8% instead of 15%) and keep the
   ends faintly visible instead of fading them out, so the newest day reads.
 

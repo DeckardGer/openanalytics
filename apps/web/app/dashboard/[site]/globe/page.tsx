@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 
 /**
  * Pure stage: no title, no badge — the planet and its visitors are the whole
- * screen. Details live behind the avatar markers (the tab bar presents them).
+ * screen. Each avatar opens the corresponding visitor profile.
  */
 export default async function GlobePage({
   params,

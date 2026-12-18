@@ -43,19 +43,11 @@ import {
 import { useSiteSummary } from "@/components/dashboard/site-summary-context";
 import { Favicon } from "@/components/dashboard/site-favicon";
 import {
-  readGlobeVisitor,
-  readGlobeVisitorServer,
-  setGlobeVisitor,
-  subscribeGlobeVisitor,
-} from "@/components/dashboard/globe-visitor-store";
-import {
   BrowserIcon,
   DeviceGlyph,
   FlagIcon,
-  MarkCircle,
   OSIcon,
 } from "@/components/dashboard/tech-icons";
-import { UserAvatar } from "@/components/ui/user-avatar";
 import { useRealtime } from "@/hooks/use-realtime";
 import { submitNotifyForm } from "@seam/slots";
 import { assistant, errorCodeOf, LIVE_API, presentError } from "@/lib/api";
@@ -461,22 +453,7 @@ const rowVariants = {
   exit: (dir: number) => ({ opacity: 0, x: dir * -16, transition: { duration: 0.1 } }),
 };
 
-type Surface = "none" | "menu" | "chat" | "visitor" | "feedback";
-
-/** 10-second clock buckets — the visitor face's "last seen" ages without
- *  reading the clock in render. */
-const subscribeClock = (onChange: () => void) => {
-  const timer = setInterval(onChange, 10_000);
-  return () => clearInterval(timer);
-};
-const readClockBucket = () => Math.floor(Date.now() / 10_000);
-const readClockBucketServer = () => 0;
-
-function lastSeenLabel(secondsAgo: number): string {
-  if (secondsAgo < 60) return `${Math.max(0, secondsAgo)}s ago`;
-  if (secondsAgo < 3600) return `${Math.floor(secondsAgo / 60)}m ago`;
-  return `${Math.floor(secondsAgo / 3600)}h ago`;
-}
+type Surface = "none" | "menu" | "chat" | "feedback";
 
 type ChatMessage = { id: number; role: "user" | "ai"; text: string };
 
@@ -590,27 +567,6 @@ export function TabBar() {
   const { data: session } = useSession();
 
   /**
-   * The globe's picked visitor — an avatar click on the map hands the
-   * visitor over through the store, and the bar morphs open to present
-   * them: the same measured-spring choreography the chat and menu faces
-   * use. Microtask hop keeps the surface write out of the effect body.
-   */
-  const globeVisitor = React.useSyncExternalStore(
-    subscribeGlobeVisitor,
-    readGlobeVisitor,
-    readGlobeVisitorServer
-  );
-  React.useEffect(() => {
-    if (globeVisitor === null) return;
-    void Promise.resolve().then(() => setSurface("visitor"));
-  }, [globeVisitor]);
-  const clockBucket = React.useSyncExternalStore(
-    subscribeClock,
-    readClockBucket,
-    readClockBucketServer
-  );
-
-  /**
    * The bar's size is measured, not `layout`-animated: `layout` drives size
    * through scale transforms, which squash the corner radii and make the
    * transcript look like a separate rounded thing "joining" the bar mid-
@@ -693,7 +649,6 @@ export function TabBar() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setSurface("none");
-        setGlobeVisitor(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -727,7 +682,6 @@ export function TabBar() {
 
   const close = () => {
     setSurface("none");
-    setGlobeVisitor(null);
     setThinking(false);
     clearTimeout(replyTimer.current);
     clearTimeout(feedbackTimer.current);
@@ -1263,92 +1217,6 @@ export function TabBar() {
                       <span className="hidden sm:inline">Report an issue</span>
                     </a>
                   )}
-                </motion.div>
-              ) : null}
-
-              {surface === "visitor" && globeVisitor ? (
-                <motion.div
-                  animate="center"
-                  className="flex items-center gap-2 py-0.5 pl-0 pr-0.5"
-                  custom={1}
-                  exit="exit"
-                  initial="enter"
-                  key={`visitor-${globeVisitor.hash}`}
-                  transition={SPRING}
-                  variants={rowVariants}
-                >
-                  <button
-                    aria-label="Back"
-                    className="flex cursor-pointer items-center rounded-full p-[9px] text-white/40 outline-none transition-colors hover:bg-white/10 hover:text-white/70 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
-                    onClick={close}
-                    type="button"
-                  >
-                    <ArrowLeft01Icon className="size-[19px]" strokeWidth={2} />
-                  </button>
-                  <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-white/10" />
-
-                  <UserAvatar seed={globeVisitor.hash} size={30} />
-                  <span className="flex min-w-0 flex-col pr-1 leading-tight">
-                    <span className="whitespace-nowrap text-[13px] font-medium text-white">
-                      {globeVisitor.name}
-                    </span>
-                    <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-white/50">
-                      {globeVisitor.online ? (
-                        <>
-                          <span
-                            aria-hidden="true"
-                            className="bp-pulse size-1.5 rounded-full bg-success"
-                          />
-                          Online now
-                        </>
-                      ) : (
-                        `Last seen ${lastSeenLabel(
-                          Math.round(
-                            (clockBucket * 10_000 - globeVisitor.lastSeenMs) /
-                              1000
-                          )
-                        )}`
-                      )}
-                    </span>
-                  </span>
-
-                  {/* the realtime modal's tech marks, in the bar's dark dialect */}
-                  <span className="flex items-center gap-1">
-                    <MarkCircle className="size-7 bg-white/10">
-                      <FlagIcon code={globeVisitor.country} className="size-4" />
-                    </MarkCircle>
-                    {globeVisitor.browser !== null ? (
-                      <MarkCircle className="size-7 bg-white/10">
-                        <BrowserIcon
-                          family={globeVisitor.browser}
-                          className="size-4 text-white/70"
-                        />
-                      </MarkCircle>
-                    ) : null}
-                    {globeVisitor.os !== null ? (
-                      <MarkCircle className="size-7 bg-white/10">
-                        <OSIcon
-                          family={globeVisitor.os}
-                          className="size-4 text-white/70"
-                        />
-                      </MarkCircle>
-                    ) : (
-                      <MarkCircle className="size-7 bg-white/10">
-                        <DeviceGlyph
-                          deviceType={globeVisitor.deviceType}
-                          className="size-4 text-white/70"
-                        />
-                      </MarkCircle>
-                    )}
-                  </span>
-
-                  <Link
-                    className="ml-1 flex items-center whitespace-nowrap rounded-full bg-primary px-3.5 py-[7px] text-[13px] font-medium text-white outline-none transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-white/40 active:scale-95"
-                    href={`${base}/realtime`}
-                    onClick={close}
-                  >
-                    View user
-                  </Link>
                 </motion.div>
               ) : null}
 

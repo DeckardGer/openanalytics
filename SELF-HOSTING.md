@@ -2284,6 +2284,10 @@ reached, and — for an owner — what they paid. The same reads are on `/v1/rea
 (`POST /v1/read/analytics/visitors/search`, `GET /v1/read/analytics/visitor-profile`)
 and as the MCP tools `visitor_search` and `visitor`.
 
+Select an avatar on the **Live Globe** to open its visitor profile directly.
+The globe uses only the anonymous visitor ID from realtime presence. Profile
+permissions apply when the profile opens.
+
 **Who sees what.** Any member of a site can search and open profiles, as any
 member can open a visitor on the realtime board. Lifetime value, payments,
 subscriptions and the "With revenue" list are the **owner's** only; for anyone
