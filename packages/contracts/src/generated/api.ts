@@ -3024,8 +3024,8 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
             };
@@ -3084,13 +3084,13 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
                 /** @description Narrow to one crawler purpose. */
                 purpose?: components["parameters"]["CrawlerPurposeFilter"];
-                /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+                /** @description Narrow to one crawler, by the key returned in the crawler list. */
                 crawler?: components["parameters"]["CrawlerKeyFilter"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
@@ -3150,8 +3150,8 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
                 /** @description Maximum rows to return for a top-N report. */
@@ -6762,8 +6762,8 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
             };
@@ -6778,13 +6778,18 @@ export interface paths {
          * @description Which AI crawlers fetched the site: totals by purpose (answer, index,
          *     train, other), one row per crawler and a series per crawler over time.
          *
-         *     Figures are sums over the verdicts named in `verdicts` — by default
-         *     `verified` and `unknown`, which leaves out hits whose address was
-         *     outside the vendor's published ranges. Those are always reported
-         *     beside the totals as `spoofed_hits`.
+         *     Only IP-verified requests count by default. User agents can be spoofed.
+         *     The summary always includes all verdicts in `totals.by_verdict`.
+         *     Use `verdicts=unknown` for unchecked hits or `verdicts=unverified`
+         *     for addresses outside published ranges. Googlebot, Bingbot and
+         *     Applebot count as indexing, including historical requests.
          *
          *     The range is snapped outward to quarter-hour boundaries and covers at
          *     most 367 days. The series is hourly up to seven days and daily beyond.
+         *     Ranges reaching into published DataFast crawler history always use
+         *     daily buckets. Imported days use the midpoint of each local day.
+         *     DataFast IP checks count as verified and agent-only hits as unknown.
+         *     Status classes are allocated proportionally across crawlers and verdicts.
          */
         get: operations["getAnalyticsCrawlers"];
         put?: never;
@@ -6806,13 +6811,13 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
                 /** @description Narrow to one crawler purpose. */
                 purpose?: components["parameters"]["CrawlerPurposeFilter"];
-                /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+                /** @description Narrow to one crawler, by the key returned in the crawler list. */
                 crawler?: components["parameters"]["CrawlerKeyFilter"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
@@ -6828,6 +6833,8 @@ export interface paths {
          * @description Top crawled paths, with how many distinct crawlers asked for each and
          *     how many of the answers were errors (4xx or 5xx). Paths carry no query
          *     string. Optionally narrowed to one purpose or one crawler.
+         *     DataFast supplies errors per page. Its per-crawler and per-verdict
+         *     error counts are proportional estimates.
          */
         get: operations["getAnalyticsCrawlerPages"];
         put?: never;
@@ -6849,8 +6856,8 @@ export interface paths {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
                 /** @description Maximum rows to return for a top-N report. */
@@ -15966,12 +15973,12 @@ export interface components {
          *
          *     - `answer` — a live fetch a person triggered by asking an assistant
          *       (ChatGPT-User, Claude-User, Perplexity-User).
-         *     - `index` — crawling for an AI search or retrieval index
-         *       (OAI-SearchBot, PerplexityBot, Claude-SearchBot).
+         *     - `index` — crawling for a search or retrieval index
+         *       (OAI-SearchBot, Googlebot, Bingbot, Applebot).
          *     - `train` — crawling that may feed model training (GPTBot, ClaudeBot,
          *       CCBot).
-         *     - `other` — documented fetchers that are none of these: classic search
-         *       crawlers, link previews, ad validation.
+         *     - `other` — documented fetchers that are none of these, such as link
+         *       previews and ad validation.
          * @enum {string}
          */
         CrawlerPurpose: "answer" | "index" | "train" | "other";
@@ -15993,7 +16000,7 @@ export interface components {
             effective_range: components["schemas"]["DateRange"];
             timezone: components["schemas"]["Timezone"];
             /**
-             * @description The series grain: hourly up to seven days, daily beyond.
+             * @description Daily for ranges reaching imported crawler history or longer than seven days, hourly otherwise.
              * @enum {string}
              */
             resolution: "hour" | "day";
@@ -16012,7 +16019,7 @@ export interface components {
             company_domain: string;
         };
         CrawlerRow: components["schemas"]["CrawlerCompanyFields"] & {
-            /** @description Stable directory key, e.g. `gptbot`. */
+            /** @description Stable directory key such as `gptbot` or an imported `df-` key. */
             crawler: string;
             /** @description The user-agent token as the vendor spells it, e.g. `GPTBot`. */
             token: string;
@@ -16039,7 +16046,7 @@ export interface components {
             error_hits: number;
             /**
              * @description Whether the vendor publishes address ranges for this crawler.
-             *     False means every hit is `unknown`, by construction.
+             *     DataFast verification can be present even without a local range list.
              */
             verifiable: boolean;
             /** @description The vendor page the directory entry was read from. */
@@ -16088,7 +16095,7 @@ export interface components {
             };
             /**
              * Format: int64
-             * @description `by_verdict.unverified`, under the name the dashboard uses.
+             * @description Alias for `by_verdict.unverified`.
              */
             spoofed_hits: number;
         };
@@ -18709,6 +18716,12 @@ export interface components {
             payments_to_credit?: number;
             /** @description Distinct eligible DataFast user addresses at review time. */
             emails_to_file?: number;
+            /** @description Counts across all complete days in a DataFast crawler export. */
+            crawler_history?: {
+                days: number;
+                requests: number;
+                crawlers: number;
+            };
             /** @description Distinct anonymous DataFast visitor IDs joined to live cookie identities during timeline staging. */
             joined_visitors?: number;
             /** @description Reporting timezone confirmed for a server import. */
@@ -18722,8 +18735,8 @@ export interface components {
             };
             /**
              * @description Keyed by report (`metrics`, `pages`, `sources`, `geography`,
-             *     `devices`, `browsers`, `os`, `custom_events`) or by `events` and
-             *     `sessions` for a reconstructed DataFast archive. Its cutover must
+             *     `devices`, `browsers`, `os`, `custom_events`) or by `events`,
+             *     `sessions` and optionally `crawlers` for a reconstructed DataFast archive. Its cutover must
              *     match the reviewed export boundary. A report the archive
              *     did not contain is **absent**, which is a different statement from a
              *     report that contained no rows.
@@ -20664,13 +20677,13 @@ export interface components {
         SearchConsoleCompare: boolean;
         /**
          * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-         *     list of `verified`, `unverified` and `unknown`. Omitted,
-         *     `verified,unknown` — everything not known to be spoofed.
+         *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+         *     requests only. Use `verified,unknown` for the previous default.
          */
         CrawlerVerdicts: string;
         /** @description Narrow to one crawler purpose. */
         CrawlerPurposeFilter: components["schemas"]["CrawlerPurpose"];
-        /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+        /** @description Narrow to one crawler, by the key returned in the crawler list. */
         CrawlerKeyFilter: string;
         /** @description Maximum rows to return for a top-N report. */
         TopNLimit: number;
@@ -24358,8 +24371,8 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
             };
@@ -24424,13 +24437,13 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
                 /** @description Narrow to one crawler purpose. */
                 purpose?: components["parameters"]["CrawlerPurposeFilter"];
-                /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+                /** @description Narrow to one crawler, by the key returned in the crawler list. */
                 crawler?: components["parameters"]["CrawlerKeyFilter"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
@@ -24496,8 +24509,8 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
                 /** @description Maximum rows to return for a top-N report. */
@@ -28303,8 +28316,8 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
             };
@@ -28343,13 +28356,13 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
                 /** @description Narrow to one crawler purpose. */
                 purpose?: components["parameters"]["CrawlerPurposeFilter"];
-                /** @description Narrow to one crawler, by its directory key (e.g. `gptbot`). */
+                /** @description Narrow to one crawler, by the key returned in the crawler list. */
                 crawler?: components["parameters"]["CrawlerKeyFilter"];
                 /** @description Maximum rows to return for a top-N report. */
                 limit?: components["parameters"]["TopNLimit"];
@@ -28389,8 +28402,8 @@ export interface operations {
                 timezone: components["parameters"]["QueryTimezone"];
                 /**
                  * @description Which verdicts the figures are summed over: `all`, or a comma-separated
-                 *     list of `verified`, `unverified` and `unknown`. Omitted,
-                 *     `verified,unknown` — everything not known to be spoofed.
+                 *     list of `verified`, `unverified` and `unknown`. Defaults to IP-verified
+                 *     requests only. Use `verified,unknown` for the previous default.
                  */
                 verdicts?: components["parameters"]["CrawlerVerdicts"];
                 /** @description Maximum rows to return for a top-N report. */

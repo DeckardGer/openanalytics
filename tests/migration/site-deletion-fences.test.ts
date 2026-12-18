@@ -69,6 +69,7 @@ const UNKNOWN_TO_OLD_WORKER = {
     'history_events',
     'history_sessions',
     'history_attributions',
+    'history_crawler_hits',
   ],
   postgres: [
     'search_console_connections',

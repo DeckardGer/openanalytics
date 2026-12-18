@@ -84,6 +84,7 @@ export interface GatewayQueryOptions {
 // All reads in one HTTP request must observe the same publish generation,
 // including secondary lookups for identity, filters and finalizer state.
 interface EventHistory {
+  crawlers: boolean
   siteId: string
   run: string
   cutover: string
@@ -115,13 +116,19 @@ export function bindPublishedImport(site: {
   publishedImportRunId: string | null
   importCutoverDate: string | null
   historyTimezone?: string | null
+  crawlerHistory?: boolean
 }): ImportPointer | null {
   const { siteId, publishedImportRunId: run, importCutoverDate: date, historyTimezone: zone } = site
   if (!run || !date) return null
   if (!zone) return { runId: run, cutoverDate: date }
   const context = histories.getStore()
   if (!context) throw new Error('Missing analytics request context')
-  context.current = { siteId, run, cutover: new Date(zonedDateStart(date, zone)).toISOString() }
+  context.current = {
+    siteId,
+    run,
+    crawlers: site.crawlerHistory === true,
+    cutover: new Date(zonedDateStart(date, zone)).toISOString(),
+  }
   // Keep aggregate branches empty for event imports.
   return null
 }
@@ -263,6 +270,7 @@ export class HttpAnalyticsGateway implements AnalyticsGateway {
       cache_epoch: options.cacheEpoch,
       ...(history &&
         history.siteId === params['site_id'] &&
+        (!operation.startsWith('analytics.crawler_') || history.crawlers) &&
         needsHistory(operation, params, history.cutover) && {
           history: { run: history.run, cutover: history.cutover },
         }),

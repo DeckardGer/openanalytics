@@ -471,11 +471,11 @@ describeIfPostgres('revenue attribution state', () => {
   })
 
   describe('deletion (D8)', () => {
-    it('snapshots 94 targets including `revenue_attribution_state`', () => {
+    it('snapshots 95 targets including `revenue_attribution_state`', () => {
       const names = SITE_DELETION_TARGETS.map((target) => `${target.store}:${target.target}`)
       expect(names).toContain('postgres:revenue_attribution_state')
       expect(names).toContain('clickhouse:revenue_attributions')
-      expect(SITE_DELETION_TARGETS).toHaveLength(94)
+      expect(SITE_DELETION_TARGETS).toHaveLength(95)
     })
 
     it('purges the control row with the site and leaves another site alone', async () => {
@@ -492,7 +492,7 @@ describeIfPostgres('revenue attribution state', () => {
         deletionRequestId: started.deletionRequestId,
       })
       // Includes the three customer email targets and both history tables.
-      expect(targets).toHaveLength(94)
+      expect(targets).toHaveLength(95)
 
       const result = await purgeSitePostgres(db, { siteId: doomed })
 

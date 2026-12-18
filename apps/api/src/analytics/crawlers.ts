@@ -17,14 +17,14 @@ import {
   type CrawlerPurpose,
   type CrawlerVerdict,
 } from '@openanalytics/domain'
-import type { AnalyticsGateway } from '../gateway-client.ts'
+import { currentHistory, type AnalyticsGateway } from '../gateway-client.ts'
 import { FILTERED_MAX_SPAN_DAYS } from './resolve.ts'
 
 /**
  * The Crawlers report: which AI crawlers fetched a site, what for, which pages,
  * and — beside it — how many people the same companies' assistants sent back.
  *
- * It reads `crawler_hits_15m` through the gateway and nothing that holds a
+ * It reads live and historical crawler counts through the gateway and nothing that holds a
  * visitor, with one deliberate exception: the "sent visitors" half of
  * crawled-vs-sent is the AI-referral classification the AI referrals card
  * already uses (`classifyChannel`), read per landing page. The two halves are
@@ -33,13 +33,8 @@ import { FILTERED_MAX_SPAN_DAYS } from './resolve.ts'
  *
  * ## The verdict filter is always stated
  *
- * Every figure is a sum over a set of verdicts. The default is `verified` and
- * `unknown` — hits whose address matched the vendor's published ranges, and
- * hits nobody could check — and it leaves out `unverified`, where the vendor
- * publishes ranges and the address was in none of them. Those are reported
- * beside the totals as `spoofed_hits` whatever the filter, so a reader who
- * never changes it still sees that they exist. The response's `meta.verdicts`
- * names the set the numbers were summed over.
+ * The default counts only IP-verified hits. The summary always returns
+ * every verdict count so that unchecked and rejected requests remain visible.
  *
  * ## Time
  *
@@ -47,7 +42,7 @@ import { FILTERED_MAX_SPAN_DAYS } from './resolve.ts'
  * quarter-hour boundaries (`effective_range`) and a timezone whose offset is
  * not a multiple of fifteen minutes is refused, as the rest of the product
  * refuses it. The series is hourly up to a week and daily beyond, bucketed in
- * the requested timezone.
+ * the requested timezone. Historical ranges always use days.
  */
 
 type Schemas = components['schemas']
@@ -59,8 +54,8 @@ const MAX_SPAN_DAYS = 367
 /** At or under this the series is hourly; over it, daily. */
 const HOURLY_MAX_SPAN_DAYS = 7
 
-/** What the dashboard shows when nobody chose: everything not known to be spoofed. */
-export const DEFAULT_CRAWLER_VERDICTS: readonly CrawlerVerdict[] = ['verified', 'unknown']
+/** User agents can be spoofed, so the default requires IP verification. */
+export const DEFAULT_CRAWLER_VERDICTS: readonly CrawlerVerdict[] = ['verified']
 
 export interface CrawlerRequest {
   readonly siteId: string
@@ -127,8 +122,8 @@ export function parseCrawlerPurpose(raw: string | undefined): CrawlerPurpose | u
 
 export function parseCrawlerKey(raw: string | undefined): string | undefined {
   if (raw === undefined || raw === '') return undefined
-  if (crawlerByKey(raw) === null) {
-    throw new ApiError('VALIDATION_FAILED', 'crawler must be a key from the crawler directory', {
+  if (crawlerByKey(raw) === null && !/^df-[a-f0-9]{24}$/.test(raw)) {
+    throw new ApiError('VALIDATION_FAILED', 'crawler must be a key from the crawler list', {
       details: { issues: [{ path: 'crawler', message: 'unknown crawler key' }] },
     })
   }
@@ -189,13 +184,18 @@ function resolveRange(req: CrawlerRequest): ResolvedRange {
       details: { max_span_days: MAX_SPAN_DAYS, requested_span_days: Number(spanDays.toFixed(2)) },
     })
   }
+  const history = currentHistory()
+  const daily =
+    history?.siteId === req.siteId &&
+    history.crawlers &&
+    effectiveFrom < Date.parse(history.cutover)
   return {
     effective: {
       from: new Date(effectiveFrom).toISOString(),
       to: new Date(effectiveTo).toISOString(),
     },
     spanDays,
-    resolution: spanDays <= HOURLY_MAX_SPAN_DAYS ? 'hour' : 'day',
+    resolution: !daily && spanDays <= HOURLY_MAX_SPAN_DAYS ? 'hour' : 'day',
   }
 }
 
@@ -289,9 +289,7 @@ export async function readCrawlers(
     if (key === '' || !isCrawlerVerdict(verdict) || rowHits <= 0) continue
 
     const entry = crawlerByKey(key)
-    // The purpose a hit was *stamped* with is the one it is counted under: the
-    // rollup grouped by it, and re-reading old hits under today's directory
-    // would move history every time an entry is corrected.
+    // The gateway applies the same purpose corrections to counts and filters.
     const purpose: CrawlerPurpose = isCrawlerPurpose(purposeRaw) ? purposeRaw : 'other'
     byVerdict[verdict] += rowHits
 
@@ -299,7 +297,7 @@ export async function readCrawlers(
     if (item === undefined) {
       item = {
         crawler: key,
-        token: entry?.token ?? key,
+        token: entry?.token ?? (str(row['crawler_name']) || key),
         ...companyFields(str(row['company'])),
         product: entry?.product ?? '',
         purpose,

@@ -71,7 +71,7 @@ export default function ReadApiDocsPage() {
             [<Code key="e">GET /v1/read/analytics/pages</Code>, "Top pages."],
             [<Code key="f">GET /v1/read/analytics/sources</Code>, "Referrers and campaigns, each row with its channel (paid, email, affiliate, ai, organic_search, social, referral, direct); group_by=channel for one row per channel."],
             [<Code key="r">GET /v1/read/analytics/sources/referrer-paths</Code>, "The pages on a referring site that sent visits, for the hosts named in referrer_domain. At most 92 days."],
-            [<Code key="cr1">GET /v1/read/analytics/crawlers</Code>, "AI crawler hits by purpose and crawler, with a series per crawler. Hits your server reported, never visitors. verdicts picks which hits count (default verified,unknown)."],
+            [<Code key="cr1">GET /v1/read/analytics/crawlers</Code>, "AI crawler hits by purpose and crawler, with a series per crawler. Includes published DataFast crawler history. Defaults to IP-verified requests. Use verdicts=unknown, verdicts=unverified or verdicts=all to inspect other requests."],
             [<Code key="cr2">GET /v1/read/analytics/crawlers/pages</Code>, "The paths AI crawlers fetched most; narrow with purpose or crawler."],
             [<Code key="cr3">GET /v1/read/analytics/crawlers/referrals</Code>, "Per page and company: crawler hits beside the visitors the company's assistant sent. At most 92 days."],
             [<Code key="g">GET /v1/read/analytics/geography</Code>, "Countries and cities."],

@@ -516,14 +516,14 @@ const mcpTools: McpToolDefinition[] = [
     name: 'ai_crawlers',
     title: 'AI Crawlers',
     description:
-      'Which AI crawlers fetched a site and what for. Crawlers run no JavaScript, so these are requests the site reported from its own server, never visitors, and they are in no visitor figure. Returns totals by purpose (answer = a live fetch a person triggered by asking an assistant, e.g. ChatGPT-User; index = AI search indexing, e.g. OAI-SearchBot; train = may feed model training, e.g. GPTBot; other), one row per crawler with its company, and hits per crawler over time. A hit is verified when its address was inside the ranges the vendor publishes, unverified (spoofed) when the vendor publishes ranges and it was not, unknown when nothing could be checked; spoofed_hits is reported whatever the filter. Empty when the site sends no crawler hits. At most 367 days.',
+      'Which AI crawlers fetched a site and what for. Crawlers run no JavaScript, so these are server requests or imported DataFast counts, separate from visitor figures. Ranges including imported crawler days use daily buckets. Returns totals by purpose (answer = a live fetch a person triggered by asking an assistant, e.g. ChatGPT-User; index = search indexing, e.g. OAI-SearchBot, Googlebot, Bingbot, Applebot; train = may feed model training, e.g. GPTBot; other), one row per crawler with its company, and hits per crawler over time. A hit is verified when its address was inside the ranges the vendor publishes, unverified (spoofed) when the vendor publishes ranges and it was not, unknown when nothing could be checked; spoofed_hits is reported whatever the filter. Empty when the site sends no crawler hits. At most 367 days.',
     path: '/read/analytics/crawlers',
     params: [
       ...RANGE_PARAMS,
       {
         name: 'verdicts',
         description:
-          'Which hits to count: "all", or a comma-separated list of verified, unverified, unknown. Omit for verified,unknown — everything not known to be spoofed.',
+          'Which hits to count: "all", or a comma-separated list of verified, unverified, unknown. Omit for IP-verified hits only.',
         required: false,
       },
     ],
@@ -534,7 +534,7 @@ const mcpTools: McpToolDefinition[] = [
     name: 'ai_crawled_pages',
     title: 'AI Crawled Pages',
     description:
-      'The paths AI crawlers fetched most, with how many distinct crawlers asked for each and how many answers were errors (4xx or 5xx). Paths carry no query string. Narrow with purpose (answer, index, train, other) or crawler (a key from ai_crawlers, e.g. gptbot).',
+      'The paths AI crawlers fetched most, with how many distinct crawlers asked for each and how many answers were errors (4xx or 5xx). Paths carry no query string. DataFast error counts are apportioned by crawler and verification. Narrow with purpose (answer, index, train, other) or crawler (a key from ai_crawlers, e.g. gptbot).',
     path: '/read/analytics/crawlers/pages',
     params: [
       ...RANGE_PARAMS,
@@ -542,7 +542,7 @@ const mcpTools: McpToolDefinition[] = [
       {
         name: 'verdicts',
         description:
-          'Which hits to count: "all", or a comma-separated list of verified, unverified, unknown. Omit for verified,unknown — everything not known to be spoofed.',
+          'Which hits to count: "all", or a comma-separated list of verified, unverified, unknown. Omit for IP-verified hits only.',
         required: false,
       },
       { name: 'purpose', description: 'answer, index, train or other.', required: false },
@@ -567,7 +567,7 @@ const mcpTools: McpToolDefinition[] = [
       {
         name: 'verdicts',
         description:
-          'Which hits to count: "all", or a comma-separated list of verified, unverified, unknown. Omit for verified,unknown — everything not known to be spoofed.',
+          'Which hits to count: "all", or a comma-separated list of verified, unverified, unknown. Omit for IP-verified hits only.',
         required: false,
       },
     ],

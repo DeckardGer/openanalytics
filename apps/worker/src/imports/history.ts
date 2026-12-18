@@ -1,3 +1,4 @@
+import { crawlerRows } from './crawler-history.ts'
 import { toAttributionRow } from '../revenue/attribute.ts'
 import { createHash, createHmac } from 'node:crypto'
 import {
@@ -12,6 +13,7 @@ import {
   isEngaged,
   externalUserIdHash,
   historyVisitor,
+  historyCrawlerPage,
   ImportRunFailure,
   isCalendarDate,
   zonedDateStart,
@@ -252,11 +254,23 @@ export async function stageHistory(input: {
   const key = job.resources?.historyKey
   if (!key || !writer.insertHistory)
     throw new ImportRunFailure('adapter_unavailable', 'Missing history writer or identity key')
-  const reports = { events: { rows: 0, chunks: 0 }, sessions: { rows: 0, chunks: 0 } }
-  const batch: { events: Record<string, unknown>[]; sessions: Record<string, unknown>[] } = {
+  const reports = {
+    events: { rows: 0, chunks: 0 },
+    sessions: { rows: 0, chunks: 0 },
+    crawlers: { rows: 0, chunks: 0 },
+  }
+  const batch: Record<keyof typeof reports, Record<string, unknown>[]> = {
     events: [],
     sessions: [],
+    crawlers: [],
   }
+  const crawlers = new Set<string>()
+  let includeCrawlers = false,
+    nextDay = '',
+    bucket = '',
+    outstanding = 0,
+    days = 0,
+    requests = 0
   const orders = new Map<string, Order>()
   const seenOrders = new Set<string>()
   let paymentChunk = 0
@@ -274,7 +288,7 @@ export async function stageHistory(input: {
   const formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone })
   async function flush() {
     if (!(await job.extendLease())) return false
-    for (const report of ['events', 'sessions'] as const) {
+    for (const report of ['events', 'sessions', 'crawlers'] as const) {
       const rows = batch[report]
       if (!rows.length) continue
       const chunk = reports[report].chunks++
@@ -380,7 +394,7 @@ export async function stageHistory(input: {
     if (!data || typeof data !== 'object') invalid()
     if (!from) {
       if (
-        data['version'] !== 1 ||
+        (data['version'] !== 1 && data['version'] !== 2) ||
         data['zone'] !== timezone ||
         data['cutover'] !== cutover ||
         !isCalendarDate(data['from']) ||
@@ -391,30 +405,75 @@ export async function stageHistory(input: {
         invalid()
       from = data['from']
       start = zonedDateStart(from, timezone)
+      includeCrawlers = data['version'] === 2
+      nextDay = from
     } else if ('at' in data) {
       if (!header || activity.length >= 100000) invalid()
       activity.push(data)
       bytes += Buffer.byteLength(line) + 1024
     } else {
-      if (header) finishVisitor()
+      if (header) {
+        finishVisitor()
+        header = undefined
+      }
       if (bytes >= input.chunkBytes && !(await flush())) return null
       if ('events' in data) {
-        if (data['events'] !== total || !total) invalid()
+        if (
+          data['events'] !== total ||
+          !total ||
+          (includeCrawlers && (nextDay !== cutover || outstanding))
+        )
+          invalid()
         finished = true
+      } else if ('crawlerDay' in data) {
+        const count = data['requestCount']
+        if (
+          !includeCrawlers ||
+          outstanding ||
+          nextDay >= cutover ||
+          data['crawlerDay'] !== nextDay ||
+          typeof count !== 'number' ||
+          !Number.isSafeInteger(count) ||
+          count < 0
+        )
+          invalid()
+        outstanding = count
+        const midnight = zonedDateStart(nextDay, timezone)
+        nextDay = new Date(Date.parse(nextDay) + 86400000).toISOString().slice(0, 10)
+        bucket = stamp((midnight + zonedDateStart(nextDay, timezone)) / 2).slice(0, 19)
+        days++
+      } else if (days) {
+        const page = historyCrawlerPage.safeParse(data)
+        if (!page.success || page.data.requestCount > outstanding) invalid()
+        outstanding -= page.data.requestCount
+        requests += page.data.requestCount
+        if (!Number.isSafeInteger(requests)) invalid()
+        const rows = crawlerRows(page.data)
+        for (const row of rows) {
+          crawlers.add(row.crawler)
+          batch.crawlers.push({
+            ...row,
+            site_id: siteId,
+            import_run_id: runId,
+            bucket_start: bucket,
+          })
+        }
+        bytes += Buffer.byteLength(line) + rows.length * 512
       } else header = data
     }
   }
   if (!finished) invalid()
   if (!(await flush())) return null
   return {
-    reports,
+    reports: includeCrawlers ? reports : { events: reports.events, sessions: reports.sessions },
+    ...(includeCrawlers && { crawler_history: { days, requests, crawlers: crawlers.size } }),
     monthly,
     payments_to_credit: paymentChunk
       ? await writer.countHistoryCredits!(siteId, runId, stamp(end))
       : 0,
     emails_to_file: hasEmails ? await countHistoryEmails(job.db, siteId, runId) : 0,
     joined_visitors: joined,
-    total_rows: reports.events.rows + reports.sessions.rows,
+    total_rows: reports.events.rows + reports.sessions.rows + reports.crawlers.rows,
     date_range: { from, to: new Date(Date.parse(cutover) - 86400000).toISOString().slice(0, 10) },
     source_timezone: timezone,
     proposed_cutover_date: cutover,

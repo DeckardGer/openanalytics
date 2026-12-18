@@ -34,7 +34,7 @@ curl -X POST "$OA_COLLECTOR_URL/v1/server/crawler-hits" \
 # {"accepted":1,"duplicate":0,"ignored":0}
 ```
 
-The hit appears in the dashboard's AI crawlers card within about a minute.
+The test hit carries no `ip`, so it cannot be verified: it appears within about a minute under the AI crawlers card's **See all → Unknown**, not in the card's verified totals. Send the crawler's real address as `ip` to see it counted.
 
 ## What the sender does, and does not do
 
@@ -69,6 +69,14 @@ ranges their crawlers use, and a request claiming to be GPTBot from an address
 outside OpenAI's ranges is recorded as spoofed. If you would rather not send
 it, leave it out (`clientIpOf` is the only place it is read); every hit is
 then `unknown`.
+
+The card, API and MCP tools count only IP-verified requests by default
+because a user agent is easy to spoof. **See all** separates **Unknown**
+(no check available) and **Unverified** (outside the published ranges).
+Use `verdicts=all` to include both, or `verdicts=verified,unknown` for
+the previous default. Googlebot, Bingbot and Applebot count as Indexing
+even for earlier dates. Applebot-Extended controls permission to train
+on the content and makes no requests.
 
 ## Sending hits yourself
 

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { CrawlerRow, CrawlersResponse } from "@/lib/api";
 import {
   SERIES_OTHER_KEY,
+  VERDICTS_DEFAULT,
+  VERDICT_OPTIONS,
   crawlerSeries,
   crawlerSetupCurl,
   crawlersForTab,
@@ -43,7 +45,7 @@ const meta = (
   },
   timezone: "UTC",
   resolution: "day",
-  verdicts: ["verified", "unknown"],
+  verdicts: ["verified"],
   directory_version: 1,
   truncated: false,
   cached: false,
@@ -58,6 +60,12 @@ const totals = (
   by_purpose: { answer: 0, index: 0, train: 0, other: 0, ...byPurpose },
   by_verdict: { verified: 0, unverified: 0, unknown: 0, ...byVerdict },
   spoofed_hits: byVerdict.unverified ?? 0,
+});
+
+it("counts verified requests on the card and offers each verdict separately in See all", () => {
+  expect(VERDICTS_DEFAULT).toBe("verified");
+  expect(VERDICT_OPTIONS.map((item) => item.id)).toEqual(["verified", "unknown", "unverified"]);
+  expect(hasNoCrawlerData(totals({}, { unknown: 34, unverified: 3 }))).toBe(false);
 });
 
 describe("initialCrawlerTab", () => {
@@ -193,6 +201,26 @@ describe("crawlerSeries", () => {
     expect(series.buckets.map((bucket) => bucket.total)).toEqual([0, 4, 0]);
   });
 
+  it("draws exactly one bar per local day across daylight saving", () => {
+    const starts = [
+      "2026-03-07T05:00:00.000Z",
+      "2026-03-08T05:00:00.000Z",
+      "2026-03-09T04:00:00.000Z",
+    ];
+    const series = crawlerSeries(
+      {
+        meta: meta({
+          timezone: "America/New_York",
+          effective_range: { from: starts[0], to: "2026-03-10T04:00:00.000Z" },
+        }),
+        crawlers,
+        series: starts.map((bucket_start) => ({ bucket_start, crawler: "gptbot", hits: 5 })),
+      },
+      "train"
+    );
+    expect(series.buckets.map((bucket) => bucket.total)).toEqual([5, 5, 5]);
+  });
+
   it("folds everything past the fifth crawler into one series", () => {
     const many = Array.from({ length: 8 }, (_, index) =>
       row({ crawler: `c${index}`, token: `C${index}` })
@@ -251,12 +279,13 @@ describe("labels", () => {
 
   it("says why a crawler's hits could not be verified", () => {
     expect(verificationNote(row({}))).toBeNull();
-    expect(verificationNote(row({ verifiable: false }))).toMatch(
-      /publishes no IP ranges/
+    expect(verificationNote(row({ verifiable: false }))).toBeNull();
+    expect(verificationNote(row({ verifiable: false, verified_hits: 0, unknown_hits: 10 }))).toMatch(
+      /not checked/
     );
     expect(
       verificationNote(row({ verified_hits: 0, unknown_hits: 10 }))
-    ).toMatch(/no address was sent/);
+    ).toMatch(/not checked/);
     expect(verificationNote(row({ verified_hits: 8, unknown_hits: 2 }))).toBe(
       "8 verified, 2 not checked"
     );

@@ -652,6 +652,14 @@ these timelines because sessions and acquisition are inferred.
 
 #### Visitor timelines (worker file only)
 
+**Upgrading for crawler history (minor).** Back up, migrate through Postgres
+0067 and ClickHouse 0038, then recreate ClickHouse with the matching image
+(`docker compose up -d --force-recreate clickhouse`). For custom grants on
+`history_crawler_hits`, give ingest INSERT, the reader SELECT, and maintenance
+SELECT and ALTER DELETE. Postgres 0067 raises the site-deletion vocabulary
+to 6. Older workers retry site deletions until upgraded. Upgrade the gateway,
+API, collector and workers before staging a new archive.
+
 **Upgrading to 0.16.0 (minor).** Back up and apply migrations through
 Postgres 0066 and ClickHouse 0037. Recreate the ClickHouse container with
 the matching image so `oa-entrypoint.sh` renders the new grants. In the
@@ -708,7 +716,39 @@ conversions as goals. To import some as conversions, add
 `--conversions=signup,first_bookmark_saved` (comma-separated goal names); the
 rest stay custom events. The list is applied as the archive is written, so
 changing it reuses the cached profiles.
-It pages visitor search at 250 rows, includes visitors found by goal search,
+
+**Optional AI crawler history.** Add `--crawlers` to the same command, keeping
+any conversion flags. For example, run this before copying the ZIP.
+
+```sh
+node scripts/datafast-history.ts example.org 2026-01-01 2026-07-01 \
+  "$HOME/example-history" WEBSITE_ID --crawlers
+```
+
+The exporter reuses visitor profiles. It fetches the [bot traffic summary and
+pages](https://datafa.st/docs/api/website/bot-traffic) for each local date,
+up to 100 paths per page, and checks the pagination and daily request total.
+Allow at least two extra requests per day. Rerun to resume from completed
+`crawlers-YYYY-MM-DD.json` files. A mismatch stops before replacing the ZIP.
+Use the same worker commands below. Review lists days, distinct crawlers and
+requests across **all** verification levels. Publish and roll back both
+histories together. A visitor-only archive leaves crawler reads live.
+
+- DataFast supplies daily counts by path and crawler. Queries and fragments
+  are removed. IP-verified requests are verified and user-agent-only requests
+  are unknown. OpenAnalytics uses its own directory for recognized names,
+  including Applebot under Indexing. Other names retain the DataFast category
+  and label. See [crawler verification](#server-side-events-and-ai-crawlers)
+  for the default filter.
+- Each day uses the midpoint between local midnights. Whole days in the
+  export timezone have exact request counts. Partial days and other timezones
+  can shift counts. Charts reaching before the cutover use daily buckets.
+  The archive keeps status counts per page. The worker splits status classes
+  proportionally across crawlers and verification groups with integer rounding.
+  Per-crawler and filtered error counts are estimates. Missing statuses stay
+  unknown.
+
+The exporter pages visitor search at 250 rows, includes visitors found by goal search,
 and makes one GET per distinct visitor. It waits at least 1.05 seconds
 between requests and backs off on rate limits and temporary failures.
 Budget at least three hours per 10,000 visitors plus network time. Repeat
@@ -743,7 +783,8 @@ the original orders arrived after staging.
 
 Continue with **steps 5–8 below** using the same site and cutover as above.
 The worker reads one `datafast-history.ndjson` ZIP member with a versioned
-range header, a header and ordered activity lines per visitor, and a closing
+range header, a header and ordered activity lines per visitor, optional daily crawler
+headers and page counts, and a closing
 event count. Check the staged events, reconstructed sessions and daily sums.
 The event count includes an identity link per identified session. Daily
 visitors still sum in the review. The dashboard deduplicates across days.
@@ -772,8 +813,9 @@ visitors still sum in the review. The dashboard deduplicates across days.
   comes from live tracking. Revenue segments use the same boundary for
   visitor counts. A live purchase can still refer to a visit before it.
   A visit crossing midnight can be split.
-  Reports using reconstruction are estimates. Live performance, realtime,
-  crawler hits and payment records continue independently.
+  Crawler history, when included, replaces live crawler counts before that
+  same boundary. Live performance, realtime and payment records continue
+  independently.
 - Only a matching Polar order can credit an existing charge. The DataFast
   export skips invalid payment references and lowercases provider names.
   For a repeated order, export and staging keep the first valid reference
@@ -2155,6 +2197,21 @@ visitor hash, exactly as the visitor's own address is on the browser route. On
 the crawler route it is compared with the vendor's published ranges and only
 the verdict (`verified`, `unverified`, `unknown`) is kept. Neither route puts
 it on the queue, in ClickHouse, in a metric label or in an error.
+
+**Crawler verification.** User agents are easy to spoof. The AI crawlers
+card, read API and MCP tools default to IP-verified requests, matching
+DataFast’s verified-only view. Without a forwarded address, live requests
+appear under **See all → Unknown**. This also covers missing or stale vendor
+ranges. **Unverified** means the address failed a range check. Both remain
+available via `verdicts=unknown`, `verdicts=unverified` or `verdicts=all`.
+Pass `verdicts=verified,unknown` for the former default.
+
+Googlebot and Bingbot count under Indexing. Reports correct older rollup
+rows by stable crawler key without changing the stored purpose. Unlike
+[DataFast’s directory](https://datafa.st/crawlers), OpenAnalytics also
+counts Applebot under Indexing. [Apple](https://support.apple.com/en-us/119829)
+uses it for search in Siri, Safari and Spotlight. Applebot-Extended controls
+training use in robots.txt and makes no requests of its own.
 
 **A forwarded cookie-mode token is the visitor.** On a site in cookie mode
 (see Visitor identity above), a server event whose `visitor_id` is the

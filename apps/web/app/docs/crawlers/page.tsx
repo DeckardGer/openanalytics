@@ -134,11 +134,11 @@ export default {
           ]}
         />
         <p>
-          Every entry is read from the vendor&apos;s own documentation, and
-          where that documentation is unclear the entry says so; hover a
-          crawler to see it. Googlebot and bingbot are recorded too, under no
-          AI tab: they are ordinary search crawlers whose fetches also feed AI
-          products, and no request says which.
+          Googlebot and Bingbot count under Indexing, including earlier
+          requests. Applebot also powers search in Siri, Safari and Spotlight.
+          We count it under Indexing even when DataFast labels it Training.
+          Imported names that match the directory use the same category as
+          live requests. Other names keep their DataFast category.
         </p>
         <p>
           <Code>Google-Extended</Code> and <Code>Applebot-Extended</Code> will
@@ -147,9 +147,12 @@ export default {
         </p>
       </DocSection>
 
-      <DocSection title="Verified, unknown, spoofed">
+      <DocSection title="Verified, unknown and unverified">
         <p>
-          A user agent is a string anybody can send. OpenAI, Anthropic,
+          User agents are easy to spoof. The card, API and MCP tools count
+          only IP-verified requests by default, matching DataFast’s
+          verified-only view. See all lets you inspect each group separately.
+          OpenAI, Anthropic,
           Perplexity, Google, Amazon, Apple, Mistral, DuckDuckGo, Bing and
           Common Crawl publish the address ranges their crawlers use, so when
           you send the address:
@@ -157,8 +160,8 @@ export default {
         <DocList
           items={[
             "Verified: the address is inside the vendor's published ranges.",
-            "Spoofed (unverified): the vendor publishes ranges and the address is in none of them. Left out of every figure, counted on its own, and shown when you ask for it.",
-            "Unknown: nothing could be checked. The vendor publishes no ranges (Meta, ByteDance), no address was sent, or the ranges have not been fetched yet. Included by default.",
+            "Unverified means the address fell outside the published ranges.",
+            "Unknown: nothing could be checked. The vendor publishes no ranges (Meta, ByteDance), no address was sent, or the ranges have not been fetched yet. DataFast user-agent-only requests also appear here.",
           ]}
         />
         <p>

@@ -8,6 +8,7 @@
  * one purpose, so switching tabs is a filter over rows already in hand and
  * never a second request.
  */
+import { zonedDayStart } from "./zoned-day";
 import type {
   CrawlerPurpose,
   CrawlerRow,
@@ -43,9 +44,13 @@ export const CRAWLER_TABS: readonly {
 
 export type CrawlerTab = (typeof CRAWLER_TABS)[number]["id"];
 
-/** `verdicts` for the api: the default view, or the spoofed hits alone. */
-export const VERDICTS_DEFAULT = "verified,unknown";
-export const VERDICTS_SPOOFED = "unverified";
+export const VERDICTS_DEFAULT = "verified";
+export const VERDICT_OPTIONS = [
+  { id: "verified", label: "Verified", detail: "The address matched the vendor’s published ranges." },
+  { id: "unknown", label: "Unknown", detail: "No IP check was available. A user agent alone can be spoofed." },
+  { id: "unverified", label: "Unverified", detail: "The address fell outside the vendor’s published ranges." },
+] as const;
+export type CrawlerFilter = (typeof VERDICT_OPTIONS)[number]["id"];
 
 /**
  * The tab a card opens on: the first one with any hits, so a site that only
@@ -60,7 +65,7 @@ export function initialCrawlerTab(
 /** The crawlers of one purpose that have hits under the current filter. */
 export function crawlersForTab(
   crawlers: readonly CrawlerRow[],
-  tab: CrawlerTab
+  tab: CrawlerPurpose
 ): CrawlerRow[] {
   return crawlers
     .filter((row) => row.purpose === tab && row.hits > 0)
@@ -100,10 +105,6 @@ export type CrawlerSeries = {
   max: number;
 };
 
-function stepMs(resolution: "hour" | "day"): number {
-  return resolution === "hour" ? 3_600_000 : 86_400_000;
-}
-
 /**
  * The stacked series for one tab.
  *
@@ -111,10 +112,7 @@ function stepMs(resolution: "hour" | "day"): number {
  * buckets are laid out here from the effective range: a quiet day is a gap in
  * the bars, not a missing column that makes two busy days look adjacent.
  *
- * Hourly buckets step by a fixed hour. Daily buckets step from the first
- * bucket the api returned when there is one, because a local day's start is
- * whatever instant the api labelled it with; with no rows at all the range
- * start is as good an origin as any.
+ * Daily buckets follow the site's calendar across daylight saving changes.
  */
 export function crawlerSeries(
   data: Pick<CrawlersResponse, "series" | "crawlers" | "meta">,
@@ -142,10 +140,9 @@ export function crawlerSeries(
   for (const key of named) labels[key] = inTab.get(key)?.token ?? key;
   if (folded.size > 0) labels[SERIES_OTHER_KEY] = `${folded.size} more`;
 
-  const step = stepMs(data.meta.resolution);
   const fromMs = Date.parse(data.meta.effective_range.from);
   const toMs = Date.parse(data.meta.effective_range.to);
-  const starts = bucketStarts(points, fromMs, toMs, step);
+  const starts = bucketStarts(points, fromMs, toMs, data.meta);
 
   const index = new Map(starts.map((start, position) => [start, position]));
   const buckets = starts.map((start) => ({
@@ -180,7 +177,7 @@ function bucketStarts(
   points: readonly CrawlerSeriesPoint[],
   fromMs: number,
   toMs: number,
-  step: number
+  meta: CrawlersResponse["meta"]
 ): number[] {
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) {
     return [...new Set(points.map((point) => Date.parse(point.bucket_start)))]
@@ -190,19 +187,19 @@ function bucketStarts(
   const seen = points
     .map((point) => Date.parse(point.bucket_start))
     .filter((value) => Number.isFinite(value));
-  // Aligned to a bucket the api named, walked back to cover the range start.
-  let origin = seen.length > 0 ? Math.min(...seen) : fromMs;
-  while (origin - step >= fromMs) origin -= step;
   const starts: number[] = [];
-  for (
-    let at = origin;
-    at < toMs && starts.length < MAX_BUCKETS;
-    at += step
-  ) {
+  const first = new Date(fromMs);
+  const midnight = zonedDayStart(first, meta.timezone).getTime();
+  const hour = 3_600_000;
+  const firstHour = midnight + Math.floor((fromMs - midnight) / hour) * hour;
+  for (let i = 0; i < MAX_BUCKETS; i++) {
+    const at = meta.resolution === "hour"
+      ? firstHour + i * hour
+      : zonedDayStart(first, meta.timezone, { days: i }).getTime();
+    if (at >= toMs) break;
     starts.push(at);
   }
-  // A local day that is 23 or 25 hours long lands off the fixed grid; keep
-  // any bucket the api returned that the walk stepped past.
+  // Preserve any off-grid bucket the gateway actually returned.
   for (const start of seen) if (!starts.includes(start)) starts.push(start);
   return starts.sort((a, b) => a - b);
 }
@@ -217,10 +214,6 @@ export function hitsLabel(hits: number): string {
  * `null` when there is nothing worth adding: every hit verified.
  */
 export function verificationNote(row: CrawlerRow): string | null {
-  if (!row.verifiable) return "Not verifiable: the vendor publishes no IP ranges";
-  if (row.unknown_hits > 0 && row.verified_hits === 0) {
-    return "Unverified so far: no address was sent, or the ranges are not loaded yet";
-  }
   if (row.unknown_hits > 0) {
     return `${row.verified_hits.toLocaleString("en-US")} verified, ${row.unknown_hits.toLocaleString("en-US")} not checked`;
   }

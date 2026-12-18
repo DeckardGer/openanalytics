@@ -293,9 +293,23 @@ it('signs only reads that need history and binds only used parameters', async ()
         ...range,
         window_ms: 86400000,
       })
+      for (const crawlerHistory of [false, true]) {
+        bindPublishedImport({
+          siteId: site_id,
+          publishedImportRunId: '9f0f6f2e-6b32-4f0b-9e0a-6d1f0f6c2b41',
+          importCutoverDate: '2026-07-01',
+          historyTimezone: 'UTC',
+          crawlerHistory,
+        })
+        await client.query('analytics.crawler_summary', {
+          ...range,
+          from: '2026-06-30T00:00:00.000Z',
+          verdicts: ['verified'],
+        })
+      }
     },
   )
-  expect.soft(attached).toEqual([false, true, true, true, false, true, true, true])
+  expect.soft(attached).toEqual([false, true, true, true, false, true, true, true, false, true])
   expect.soft(reader.calls[0]?.sql).toContain('FROM metrics_1d')
   expect(reader.calls[6]?.parameters).not.toHaveProperty('history_run')
 })

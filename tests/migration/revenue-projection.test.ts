@@ -1056,14 +1056,14 @@ describeIfPostgres('revenue projection state', () => {
   })
 
   describe('deletion (D8, CP3 amendment)', () => {
-    it('snapshots 94 targets including revenue_events and revenue_match_hints', async () => {
+    it('snapshots 95 targets including revenue_events and revenue_match_hints', async () => {
       const siteId = await makeSite()
       const started = await startSiteDeletion(db, { siteId, requestedByUserId: ownerId })
       const targets = await listDeletionTargets(db, {
         deletionRequestId: started.deletionRequestId,
       })
       // Includes the three customer email targets and both history tables.
-      expect(targets).toHaveLength(94)
+      expect(targets).toHaveLength(95)
       expect(targets).toHaveLength(SITE_DELETION_TARGETS.length)
       expect(targets.filter((t) => t.store === 'clickhouse').map((t) => t.target)).toContain(
         'revenue_events',

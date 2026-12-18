@@ -1596,8 +1596,8 @@ const MOCK_CRAWLER_META: CrawlersResponse["meta"] = {
   },
   timezone: "UTC",
   resolution: "day",
-  verdicts: ["verified", "unknown"],
-  directory_version: 1,
+  verdicts: ["verified"],
+  directory_version: 2,
   truncated: false,
   cached: false,
 };
@@ -1623,7 +1623,7 @@ const mockCrawler = (
   company_domain: companyDomain,
   product,
   purpose,
-  hits: verified + unknown,
+  hits: verified,
   verified_hits: verified,
   unknown_hits: unknown,
   spoofed_hits: spoofed,
@@ -1647,61 +1647,74 @@ const MOCK_CRAWLER_ROWS: CrawlersResponse["crawlers"] = [
   mockCrawler("perplexity-user", "Perplexity-User", "perplexity", "Perplexity", "perplexity.ai", "Perplexity", "answer", 203, 0, 0, 0),
   mockCrawler("claude-user", "Claude-User", "anthropic", "Anthropic", "claude.ai", "Claude", "answer", 144, 0, 0, 1),
   mockCrawler("duckassistbot", "DuckAssistBot", "duckduckgo", "DuckDuckGo", "duck.ai", "DuckDuckGo AI-assisted answers", "answer", 38, 0, 0, 0),
-  mockCrawler("googlebot", "Googlebot", "google", "Google", "gemini.google.com", "Google Search", "other", 2210, 0, 0, 12),
+  mockCrawler("googlebot", "Googlebot", "google", "Google", "gemini.google.com", "Google Search", "index", 2210, 0, 0, 12),
 ];
 
 /** Seven days, each crawler's week spread by a fixed shape so the bars move. */
 const MOCK_CRAWLER_SHAPE = [0.11, 0.13, 0.16, 0.14, 0.17, 0.15, 0.14];
 
-export const MOCK_CRAWLERS: CrawlersResponse = {
-  meta: MOCK_CRAWLER_META,
-  totals: {
-    hits: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.hits, 0),
-    by_purpose: {
-      answer: MOCK_CRAWLER_ROWS.filter((row) => row.purpose === "answer").reduce((sum, row) => sum + row.hits, 0),
-      index: MOCK_CRAWLER_ROWS.filter((row) => row.purpose === "index").reduce((sum, row) => sum + row.hits, 0),
-      train: MOCK_CRAWLER_ROWS.filter((row) => row.purpose === "train").reduce((sum, row) => sum + row.hits, 0),
-      other: MOCK_CRAWLER_ROWS.filter((row) => row.purpose === "other").reduce((sum, row) => sum + row.hits, 0),
+function mockCrawlerReport(verdict: "verified" | "unknown" | "unverified"): CrawlersResponse {
+  const selected = MOCK_CRAWLER_ROWS.map((row) => ({
+    ...row,
+    hits: verdict === "unknown" ? row.unknown_hits : verdict === "unverified" ? row.spoofed_hits : row.verified_hits,
+  }));
+  return {
+    meta: { ...MOCK_CRAWLER_META, verdicts: [verdict] },
+    totals: {
+      hits: selected.reduce((sum, row) => sum + row.hits, 0),
+      by_purpose: {
+        answer: selected.filter((row) => row.purpose === "answer").reduce((sum, row) => sum + row.hits, 0),
+        index: selected.filter((row) => row.purpose === "index").reduce((sum, row) => sum + row.hits, 0),
+        train: selected.filter((row) => row.purpose === "train").reduce((sum, row) => sum + row.hits, 0),
+        other: selected.filter((row) => row.purpose === "other").reduce((sum, row) => sum + row.hits, 0),
+      },
+      by_verdict: {
+        verified: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.verified_hits, 0),
+        unknown: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.unknown_hits, 0),
+        unverified: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.spoofed_hits, 0),
+      },
+      spoofed_hits: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.spoofed_hits, 0),
     },
-    by_verdict: {
-      verified: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.verified_hits, 0),
-      unknown: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.unknown_hits, 0),
-      unverified: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.spoofed_hits, 0),
-    },
-    spoofed_hits: MOCK_CRAWLER_ROWS.reduce((sum, row) => sum + row.spoofed_hits, 0),
-  },
-  crawlers: MOCK_CRAWLER_ROWS,
-  series: MOCK_CRAWLER_ROWS.flatMap((row) =>
-    MOCK_CRAWLER_SHAPE.map((share, day) => ({
-      bucket_start: `2026-07-${String(19 + day).padStart(2, "0")}T00:00:00.000Z`,
-      crawler: row.crawler,
-      hits: Math.round(row.hits * share),
-    }))
-  ),
-  control_tokens: [
-    {
-      token: "Google-Extended",
-      company: "google",
-      company_name: "Google",
-      company_domain: "gemini.google.com",
-      governs:
-        "Whether content Google crawled may train Gemini models and ground their answers.",
-      crawled_by: "googlebot",
-      docs_url:
-        "https://developers.google.com/search/docs/crawling-indexing/google-common-crawlers",
-    },
-    {
-      token: "Applebot-Extended",
-      company: "apple",
-      company_name: "Apple",
-      company_domain: "apple.com",
-      governs:
-        "Whether content Applebot crawled may train Apple’s foundation models.",
-      crawled_by: "applebot",
-      docs_url: "https://support.apple.com/en-us/119829",
-    },
-  ],
+    crawlers: selected,
+    series: selected.filter((row) => row.hits > 0).flatMap((row) =>
+      MOCK_CRAWLER_SHAPE.map((share, day) => ({
+        bucket_start: `2026-07-${String(19 + day).padStart(2, "0")}T00:00:00.000Z`,
+        crawler: row.crawler,
+        hits: Math.round(row.hits * share),
+      }))
+    ),
+    control_tokens: [
+      {
+        token: "Google-Extended",
+        company: "google",
+        company_name: "Google",
+        company_domain: "gemini.google.com",
+        governs:
+          "Whether content Google crawled may train Gemini models and ground their answers.",
+        crawled_by: "googlebot",
+        docs_url:
+          "https://developers.google.com/search/docs/crawling-indexing/google-common-crawlers",
+      },
+      {
+        token: "Applebot-Extended",
+        company: "apple",
+        company_name: "Apple",
+        company_domain: "apple.com",
+        governs:
+          "Whether content Applebot crawled may train Apple’s foundation models.",
+        crawled_by: "applebot",
+        docs_url: "https://support.apple.com/en-us/119829",
+      },
+    ],
+  };
+}
+
+export const MOCK_CRAWLER_REPORTS = {
+  verified: mockCrawlerReport("verified"),
+  unknown: mockCrawlerReport("unknown"),
+  unverified: mockCrawlerReport("unverified"),
 };
+export const MOCK_CRAWLERS = MOCK_CRAWLER_REPORTS.verified;
 
 export const MOCK_CRAWLER_PAGES: CrawlerPagesResponse = {
   meta: MOCK_CRAWLER_META,

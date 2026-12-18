@@ -43,6 +43,8 @@ const siteBasics = {
     configVersion: number
     publishedImportRunId: string | null
     importCutoverDate: string | null
+    historyTimezone?: string
+    crawlerHistory?: boolean
     reportingCurrency: string
   } | null,
 }
@@ -264,12 +266,12 @@ describe('GET /v1/sites/{site_id}/analytics/crawlers', () => {
       control_tokens: { token: string }[]
     }
 
-    expect(body.meta.verdicts).toEqual(['verified', 'unknown'])
+    expect(body.meta.verdicts).toEqual(['verified'])
     expect(body.meta.resolution).toBe('hour')
-    // 30 + 2 + 7 verified and 4 unknown; the 9 spoofed are beside, not inside.
+    // Only 30 + 2 + 7 verified. Both excluded verdicts remain visible.
     expect(body.totals).toEqual({
-      hits: 43,
-      by_purpose: { answer: 7, index: 0, train: 36, other: 0 },
+      hits: 39,
+      by_purpose: { answer: 7, index: 0, train: 32, other: 0 },
       by_verdict: { verified: 39, unverified: 9, unknown: 4 },
       spoofed_hits: 9,
     })
@@ -301,6 +303,25 @@ describe('GET /v1/sites/{site_id}/analytics/crawlers', () => {
     expect(body.control_tokens.map((token) => token.token)).toContain('Google-Extended')
   })
 
+  it('uses days only for ranges reaching a published crawler generation', async () => {
+    for (const [crawlerHistory, importCutoverDate, grain] of [
+      [false, '2026-12-11', 'hour'],
+      [true, '2026-12-11', 'day'],
+      [true, '2026-12-10', 'hour'],
+    ] as const) {
+      siteBasics.value = {
+        ...activeSite(),
+        publishedImportRunId: SITE,
+        historyTimezone: 'UTC',
+        crawlerHistory,
+        importCutoverDate,
+      }
+      const res = await buildApp().fetch(new Request(sitePath(`crawlers?${RANGE}`)))
+      expect(((await res.json()) as { meta: { resolution: string } }).meta.resolution).toBe(grain)
+      expect(gatewayCalls).toContain('analytics.crawler_timeseries_' + grain)
+    }
+  })
+
   it('asks the summary for every verdict and the series for the shown ones', async () => {
     const app = buildApp()
     await app.fetch(new Request(sitePath(`crawlers?${RANGE}`)))
@@ -315,7 +336,7 @@ describe('GET /v1/sites/{site_id}/analytics/crawlers', () => {
       verdicts: ['verified', 'unverified', 'unknown'],
     })
     expect(gatewayParams['analytics.crawler_timeseries_hour']).toMatchObject({
-      verdicts: ['verified', 'unknown'],
+      verdicts: ['verified'],
       timezone: 'UTC',
     })
     // The site's config version invalidates the gateway cache, as on every read.
@@ -331,6 +352,13 @@ describe('GET /v1/sites/{site_id}/analytics/crawlers', () => {
     ).json()) as { totals: { hits: number; by_purpose: Record<string, number> } }
     expect(spoofed.totals.hits).toBe(9)
     expect(spoofed.totals.by_purpose['train']).toBe(9)
+
+    const unknown = await app.fetch(new Request(sitePath(`crawlers?${RANGE}&verdicts=unknown`)))
+    expect(await unknown.json()).toMatchObject({
+      totals: { hits: 4 },
+      meta: { verdicts: ['unknown'] },
+    })
+    expect(gatewayParams['analytics.crawler_timeseries_hour']?.['verdicts']).toEqual(['unknown'])
 
     const all = (await (
       await app.fetch(new Request(sitePath(`crawlers?${RANGE}&verdicts=all`)))
@@ -402,7 +430,7 @@ describe('GET …/analytics/crawlers/pages and /referrals', () => {
       purpose: 'train',
       crawler: 'gptbot',
       limit: 10,
-      verdicts: ['verified', 'unknown'],
+      verdicts: ['verified'],
     })
   })
 
@@ -525,6 +553,9 @@ describe('GET /v1/read/analytics/crawlers…', () => {
     for (const path of ['crawlers', 'crawlers/pages', 'crawlers/referrals']) {
       const res = await get(`/v1/read/analytics/${path}?${RANGE}`)
       expect(res.status, path).toBe(200)
+      expect(((await res.json()) as { meta: { verdicts: string[] } }).meta.verdicts).toEqual([
+        'verified',
+      ])
     }
     // The site is the key's: the gateway was asked about it and no other.
     expect(gatewayParams['analytics.crawler_page_companies']?.['site_id']).toBe(SITE)

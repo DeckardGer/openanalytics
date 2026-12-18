@@ -51,8 +51,10 @@ const historyTables = {
   events: 'history_events',
   sessions: 'history_sessions',
   attributions: 'history_attributions',
+  crawlers: 'history_crawler_hits',
 } as const
-const cleanupTables = [...IMPORTED_AGGREGATE_TABLE_LIST, ...Object.values(historyTables)]
+const stagingTables = { ...IMPORTED_REPORT_TABLES, ...historyTables }
+const cleanupTables = Object.values(stagingTables)
 interface HistoryInsert {
   report: keyof typeof historyTables
   rows: readonly Record<string, unknown>[]
@@ -392,10 +394,7 @@ export async function insertImportedRows<R extends ImportedReport>(
   const startedAt = Date.now()
   try {
     await client.insert({
-      table:
-        input.report === 'events' || input.report === 'sessions' || input.report === 'attributions'
-          ? historyTables[input.report]
-          : IMPORTED_REPORT_TABLES[input.report],
+      table: stagingTables[input.report],
       values: input.rows,
       format: 'JSONEachRow',
       clickhouse_settings: {

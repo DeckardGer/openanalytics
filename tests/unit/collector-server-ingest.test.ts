@@ -942,7 +942,7 @@ describe('POST /v1/server/crawler-hits', () => {
         purpose: 'train',
         verdict: 'verified',
         status: 200,
-        directory_version: 1,
+        directory_version: 2,
       },
     ])
   })

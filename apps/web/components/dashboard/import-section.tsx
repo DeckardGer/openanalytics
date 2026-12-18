@@ -1205,6 +1205,13 @@ export function ReviewStep({
           }
         />
         <Figure label="Rows staged" value={count(summary.total_rows)} />
+        {summary.crawler_history && (
+          <>
+            <Figure label="Crawler days" value={count(summary.crawler_history.days)} />
+            <Figure label="Crawler requests" value={count(summary.crawler_history.requests)} />
+            <Figure label="Distinct crawlers" value={count(summary.crawler_history.crawlers)} />
+          </>
+        )}
         {summary.joined_visitors !== undefined && (
           <Figure label="DataFast visitors joined" value={count(summary.joined_visitors)} />
         )}

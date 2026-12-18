@@ -90,6 +90,7 @@ export const DELETION_CLICKHOUSE_TARGETS = [
   'history_events',
   'history_sessions',
   'history_attributions',
+  'history_crawler_hits',
   // The canonical revenue fact (ADR-0033, D5/D8; ClickHouse migration 0016).
   //
   // One row per money object per version, keyed by `site_id` like every other
@@ -723,8 +724,9 @@ export const SITE_DELETION_TARGETS: readonly DeletionTargetName[] = siteDeletion
  *
  * 1 is every release up to v0.11.1, which declared nothing. 2 is v0.12.0.
  * 3 is v0.14.0. 4 adds the two visitor history tables. 5 adds staged history emails and attribution.
+ * 6 adds daily DataFast crawler history.
  */
-export const SITE_DELETION_VOCABULARY = 5
+export const SITE_DELETION_VOCABULARY = 6
 
 /**
  * The deletion job's phases, in the order they must run (ADR-0030, decision 4).

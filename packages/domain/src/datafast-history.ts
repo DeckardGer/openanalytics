@@ -93,3 +93,57 @@ export const historyVisitor = z
   })
   .transform(withoutRedirect)
 export type HistoryVisitor = z.infer<typeof historyVisitor>
+
+// Project provider responses onto a small allowlist before caching or staging.
+// Page IDs, hostnames, user-agent strings from requests and IPs aren't dimensions.
+const count = z.number().int().nonnegative()
+const crawlerLabel = label.pipe(
+  z
+    .string()
+    .min(1)
+    .regex(/^[^?#]+$/),
+)
+const crawler = z
+  .object({
+    company: crawlerLabel,
+    userAgent: crawlerLabel,
+    category: z.enum(['answer_fetch', 'search_index', 'training', 'ai_crawler']),
+    requestCount: count.positive(),
+    ipVerifiedRequests: count,
+    userAgentOnlyRequests: count,
+  })
+  .refine((c) => c.ipVerifiedRequests + c.userAgentOnlyRequests === c.requestCount)
+const status = z.object({
+  statusCode: z.number().int().min(0).max(599).nullable(),
+  requestCount: count.positive(),
+})
+export const historyCrawlerPage = z
+  .object({
+    path: z
+      .string()
+      .transform((value) => value.split(/[?#]/, 1)[0]!)
+      .pipe(
+        z
+          .string()
+          .max(4096)
+          .regex(/^\/[^?#\r\n]*$/)
+          .transform(historyLabel),
+      ),
+    requestCount: count.positive(),
+    ipVerifiedRequests: count.optional(),
+    userAgentOnlyRequests: count.optional(),
+    crawlers: z.array(crawler).min(1).max(1000),
+    statusCodes: z.array(status).max(600),
+  })
+  .refine(
+    (page) =>
+      page.crawlers.reduce((total, c) => total + c.requestCount, 0) === page.requestCount &&
+      (page.ipVerifiedRequests === undefined ||
+        page.ipVerifiedRequests === page.crawlers.reduce((n, c) => n + c.ipVerifiedRequests, 0)) &&
+      (page.userAgentOnlyRequests === undefined ||
+        page.userAgentOnlyRequests ===
+          page.crawlers.reduce((n, c) => n + c.userAgentOnlyRequests, 0)) &&
+      page.statusCodes.reduce((total, s) => total + s.requestCount, 0) <= page.requestCount,
+  )
+
+export type HistoryCrawlerPage = z.infer<typeof historyCrawlerPage>

@@ -201,6 +201,10 @@ export function review(
     console.log(`  DataFast emails to file ${summary.emails_to_file}`)
   if (summary.joined_visitors !== undefined)
     console.log(`  DataFast visitors joined to live browsers ${summary.joined_visitors}`)
+  if (summary.crawler_history) {
+    const { days, requests, crawlers } = summary.crawler_history
+    console.log(`  ${requests} requests from ${crawlers} crawlers across ${days} days`)
+  }
   if (summary.monthly) {
     console.log(`Daily sums before ${cutover} (first live day)`)
     for (const [month, totals] of Object.entries(summary.monthly).sort()) {

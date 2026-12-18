@@ -603,7 +603,7 @@ it('classifies every registry operation and covers every traffic reference withi
   // Count table tokens independently of the compiler's FROM matcher. This
   // catches a JOIN, quoted name or formatting change even in a nested read.
   const table =
-    /\b(?:events_raw|session_facts_versions|visitor_first_seen|(?:metrics|pages|sources|geography|devices|custom_events|custom_event_samples|custom_event_properties|session_rollups)_(?:1m|15m|1d))\b/gi
+    /\b(?:crawler_hits_15m|events_raw|session_facts_versions|visitor_first_seen|(?:metrics|pages|sources|geography|devices|custom_events|custom_event_samples|custom_event_properties|session_rollups)_(?:1m|15m|1d))\b/gi
   for (const [id, op] of QUERY_OPERATIONS) {
     const policy = historyReadPolicy(id)
     expect(policy, id).toBeDefined()
@@ -649,7 +649,7 @@ it('classifies every registry operation and covers every traffic reference withi
         id,
       ).toBe(true)
     expect(plan.match(/\{history_cutover:String\}/g)?.length, id).toBe(
-      refs.length + (plan.match(/FROM history_(events|sessions)/g)?.length ?? 0),
+      refs.length + (plan.match(/FROM history_(events|sessions|crawler_hits)/g)?.length ?? 0),
     )
     if (id === 'analytics.sessions_finalized_day')
       expect(sql).toContain('toStartOfDay(cur.bucket_start) AS bucket')
@@ -929,6 +929,349 @@ it('caches the payment search separately and upgrades a v1 cache with only that 
     expect(calls).toEqual(search)
     expect(await run()).toMatchObject({ paymentSource })
     expect(calls).toHaveLength(0)
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('adds daily crawlers to a visitor cache, checking every cursor and day before atomically resuming', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  const opts = {
+    domain: 'example.org',
+    from: '2025-01-01',
+    cutover: '2025-01-03',
+    token: 'dft_synthetic',
+    websiteId: 'site',
+    directory,
+  }
+  const pause = async () => {}
+  const result = (data: unknown, pagination: unknown = { total: 1, offset: 0 }) =>
+    Response.json({ status: 'success', data, pagination })
+  vi.stubGlobal('fetch', async (url: URL) => {
+    if (url.pathname.endsWith('/metadata'))
+      return result([{ domain: opts.domain, timezone: 'Australia/Perth' }])
+    if (url.pathname.endsWith('/goals')) return result([], { total: 0, offset: 0 })
+    if (url.pathname.endsWith('/visitors')) return result([{ visitorId }])
+    return result(profile)
+  })
+  try {
+    const zip = await exportHistory(opts, pause)
+    const original = readFileSync(zip)
+    const cached = join(
+      directory,
+      createHash('sha256').update(visitorId).digest('hex') + '.profile.json',
+    )
+    const modified = statSync(cached).mtimeMs
+    const calls: string[] = []
+    let problem = 'cursor'
+    vi.stubGlobal('fetch', async (url: URL) => {
+      const q = url.searchParams
+      const startAt = q.get('startAt')!
+      // A busy day is split by time: sub-day windows carry exact instants.
+      const sub = startAt.includes('T')
+      const date = sub
+        ? new Date(Date.parse(startAt) + 8 * 3600e3).toISOString().slice(0, 10)
+        : startAt
+      const first = date === opts.from
+      const offset = Number(q.get('offset'))
+      calls.push(startAt + ' ' + url.pathname.split('/').at(-1) + ' ' + offset)
+      if (
+        q.get('websiteId') !== 'site' ||
+        q.get('timezone') !== 'Australia/Perth' ||
+        q.get('interval') !== 'day' ||
+        (!sub && q.get('endAt') !== date)
+      )
+        return new Response('', { status: 400 })
+      if (url.pathname.endsWith('/bot-traffic')) {
+        const requestCount = first ? 101 : problem === 'sum' ? 5 : 1
+        return result([
+          {
+            domain: opts.domain,
+            websiteId: 'site',
+            totalRequests: requestCount,
+            ipVerifiedRequests: problem === 'verified' ? 1 : requestCount,
+            userAgentOnlyRequests: problem === 'verified' ? requestCount - 1 : 0,
+            // DataFast's own format for a day bucket, as seen on the live API.
+            timeseries: [{ date: date + ' 00:00:00', requestCount }],
+            crawlers: [{ id: 'OpenAI::ChatGPT-User::answer_fetch', requestCount }],
+          },
+        ])
+      }
+      // The first day overflows one response, as does its one crawler over
+      // the whole day; each hour of it fits.
+      const more = first && !sub
+      const hour = sub ? (Date.parse(startAt) - Date.parse('2024-12-31T16:00:00Z')) / 3600e3 : -1
+      const numbers = !first
+        ? [0]
+        : !sub
+          ? Array.from({ length: 100 }, (_, i) => i)
+          : hour === 0
+            ? Array.from({ length: 50 }, (_, i) => i)
+            : hour === 1
+              ? Array.from({ length: 51 }, (_, i) => i + 50)
+              : []
+      const data = numbers.map((n) => ({
+        id: 'example.org::/' + (problem === 'duplicate' && sub ? 'same' : n),
+        path: '/' + n + '?private=secret',
+        hostname: opts.domain,
+        requestCount: 1,
+        statusCodes: [{ statusCode: 200, requestCount: 1 }],
+        crawlers: [
+          {
+            id: 'OpenAI::ChatGPT-User::answer_fetch',
+            company: 'OpenAI',
+            userAgent: 'ChatGPT-User',
+            category: 'answer_fetch',
+            requestCount: 1,
+            ipVerifiedRequests: 1,
+            userAgentOnlyRequests: 0,
+          },
+        ],
+      }))
+      return result(data, {
+        offset,
+        limit: 100,
+        hasMore: more,
+        nextOffset: more ? (problem === 'cursor' ? 99 : 100) : null,
+        ...(problem === 'total' && more ? { total: 100 } : {}),
+      })
+    })
+    const run = () => exportHistory({ ...opts, crawlers: true }, pause)
+    await expect(run()).rejects.toThrow(/pagination/)
+    problem = 'total'
+    await expect(run()).rejects.toThrow(/pagination/)
+    problem = 'duplicate'
+    await expect(run()).rejects.toThrow(/Duplicate/)
+    problem = 'verified'
+    await expect(run()).rejects.toThrow(/verification/)
+    problem = 'sum'
+    await expect(run()).rejects.toThrow(/expected 5, received 1/)
+    expect(readFileSync(zip)).toEqual(original)
+    expect(calls).toContain('2024-12-31T17:00:00.000Z pages 0')
+    expect(calls.some((c) => c.includes('pages 100'))).toBe(false)
+    calls.length = 0
+    problem = ''
+    await run()
+    await run()
+    expect(calls).toEqual(['2025-01-02 bot-traffic 0', '2025-01-02 pages 0'])
+    expect(statSync(cached).mtimeMs).toBe(modified)
+    const text = execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+    expect(text).not.toContain('?private')
+    expect(text.match(/ChatGPT-User/g)).toHaveLength(102)
+    expect(text).toContain('"statusCode":200')
+    expect(text).toContain('"crawlerDay":"2025-01-02"')
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('splits a day that overflows one response by crawler and hour, never paging, so a repeated or dropped page cannot happen', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  const opts = {
+    domain: 'example.org',
+    from: '2025-01-01',
+    cutover: '2025-01-02',
+    token: 'dft_synthetic',
+    websiteId: 'site',
+    directory,
+  }
+  const pause = async () => {}
+  const result = (data: unknown, pagination: unknown = { total: 1, offset: 0 }) =>
+    Response.json({ status: 'success', data, pagination })
+  const chatgpt = 'OpenAI::ChatGPT-User::answer_fetch'
+  const amazon = 'Amazon::Amazonbot::training'
+  const crawler = (id: string, n: number) => ({
+    id,
+    company: id.split('::')[0],
+    userAgent: id.split('::')[1],
+    category: id.split('::')[2],
+    requestCount: n,
+    ipVerifiedRequests: n,
+    userAgentOnlyRequests: 0,
+  })
+  const row = (n: number, crawlers: ReturnType<typeof crawler>[], status: number) => {
+    const count = crawlers.reduce((t, c) => t + c.requestCount, 0)
+    return {
+      id: 'example.org::/p' + n,
+      path: '/p' + n,
+      hostname: opts.domain,
+      requestCount: count,
+      ipVerifiedRequests: count,
+      userAgentOnlyRequests: 0,
+      statusCodes: [{ statusCode: status, requestCount: count }],
+      crawlers,
+    }
+  }
+  const windows: string[] = []
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const q = url.searchParams
+    if (url.pathname.endsWith('/metadata'))
+      return result([{ domain: opts.domain, timezone: 'Australia/Perth' }])
+    if (url.pathname.endsWith('/goals')) return result([], { total: 0, offset: 0 })
+    if (url.pathname.endsWith('/visitors')) return result([{ visitorId }])
+    if (url.pathname.endsWith('/bot-traffic'))
+      return result([
+        {
+          domain: opts.domain,
+          websiteId: 'site',
+          totalRequests: 103,
+          ipVerifiedRequests: 103,
+          userAgentOnlyRequests: 0,
+          timeseries: [{ date: '2025-01-01 00:00:00', requestCount: 103 }],
+          crawlers: [
+            { id: chatgpt, requestCount: 102 },
+            { id: amazon, requestCount: 1 },
+          ],
+        },
+      ])
+    if (url.pathname.endsWith('/pages')) {
+      const offset = Number(q.get('offset'))
+      const startAt = q.get('startAt')!
+      const id = q.get('crawlerId')
+      windows.push(startAt + ' ' + (id ?? 'all') + ' ' + offset)
+      const full = { offset, limit: 100, hasMore: true, nextOffset: 100 }
+      const done = { offset, limit: 100, hasMore: false, nextOffset: null }
+      // Whole day, every crawler: overflows (and its next page would repeat).
+      if (!id)
+        return result(
+          Array.from({ length: 100 }, (_, i) => row(i, [crawler(chatgpt, 1)], 200)),
+          full,
+        )
+      if (id === amazon) return result([row(5, [crawler(amazon, 1)], 404)], done)
+      // ChatGPT-User over the whole day still overflows; each hour fits.
+      if (!startAt.includes('T'))
+        return result(
+          Array.from({ length: 100 }, (_, i) => row(i, [crawler(chatgpt, 1)], 200)),
+          full,
+        )
+      const hour = (Date.parse(startAt) - Date.parse('2024-12-31T16:00:00Z')) / 3600e3
+      const data =
+        hour === 0
+          ? Array.from({ length: 60 }, (_, i) => row(i, [crawler(chatgpt, 1)], 200))
+          : hour === 12
+            ? [
+                ...Array.from({ length: 41 }, (_, i) => row(i + 60, [crawler(chatgpt, 1)], 200)),
+                // /p5 is crawled in both hours.
+                row(5, [crawler(chatgpt, 1)], 404),
+              ]
+            : []
+      return result(data, done)
+    }
+    return result(profile)
+  })
+  try {
+    const zip = await exportHistory({ ...opts, crawlers: true }, pause)
+    expect(windows.every((w) => w.endsWith(' 0'))).toBe(true)
+    const lines = execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    expect(lines.find((line) => line['crawlerDay'] === '2025-01-01')).toMatchObject({
+      requestCount: 103,
+    })
+    const pages = lines.filter((line) => Array.isArray(line['crawlers'])) as {
+      path: string
+      requestCount: number
+      crawlers: { userAgent: string; requestCount: number }[]
+      statusCodes: { statusCode: number; requestCount: number }[]
+    }[]
+    expect(pages).toHaveLength(101)
+    expect(pages.reduce((n, p) => n + p.requestCount, 0)).toBe(103)
+    const shared = pages.find((p) => p.path === '/p5')!
+    expect(shared.requestCount).toBe(3)
+    expect(shared.crawlers.find((c) => c.userAgent === 'ChatGPT-User')?.requestCount).toBe(2)
+    expect(shared.crawlers.find((c) => c.userAgent === 'Amazonbot')?.requestCount).toBe(1)
+    expect(shared.statusCodes).toEqual(
+      expect.arrayContaining([
+        { statusCode: 200, requestCount: 1 },
+        { statusCode: 404, requestCount: 2 },
+      ]),
+    )
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('pages a crawler-hour that still overflows only until it adds up to DataFast’s own total', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'history-'))
+  const opts = {
+    domain: 'example.org',
+    from: '2025-01-01',
+    cutover: '2025-01-02',
+    token: 'dft_synthetic',
+    websiteId: 'site',
+    directory,
+  }
+  const result = (data: unknown, pagination: unknown = { total: 1, offset: 0 }) =>
+    Response.json({ status: 'success', data, pagination })
+  const id = 'OpenAI::ChatGPT-User::answer_fetch'
+  const row = (n: number) => ({
+    id: 'example.org::/p' + n,
+    path: '/p' + n,
+    hostname: opts.domain,
+    requestCount: 1,
+    statusCodes: [{ statusCode: 200, requestCount: 1 }],
+    crawlers: [
+      {
+        id,
+        company: 'OpenAI',
+        userAgent: 'ChatGPT-User',
+        category: 'answer_fetch',
+        requestCount: 1,
+        ipVerifiedRequests: 1,
+        userAgentOnlyRequests: 0,
+      },
+    ],
+  })
+  let second = 0
+  let honest = true
+  vi.stubGlobal('fetch', async (url: URL) => {
+    const q = url.searchParams
+    if (url.pathname.endsWith('/metadata'))
+      return result([{ domain: opts.domain, timezone: 'Australia/Perth' }])
+    if (url.pathname.endsWith('/goals')) return result([], { total: 0, offset: 0 })
+    if (url.pathname.endsWith('/visitors')) return result([{ visitorId }])
+    const hourly = (q.get('startAt') ?? '').includes('T')
+    if (url.pathname.endsWith('/bot-traffic'))
+      return result([
+        {
+          domain: opts.domain,
+          websiteId: 'site',
+          totalRequests: 101,
+          ipVerifiedRequests: 101,
+          userAgentOnlyRequests: 0,
+          timeseries: hourly ? [] : [{ date: '2025-01-01 00:00:00', requestCount: 101 }],
+          crawlers: [{ id, requestCount: 101 }],
+        },
+      ])
+    if (!url.pathname.endsWith('/pages')) return result(profile)
+    const offset = Number(q.get('offset'))
+    const firstHour = q.get('startAt') === '2024-12-31T16:00:00.000Z'
+    if (hourly && !firstHour)
+      return result([], { offset, limit: 100, hasMore: false, nextOffset: null })
+    if (!offset)
+      return result(
+        Array.from({ length: 100 }, (_, i) => row(i)),
+        { offset, limit: 100, hasMore: true, nextOffset: 100 },
+      )
+    // The next page first repeats /p99 and drops /p100; asked again, it is right.
+    second++
+    const page = honest && second > 1 ? [row(100)] : [row(99)]
+    return result(page, { offset, limit: 100, hasMore: false, nextOffset: null })
+  })
+  try {
+    const zip = await exportHistory({ ...opts, crawlers: true }, async () => {})
+    const text = execFileSync('unzip', ['-p', zip], { encoding: 'utf8' })
+    expect(text.match(/"path":"\/p\d+"/g)).toHaveLength(101)
+    honest = false
+    second = 0
+    rmSync(join(directory, 'crawlers-2025-01-01.json'))
+    await expect(exportHistory({ ...opts, crawlers: true }, async () => {})).rejects.toThrow(
+      /do not add up/,
+    )
   } finally {
     vi.unstubAllGlobals()
     rmSync(directory, { recursive: true, force: true })

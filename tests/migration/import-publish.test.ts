@@ -6,6 +6,7 @@ import {
   upsertIdentityEmails,
   deleteSiteIdentityEmails,
   createDatabase,
+  getSiteBasics,
   createImportRun,
   queueImportPublish,
   readImportUpload,
@@ -461,6 +462,32 @@ describeIfPostgres('import publish and rollback', () => {
       type: 'import_publish',
       idempotency_key: 'import_publish:' + runId,
       payload: { import_run_id: runId },
+    })
+  })
+
+  it('binds crawler history only while the combined generation is published', async () => {
+    const siteId = await makeSite()
+    const original = await reviewedRun(siteId, 'datafast')
+    await publish(siteId, original)
+    const id = await reviewedRun(siteId, 'datafast')
+    await pool.query('UPDATE import_runs SET summary=$1 WHERE id=$2', [
+      {
+        reports: { events: { rows: 1, chunks: 1 }, crawlers: { rows: 0, chunks: 0 } },
+        source_timezone: 'Australia/Perth',
+      },
+      id,
+    ])
+    expect((await getSiteBasics(db, siteId))?.crawlerHistory).toBe(false)
+    await publish(siteId, id)
+    expect(await getSiteBasics(db, siteId)).toMatchObject({
+      publishedImportRunId: id,
+      historyTimezone: 'Australia/Perth',
+      crawlerHistory: true,
+    })
+    await rollbackImportRun(db, { siteId, importRunId: id })
+    expect(await getSiteBasics(db, siteId)).toMatchObject({
+      publishedImportRunId: original,
+      crawlerHistory: false,
     })
   })
 

@@ -136,6 +136,7 @@ cat >"$TARGET" <<XML
         <query>GRANT INSERT ON analytics.imported_custom_events_1d</query>
         <query>GRANT INSERT ON analytics.history_events</query>
         <query>GRANT INSERT ON analytics.history_sessions</query>
+        <query>GRANT INSERT ON analytics.history_crawler_hits</query>
         <query>GRANT INSERT, SELECT ON analytics.history_attributions</query>
         <query>GRANT SELECT ON analytics.history_payment_credits</query>
 
