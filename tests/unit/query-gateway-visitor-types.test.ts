@@ -216,6 +216,7 @@ describe('admission', () => {
     expect(heavy.sort()).toEqual([
       'analytics.funnel_session',
       'analytics.funnel_visitor',
+      'analytics.visitor_accounts',
       'analytics.visitor_identity',
       'analytics.visitor_profile',
       'analytics.visitor_search',

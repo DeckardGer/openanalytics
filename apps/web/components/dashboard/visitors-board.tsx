@@ -339,7 +339,7 @@ export function VisitorsBoard() {
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-secondary/60 px-3 py-2 text-xs text-muted-foreground">
           <span>
             {useFilters
-              ? "Only visitors of the sessions your overview filters select:"
+              ? `Visitors matching your overview filters (Account totals cover all ${days} days)`
               : "Your overview filters are not applied here:"}
           </span>
           <span className="font-medium text-foreground">
@@ -397,7 +397,7 @@ export function VisitorsBoard() {
         >
           {page.items.map((row) => (
             <VisitorRow
-              href={profileHref(slug, row.visitor, row.identity_context)}
+              href={profileHref(slug, row.visitor, row.identity_context, days)}
               key={row.visitor}
               name={names.get(row.visitor) ?? ""}
               row={row}
@@ -451,7 +451,9 @@ function VisitorRow({
         >
           {personLabel(row.email, name)}
         </span>
-        {row.identified ? (
+        {row.is_account ? (
+          <Badge size="sm" variant="success">Account</Badge>
+        ) : row.identified ? (
           <UserCheck01Icon
             aria-label="Signed in"
             className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"

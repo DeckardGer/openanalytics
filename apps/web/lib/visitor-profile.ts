@@ -142,9 +142,17 @@ export function acquisitionLabel(
  * the profile then follows that user's links even if the visitor ID was
  * shared with someone else. The context is an opaque digest, never the user ID.
  */
-export function profileHref(slug: string, visitor: string, context?: string | null): string {
+export function profileHref(
+  slug: string,
+  visitor: string,
+  context?: string | null,
+  days?: number
+): string {
   const path = `/dashboard/${encodeURIComponent(slug)}/visitors/${encodeURIComponent(visitor)}`;
-  return context ? `${path}?context=${encodeURIComponent(context)}` : path;
+  const query = new URLSearchParams();
+  if (context) query.set("context", context);
+  if (days !== undefined) query.set("days", String(days));
+  return query.size ? `${path}?${query}` : path;
 }
 
 /** The `context` search parameter, if it is one the server could have issued. */
@@ -173,6 +181,7 @@ export const MOCK_VISITOR_SEARCH: VisitorSearchResponse = {
       visitor: "v_8f3a2c71d0e94b5a",
       id_kind: "stable",
       identified: true,
+      is_account: true,
       // Customer emails on, and the viewer an owner or admin: the address
       // the site passed to identify().
       email: "ana@example.com",
@@ -193,6 +202,7 @@ export const MOCK_VISITOR_SEARCH: VisitorSearchResponse = {
       visitor: "4c1e9b0a77d2e5f3",
       id_kind: "daily",
       identified: false,
+      is_account: false,
       country: "US",
       device_type: "mobile",
       browser: "safari",

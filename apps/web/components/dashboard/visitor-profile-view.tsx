@@ -109,8 +109,11 @@ export function VisitorProfileView() {
   const slug = params.site ? decodeURIComponent(params.site) : "";
   const visitor = params.visitor ? decodeURIComponent(params.visitor) : "";
   // Opened from a user ID or email search: follow that user, even on a shared ID.
-  const context = identityContextFrom(useSearchParams().get("context"));
-  const [days, setDays] = React.useState<number>(90);
+  const search = useSearchParams();
+  const context = identityContextFrom(search.get("context"));
+  const [days, setDays] = React.useState<number>(
+    () => DAY_CHOICES.find((choice) => String(choice) === search.get("days")) ?? 90
+  );
 
   const profile = useApi(
     () =>
@@ -369,7 +372,7 @@ function ProfileBody({
                   <li key={linked}>
                     <Link
                       className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 text-xs font-medium transition-colors hover:bg-accent"
-                      href={profileHref(slug, linked)}
+                      href={profileHref(slug, linked, null, days)}
                     >
                       <UserAvatar seed={linked} size={16} />
                       {anonName(linked)}

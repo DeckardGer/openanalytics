@@ -33,6 +33,7 @@ const EXTRAS: Readonly<Record<string, Record<string, unknown>>> = {
   'analytics.visitor_revenue_entries': { visitor: 'v1' },
   // Visitor search and profiles: the profile reads take the identity set the
   // `visitor_identity` read resolved; the filtered search takes a filter set.
+  'analytics.visitor_accounts': { visitors: ['v1'], user_ids: ['user'] },
   'analytics.visitor_identity': { visitor: 'v1' },
   'analytics.visitor_profile': { visitors: ['v1', 'v2'] },
   'analytics.visitor_timeline': { visitors: ['v1'] },

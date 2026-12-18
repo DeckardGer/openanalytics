@@ -191,6 +191,7 @@ describe("acquisitionLabel and profileHref", () => {
   it("carries a user-id search row's identity context, so the profile follows that user", () => {
     const context = "c".repeat(64);
     expect(profileHref("s", "v_1", context)).toBe(`/dashboard/s/visitors/v_1?context=${context}`);
+    expect(profileHref("s", "v_1", context, 7)).toBe(`/dashboard/s/visitors/v_1?context=${context}&days=7`);
     expect(profileHref("s", "v_1", null)).toBe("/dashboard/s/visitors/v_1");
   });
 });

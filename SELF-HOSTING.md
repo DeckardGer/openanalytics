@@ -2341,6 +2341,10 @@ reached, and — for an owner — what they paid. The same reads are on `/v1/rea
 (`POST /v1/read/analytics/visitors/search`, `GET /v1/read/analytics/visitor-profile`)
 and as the MCP tools `visitor_search` and `visitor`.
 
+Select an avatar on the **Live Globe** to open its visitor profile directly.
+The globe uses only the anonymous visitor ID from realtime presence. Profile
+permissions apply when the profile opens.
+
 **Who sees what.** Any member of a site can search and open profiles, as any
 member can open a visitor on the realtime board. Lifetime value, payments,
 subscriptions and the "With revenue" list are the **owner's** only; for anyone
@@ -2385,6 +2389,15 @@ shared, is that ID alone, and carries only the money attributed to the ID
 itself. A user ID or email search can narrow the links to one user, but the
 browser still carries a shared-ID warning. A shared ID is never linked into
 another profile.
+
+**Visitors list.** Each unambiguous account appears once, under its most
+recently active matching visitor ID. Its activity, first and last visit, device
+details and owner-only lifetime value cover the same IDs as the profile (up to
+50). Opening a row keeps the selected number of days. Anonymous and shared IDs
+keep separate browser rows. Searching by ID or filtering by session selects
+matching rows and determines their order. Account totals cover the whole date
+range, while browser rows count only matching sessions. The search API and
+`visitor_search` tool report `is_account` on each row.
 
 **Account** means the profile follows one signed-in user and the requested
 browser ID is unambiguous in the selected range. This applies to imported

@@ -27,6 +27,7 @@ const range = new Set([
   'session_source_tuples',
   'recent_visitors',
   'visitor_trail',
+  'visitor_accounts',
   'visitor_profile',
   'visitor_timeline',
   'sites_all_time',

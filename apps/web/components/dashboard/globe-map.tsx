@@ -6,10 +6,8 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { anonNames } from "@/components/dashboard/anon-identity";
-import {
-  setGlobeVisitor,
-  type GlobeVisitor,
-} from "@/components/dashboard/globe-visitor-store";
+import { useRouter } from "next/navigation";
+import { profileHref } from "@/lib/visitor-profile";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { useRealtime } from "@/hooks/use-realtime";
 import { countryCentroid } from "@/lib/country-centroids";
@@ -34,8 +32,7 @@ import { countryCentroid } from "@/lib/country-centroids";
  *
  * `country` is per-visitor and nothing finer, so a country-level pin is the
  * honest resolution (the `cities` breakdown is an aggregate top-10 with no
- * per-visitor link). Clicking a marker hands the visitor to the floating tab
- * bar, which morphs open with the details.
+ * per-visitor link). Clicking a marker opens that anonymous ID's profile.
  */
 /**
  * The style pass that turns the stock Liberty style into our globe: English
@@ -225,7 +222,6 @@ export function GlobeMap({ slug }: { slug: string }) {
       stopSpin();
       map.remove();
       setMap(null);
-      setGlobeVisitor(null);
     };
   }, []);
 
@@ -242,7 +238,7 @@ export function GlobeMap({ slug }: { slug: string }) {
 /* Live visitors as avatar markers                                     */
 /* ------------------------------------------------------------------ */
 
-type PinnedVisitor = GlobeVisitor & { lngLat: [number, number] };
+type PinnedVisitor = { hash: string; name: string; lngLat: [number, number] };
 
 /**
  * One marker per present visitor, portal-rendered so the avatar stays a React
@@ -260,6 +256,7 @@ function VisitorMarkers({
   map: maplibregl.Map;
   slug: string;
 }) {
+  const router = useRouter();
   const { snapshot } = useRealtime(slug);
 
   const { visitors, unplottable } = React.useMemo(() => {
@@ -286,12 +283,6 @@ function VisitorMarkers({
       pinned.push({
         hash: row.visitor,
         name: names.get(row.visitor) ?? "",
-        country,
-        deviceType: row.device_type ?? "unknown",
-        browser: row.browser,
-        os: row.os,
-        lastSeenMs: Date.parse(row.last_seen_at),
-        online: true,
         lngLat: [
           centroid[0] + radius * Math.cos(angle),
           centroid[1] + radius * Math.sin(angle),
@@ -372,13 +363,13 @@ function VisitorMarkers({
         if (!visitor) return null;
         return createPortal(
           <button
-            aria-label={`View details for ${visitor.name}`}
+            aria-label={`View profile for ${visitor.name}`}
             className="group relative block cursor-pointer rounded-full outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
             onClick={(event) => {
               // The map toggles its spin on plain clicks — an avatar pick
               // should not also pause the planet.
               event.stopPropagation();
-              setGlobeVisitor(visitor);
+              router.push(profileHref(slug, visitor.hash));
             }}
             type="button"
           >

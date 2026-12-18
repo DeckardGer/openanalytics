@@ -206,6 +206,8 @@ function rowsFor(operation: string): Record<string, unknown>[] {
     case 'analytics.visitor_search':
     case 'analytics.visitor_search_filtered':
       return [visitorRow('v_cookie123', ANA), visitorRow('abc123daily', '')]
+    case 'analytics.visitor_accounts':
+      return overrides['analytics.visitor_search'] ?? rowsFor('analytics.visitor_search')
     case 'analytics.recent_visitors':
       return [visitorRow('v_cookie123', ANA), visitorRow('abc123daily', '')]
     case 'analytics.visitor_identity':
@@ -516,6 +518,16 @@ describe('where it is shown', () => {
     const body = (await res.json()) as { identity: Record<string, unknown> }
     expect(body.identity['ambiguous']).toBe(true)
     expect(body.identity).not.toHaveProperty('email')
+  })
+
+  it('withholds an address if the account read no longer confirms the browser', async () => {
+    overrides['analytics.visitor_accounts'] = []
+    const { app } = buildApp()
+    const res = await post(app, dashboard('analytics/visitors/search'), asSession, {})
+    const body = (await res.json()) as { items: Record<string, unknown>[] }
+    expect(body.items[0]).not.toHaveProperty('email')
+    expect(body.items[0]).toMatchObject({ is_account: false })
+    expect(gatewayParams['analytics.visitor_lifetime_revenue']!['keys']).not.toContain(ANA)
   })
 
   it('not on a search row of an id two users signed in on', async () => {
