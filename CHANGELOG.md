@@ -10,6 +10,17 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+**Upgrade notes (minor)** — No migrations and no required configuration.
+This is a minor because the tracker (`oa.js`) changed: on an install that set
+`INGEST_RESPECT_GPC=false` and a site whose tag sets `data-respect-gpc="false"`,
+consenting visitors whose browser sends Global Privacy Control now get the
+first-party visitor cookie in cookie mode, where 0.15.1 kept them cookieless.
+Check that your privacy notice covers it before upgrading. Defaults are
+unchanged. Optional: set `OA_GOOGLE_SEARCH_CONSOLE_CLIENT_ID` and
+`_SECRET` on Coolify or Dokploy to turn on Google Search Console, and rerun a
+DataFast timeline export from its private cache to update imported payment
+sources.
+
 ### Changed
 
 - Dashboard panels omit import and estimate badges for visitor timelines.

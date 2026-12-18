@@ -3755,8 +3755,10 @@ paths:
       description: |
         Public, CDN-cacheable configuration for a tracking key (docs snapshot 02
         §11): site timezone, allowed domains, query redaction rules, feature
-        flags, visitor identity and no-code rules. A request with `Sec-GPC: 1`
-        receives cookieless configuration, with a separate cache validator.
+        flags, visitor identity and no-code rules. By default a request with
+        `Sec-GPC: 1` receives cookieless configuration, with a separate cache
+        validator; a deployment with `INGEST_RESPECT_GPC=false` serves it the
+        site's configured visitor identity.
 
         Cached by `ETag` and carries `config_version`, which a dashboard change
         increments. The tracking key stays write-only: this response contains no

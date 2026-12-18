@@ -428,10 +428,12 @@ const EMPTY_MEANS_OFF = new Set([
   'OA_GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET',
 ])
 
-describe('the Coolify variant has no empty defaults', () => {
-  it('never writes ${VAR:-} except where empty means off', () => {
-    const file = read('infra/selfhost/docker-compose.coolify.yml')
-    const empty = [...file.matchAll(/\$\{([A-Z0-9_]+):-\}/g)]
+describe('the platform variants have no empty defaults', () => {
+  it.each([
+    'infra/selfhost/docker-compose.coolify.yml',
+    'infra/selfhost/dokploy/docker-compose.yml',
+  ])('%s never writes ${VAR:-} except where empty means off', (path) => {
+    const empty = [...read(path).matchAll(/\$\{([A-Z0-9_]+):-\}/g)]
       .map((m) => m[1])
       .filter((name) => !EMPTY_MEANS_OFF.has(name!))
     expect(empty, `these would boot as an empty string: ${empty.join(', ')}`).toEqual([])
