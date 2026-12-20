@@ -38,6 +38,7 @@ import type {
   RealtimeCache,
 } from '@openanalytics/redis'
 import { describe, expect, it } from 'vitest'
+import { createDatacenterStore } from '../../apps/collector/src/datacenters.ts'
 import { crawlerHitFrom } from '../../docs/crawlers/openanalytics-crawlers.ts'
 
 /**
@@ -60,6 +61,10 @@ const IDENTITY_KEY = { keyVersion: 1, secret: 'identity-secret-for-tests-0000' }
 
 /** Documentation addresses and one real published range, for the verifier. */
 const VISITOR_IP = '203.0.113.77'
+const CLOUD_IP = '198.51.100.80'
+const datacenters = {
+  matches: (address: string) => address === CLOUD_IP || address === GENUINE_GPTBOT_IP,
+}
 const OTHER_VISITOR_IP = '198.51.100.23'
 const GPTBOT_RANGE = '132.196.86.0/24'
 const GENUINE_GPTBOT_IP = '132.196.86.17'
@@ -217,6 +222,7 @@ function harness(
     config?: SiteIngestConfig
     exclusions?: IngestExclusions
     ranges?: readonly StoredCrawlerRanges[]
+    datacenters?: CollectorDeps['datacenters']
     geo?: CollectorDeps['geo']
     /** Leave `/v1/server/*` unwired, as a config-only deployment does. */
     withoutServer?: boolean
@@ -250,6 +256,7 @@ function harness(
     policy: POLICY,
     identityKey: IDENTITY_KEY,
     metrics: metrics as Metrics,
+    ...(options.datacenters ? { datacenters: options.datacenters } : {}),
     fallbackLimiter: createFallbackLimiter({ perMinute: 120, maxEntries: 100 }),
     now: () => NOW,
     ...(options.geo ? { geo: options.geo } : {}),
@@ -644,14 +651,15 @@ describe('POST /v1/server/events — cookie-mode identity', () => {
     }).anonymousId
 
   /** The tracker's own batch, posted to the browser route of the same app. */
-  const browser = (h: Harness, event: Record<string, unknown>) =>
+  const browser = (h: Harness, event: Record<string, unknown>, ip = VISITOR_IP, headers = {}) =>
     h.app.request('/v1/events', {
       method: 'POST',
       headers: {
         'content-type': 'text/plain',
         origin: 'https://shop.example.com',
         'user-agent': CHROME,
-        'x-real-ip': VISITOR_IP,
+        'x-real-ip': ip,
+        ...headers,
       },
       body: JSON.stringify({
         schema_version: 1,
@@ -670,6 +678,113 @@ describe('POST /v1/server/events — cookie-mode identity', () => {
         ],
       }),
     })
+
+  it('checks EC2 in a browser batch while counting residential, WARP and overlapping Apple relay traffic', async () => {
+    const store = createDatacenterStore({
+      now: () => NOW.getTime(),
+      load: async () => [
+        { source: 'dc-aws', fetchedAt: NOW, prefixes: ['3.5.140.0/22', '172.224.226.0/24'] },
+        { source: 'dc-aws-exempt', fetchedAt: NOW, prefixes: ['192.0.2.0/24'] },
+        { source: 'dc-apple', fetchedAt: NOW, prefixes: ['172.224.226.0/27'] },
+      ],
+    })
+    await store.refresh()
+    for (const ip of ['3.5.140.1', VISITOR_IP, '104.28.0.1', '172.224.226.1']) {
+      const h = harness({ datacenters: store })
+      h.realtime.addressCount = 1
+      const response = await browser(h, {}, ip)
+      expect(response.status).toBe(202)
+      expect(h.events()).toHaveLength(ip === '3.5.140.1' ? 0 : 1)
+      expect(everythingWritten(h, await response.text())).not.toContain(ip)
+    }
+  })
+
+  it('rejects a stored catch-all even if divided into plausible-looking ranges', async () => {
+    const store = createDatacenterStore({
+      now: () => NOW.getTime(),
+      load: async () => [
+        {
+          source: 'dc-aws',
+          fetchedAt: NOW,
+          prefixes: Array.from({ length: 1024 }, (_, i) => `${i >> 2}.${(i % 4) * 64}.0.0/10`),
+        },
+        { source: 'dc-aws-exempt', fetchedAt: NOW, prefixes: ['192.0.2.0/24'] },
+        { source: 'dc-apple', fetchedAt: NOW, prefixes: ['172.224.226.0/27'] },
+      ],
+    })
+    await store.refresh()
+    expect(store.matches(VISITOR_IP)).toBeNull()
+  })
+
+  it('counts an install-wide disable once while continuing to accept traffic', async () => {
+    const metrics = createRecordingMetrics()
+    const store = createDatacenterStore({
+      metrics,
+      now: () => NOW.getTime(),
+      load: async () => [{ source: 'dc-disabled', fetchedAt: NOW, prefixes: [] }],
+    })
+    await store.refresh()
+    const h = harness({ datacenters: store })
+    await browser(h, {}, CLOUD_IP)
+    await browser(h, {}, CLOUD_IP)
+    expect(h.metrics.countOf('collector_datacenter_ranges_degraded')).toBe(0)
+    expect(metrics.countOf('collector_datacenter_disabled')).toBe(1)
+  })
+
+  it('silently filters a cloud browser before enqueue or presence and counts only the drop', async () => {
+    const h = harness({ datacenters })
+    h.realtime.addressCount = 1
+    const response = await browser(h, {}, CLOUD_IP)
+    expect(response.status).toBe(202)
+    const body = await response.text()
+    expect(JSON.parse(body)).toEqual({ accepted: 0, duplicate: 0 })
+    expect(h.queue.batches).toHaveLength(0)
+    expect(h.realtime.touches).toHaveLength(0)
+    expect(h.metrics.countOf('collector_datacenter_filtered')).toBe(1)
+    expect(everythingWritten(h, body)).not.toContain(CLOUD_IP)
+  })
+
+  it('keeps filtered browsers out of realtime presence', async () => {
+    const h = harness({ datacenters })
+    h.realtime.addressCount = 1
+    const response = await h.post(
+      '/v1/realtime/heartbeat',
+      {
+        schema_version: 1,
+        tracking_key: TRACKING_KEY,
+        sent_at: NOW.toISOString(),
+        context: { sdk: 'web', sdk_version: '2.0.0' },
+      },
+      { origin: 'https://shop.example.com', 'user-agent': CHROME, 'x-real-ip': CLOUD_IP },
+    )
+    expect(response.status).toBe(204)
+    expect(h.realtime.touches).toHaveLength(0)
+    expect(h.metrics.countOf('collector_datacenter_filtered')).toBe(1)
+  })
+
+  it('uses the address vouched for by a first-party proxy', async () => {
+    const h = harness({ datacenters })
+    h.realtime.addressCount = 1
+    const response = await browser(h, {}, CLOUD_IP, {
+      'x-oa-client-ip': VISITOR_IP,
+      'x-oa-proxy-key': PROXY_ONLY_KEY,
+    })
+    expect(response.status).toBe(202)
+    expect(h.events()).toHaveLength(1)
+  })
+
+  it('counts cloud browsers when disabled and fails open when no data is loaded', async () => {
+    for (const enabled of [true, false]) {
+      const h = harness({
+        settings: { ...DEFAULT_TRACKER_SETTINGS, filterDatacenters: enabled },
+        datacenters: enabled ? { matches: () => null } : datacenters,
+      })
+      h.realtime.addressCount = 1
+      await browser(h, {}, CLOUD_IP)
+      expect(h.events()).toHaveLength(1)
+      expect(h.metrics.countOf('collector_datacenter_ranges_degraded')).toBe(Number(enabled))
+    }
+  })
 
   it('resolves a forwarded cookie token to the stored visitor of its browser events', async () => {
     const h = harness({ settings: COOKIE })
@@ -800,6 +915,27 @@ describe('POST /v1/server/events — idempotency', () => {
 })
 
 describe('POST /v1/server/events — bots, exclusions and limits', () => {
+  it('checks only each forwarded visitor address, never the cloud sender, and preserves UA precedence', async () => {
+    const h = harness({ datacenters })
+    const response = await h.post(
+      '/v1/server/events',
+      {
+        events: [
+          pageView(),
+          pageView({ event_id: 'no-address', ip: undefined }),
+          pageView({ event_id: 'hosting', ip: CLOUD_IP, user_agent: undefined }),
+          pageView({ event_id: 'bot', ip: CLOUD_IP, user_agent: GPTBOT }),
+        ],
+      },
+      { 'x-real-ip': CLOUD_IP },
+    )
+    expect(await response.json()).toEqual({ accepted: 2, duplicate: 0, bot: 2 })
+    expect(h.events()).toHaveLength(2)
+    expect(h.metrics.countOf('collector_datacenter_filtered')).toBe(1)
+    expect(h.realtime.bots.map((b) => b.signature)).toEqual(['datacenter', 'gptbot'])
+    expect(everythingWritten(h, '')).not.toContain(CLOUD_IP)
+  })
+
   it('drops an event whose forwarded user agent is a crawler, and says so', async () => {
     const h = harness()
     const response = await h.post('/v1/server/events', {
@@ -927,8 +1063,8 @@ describe('POST /v1/server/crawler-hits', () => {
     expect(h.queue.batches).toHaveLength(0)
   })
 
-  it('classifies, verifies and queues a hit from a documented crawler', async () => {
-    const h = harness()
+  it('classifies, verifies and queues a hit even inside a hosting network', async () => {
+    const h = harness({ datacenters })
     const response = await h.post('/v1/server/crawler-hits', { hits: [hit()] })
     expect(response.status).toBe(202)
     expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, ignored: 0 })

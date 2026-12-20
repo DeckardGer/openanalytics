@@ -534,6 +534,12 @@ it for you. The attribution is a licence condition rather than a courtesy: keep
 **IP Geolocation by DB-IP (https://db-ip.com)** wherever the data is shown. It
 is in this repository's README for the same reason.
 
+[IP to ASN Lite by DB-IP](https://db-ip.com/db/download/ip-to-asn-lite)
+also uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The worker converts selected hosting networks to CIDRs for
+[data-centre filtering](#data-centre-filtering). Keep the DB-IP attribution
+and link when displaying results.
+
 MaxMind's GeoLite2-City.mmdb works equally well if you already have one — the
 schemas are interchangeable, so drop it in the same directory and point
 `GEOIP_DB_PATH` at it. Nothing here fetches it: it needs a MaxMind account and
@@ -1649,8 +1655,8 @@ events. (An `ingest:write` key vouches too.) The proxy sends the key and the
 address only with the event batch and the heartbeat, talks only to the
 collector's https origin with its certificate verified, and never follows a
 redirect. The collector uses the forwarded
-address for geo, the rate limits, the cookieless visitor hash and the IP
-exclusions only when that key is live, unexpired and belongs to the site the
+address for geo, rate limits, the cookieless visitor hash, IP exclusions
+and data-centre filtering only when that key is live, unexpired and belongs to the site the
 tracking key resolved to, and the address is one bare IP — no port, brackets
 or zone id. It then uses the address in one canonical spelling (IPv4 for an
 IPv4-mapped IPv6 address), so two hops that spell one visitor differently still
@@ -2458,6 +2464,99 @@ and the worker; that also allows plain `http`.
 Slack is not a channel yet; a Slack incoming webhook can sit behind a small
 bridge that reposts the `text` field.
 
+### Data-centre filtering
+
+**Settings → General → Exclusions → Filter data-centre traffic** is on for
+every site from 0.20.0, including sites created before the upgrade. An owner
+or admin can turn it off without changing the four exclusion lists. The
+collector picks up the change on its next site configuration refresh.
+**A B2B site can lose many real employee visits.** The filter also drops
+traffic that exits through a listed cloud range from commercial VPNs,
+corporate secure gateways such as Palo Alto Prisma Access, remote browser
+isolation services such as Menlo, and cloud desktops such as AppStream or
+Citrix on cloud infrastructure. WorkSpaces gateways are exempt. Turn the
+switch off for that site to count these visitors.
+
+The collector checks browser events and heartbeats after rate limiting and
+user-agent checks, before queueing or updating live presence. It uses the same
+visitor address as IP exclusions. [Check the proxy headers](#putting-your-own-proxy-in-front)
+and the key on any first-party proxy. A cloud proxy presenting its own address
+can cause all its visitors to be filtered. On `POST /v1/server/events` only
+the individual event's forwarded `ip` is eligible. An event without one skips
+this check. The response includes filtered events in `bot`.
+`POST /v1/server/crawler-hits` keeps its own verification path. No visitor
+address or ASN goes into storage, logs, metrics or responses.
+
+**Sources and attribution.** The worker downloads these public network
+directories directly from their publishers under their respective terms.
+OpenAnalytics distributes no copy of the feeds. No licence key, local GeoIP
+installation or extra volume is needed.
+
+- [Amazon Web Services](https://ip-ranges.amazonaws.com/ip-ranges.json)
+  supplies EC2 ranges. CloudFront, CloudFront origin-facing and WorkSpaces
+  gateway ranges take precedence as exceptions where service tags overlap.
+- [Google Cloud](https://www.gstatic.com/ipranges/cloud.json) supplies
+  regional customer ranges. Global ranges and Google's general network
+  stay out of the filter.
+- [Oracle Cloud](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json)
+  supplies OCI-only ranges. OSN and Object Storage are excluded.
+- [DigitalOcean](https://www.digitalocean.com/geo/google.csv),
+  [Linode / Akamai Cloud](https://geoip.linode.com/) and
+  [Vultr](https://geofeed.constant.com/?csv) publish geofeeds. The worker
+  reads only the network column.
+- [IP to ASN Lite by DB-IP](https://db-ip.com/db/download/ip-to-asn-lite)
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) supplies the
+  monthly address intervals. The worker streams the compressed CSV and
+  converts only these hosting ASNs to exact prefixes: Hetzner (24940, 213230),
+  OVH (16276), Scaleway (12876), Contabo (51167, 141995), Alibaba (45102),
+  Tencent (132203), Leaseweb (60781, 16265), Hostinger (47583) and M247 (9009).
+- [Apple](https://mask-api.icloud.com/egress-ip-ranges.csv) supplies iCloud
+  Private Relay exits. They override hosting matches. The worker groups
+  small exits into IPv4 /24 and IPv6 /40 exceptions to keep the list compact.
+
+Any exemption overrides every hosting match. Mixed networks, CDNs and
+corporate gateway providers are never included by ASN. A service such as
+Cloudflare WARP can still be counted. Azure is omitted because its Service
+Tags download URL changes weekly. Other hosting providers and residential
+proxies can also pass through.
+
+**Worker network access.** With an active site using the filter the worker
+checks for due sources at startup and downloads each daily by anonymous
+HTTPS GET. Allow outbound HTTPS to `ip-ranges.amazonaws.com`, `www.gstatic.com`,
+`docs.oracle.com`, `geoip.linode.com`, `geofeed.constant.com`,
+`www.digitalocean.com`, `mask-api.icloud.com` and `download.db-ip.com`.
+No visitor or site information is sent. Set
+`DATACENTER_RANGE_REFRESH_ENABLED=false` in `env/worker.env` or the platform
+environment and restart all workers to stop downloads and filtering. The
+worker records the install setting in Postgres (`dc-disabled`). The dashboard
+then shows filtering as unavailable and keeps each site's preference.
+AI crawler refresh and server-ingest keys remain independent.
+
+Each source has its own download time in Postgres (`crawler_ip_ranges`,
+keys prefixed with `dc-`). The worker writes AWS hosting and exemptions in
+one transaction. A failed download keeps that source's previous copy.
+Retries start after five minutes and double up to an hour. Successful
+sources keep their daily schedule.
+
+A hosting source expires seven days after its last successful download.
+The collector continues using other fresh hosting sources. **If either
+Apple or AWS exemptions are missing or seven days old, all visits pass this
+check.** Either list can overlap any hosting provider, so continuing could
+drop real visitors. On traffic the collector checks timestamps every five
+minutes, or every 30 seconds without a usable set, and reloads only changed
+arrays. Expiry also applies during database outages. Past visits are never
+rechecked.
+
+`worker_datacenter_range_fetch{source,status}` reports each download.
+`collector_datacenter_source_degraded{source}` counts refresh checks with
+a missing, invalid or expired source. `collector_datacenter_disabled`
+counts entry into the disabled state once per collector.
+`collector_datacenter_filtered{endpoint}` counts dropped events and
+heartbeats. `collector_datacenter_ranges_degraded{endpoint}` counts units
+that skipped the check because fresh data was unavailable. The aggregate
+bot counter uses `datacenter`. The shared user-agent ruleset stays at v3
+because its signatures and verdicts are unchanged.
+
 ### Server-side events and AI crawlers
 
 Two authenticated routes on the **collector** take data from a site's own
@@ -2485,7 +2584,7 @@ vouches for a first-party proxy and is refused here with `403`
 routes let the caller forward a visitor's address and user agent.
 
 **The forwarded address is never stored or logged.** On the events route it is
-used in memory for the country, the site's IP exclusions and the anonymous
+used in memory for the country, IP exclusions, data-centre filtering and the anonymous
 visitor hash, exactly as the visitor's own address is on the browser route. On
 the crawler route it is compared with the vendor's published ranges and only
 the verdict (`verified`, `unverified`, `unknown`) is kept. Neither route puts
@@ -2531,7 +2630,7 @@ The hosts are `openai.com`, `claude.com`, `www.perplexity.ai`,
 `amzndevresources.com`, `mistral.ai`, `duckduckgo.com` and
 `index.commoncrawl.org`; allow outbound HTTPS to them from the worker if your
 network restricts egress. With no ingest key on the install it fetches
-nothing. The first fetch starts within a minute of the install's first server
+no AI crawler ranges. The first fetch starts within a minute of the install's first server
 ingest key and reaches the collector within half a minute of finishing; a hit
 received before then is recorded `unknown`, and stays so, because its address
 was never kept to judge it again. A list that cannot be refreshed keeps serving for a week and then

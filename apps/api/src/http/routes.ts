@@ -1627,6 +1627,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
    */
   const ingestSettingsJson = (
     result: {
+      datacenterRefreshEnabled: boolean
       settings: SiteTrackerSettings
       exclusions: IngestExclusions
       configVersion: number
@@ -1642,6 +1643,8 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
     visitor_identity: result.settings.visitorIdentity,
     attributed_revenue: result.settings.attributedRevenue,
     customer_emails: result.settings.customerEmails,
+    filter_datacenters: result.settings.filterDatacenters,
+    datacenter_refresh_enabled: result.datacenterRefreshEnabled,
     exclusions: {
       ip_ranges: [...result.exclusions.ipRanges],
       paths: [...result.exclusions.paths],

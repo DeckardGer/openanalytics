@@ -639,6 +639,12 @@ const serviceSchemas = {
       .default('true')
       .transform((value) => value === 'true'),
 
+    // Independent of AI crawler verification and server-ingest credentials.
+    DATACENTER_RANGE_REFRESH_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+
     /**
      * Alerts (migration 0057): the operator's kill switch for the evaluator,
      * the delivery drain and the Telegram connect poller. Sites still choose

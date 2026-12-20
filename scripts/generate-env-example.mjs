@@ -176,6 +176,8 @@ const HINTS = {
     "`true` lets an alert webhook reach private, loopback and link-local addresses and use plain http — for receivers on your own LAN. Set it on the api and the worker. Only the literals 'true' and 'false' are accepted.",
   ALERTS_TELEGRAM_BOT_TOKEN:
     'The alerts bot’s token from @BotFather, for an install that does not store one in Account → Deployment. A stored token wins over it, and a stored token that cannot be decrypted is never replaced by it. Set it on the api and the worker.',
+  DATACENTER_RANGE_REFRESH_ENABLED:
+    '`false` disables data-centre filtering and stops hosting and relay range downloads. Set on every worker.',
   CRAWLER_RANGE_REFRESH_ENABLED:
     "`false` stops the daily fetch of AI vendors' published address ranges; crawler hits are then recorded `unknown`. Only the literals 'true' and 'false' are accepted.",
   SMTP_PASS: 'Worker only — the api refuses to start if it is given this.',
@@ -459,6 +461,11 @@ const SECTIONS = [
       'a crawler hit verified or unverified.',
     ],
     keys: ['CRAWLER_RANGE_REFRESH_ENABLED'],
+  },
+  {
+    title: 'Data-centre filtering (worker)',
+    blurb: ['The worker fetches public ranges only for installs with an enabled site.'],
+    keys: ['DATACENTER_RANGE_REFRESH_ENABLED'],
   },
   {
     title: 'AI assistant (optional)',

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { Switch } from "@/components/ui/switch";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import {
   ExclusionsForm,
@@ -126,11 +127,11 @@ function IngestEditor({
     setConfirmed(next);
   });
 
-  const write = useAction(async (exclusions: ExclusionLists) => {
+  const write = useAction(async (patch: { exclusions: ExclusionLists } | { filter_datacenters: boolean }) => {
     if (!settings) return;
     const next = LIVE_API
-      ? await ingestSettings.update(siteId, { exclusions })
-      : { ...settings, exclusions };
+      ? await ingestSettings.update(siteId, patch)
+      : { ...settings, ...patch };
     setConfirmed(next);
   });
 
@@ -187,14 +188,45 @@ function IngestEditor({
           {resource.status === "error" ? (
             <ApiErrorPanel error={resource.error} onRetry={resource.retry} />
           ) : settings ? (
-            <ExclusionsForm
-              busy={busy}
-              canEdit
-              countryActive={settings.exclusions_country_active}
-              error={write.error}
-              exclusions={settings.exclusions}
-              onChange={(next) => write.run(next)}
-            />
+            <>
+              <div className="flex items-start justify-between gap-4 border-b px-5 py-3">
+                <div>
+                  <p className="text-sm">Filter data-centre traffic</p>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    {settings.datacenter_refresh_enabled ? (
+                      <>
+                        Exclude visits from known hosting networks. This can hide many real employees
+                        on B2B sites. Turn this off to count people using commercial VPNs, corporate
+                        secure gateways like Palo Alto Prisma Access, remote browser isolation services
+                        like Menlo, or cloud desktops like AppStream or Citrix when they connect
+                        through those networks.
+                        WorkSpaces gateways are exempt. Network data by{" "}
+                        <a className="underline" href="https://db-ip.com">DB-IP</a>.
+                      </>
+                    ) : (
+                      "Filtering is unavailable on this install because range downloads are disabled."
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  aria-label="Filter data-centre traffic"
+                  checked={settings.datacenter_refresh_enabled && settings.filter_datacenters}
+                  className="mt-0.5"
+                  disabled={busy || !settings.datacenter_refresh_enabled}
+                  onCheckedChange={(filter_datacenters: boolean) =>
+                    write.run({ filter_datacenters })
+                  }
+                />
+              </div>
+              <ExclusionsForm
+                busy={busy}
+                canEdit
+                countryActive={settings.exclusions_country_active}
+                error={write.error}
+                exclusions={settings.exclusions}
+                onChange={(exclusions) => write.run({ exclusions })}
+              />
+            </>
           ) : null}
         </SkeletonReveal>
       </SettingsPanel>

@@ -46,6 +46,10 @@ export const COLLECTOR_METRICS = {
    * never by user agent — a bot-filtered heartbeat and a bot-filtered batch are
    * different failures and both are silent to the caller (ADR-0035, D9). */
   botFiltered: 'collector_bot_filtered',
+  datacenterDisabled: 'collector_datacenter_disabled',
+  datacenterSourceDegraded: 'collector_datacenter_source_degraded',
+  datacenterFiltered: 'collector_datacenter_filtered',
+  datacenterRangesDegraded: 'collector_datacenter_ranges_degraded',
 
   /** Request carried `Sec-GPC: 1`; dropped silently server-side (G-008,
    * ADR-0057 D5). Labelled by `endpoint` like the bot counter — the client-side

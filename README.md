@@ -163,6 +163,9 @@ The base product, inherited from upstream:
 
 > IP Geolocation by DB-IP — [https://db-ip.com](https://db-ip.com) — used under
 > [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+> The data-centre filter converts selected hosting ranges from
+> [IP to ASN Lite by DB-IP](https://db-ip.com/db/download/ip-to-asn-lite)
+> to CIDRs under the same licence.
 
 ## The tracker
 

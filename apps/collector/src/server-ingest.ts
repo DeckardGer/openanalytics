@@ -27,6 +27,7 @@ import {
 } from '@openanalytics/domain'
 import type { EnqueueInput, ExcludedEnqueueInput } from '@openanalytics/redis'
 import { Hono, type Context } from 'hono'
+import { isDatacenter } from './datacenters.ts'
 import { readIngestBody } from './body.ts'
 import { hashAddress } from './client-identity.ts'
 import type { CollectorDeps } from './deps.ts'
@@ -387,7 +388,11 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
         address,
         geo,
         userAgent,
-        bot: bot !== null && bot.bot ? bot : null,
+        signature: bot?.bot
+          ? (bot.signature ?? 'unknown')
+          : isDatacenter(deps, settings.filterDatacenters, address, 'server_events', 1)
+            ? 'datacenter'
+            : null,
         exclusion,
         time: times[index] as (typeof times)[number],
         eventId: storedIdFor(config.siteId, event.event_id),
@@ -407,19 +412,21 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
     // Bots first, as on the browser route: a crawler from an excluded range is
     // still counted as a crawler. They are dropped here, before the queue, and
     // never reach a dedup record: an automated request is not an event.
-    const bots = units.filter((unit) => unit.bot !== null)
+    const bots = units.filter((unit) => unit.signature !== null)
     for (const unit of bots) {
-      const signature = unit.bot?.signature ?? 'unknown'
-      deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
-        site_id: config.siteId,
-        endpoint: 'server_events',
-        signature,
-      })
+      const signature = unit.signature ?? 'unknown'
+      if (signature !== 'datacenter') {
+        deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
+          site_id: config.siteId,
+          endpoint: 'server_events',
+          signature,
+        })
+      }
       void deps.realtime
         .countBot({ siteId: config.siteId, signature, at: acceptedAt, cost: 1 })
         .catch(() => undefined)
     }
-    const kept = units.filter((unit) => unit.bot === null)
+    const kept = units.filter((unit) => unit.signature === null)
 
     countExclusions(deps, {
       siteId: config.siteId,
