@@ -8,7 +8,7 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.20.0] - 2026-12-20
 
 **Upgrade notes for 0.20.0 (minor).** Apply Postgres migration 0070 before
 updating the services. The normal upgrade runs it. Data-centre filtering turns
