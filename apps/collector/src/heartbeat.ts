@@ -92,6 +92,7 @@ export function createHeartbeatRoutes(deps: CollectorDeps, limiter: IngestLimite
       // Same geo and UA sources as the historical path (ADR-0024), so a visitor
       // kept alive by heartbeats alone still carries every snapshot breakdown.
       await deps.realtime.touchVisitor({
+        refreshOnly: true,
         siteId: gate.config.siteId,
         visitorId: visitor.anonymousId,
         at: gate.acceptedAt,

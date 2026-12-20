@@ -100,6 +100,13 @@ describe("the tracking features panel", () => {
     expect(world.updates).toEqual([]);
   });
 
+  it("shows the UTC filtered signal count even when zero", async () => {
+    world.stored = { ...mockIngestSettings(), datacenter_filtered_today: 0 };
+    const host = mount(createElement(IngestSettingsPanels, { site: site("admin"), revealed: true }));
+    await settle();
+    expect(host.textContent).toContain("Filtered today (UTC) · 0 events and heartbeats");
+  });
+
   it("saves the data-centre switch without replacing the exclusion lists", async () => {
     const host = mount(createElement(IngestSettingsPanels, { site: site("admin"), revealed: true }));
     await settle();

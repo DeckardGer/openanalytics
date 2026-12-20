@@ -83,6 +83,16 @@ describe("idKindNote", () => {
 });
 
 describe("sessionSummary", () => {
+  it("keeps goals without pageviews out of the session count", () => {
+    expect(sessionSummary({
+      session_id: "event",
+      started_at: "2026-07-23T14:00:00.000Z",
+      ended_at: "2026-07-23T14:00:00.000Z",
+      pageviews: 0,
+      entries: [{ type: "custom_event" }] as never,
+    })).toBe("1 event");
+  });
+
   it("counts pages and events and says how long the session lasted", () => {
     expect(
       sessionSummary({

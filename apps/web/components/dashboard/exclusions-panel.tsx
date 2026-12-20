@@ -207,6 +207,11 @@ function IngestEditor({
                       "Filtering is unavailable on this install because range downloads are disabled."
                     )}
                   </p>
+                  {settings.datacenter_filtered_today != null && (
+                    <p className="mt-1 text-xs tabular-nums">
+                      Filtered today (UTC) · {settings.datacenter_filtered_today.toLocaleString()} events and heartbeats
+                    </p>
+                  )}
                 </div>
                 <Switch
                   aria-label="Filter data-centre traffic"

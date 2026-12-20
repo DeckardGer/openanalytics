@@ -695,7 +695,20 @@ describeIfValkey('M5 collector against a live Valkey', () => {
     expect(await client.zrange(`${keyPrefix}rt_visitors:${siteId}`, 0, -1)).toEqual([ids[0]])
   })
 
-  it('writes the same presence metadata for a heartbeat carrying a page', async () => {
+  it.each(['heartbeat', 'custom_event'])('cannot open presence with a lone %s', async (type) => {
+    const response =
+      type === 'heartbeat'
+        ? await post(
+            '/v1/realtime/heartbeat',
+            heartbeatOf({ page: { url: 'https://shop.example.com/checkout' } }),
+          )
+        : await post('/v1/events', batchOf([pageView({ type, name: 'saved' })]))
+    expect(response.status).toBe(type === 'heartbeat' ? 204 : 202)
+    expect(await client.zcard(`${keyPrefix}rt_visitors:${siteId}`)).toBe(0)
+  })
+
+  it('refreshes a pageview’s presence metadata for a heartbeat carrying a page', async () => {
+    await post('/v1/events', batchOf([pageView()]))
     await post(
       '/v1/realtime/heartbeat',
       heartbeatOf({ page: { url: 'https://shop.example.com/checkout' } }),

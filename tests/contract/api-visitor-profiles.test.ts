@@ -1018,7 +1018,8 @@ describe('order and checkout references never reach a reader', () => {
     expect(text).not.toContain(checkoutRef)
     expect(text).not.toContain(CHECKOUT_REF)
     const body = JSON.parse(text) as Profile
-    const entries = body.sessions[0]!.entries
+    expect(body.sessions).toEqual([])
+    const entries = body.event_groups![0]!.entries
     expect(entries.map((entry) => entry.label)).toEqual([
       'Converted: purchase',
       'Started a checkout',

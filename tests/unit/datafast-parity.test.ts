@@ -63,6 +63,24 @@ it('compares private profile activity with actual history, flags extra browsers 
       ['signup'],
     )
     expect(input.end).toBe(end)
+    const laterGoal = {
+      timestamp: new Date(start + 3600000).toISOString(),
+      type: 'custom',
+      name: 'later',
+    }
+    const activity = {
+      ...profile.activity,
+      visitCount: undefined,
+      completedGoals: [...profile.activity.completedGoals, laterGoal],
+    }
+    writeFileSync(join(dir, digest + '.profile.json'), JSON.stringify({ ...profile, activity }))
+    const inferred = await readProfiles(
+      dir,
+      { from: '2024-01-01', zone: 'UTC', cutover: '2024-01-02' },
+      ['signup'],
+    )
+    expect(inferred.profiles[0]?.sessions).toBe(2)
+    writeFileSync(join(dir, digest + '.profile.json'), JSON.stringify(profile))
     const live = 'v_' + 'a'.repeat(64)
     const session = reconstruct(row, 'site', 'run', key).sessions[0]!
     const actual = {

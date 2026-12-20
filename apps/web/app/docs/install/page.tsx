@@ -36,9 +36,9 @@ export default function InstallOverviewPage() {
               consent it waits briefly for site configuration.
             </span>,
             <span key="spa">
-              Single-page apps need the tag once: the tracker follows
-              client-side navigation itself and counts route changes as
-              pageviews.
+              Install the tag once in a single-page app. A pathname change
+              counts as a pageview, including back and forward navigation.
+              Query and fragment changes alone do not count.
             </span>,
           ]}
         />

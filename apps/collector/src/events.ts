@@ -408,23 +408,15 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
     // Realtime lives in its own failure boundary (§7.2): the historical event is
     // accepted and must stay accepted whatever happens here.
     //
-    // **Every accepted batch refreshes presence** (ADR-0035, D6), not only one
-    // that carries a page view. A custom event, a conversion, an interaction or
-    // a web vital used to refresh nothing at all, so a visitor clicking through
-    // a single-page checkout for four minutes was, to presence, somebody who
-    // left after their first pageview. Umami reads its whole event table for
-    // exactly this reason; page-view-only was the unusual shape, not this.
+    // Only a pageview opens presence. Other accepted signals can keep a
+    // visitor online, for example during a long single-page checkout.
     //
     // An excluded event is invisible here: presence and the feed are built from
     // the counted events alone, and a batch with none touches nothing.
     const countedIndexes = batch.events.flatMap((_, index) => (excluded(index) ? [] : [index]))
     if (countedIndexes.length === 0) return c.json({ accepted, duplicate }, 202)
     try {
-      // The *feed* stays page-view-only, which is ADR-0024 D3's rule and not
-      // this ADR's to revisit: custom events on a live feed would need a
-      // billing-class-aware decision nobody has asked for. So a batch with no
-      // page view refreshes presence and writes no feed entry — the shape the
-      // heartbeat path has always had.
+      // The feed stays pageview-only (ADR-0024 D3).
       const counted = lastPageViewOf({
         ...batch,
         events: countedIndexes.map((index) => batch.events[index] as ClientEvent),
@@ -475,6 +467,7 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
           ? null
           : presencePageFrom(lastPageView.event.page, settings.redactQueryKeys)
       await deps.realtime.touchVisitor({
+        refreshOnly: lastPageView === null,
         siteId: config.siteId,
         visitorId: visitor.anonymousId,
         at: acceptedAt,

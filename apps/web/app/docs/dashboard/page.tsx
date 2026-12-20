@@ -37,14 +37,14 @@ export default function DashboardDocsPage() {
               "Visitors",
               "Distinct visitor IDs with a pageview in the range. Cookieless IDs rotate daily. A consenting browser in cookie mode can count once across several days.",
             ],
-            ["Pageviews", "Every page load and client-side route change."],
+            ["Pageviews", "Every page load and client-side pathname change. Query and fragment edits alone add no pageviews."],
             [
               "Bounce rate",
-              "The share of sessions with a single interaction, rebuilt server-side from the 30-minute session rule.",
+              "The share of visits without engagement. A visit requires a pageview. By default, a second view, ten active seconds, a custom event or a conversion makes a visit engaged.",
             ],
             [
               "Average visit",
-              "Mean session duration, from engagement time rather than raw tab-open time.",
+              "Mean time from the first to the last recorded activity in visits with a pageview.",
             ],
           ]}
         />

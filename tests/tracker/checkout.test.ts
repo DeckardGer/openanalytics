@@ -221,3 +221,15 @@ describe('the success page: what a site can refuse, and what never leaves', () =
     harness.stop()
   })
 })
+
+it('recognises a checkout added on the same path without recording a second page', () => {
+  const h = createHarness({ config: { attributedRevenue: true } })
+  try {
+    window.history.replaceState(null, '', `?checkout_id=${CHECKOUT_ID}`)
+    h.runTimers()
+    expect(linking(h, 'oa:purchase')).toHaveLength(1)
+    expect(h.eventsOfType('page_view')).toHaveLength(1)
+  } finally {
+    h.stop()
+  }
+})

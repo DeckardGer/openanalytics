@@ -25,7 +25,7 @@ export default function RealtimeDocsPage() {
       <DocSection title="How presence works">
         <DocList
           items={[
-            "The tracker sends a small heartbeat every 15 seconds by default while a tab is visible. Presence is built from heartbeats, so someone reading quietly still counts as online.",
+            "A pageview starts live presence. While the tab is visible, the tracker sends a heartbeat every 15 seconds by default to keep a reader online. After five minutes without a signal, a new pageview is needed to appear again.",
             "Settings › General › Tracking features can slow the heartbeat to 30 or 60 seconds, or switch it off. Off, a visitor counts as online for five minutes after their last pageview or event, whether they stayed or left.",
             "A hidden tab stops heartbeating and the visitor ages out of the view within minutes; realtime state lives about five minutes and is never stored historically.",
             "A visitor can be present without a feed entry: the feed lists pageviews, and someone who arrived before your window opened has heartbeats but no fresh pageview. The Online count includes them; that is the ordinary case, not a bug.",

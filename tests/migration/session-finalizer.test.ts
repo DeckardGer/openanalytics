@@ -468,6 +468,14 @@ describeIfClickHouse('session finalizer behaviour', () => {
         sessionHint: 'h-1',
         userId: accountA,
       },
+      // A still has a visit of its own after B takes the anonymous view.
+      {
+        type: 'page_view',
+        occurredMs: noon + 11 * 60_000,
+        anonymousId: anon,
+        sessionHint: 'h-1',
+        userId: accountA,
+      },
     ])
     await finalizeSite(deps, site)
     expect(
@@ -750,6 +758,14 @@ describeIfClickHouse('session finalizer behaviour', () => {
       { type: 'page_view', occurredMs: hourMs + 2 * 60_000, anonymousId: 'b0', sessionHint: 'k0' },
       { type: 'page_view', occurredMs: hourMs + 4 * 60_000, anonymousId: 'b0', sessionHint: 'k0' },
       { type: 'page_view', occurredMs: hourMs + 22 * 60_000, anonymousId: 'b1', sessionHint: 'k1' },
+      // No views in this quarter. It must not look like a permanent gap.
+      {
+        type: 'engagement',
+        occurredMs: hourMs + 32 * 60_000,
+        anonymousId: 'ghost',
+        sessionHint: 'k3',
+        activeMs: 12000,
+      },
       { type: 'page_view', occurredMs: hourMs + 51 * 60_000, anonymousId: 'b2', sessionHint: 'k2' },
     ])
     const now = { ms: hourMs + LATENESS_MS + INACTIVITY_MS + 60 * 60_000 }

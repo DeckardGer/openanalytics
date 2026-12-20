@@ -63,7 +63,8 @@ const IDENTITY_KEY = { keyVersion: 1, secret: 'identity-secret-for-tests-0000' }
 const VISITOR_IP = '203.0.113.77'
 const CLOUD_IP = '198.51.100.80'
 const datacenters = {
-  matches: (address: string) => address === CLOUD_IP || address === GENUINE_GPTBOT_IP,
+  matches: (address: string): string | false =>
+    address === CLOUD_IP || address === GENUINE_GPTBOT_IP ? 'dbip' : false,
 }
 const OTHER_VISITOR_IP = '198.51.100.23'
 const GPTBOT_RANGE = '132.196.86.0/24'
@@ -332,6 +333,16 @@ const pageView = (overrides: Record<string, unknown> = {}) => ({
   ip: VISITOR_IP,
   ...overrides,
 })
+
+function expectDatacenterDrop(h: Harness, endpoint: string) {
+  const name = 'collector_datacenter_filtered'
+  const labels = { site_id: 'site-1', endpoint, source: 'dbip' }
+  expect(h.metrics.countOf(name)).toBe(1)
+  expect(h.metrics.recorded).toContainEqual(expect.objectContaining({ name, labels }))
+  expect(h.logs.map((line) => JSON.parse(line))).toContainEqual(
+    expect.objectContaining({ msg: name, ...labels, count: 1 }),
+  )
+}
 
 /** Everything that left the process, as one string to search. */
 function everythingWritten(h: Harness, responseBody: string): string {
@@ -740,7 +751,7 @@ describe('POST /v1/server/events — cookie-mode identity', () => {
     expect(JSON.parse(body)).toEqual({ accepted: 0, duplicate: 0 })
     expect(h.queue.batches).toHaveLength(0)
     expect(h.realtime.touches).toHaveLength(0)
-    expect(h.metrics.countOf('collector_datacenter_filtered')).toBe(1)
+    expectDatacenterDrop(h, 'events')
     expect(everythingWritten(h, body)).not.toContain(CLOUD_IP)
   })
 
@@ -759,7 +770,7 @@ describe('POST /v1/server/events — cookie-mode identity', () => {
     )
     expect(response.status).toBe(204)
     expect(h.realtime.touches).toHaveLength(0)
-    expect(h.metrics.countOf('collector_datacenter_filtered')).toBe(1)
+    expectDatacenterDrop(h, 'heartbeat')
   })
 
   it('uses the address vouched for by a first-party proxy', async () => {
@@ -931,7 +942,7 @@ describe('POST /v1/server/events — bots, exclusions and limits', () => {
     )
     expect(await response.json()).toEqual({ accepted: 2, duplicate: 0, bot: 2 })
     expect(h.events()).toHaveLength(2)
-    expect(h.metrics.countOf('collector_datacenter_filtered')).toBe(1)
+    expectDatacenterDrop(h, 'server_events')
     expect(h.realtime.bots.map((b) => b.signature)).toEqual(['datacenter', 'gptbot'])
     expect(everythingWritten(h, '')).not.toContain(CLOUD_IP)
   })

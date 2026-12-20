@@ -8,6 +8,36 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+**Upgrade notes for 0.21.0 (minor).** The tracker changed. On manual deploys,
+stop the worker before applying ClickHouse migration 0041, then start the
+updated services and recreate `tracker-build`. The standard upgrade handles
+these steps. Allow time for two scans of the session facts. The migration
+writes corrected generations for affected 15-minute and daily rollups.
+No separate recompute or history re-import is needed. Previously collected
+query-only pageviews remain in history. Cached trackers can take an hour
+to update.
+
+### Fixed
+
+- The tracker counts SPA pathname changes as pageviews. Query and fragment
+  edits keep the original pageview's attribution. Later events use the
+  current sanitized URL. A tab that was previously hidden now sends buffered
+  goals on departure.
+- A consenting page keeps its first visitor token across cookie reordering
+  and changes in storage availability. Withdrawal and an explicit switch to
+  cookieless mode still clear it.
+- A visit requires a pageview. Event-only activity no longer adds visits,
+  bounces or duration to live or imported totals. Profiles show that activity
+  separately in `event_groups`. Realtime requires a pageview to open presence.
+
+### Added
+
+- Data-centre filter metrics and logs include the site, endpoint and matching
+  range source. Settings → General → Exclusions shows today's filtered events
+  and heartbeats in UTC when the realtime store is available.
+
 ## [0.20.0] - 2026-12-20
 
 **Upgrade notes for 0.20.0 (minor).** Apply Postgres migration 0070 before

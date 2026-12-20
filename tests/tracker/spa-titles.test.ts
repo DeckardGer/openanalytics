@@ -235,3 +235,53 @@ describe('leaving with a pageview pending', () => {
     h.stop()
   })
 })
+
+it('counts pathname transitions, retaining arrival attribution and current event URLs', () => {
+  const h = createHarness()
+  try {
+    window.history.pushState(null, '', '?q=one')
+    window.history.replaceState(null, '', '?tags=two')
+    goBackTo('/pricing?q=one#section')
+    window.history.pushState(null, '', '/bookmarks?utm_source=arrival')
+    window.history.replaceState(null, '', '?utm_source=later&ref=x&gclid=y&token=secret#section')
+    document.title = 'Bookmarks'
+    h.runTimers()
+    h.tracker.track('saved')
+    h.runTimers()
+    goBackTo('/pricing')
+    h.runTimers()
+    expect(h.eventsOfType('page_view').map((e) => page(e)?.['url'])).toEqual([
+      'https://shop.example.com/pricing?utm_source=google',
+      'https://shop.example.com/bookmarks?utm_source=arrival',
+      'https://shop.example.com/pricing',
+    ])
+    expect(page(h.eventsOfType('custom_event')[0])?.['url']).toBe(
+      'https://shop.example.com/bookmarks?utm_source=later&ref=x&gclid=y',
+    )
+  } finally {
+    h.stop()
+  }
+})
+
+it('beacons a buffered goal after a hide and return, without sending an empty batch', () => {
+  const h = createHarness()
+  try {
+    for (const value of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    h.tracker.track('saved')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(h.batches().at(-1)).toMatchObject({
+      via: 'beacon',
+      body: { events: [{ name: 'saved' }] },
+    })
+    const count = h.sent.length
+    window.dispatchEvent(new Event('pagehide'))
+    h.runTimers()
+    expect(h.sent).toHaveLength(count)
+  } finally {
+    delete (document as unknown as Record<string, unknown>)['visibilityState']
+    h.stop()
+  }
+})

@@ -303,3 +303,70 @@ it('clears a leftover visitor cookie when a returning page receives cookieless c
   expect(document.cookie).toBe('')
   h.stop()
 })
+
+it.each(['reordered', 'replaced', 'blocked', 'fallback restored'])(
+  'keeps the first valid visitor token on this page when cookies are %s',
+  (change) => {
+    const first = 'a'.repeat(32)
+    const second = 'b'.repeat(32)
+    // Model two scopes with the same name. The cookie header exposes neither
+    // scope nor creation time, and a later read can enumerate them differently.
+    const jar = new Map([
+      ['host', first],
+      ['example.com', second],
+    ])
+    let blocked = change === 'fallback restored'
+    let reversed = false
+    vi.spyOn(document, 'cookie', 'get').mockImplementation(() => {
+      if (blocked) throw new Error('blocked')
+      const values = [...jar.values()]
+      return (reversed ? values.reverse() : values).map((id) => name + '=' + id).join('; ')
+    })
+    vi.spyOn(document, 'cookie', 'set').mockImplementation((raw) => {
+      const scope = /;Domain=([^;]+)/.exec(raw)?.[1] ?? 'host'
+      if (raw.includes('Max-Age=-1')) jar.delete(scope)
+      else jar.set(scope, raw.slice(name.length + 1).split(';')[0]!)
+    })
+    localStorage.setItem(name, (blocked ? first : second) + Date.parse('2026-07-20T10:30:00Z'))
+    const h = createHarness(opted)
+    try {
+      expect(h.batches()[0]?.body['client_visitor_id']).toBe(first)
+      blocked = change === 'blocked'
+      reversed = true
+      if (change === 'replaced') jar.delete('host')
+      h.tracker.visitorConsent(true)
+      h.tracker.applyConfig({ cookie: true })
+      h.tracker.track('returned')
+      h.tracker.flush()
+      h.fireHeartbeatInterval()
+      expect(h.sent.map((s) => s.body['client_visitor_id'])).toEqual(h.sent.map(() => first))
+      blocked = false
+      h.tracker.visitorConsent(false)
+      expect(jar.size).toBe(0)
+      h.tracker.visitorConsent(true)
+      h.fireHeartbeatInterval()
+      expect(h.heartbeats().at(-1)?.body['client_visitor_id']).not.toBe(first)
+    } finally {
+      h.stop()
+    }
+  },
+)
+
+it('keeps the page cookieless if storage first becomes available after the landing view', () => {
+  let blocked = true
+  vi.spyOn(document, 'cookie', 'get').mockImplementation(() => {
+    if (blocked) throw new Error('blocked')
+    return name + '=' + 'b'.repeat(32)
+  })
+  vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+    throw new Error('blocked')
+  })
+  const h = createHarness(opted)
+  try {
+    blocked = false
+    h.fireHeartbeatInterval()
+    expect(h.sent.every((r) => !r.body['client_visitor_id'])).toBe(true)
+  } finally {
+    h.stop()
+  }
+})

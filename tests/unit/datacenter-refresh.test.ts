@@ -53,7 +53,7 @@ it.each(['dc-apple', 'dc-aws-exempt'])(
       },
     })
     await store.refresh()
-    expect(store.matches('45.32.0.1')).toBe(true)
+    expect(store.matches('45.32.0.1')).toBe('vultr')
     time = 7 * day
     await store.refresh()
     expect(store.matches('45.32.0.1')).toBeNull()
@@ -74,10 +74,10 @@ it('expires only the old hosting source and counts it by source', async () => {
     ],
   })
   await store.refresh()
-  expect(store.matches('198.51.100.1')).toBe(true)
+  expect(store.matches('198.51.100.1')).toBe('gcp')
   time = 7 * day
   expect(store.matches('198.51.100.1')).toBe(false)
-  expect(store.matches('45.32.0.1')).toBe(true)
+  expect(store.matches('45.32.0.1')).toBe('vultr')
   await store.refresh()
   expect(metrics.recorded).toContainEqual(
     expect.objectContaining({

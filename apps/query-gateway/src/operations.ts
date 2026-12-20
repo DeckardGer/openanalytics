@@ -1605,7 +1605,7 @@ function defineSessionProvisional(definition: {
     "    AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
     '  GROUP BY sfv.site_id, sfv.session_id',
     ') AS cur',
-    'WHERE cur.retracted = 0',
+    'WHERE cur.retracted = 0 AND cur.pageviews > 0',
     'GROUP BY bucket',
     'ORDER BY bucket',
   ].join('\n')
@@ -1779,6 +1779,7 @@ function definePageSessions(definition: {
           '  FROM (',
           '    SELECT',
           '      sfv.session_id AS session_id,',
+          '      argMax(sfv.pageviews, sfv.version) AS pageviews,',
           '      argMax(sfv.entry_page_path, sfv.version) AS entry_page_path,',
           '      argMax(sfv.exit_page_path, sfv.version) AS exit_page_path,',
           '      argMax(sfv.engaged, sfv.version) AS engaged,',
@@ -1789,7 +1790,7 @@ function definePageSessions(definition: {
           "      AND sfv.session_start <  toDateTime64({to:String}, 3, 'UTC')",
           '    GROUP BY sfv.site_id, sfv.session_id',
           '  ) AS cur',
-          '  WHERE cur.retracted = 0',
+          '  WHERE cur.retracted = 0 AND cur.pageviews > 0',
         ]),
     ') AS live',
     "WHERE tupleElement(live.slot, 1) != ''",
@@ -2817,7 +2818,7 @@ const VISITOR_SUMMARY_COLUMNS = [
   '  min(er.occurred_at) AS first_seen,',
   '  max(er.occurred_at) AS last_seen,',
   "  countIf(er.type = 'page_view') AS pageviews,",
-  "  uniqExactIf(er.session_id, er.session_id != '') AS sessions,",
+  "  uniqExactIf(er.session_id, er.type = 'page_view' AND er.session_id != '') AS sessions,",
   "  countIf(er.type IN ('custom_event', 'conversion')) AS events,",
   `  ${VISITOR_CONVERSIONS_EXPR} AS conversions`,
 ]
@@ -7316,6 +7317,8 @@ function filteredSessionsSql(
     '  LIMIT 1 BY sfv.site_id, sfv.session_id',
     ') AS cur',
     'WHERE cur.retracted = 0',
+    // Event ownership still needs event-only sessions, including server goals.
+    ...(measures ? ['  AND cur.pageviews > 0'] : []),
     ...(options.keepUnselected === true ? [] : ['  AND cur.pass = 1']),
   ].join('\n')
 }
@@ -8170,6 +8173,7 @@ function visitorTypesSql(sessions: string): string {
     '  FROM (',
     indentSql(sessions, '    '),
     '  ) AS cur',
+    '  WHERE cur.pageviews > 0',
     '  GROUP BY visitor',
     ') AS v',
   ].join('\n')
@@ -8430,7 +8434,8 @@ function defineSourceTuples(
       '  cur.referrer_domain AS referrer_domain,',
       '  cur.utm_source AS utm_source,',
       '  cur.utm_medium AS utm_medium,',
-      '  count() AS sessions',
+      // Keep event-only sources available to channel filters for goals.
+      '  countIf(cur.pageviews > 0) AS sessions',
       'FROM (',
       // The latest version per session in table order, then the retraction —
       // the ordered spelling of 0013's read contract, for the reason
@@ -8439,6 +8444,7 @@ function defineSourceTuples(
       '    sfv.referrer_domain AS referrer_domain,',
       '    sfv.utm_source AS utm_source,',
       '    sfv.utm_medium AS utm_medium,',
+      '    sfv.pageviews AS pageviews,',
       '    sfv.retracted AS retracted',
       id === 'analytics.payment_source_tuples'
         ? '  FROM __PAYMENT_VISITS__ AS sfv'

@@ -285,7 +285,15 @@ export async function passIngestGate(
   const bot = classifyUserAgent(userAgent)
   if (
     bot.bot ||
-    isDatacenter(deps, settings.filterDatacenters, rawAddress, input.endpoint, input.cost)
+    isDatacenter(
+      deps,
+      c.get('logger'),
+      config.siteId,
+      settings.filterDatacenters,
+      rawAddress,
+      input.endpoint,
+      input.cost,
+    )
   ) {
     const signature = bot.bot ? (bot.signature ?? 'unknown') : 'datacenter'
     if (bot.bot) {

@@ -116,6 +116,8 @@ export interface RecordTagSightingInput {
 
 /** Metadata a touch may attach to a visitor. All optional; see `touchVisitor`. */
 export interface PresenceTouchInput {
+  /** Heartbeats and events without a pageview may only extend live presence. */
+  readonly refreshOnly?: boolean
   readonly siteId: string
   /** The anonymous id (hex). Charset-guarded by the key builders. */
   readonly visitorId: string
@@ -641,6 +643,9 @@ export interface RealtimeCache {
    */
   countBot(input: { siteId: string; signature: string; at: Date; cost: number }): Promise<void>
 
+  /** Best-effort UTC daily total, using the same key the collector increments. */
+  readDatacenterFiltered(input: { siteId: string; at: Date }): Promise<number>
+
   /**
    * Records that the site's tag fetched its configuration from an origin
    * (ADR-0081, D2).
@@ -726,7 +731,7 @@ return values
  * ARGV: [1] visitorId, [2] scoreMs, [3] windowMs, [4] hasPage('0'|'1'),
  *       [5] pagePath, [6] pageHistoryMax, [7] publishPayload,
  *       [8] hasFeed('0'|'1'), [9] feedEntry, [10] feedMax, [11] feedWindowMs,
- *       [12] metaFieldCount, then [13..] flattened field,value pairs for the HASH.
+ *       [12] refreshOnly, [13] metaFieldCount, then flattened field,value pairs.
  *       Empty values clear obsolete fields in the same atomic touch.
  *
  * The ZSET is scored by time and trimmed on write, so the active set stays
@@ -758,7 +763,14 @@ local has_feed = ARGV[8] == '1'
 local feed_entry = ARGV[9]
 local feed_max = tonumber(ARGV[10])
 local feed_window_ms = tonumber(ARGV[11])
-local meta_field_count = tonumber(ARGV[12])
+local meta_field_count = tonumber(ARGV[13])
+
+-- A heartbeat can carry a path even if no pageview was accepted. Check the
+-- score atomically before refreshing it, including before stale members trim.
+if ARGV[12] == '1' then
+  local previous = redis.call('ZSCORE', presence, visitor)
+  if not previous or tonumber(previous) <= score - window_ms then return 0 end
+end
 
 redis.call('ZADD', presence, score, visitor)
 redis.call('ZREMRANGEBYSCORE', presence, '-inf', score - window_ms)
@@ -767,7 +779,7 @@ redis.call('PEXPIRE', presence, window_ms)
 if meta_field_count > 0 then
   local hset_args = {}
   for i = 1, meta_field_count * 2, 2 do
-    local field, value = ARGV[12 + i], ARGV[13 + i]
+    local field, value = ARGV[13 + i], ARGV[14 + i]
     if value == '' then
       redis.call('HDEL', meta, field)
     else
@@ -1175,6 +1187,7 @@ export function createRealtimeCache(options: RealtimeCacheOptions): RealtimeCach
         feedEntry ?? '',
         String(PRESENCE_FEED_MAX),
         String(REALTIME_FEED_WINDOW_MS),
+        input.refreshOnly ? '1' : '0',
         String(metaFields.length / 2),
         ...metaFields,
       )
@@ -1278,6 +1291,10 @@ export function createRealtimeCache(options: RealtimeCacheOptions): RealtimeCach
           ttlSeconds: dailyTtlSeconds(input.at),
         },
       ])
+    },
+
+    async readDatacenterFiltered({ siteId, at }) {
+      return Number(await client.get(key(botCounterKey(siteId, utcDayOf(at), 'datacenter'))))
     },
 
     async recordTagSighting(input: RecordTagSightingInput): Promise<void> {

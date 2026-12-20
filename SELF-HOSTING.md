@@ -855,8 +855,9 @@ visitors still sum in the review. The dashboard deduplicates across days.
   breakdowns and are omitted. Recreate saved funnel definitions separately.
 - Sessions split at 30 minutes of inactivity or 24 hours elapsed. Entry and
   exit come from the first and last page. Duration spans the observed
-  activity. Two pages or a goal count as engaged. Active time is unknown
-  and contributes zero. Bounce, duration and session counts can differ.
+  activity. Only sessions with a pageview count as visits. Two pages or
+  a goal make a visit engaged. Active time is unknown and contributes zero.
+  Bounce, duration and session counts can differ.
 - Locations, device, browser, OS and acquisition repeat the known visitor
   dimensions. Region is retained on staged events but has no report.
   Referrer and campaign changes within a journey are unavailable. Channels
@@ -1145,15 +1146,16 @@ the report. Profiles show at most 50 linked IDs and the latest 1,000
 timeline entries. The verifier checks the whole exported interval.
 
 - Sessions compare DataFast visit count with distinct profile session
-  hints. When the visit count is missing or activity is clipped, the
-  checker estimates visits from the 30-minute gap and 24-hour cap and
-  marks `inferred`. A visit across cutover may become two.
+  hints on pageviews. When the visit count is missing or activity is clipped,
+  the checker estimates visits using the 30-minute gap and 24-hour cap.
+  Only groups with a pageview count. The checker marks the estimate
+  `inferred`. A visit across cutover may become two.
 - `activityOrder` compares a digest of the ordered, normalized page paths,
   event types and goal names from the export cache with the stored trail.
   Same-millisecond events form an unordered group. Intermediate timestamp
   differences alone are ignored. Linked browser trails are merged by time.
-- Only pageviews, custom goals and conversions count toward the trail and
-  session hints. The checker excludes engagement, web vitals, identify calls,
+- Only pageviews, custom goals and conversions count toward the trail.
+  The checker excludes engagement, web vitals, identify calls,
   `datafast_alias` and every reserved `oa:` event, including outbound links,
   scroll milestones, checkout references and purchase linking signals.
   Identify calls still establish account links.
@@ -1579,6 +1581,27 @@ The check stays in the browser. A WebDriver test can call the tracker API
 and load configuration, but to verify a visit in the dashboard use a regular
 browser. Linux, a search referrer and a visit without clicks are all allowed.
 
+**Pageviews and visits.** Each document load counts once. In a single-page
+app the tracker follows `pushState`, `replaceState` and back/forward navigation
+(`popstate`). Only a pathname change adds a pageview. Changing filters,
+fragments or campaign parameters on the same path leaves the original
+pageview and its attribution intact. Later custom events and heartbeats use
+the current sanitized URL. Engagement stays with the original pageview.
+A checkout ID can still trigger the purchase signal on the same path.
+Returning to a path after visiting another one counts immediately.
+
+A visit requires at least one pageview, including in imported visitor
+timelines. Engagement, sign-ins and server-only goals can still be recorded
+and joined to a later view. On their own they add no visit, bounce or time to
+the averages. Send a server `page_view` for an actual page request. Visitor
+profiles count distinct session hints with a pageview in range and show
+other activity separately. A truncated timeline can omit an earlier view.
+The overview groups activity server-side and can combine several tab hints.
+
+Realtime counts active visitors. A pageview opens presence. Other browser
+events and heartbeats can extend it for five minutes at a time. After it
+expires, another pageview is needed to appear online again.
+
 **Path privacy.** Browser events, server events, crawler hits and DataFast
 timelines replace email addresses, IP addresses and credential-like path
 segments with `[redacted]`. A complete hexadecimal UUID in 8-4-4-4-12 form
@@ -1736,10 +1759,18 @@ on HTTPS. The widest cookie domain the browser accepts shares the ID between
 subdomains using that key. Only enable this where all those subdomains are
 trusted. Their servers receive the cookie too, so exclude Cookie headers and
 ingest bodies from proxy and application logs. If cookies fail, the tracker
-uses the same key in origin-local `localStorage`, checking age on access and
-replacing expired values. Clearing storage, changing keys or losing the
-identity secret starts a new identity. The collector stores only a
+uses the same key in origin-local `localStorage`, respecting the original
+expiry. Clearing storage changes identity on the next load. Changing keys
+or losing the identity secret starts a new identity. The collector stores only a
 purpose-separated, site-scoped HMAC of the token.
+
+The tracker keeps the first valid token it sees for the current page, even
+if another script rewrites a cookie, cookie access changes or the order of
+same-name cookies changes. The browser exposes neither their domain nor
+their creation time to the reader. A reload reads storage again. Withdrawing
+permission or receiving an explicit cookieless configuration clears the
+cached choice and stored tokens. If neither store works at first, the page
+continues cookieless.
 
 The 365 days are a requested lifetime. [Safari’s tracking prevention](https://webkit.org/tracking-prevention/)
 can delete script-written cookies and localStorage after seven days without
@@ -2551,8 +2582,16 @@ rechecked.
 `collector_datacenter_source_degraded{source}` counts refresh checks with
 a missing, invalid or expired source. `collector_datacenter_disabled`
 counts entry into the disabled state once per collector.
-`collector_datacenter_filtered{endpoint}` counts dropped events and
-heartbeats. `collector_datacenter_ranges_degraded{endpoint}` counts units
+`collector_datacenter_filtered{site_id,endpoint,source}` counts dropped events
+and heartbeats. Collector logs carry the same fields and a count. Overlaps
+count once, using the first matching list in this order, `aws`, `gcp`,
+`digitalocean`, `oracle`, `linode`, `vultr`, `dbip`. Exemptions win.
+**Exclusions** shows the site's total since midnight UTC when Valkey is
+available. This best-effort count can reset if Valkey loses data. One visitor
+can generate many signals, so it cannot tell how many people were blocked
+or how many used a VPN.
+
+`collector_datacenter_ranges_degraded{endpoint}` counts units
 that skipped the check because fresh data was unavailable. The aggregate
 bot counter uses `datacenter`. The shared user-agent ruleset stays at v3
 because its signatures and verdicts are unchanged.

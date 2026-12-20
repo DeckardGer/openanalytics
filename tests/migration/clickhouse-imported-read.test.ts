@@ -1153,6 +1153,70 @@ describeIfClickHouse('the imported read path', () => {
     },
   )
 
+  it('keeps an event-only hint out of the verification visit count', async () => {
+    const siteId = randomUUID(),
+      runId = randomUUID()
+    const start = Date.parse('2024-01-01')
+    await client.insert({
+      table: 'history_events',
+      format: 'JSONEachRow',
+      values: [
+        {
+          site_id: siteId,
+          import_run_id: runId,
+          event_id: randomUUID(),
+          anonymous_id: 'visitor',
+          session_id: 'hint',
+          type: 'custom_event',
+          name: 'goal',
+          occurred_at: '2024-01-01 12:00:00.000',
+        },
+      ],
+    })
+    const result = await readHistoryParity(
+      { url, database, username: USERNAME, password: PASSWORD },
+      { siteId, runId, start, cutover: start + 86400000, end: start + 2 * 86400000 },
+    )
+    expect(result.browsers).toMatchObject([{ sessions: 0, hints: [], goals: 1 }])
+  })
+
+  it('omits event-only imported sessions from both visit layers', async () => {
+    const site_id = randomUUID(),
+      history_run = randomUUID()
+    await client.insert({
+      table: 'history_sessions',
+      format: 'JSONEachRow',
+      values: [0, 1].map((pageviews) => ({
+        site_id,
+        import_run_id: history_run,
+        session_id: 'hint-' + pageviews,
+        session_start: '2024-01-01 12:00:00.000',
+        pageviews,
+        version: 1,
+      })),
+    })
+    for (const name of ['sessions_finalized_day', 'sessions_provisional_day']) {
+      const op = findOperation('analytics.' + name)!
+      const result = await reader.query({
+        sql: historyPlan(op.id)!,
+        parameters: {
+          ...op.bindParams({
+            site_id,
+            from: '2024-01-01T00:00:00.000Z',
+            to: '2024-01-02T00:00:00.000Z',
+          }),
+          history_run,
+          history_cutover: '2024-02-01 00:00:00.000',
+        },
+        signal: new AbortController().signal,
+        queryId: randomUUID(),
+        settings: { max_execution_time: 20 },
+      })
+      expect.soft(num(result.rows[0]?.['sessions']), name).toBe(1)
+      expect.soft(num(result.rows[0]?.['bounced_sessions']), name).toBe(1)
+    }
+  })
+
   it('partitions overlapping segment visitors but still attributes a live purchase before cutover', async () => {
     const site_id = randomUUID(),
       import_run_id = randomUUID()

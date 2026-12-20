@@ -45,7 +45,7 @@ export interface CollectorDeps {
    */
   readonly geo?: GeoLookup
   /** Null when the hosting or relay lists are unavailable. */
-  readonly datacenters?: { matches(address: string): boolean | null }
+  readonly datacenters?: { matches(address: string): string | false | null }
   /** Injectable clock, so acceptance-time boundaries are testable. */
   readonly now?: () => Date
   /**

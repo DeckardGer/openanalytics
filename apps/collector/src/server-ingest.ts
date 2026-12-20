@@ -26,6 +26,7 @@ import {
   type VisitorContext,
 } from '@openanalytics/domain'
 import type { EnqueueInput, ExcludedEnqueueInput } from '@openanalytics/redis'
+import type { RequestContextVariables } from '@openanalytics/observability/hono'
 import { Hono, type Context } from 'hono'
 import { isDatacenter } from './datacenters.ts'
 import { readIngestBody } from './body.ts'
@@ -342,7 +343,7 @@ function asClientEvent(event: ServerEvent, eventId: string, occurredAt: Date): C
 }
 
 export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
-  const routes = new Hono()
+  const routes = new Hono<{ Variables: RequestContextVariables }>()
 
   // -------------------------------------------------------------------------
   // POST /v1/server/events
@@ -390,7 +391,15 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
         userAgent,
         signature: bot?.bot
           ? (bot.signature ?? 'unknown')
-          : isDatacenter(deps, settings.filterDatacenters, address, 'server_events', 1)
+          : isDatacenter(
+                deps,
+                c.get('logger'),
+                config.siteId,
+                settings.filterDatacenters,
+                address,
+                'server_events',
+                1,
+              )
             ? 'datacenter'
             : null,
         exclusion,

@@ -85,7 +85,7 @@ export default async function FrameworkInstallPage({
 
       <DocSection title="Next">
         <DocNote>
-          Route changes in a single-page app are tracked automatically, and
+          Pathname changes in a single-page app count automatically, and
           the snippet never needs editing for updates. From here:{" "}
           <DocLink slug="custom-events">custom events</DocLink> for the
           actions you care about, or{" "}

@@ -133,17 +133,22 @@ export async function readProfiles(
     const selected = goals.filter((g) => inRange(instant(g.timestamp)))
     const views = pages.filter(inRange)
     const inferred = times.length !== all.length || !Number.isSafeInteger(h.visitCount)
+    const pageTimes = new Set(views)
     let sessions = 0,
+      counted = false,
       previous = 0,
-      began = 0
+      began = times[0] ?? 0
     for (const at of times) {
       if (
-        !sessions ||
         at - previous >= DEFAULT_SESSION_CONFIG.SESSION_INACTIVITY_MINUTES * 60000 ||
         at - began >= DEFAULT_SESSION_CONFIG.SESSION_MAX_LENGTH_HOURS * 3600000
       ) {
-        sessions++
+        counted = false
         began = at
+      }
+      if (!counted && pageTimes.has(at)) {
+        sessions++
+        counted = true
       }
       previous = at
     }

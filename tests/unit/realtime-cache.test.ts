@@ -353,6 +353,14 @@ describe('the geo-resolved signal (server-side exclusions)', () => {
     }
   }
 
+  it('reads the existing daily data-centre count by site and UTC day', async () => {
+    const fake = fakeClient('32')
+    const query = { siteId: 'site-1', at: AT }
+    expect(await fake.cache.readDatacenterFiltered(query)).toBe(32)
+    expect(fake.gets).toEqual([botCounterKey('site-1', '2026-11-16', 'datacenter')])
+    expect(await fakeClient().cache.readDatacenterFiltered(query)).toBe(0)
+  })
+
   it('records when a country was last resolved, and nothing else', async () => {
     const fake = fakeClient()
     await fake.cache.markGeoResolved({ at: AT })

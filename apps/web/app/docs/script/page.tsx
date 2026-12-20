@@ -93,7 +93,7 @@ export default function ScriptOptionsPage() {
       <DocSection title="What the script does on its own">
         <p>
           With no options at all, the tracker records pageviews (including
-          client-side route changes), engagement time (visible time, and
+          client-side pathname changes), engagement time (visible time, and
           active time near a real interaction),{" "}
           <DocLink slug="web-vitals">Core Web Vitals</DocLink>, clicks on
           links to other sites, the events you mark up, including{" "}
@@ -108,7 +108,7 @@ export default function ScriptOptionsPage() {
           the view cookieless and ignores late cookie permission for that
           page load. Other events batch for
           about a second. The tracker uses sendBeacon to send pending events
-          when a tab closes, so nothing is lost to navigation.
+          each time a tab hides or the page closes, including after a return.
         </p>
         <p>
           An outbound click is any way of following a link to another site: a

@@ -1625,34 +1625,51 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
    * (ADR-0048): a settings toggle that changes what every visitor's browser does
    * is not a thing to hand to an agent on the strength of a scope name.
    */
-  const ingestSettingsJson = (
+  const ingestSettingsJson = async (
     result: {
       datacenterRefreshEnabled: boolean
       settings: SiteTrackerSettings
       exclusions: IngestExclusions
       configVersion: number
     },
-    countryActive: boolean | null,
-  ) => ({
-    config_version: result.configVersion,
-    timezone: result.settings.timezone,
-    redact_query_keys: [...result.settings.redactQueryKeys],
-    interaction_sampling: result.settings.interactionSampling,
-    heartbeat_interval_seconds: result.settings.heartbeatIntervalSeconds,
-    features: { ...result.settings.features },
-    visitor_identity: result.settings.visitorIdentity,
-    attributed_revenue: result.settings.attributedRevenue,
-    customer_emails: result.settings.customerEmails,
-    filter_datacenters: result.settings.filterDatacenters,
-    datacenter_refresh_enabled: result.datacenterRefreshEnabled,
-    exclusions: {
-      ip_ranges: [...result.exclusions.ipRanges],
-      paths: [...result.exclusions.paths],
-      countries: [...result.exclusions.countries],
-      hostnames: [...result.exclusions.hostnames],
-    },
-    exclusions_country_active: countryActive,
-  })
+    logger: Logger,
+    siteId: string,
+  ) => {
+    const [countryActive, filtered] = await Promise.all([
+      countryExclusionsActive(logger, siteId),
+      filteredToday(siteId),
+    ])
+    return {
+      datacenter_filtered_today: filtered,
+      config_version: result.configVersion,
+      timezone: result.settings.timezone,
+      redact_query_keys: [...result.settings.redactQueryKeys],
+      interaction_sampling: result.settings.interactionSampling,
+      heartbeat_interval_seconds: result.settings.heartbeatIntervalSeconds,
+      features: { ...result.settings.features },
+      visitor_identity: result.settings.visitorIdentity,
+      attributed_revenue: result.settings.attributedRevenue,
+      customer_emails: result.settings.customerEmails,
+      filter_datacenters: result.settings.filterDatacenters,
+      datacenter_refresh_enabled: result.datacenterRefreshEnabled,
+      exclusions: {
+        ip_ranges: [...result.exclusions.ipRanges],
+        paths: [...result.exclusions.paths],
+        countries: [...result.exclusions.countries],
+        hostnames: [...result.exclusions.hostnames],
+      },
+      exclusions_country_active: countryActive,
+    }
+  }
+
+  async function filteredToday(siteId: string): Promise<number | null> {
+    try {
+      return (await deps.realtime?.cache.readDatacenterFiltered({ siteId, at: new Date() })) ?? null
+    } catch {
+      // Loss of the realtime store must never prevent editing exclusions.
+      return null
+    }
+  }
 
   /**
    * Whether a country exclusion can match anything on this install.
@@ -1691,9 +1708,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
       // The membership middleware already proved the site exists and the caller
       // is party to it, so a null here is a site deleted between the two reads.
       if (!current) throw new ApiError('SITE_NOT_FOUND', 'No such site')
-      return c.json(
-        ingestSettingsJson(current, await countryExclusionsActive(c.get('logger'), siteId)),
-      )
+      return c.json(await ingestSettingsJson(current, c.get('logger'), siteId))
     },
   )
 
@@ -1748,9 +1763,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
 
       const current = await readSiteIngestSettings(db, siteId)
       if (!current) throw new ApiError('SITE_NOT_FOUND', 'No such site')
-      return c.json(
-        ingestSettingsJson(current, await countryExclusionsActive(c.get('logger'), siteId)),
-      )
+      return c.json(await ingestSettingsJson(current, c.get('logger'), siteId))
     },
   )
 

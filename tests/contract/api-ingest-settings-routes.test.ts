@@ -127,7 +127,9 @@ const auth = {
 } as unknown as Auth
 
 const { logger } = createCapturedLogger()
-const appWith = (cache?: Pick<RealtimeCache, 'readGeoResolvedAt'>) =>
+const appWith = (
+  cache?: Partial<Pick<RealtimeCache, 'readGeoResolvedAt' | 'readDatacenterFiltered'>>,
+) =>
   createApp({
     service: createServiceMetadata({ name: 'api', version: '0.0.0-test', environment: 'test' }),
     logger,
@@ -198,6 +200,7 @@ describe('GET /v1/sites/{site_id}/ingest-settings', () => {
     expect(body['timezone']).toBe('UTC')
     expect(body['filter_datacenters']).toBe(true)
     expect(body['datacenter_refresh_enabled']).toBe(false)
+    expect(body['datacenter_filtered_today']).toBeNull()
     expect(body['features']).toEqual({
       web_vitals: true,
       engagement: true,
@@ -205,6 +208,23 @@ describe('GET /v1/sites/{site_id}/ingest-settings', () => {
       heartbeat: true,
     })
     expect(body['redact_query_keys']).toEqual([])
+  })
+
+  it('reads only the authorised site counter and isolates a failed read', async () => {
+    const readDatacenterFiltered = vi
+      .fn()
+      .mockResolvedValueOnce(17)
+      .mockRejectedValueOnce(new Error('offline'))
+    const target = appWith({ readGeoResolvedAt: async () => null, readDatacenterFiltered })
+    expect((await send('GET', VIEWER, undefined, target)).status).toBe(403)
+    expect(readDatacenterFiltered).not.toHaveBeenCalled()
+    expect(await (await send('GET', ADMIN, undefined, target)).json()).toMatchObject({
+      datacenter_filtered_today: 17,
+    })
+    expect(readDatacenterFiltered).toHaveBeenCalledWith({ siteId: SITE, at: expect.any(Date) })
+    expect(
+      await (await send('PATCH', OWNER, { filter_datacenters: false }, target)).json(),
+    ).toMatchObject({ datacenter_filtered_today: null })
   })
 
   it('answers an admin too, and refuses a viewer', async () => {

@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@clickhouse/client'
-import { migrateClickHouse } from '@openanalytics/clickhouse'
+import {
+  createSessionFactsStore,
+  splitStatements,
+  migrateClickHouse,
+} from '@openanalytics/clickhouse'
 import { computeFunnel, type FunnelEvent } from '@openanalytics/domain'
 import { createCapturedLogger } from '@openanalytics/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -602,6 +607,150 @@ describeIfClickHouse('session-read and funnel gateway operations', () => {
     expect(String(city[0]?.['city'])).toBe('Berlin')
     expect(Number(city[0]?.['views'])).toBe(2)
   })
+
+  it('requires a pageview on the latest fact for visits, bounce, duration and visitor types', async () => {
+    const site_id = randomUUID()
+    const range = { site_id, from: '2026-07-01T00:00:00.000Z', to: '2026-07-02T00:00:00.000Z' }
+    const filters = [{ dimension: 'country', operator: 'is', values: ['AU'] }]
+    const base = {
+      site_id,
+      country: 'AU',
+      entry_page_path: '/entry',
+      referrer_domain: 'news.example',
+    }
+    await insertFacts([
+      factRow({ ...base, session_id: 'real', pageviews: 0 }),
+      factRow({ ...base, session_id: 'empty', pageviews: 1 }),
+    ])
+    // Separate inserts keep both versions observable before background merges.
+    await insertFacts([
+      factRow({ ...base, session_id: 'real', version: 2, pageviews: 1 }),
+      factRow({ ...base, session_id: 'empty', version: 2, pageviews: 0, active_duration_ms: 10 }),
+      factRow({
+        ...base,
+        session_id: 'server',
+        pageviews: 0,
+        engaged: 1,
+        session_duration_ms: 20,
+        referrer_domain: 'goals.example',
+      }),
+    ])
+    for (const op of ['sessions_provisional_hour', 'filtered_sessions_hour']) {
+      const [row] = await run('analytics.' + op, {
+        ...range,
+        timezone: 'UTC',
+        ...(op.startsWith('filtered') && { filters }),
+      })
+      expect
+        .soft(
+          [
+            'sessions',
+            'bounced_sessions',
+            'engaged_sessions',
+            'total_session_duration_ms',
+            'total_active_duration_ms',
+          ].map((k) => Number(row?.[k])),
+          op,
+        )
+        .toEqual([1, 1, 0, 0, 0])
+    }
+    for (const op of ['visitor_types', 'filtered_visitor_types']) {
+      const [row] = await run('analytics.' + op, {
+        ...range,
+        ...(op.startsWith('filtered') && { filters }),
+      })
+      expect
+        .soft(
+          ['new', 'returning', 'unknown'].reduce((n, k) => n + Number(row?.[k + '_sessions']), 0),
+          op,
+        )
+        .toBe(1)
+    }
+    const [page] = await run('analytics.page_sessions_day', { ...range, limit: 10 })
+    expect(Number(page?.['sessions'])).toBe(1)
+    // Channel filters must still be able to resolve a source with only server goals.
+    const tuples = await run('analytics.session_source_tuples', range)
+    expect(tuples.map((row) => [row['referrer_domain'], Number(row['sessions'])])).toEqual([
+      ['news.example', 1],
+      ['goals.example', 0],
+    ])
+  })
+
+  it.each(['15m', '1d'] as const)(
+    'corrects old %s generations once and keeps finalizer results consistent',
+    async (unit) => {
+      const siteId = randomUUID()
+      const store = createSessionFactsStore({
+        url,
+        database,
+        username: USERNAME,
+        password: PASSWORD,
+      })
+      const input = { siteId, unit, loMs: Date.parse('2026-07-01'), hiMs: Date.parse('2026-07-03') }
+      try {
+        await insertFacts([
+          factRow({ site_id: siteId, session_id: 'seen', pageviews: 1, session_duration_ms: 8 }),
+          factRow({
+            site_id: siteId,
+            session_id: 'ghost',
+            pageviews: 0,
+            engaged: 1,
+            active_duration_ms: 7,
+          }),
+          factRow({
+            site_id: siteId,
+            session_id: 'only',
+            session_start: '2026-07-02 09:00:00.000',
+            pageviews: 0,
+          }),
+        ])
+        const aggregate = await store.aggregateRollupBuckets(input)
+        expect.soft(aggregate).toMatchObject([
+          {
+            sessions: 1,
+            engagedSessions: 0,
+            bouncedSessions: 1,
+            totalSessionDurationMs: 8,
+            totalActiveDurationMs: 0,
+          },
+        ])
+        await store.insertRollups({
+          unit,
+          rows: [1, 2].map((day) => ({
+            site_id: siteId,
+            bucket_start: '2026-07-0' + day + (unit === '15m' ? ' 09:00:00' : ' 00:00:00'),
+            generation: 5,
+            sessions: day === 1 ? 2 : 1,
+            engaged_sessions: day === 1 ? 1 : 0,
+            bounced_sessions: 1,
+            pageviews: day === 1 ? 1 : 0,
+            total_session_duration_ms: day === 1 ? 8 : 0,
+            total_active_duration_ms: day === 1 ? 7 : 0,
+            computed_at: '2026-07-03 00:00:00.000',
+          })),
+        })
+        const sql = await readFile(MIGRATIONS_DIR + '0041_pageview_visits.sql', 'utf8')
+        for (let i = 0; i < 2; i++)
+          for (const query of splitStatements(sql)) await client.command({ query })
+        const current = (await store.readStoredRollups(input)).sort(
+          (a, b) => a.bucketSeconds - b.bucketSeconds,
+        )
+        expect(current).toMatchObject([
+          {
+            generation: 6,
+            sessions: 1,
+            engagedSessions: 0,
+            bouncedSessions: 1,
+            totalSessionDurationMs: 8,
+            totalActiveDurationMs: 0,
+          },
+          { generation: 6, sessions: 0, bouncedSessions: 0 },
+        ])
+      } finally {
+        await store.close()
+      }
+    },
+  )
 
   it('provisional layer: argMax over version flips a bounce, retraction drops a session, sums are additive', async () => {
     const hourFrom = '2026-07-01T09:00:00.000Z'

@@ -600,12 +600,34 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
     const kiosk = await searchVisitors(deps, { ...browse, siteId: shared })
     expect(kiosk.items.find((row) => row.visitor === 'v_shared')).toMatchObject({
       is_account: false,
-      sessions: 2,
+      sessions: 0,
     })
     expect(kiosk.items.find((row) => row.visitor === 'v_dee')).toMatchObject({
       is_account: true,
-      sessions: 1,
+      sessions: 0,
     })
+  })
+
+  it('keeps event-only activity visible without adding visits to the list or profile', async () => {
+    const siteId = randomUUID(),
+      visitor = 'v_event_only'
+    await insert('events_raw', [
+      raw({
+        site_id: siteId,
+        anonymous_id: visitor,
+        type: 'custom_event',
+        name: 'saved',
+        session_id: 'orphan',
+        occurred_at: FROM,
+      }),
+    ])
+    const input = { ...browse, siteId, visitor, includeRevenue: false }
+    const deps = reads([])
+    const profile = await visitorProfile(deps, { ...input, includeMoneyRows: false })
+    expect.soft(profile.activity).toMatchObject({ sessions: 0, events: 1 })
+    expect.soft(profile.sessions).toEqual([])
+    expect.soft(profile.event_groups).toMatchObject([{ entries: [{ name: 'saved' }] }])
+    expect((await searchVisitors(deps, input)).items[0]).toMatchObject({ sessions: 0, events: 1 })
   })
 
   it('keeps the requested browser and the newest 49 links when a profile is capped', async () => {
@@ -628,7 +650,8 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
     const input = { ...browse, siteId: many, visitor, includeRevenue: false }
     const list = await searchVisitors(deps, input)
     const profile = await visitorProfile(deps, { ...input, includeMoneyRows: false })
-    expect(profile.activity.sessions).toBe(50)
+    expect(profile.identity.linked_visitors).toHaveLength(49)
+    expect(profile.activity.sessions).toBe(0)
     expect(list.items[0]).toMatchObject({
       ...profile.activity,
       first_seen: FROM,
@@ -684,7 +707,7 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
       ...profile.activity,
       visitor: 'v_new',
       is_account: true,
-      sessions: 2,
+      sessions: 0,
       first_seen: '2026-07-01T02:00:00.000Z',
     })
   })
@@ -805,7 +828,7 @@ describeIfClickHouse('visitor search and profile gateway operations', () => {
     // Only Dee's session matches, but Eve signed in on the same browser.
     const kiosk = await searchVisitors(deps, { ...browse, siteId: shared, filters: selected })
     expect(kiosk.items).toHaveLength(1)
-    expect(kiosk.items[0]).toMatchObject({ visitor: 'v_shared', is_account: false, sessions: 1 })
+    expect(kiosk.items[0]).toMatchObject({ visitor: 'v_shared', is_account: false, sessions: 0 })
     expect(kiosk.items[0]).not.toHaveProperty('revenue')
     const rows = await run('analytics.visitor_search_filtered', {
       site_id: site,

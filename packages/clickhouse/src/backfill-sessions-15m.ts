@@ -29,8 +29,8 @@ import { hasBackfillRecord, recordBackfill } from './backfill-ledger.ts'
  *
  * ## What it does: fill the gaps
  *
- * A gap is a `(site_id, quarter hour)` that has current, non-retracted session
- * facts and no row in `session_rollups_15m`. For each site with gaps it
+ * A gap is a `(site_id, quarter hour)` with a current, non-retracted visit
+ * (at least one pageview) and no row in `session_rollups_15m`. For each site it
  * recomputes those buckets from `session_facts_versions` — through the very
  * same `aggregateRollupBuckets` the finalizer uses, so the arithmetic cannot
  * drift from the finalizer's — and inserts them at **generation 0**. A bucket
@@ -164,7 +164,7 @@ interface SiteGap {
 
 /**
  * Per site: the span of its gap buckets and the first bucket it already held.
- * A gap is a quarter hour with a current, non-retracted fact and no rollup row.
+ * A gap is a quarter hour with a current visit and no rollup row.
  */
 async function readGaps(client: ClickHouseClient): Promise<SiteGap[]> {
   const rows = await queryRows<{
@@ -185,11 +185,12 @@ async function readGaps(client: ClickHouseClient): Promise<SiteGap[]> {
            FROM (
              SELECT sfv.site_id AS site_id,
                     toStartOfFifteenMinutes(toDateTime(argMax(sfv.session_start, sfv.version), 'UTC')) AS b,
+                    argMax(sfv.pageviews, sfv.version) AS pageviews,
                     argMax(sfv.retracted, sfv.version) AS retracted
                FROM ${SESSION_FACTS_TABLE} AS sfv
               GROUP BY sfv.site_id, sfv.session_id
            ) AS cur
-          WHERE cur.retracted = 0
+          WHERE cur.retracted = 0 AND cur.pageviews > 0
        ) AS g
        LEFT JOIN (
          SELECT sr.site_id AS site_id, toUnixTimestamp(min(sr.bucket_start)) * 1000 AS cut

@@ -543,7 +543,7 @@ export function createSessionFactsStore(options: SessionFactsStoreOptions): Sess
              AND sfv.session_start <  fromUnixTimestamp64Milli({hiMs:Int64})
            GROUP BY sfv.site_id, sfv.session_id
          ) AS cur
-         WHERE cur.retracted = 0
+         WHERE cur.retracted = 0 AND cur.pageviews > 0
          GROUP BY cur.bucket`,
         { siteId, loMs, hiMs },
       )

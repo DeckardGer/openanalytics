@@ -6012,6 +6012,8 @@ export interface paths {
          * Realtime presence heartbeat.
          * @description Writes realtime state only (docs snapshot 02 §7.2, §9): never the durable
          *     queue, never ClickHouse, never usage. Usage weight is 0 (D-101).
+         *     A heartbeat extends active presence only after a pageview. It cannot
+         *     start presence or restore it after five minutes of inactivity.
          *
          *     It carries no `event_id` because nothing deduplicates it — if the write
          *     fails the tracker simply sends the next interval's heartbeat. That is
@@ -15032,8 +15034,8 @@ export interface components {
          *     Every `visitors` number on this snapshot is a **presence count** — how
          *     many identities are inside the 5-minute window, per label — not the
          *     per-bucket page-view population `OverviewTotals.visitors` defines
-         *     (ADR-0036). Presence is refreshed by any accepted signal, including
-         *     heartbeats, so these counts have no ordering relation to pageviews.
+         *     (ADR-0036). A pageview opens presence. Other accepted signals, including
+         *     heartbeats, can refresh an active visitor but cannot open presence.
          */
         RealtimeSnapshot: {
             /** @constant */
@@ -16563,7 +16565,8 @@ export interface components {
             items: components["schemas"]["PerformanceRow"][];
         };
         /**
-         * @description Session measures with the read-derived rates. Counts are additive across
+         * @description Visits require at least one pageview. Event-only activity contributes
+         *     neither a visit nor a bounce or duration. Counts are additive across
          *     buckets and across the finalized/provisional merge; bounce rate and the
          *     averages are derived from those totals at read (docs snapshot 02 §10),
          *     never stored, so merging buckets stays a plain sum before the final divide.
@@ -19267,6 +19270,7 @@ export interface components {
             first_seen: components["schemas"]["UtcInstant"];
             last_seen: components["schemas"]["UtcInstant"];
             pageviews: number;
+            /** @description Distinct nonempty client session hints with a pageview in the range. */
             sessions: number;
             /** @description Custom events and conversions. */
             events: number;
@@ -19335,6 +19339,7 @@ export interface components {
         };
         VisitorProfileActivity: {
             pageviews: number;
+            /** @description Distinct nonempty client session hints with a pageview in the range. */
             sessions: number;
             /** @description Custom events and conversions, tracker events included. */
             events: number;
@@ -19453,8 +19458,13 @@ export interface components {
             activity: components["schemas"]["VisitorProfileActivity"];
             /** @description Null when the profile has no page view in the range. */
             acquisition: components["schemas"]["VisitorAcquisition"] | null;
-            /** @description Newest session first. */
+            /** @description Timeline groups with a pageview, newest first. */
             sessions: components["schemas"]["VisitorProfileSession"][];
+            /**
+             * @description Other activity, newest group first. These groups have no pageview
+             *     in the returned timeline, which may be truncated.
+             */
+            event_groups?: components["schemas"]["VisitorProfileSession"][];
             /** @description Conversions reached in the range, most recent first. */
             goals: components["schemas"]["VisitorGoal"][];
             /**
@@ -19661,6 +19671,12 @@ export interface components {
              *     site's privacy notice has to say.
              */
             customer_emails: boolean;
+            /**
+             * @description Best-effort count of browser events, server events and heartbeats
+             *     filtered for this site since midnight UTC. A single visitor can
+             *     send many signals. Null when the realtime store is unavailable.
+             */
+            readonly datacenter_filtered_today?: number | null;
             /**
              * @description Whether this install allows hosting range downloads. When disabled
              *     the site preference is preserved but has no effect. Enabled does
@@ -27577,7 +27593,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Realtime state updated. */
+            /** @description Heartbeat accepted. Presence refreshed if still active. */
             204: {
                 headers: {
                     [name: string]: unknown;

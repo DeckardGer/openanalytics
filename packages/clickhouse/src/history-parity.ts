@@ -78,7 +78,7 @@ export async function readHistoryParity(
         groupArrayIf((toUnixTimestamp64Milli(occurred_at),
           lower(hex(SHA256(concat(type,':',if(type='page_view',page_path,name)))))), type!='identify') AS steps,
         groupUniqArrayIf(user_id,type='identify' AND user_id!='') AS accounts,
-        groupUniqArrayIf(session_id,type!='identify' AND session_id!='') AS hints,
+        groupUniqArrayIf(session_id,type='page_view' AND session_id!='') AS hints,
         length(hints) AS sessions,
         countIf(type='page_view') AS pageviews,
         countIf(type IN ('custom_event','conversion')) AS goals,

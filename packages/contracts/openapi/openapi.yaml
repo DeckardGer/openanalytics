@@ -3589,6 +3589,8 @@ paths:
       description: |
         Writes realtime state only (docs snapshot 02 §7.2, §9): never the durable
         queue, never ClickHouse, never usage. Usage weight is 0 (D-101).
+        A heartbeat extends active presence only after a pageview. It cannot
+        start presence or restore it after five minutes of inactivity.
 
         It carries no `event_id` because nothing deduplicates it — if the write
         fails the tracker simply sends the next interval's heartbeat. That is
@@ -3606,7 +3608,7 @@ paths:
               $ref: '#/components/schemas/HeartbeatRequest'
       responses:
         '204':
-          description: Realtime state updated.
+          description: Heartbeat accepted. Presence refreshed if still active.
         '400':
           description: Schema failure (`VALIDATION_FAILED`).
           content:
@@ -12232,8 +12234,8 @@ components:
         Every `visitors` number on this snapshot is a **presence count** — how
         many identities are inside the 5-minute window, per label — not the
         per-bucket page-view population `OverviewTotals.visitors` defines
-        (ADR-0036). Presence is refreshed by any accepted signal, including
-        heartbeats, so these counts have no ordering relation to pageviews.
+        (ADR-0036). A pageview opens presence. Other accepted signals, including
+        heartbeats, can refresh an active visitor but cannot open presence.
       properties:
         type:
           type: string
@@ -14683,7 +14685,8 @@ components:
         - avg_session_duration_ms
         - avg_active_duration_ms
       description: |
-        Session measures with the read-derived rates. Counts are additive across
+        Visits require at least one pageview. Event-only activity contributes
+        neither a visit nor a bounce or duration. Counts are additive across
         buckets and across the finalized/provisional merge; bounce rate and the
         averages are derived from those totals at read (docs snapshot 02 §10),
         never stored, so merging buckets stays a plain sum before the final divide.
@@ -18920,6 +18923,7 @@ components:
         sessions:
           type: integer
           minimum: 0
+          description: Distinct nonempty client session hints with a pageview in the range.
         events:
           type: integer
           minimum: 0
@@ -19041,6 +19045,7 @@ components:
         sessions:
           type: integer
           minimum: 0
+          description: Distinct nonempty client session hints with a pageview in the range.
         events:
           type: integer
           minimum: 0
@@ -19271,7 +19276,14 @@ components:
           description: Null when the profile has no page view in the range.
         sessions:
           type: array
-          description: Newest session first.
+          description: Timeline groups with a pageview, newest first.
+          items:
+            $ref: '#/components/schemas/VisitorProfileSession'
+        event_groups:
+          type: array
+          description: |
+            Other activity, newest group first. These groups have no pageview
+            in the returned timeline, which may be truncated.
           items:
             $ref: '#/components/schemas/VisitorProfileSession'
         goals:
@@ -19661,6 +19673,14 @@ components:
             `DELETE /v1/sites/{site_id}/customer-emails` or the site's
             deletion. Turning this on means storing personal data, which the
             site's privacy notice has to say.
+        datacenter_filtered_today:
+          type: [integer, 'null']
+          minimum: 0
+          readOnly: true
+          description: |
+            Best-effort count of browser events, server events and heartbeats
+            filtered for this site since midnight UTC. A single visitor can
+            send many signals. Null when the realtime store is unavailable.
         datacenter_refresh_enabled:
           type: boolean
           readOnly: true

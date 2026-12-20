@@ -403,6 +403,15 @@ function ProfileBody({
               </ol>
             )}
           </Section>
+          {profile.event_groups?.length ? (
+            <Section title="Activity without a pageview in this timeline">
+              <ol className="flex flex-col gap-3">
+                {profile.event_groups.map((group) => (
+                  <SessionCard key={group.session_id} session={group} />
+                ))}
+              </ol>
+            </Section>
+          ) : null}
         </>
       )}
     </>

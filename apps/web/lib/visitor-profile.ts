@@ -95,9 +95,10 @@ export function sessionSummary(session: VisitorProfileSession): string {
   const events = session.entries.filter(
     (entry) => entry.type === "custom_event" || entry.type === "conversion"
   ).length;
-  const parts = [
-    `${session.pageviews} ${session.pageviews === 1 ? "page" : "pages"}`,
-  ];
+  const parts: string[] = [];
+  if (session.pageviews > 0) {
+    parts.push(`${session.pageviews} ${session.pageviews === 1 ? "page" : "pages"}`);
+  }
   if (events > 0) parts.push(`${events} ${events === 1 ? "event" : "events"}`);
   const minutes = Math.round(
     (Date.parse(session.ended_at) - Date.parse(session.started_at)) / 60_000

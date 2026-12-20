@@ -712,3 +712,15 @@ describe('identity stitch — a prefix changing hands', () => {
     expect(after[0]!.sessionId).toBe(before[0]!.sessionId)
   })
 })
+
+it('retains a lone engagement for late arrivals without calling it a bounce', () => {
+  const engagement = pageView({
+    eventId: 'eng',
+    type: 'engagement',
+    engagement: { activeMs: 1000, visibleMs: 1000 },
+  })
+  expect(sessionize(SITE, [engagement])).toMatchObject([{ pageviews: 0, bounced: false }])
+  expect(sessionize(SITE, [engagement, pageView({ eventId: 'late' })])).toMatchObject([
+    { pageviews: 1, bounced: true },
+  ])
+})

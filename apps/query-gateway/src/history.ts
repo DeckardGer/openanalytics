@@ -60,7 +60,7 @@ const sessionBuckets = partition(
  toUInt64(1) AS generation, count() AS sessions, countIf(engaged=1) AS engaged_sessions,
  countIf(engaged=0) AS bounced_sessions, sum(pageviews) AS views,
  sum(session_duration_ms) AS total_session_duration_ms, sum(active_duration_ms) AS total_active_duration_ms,
- max(computed_at) AS computed FROM ${sessions} GROUP BY site_id,bucket_start`,
+ max(computed_at) AS computed FROM ${sessions} AND pageviews > 0 AND retracted = 0 GROUP BY site_id,bucket_start`,
 )
 
 const dimensions: Record<string, string> = {

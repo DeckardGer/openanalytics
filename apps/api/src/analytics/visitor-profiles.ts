@@ -802,6 +802,7 @@ export async function visitorProfile(
   }
 
   const activity = timeline.rows.filter((entry) => entry['name'] !== DATAFAST_ALIAS_EVENT)
+  const groups = groupTimeline(activity, req.propertyAllowlists)
   const response: Schemas['AnalyticsVisitorProfileResponse'] = {
     meta: meta(range, freshness, Object.values(truncation).some(Boolean), deps.now()),
     visitor: req.visitor,
@@ -840,7 +841,8 @@ export async function visitorProfile(
           }),
         }
       : null,
-    sessions: groupTimeline(activity, req.propertyAllowlists),
+    sessions: groups.filter((group) => group.pageviews > 0),
+    event_groups: groups.filter((group) => group.pageviews === 0),
     goals: goalsOf(activity),
     truncation,
   }

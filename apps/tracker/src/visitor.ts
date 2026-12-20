@@ -10,7 +10,15 @@ export function visitorToken(
   key: string,
   now: number,
   clear = false,
+  page = { id: undefined as string | undefined, expires: 0 },
 ): string | undefined {
+  // Cookie headers expose neither scope nor creation time. Keep the first
+  // valid token observed, even if duplicate cookies swap order or storage
+  // availability changes. Withdrawal and an explicit site switch clear it.
+  // A cookieless landing also stays cookieless if storage recovers later.
+  if (!clear && now < page.expires) return page.id
+  page.id = undefined
+  page.expires = clear ? 0 : now + 31536000000
   const name = 'oa_v_' + encodeURIComponent(key)
   const prefix = name + '='
   const valid = (id: string) => /^[a-f0-9]{32}$/.test(id)
@@ -21,11 +29,11 @@ export function visitorToken(
     const read = () =>
       doc.cookie
         .split('; ')
-        .find((c) => c.startsWith(prefix))
+        .find((c) => c.startsWith(prefix) && (clear || valid(c.slice(prefix.length))))
         ?.slice(prefix.length) ?? ''
     const current = read()
     if (clear && !current) return
-    if (!clear && valid(current)) return current
+    if (!clear && current) return (page.id = current)
     const id = clear ? '' : mint()
     const host = win.location.hostname
     const labels = /\.\d+$/.test(host) ? [host] : host.split('.')
@@ -40,7 +48,7 @@ export function visitorToken(
         (win.location.protocol === 'https:' ? ';Secure' : '')
       if (!clear && read() === id) {
         storage.remove(name)
-        return id
+        return (page.id = id)
       }
     }
   } catch {
@@ -51,10 +59,13 @@ export function visitorToken(
     const raw = storage.get(name) ?? ''
     const saved = raw.slice(0, 32)
     const age = now - +raw.slice(32)
-    if (valid(saved) && age >= 0 && age < 31536000000) return saved
+    if (valid(saved) && age >= 0 && age < 31536000000) {
+      page.expires -= age
+      return (page.id = saved)
+    }
     const id = mint()
     storage.set(name, id + now)
-    if (storage.get(name) === id + now) return id
+    if (storage.get(name) === id + now) return (page.id = id)
   } catch {
     /* No cryptographic randomness: remain cookieless. */
   }

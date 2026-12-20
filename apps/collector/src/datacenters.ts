@@ -6,7 +6,7 @@ import {
   isSafeHostingList,
   type IpRangeMatcher,
 } from '@openanalytics/domain'
-import type { Metrics } from '@openanalytics/observability'
+import type { Logger, Metrics } from '@openanalytics/observability'
 import type { CrawlerRangeRow } from '@openanalytics/postgres'
 import {
   CRAWLER_RANGE_STORE_EMPTY_TTL_MS,
@@ -103,7 +103,7 @@ export function createDatacenterStore({
   void refresh()
   return {
     refresh,
-    matches(address: string): boolean | null {
+    matches(address: string): string | false | null {
       const time = now()
       if (time >= reloadAt) void refresh()
       if (disabled) return false
@@ -112,10 +112,13 @@ export function createDatacenterStore({
       if (!ready(time)) return null
       const parsed = parseClientAddress(address)
       if (!parsed) return false
-      return (
-        hosting.some((source) => fresh(source, time) && source.matcher.matchesParsed(parsed)) &&
-        exemptions.every((source) => !source.matcher.matchesParsed(parsed))
+      // Credit the first matching feed in hostingSources order. Provider
+      // ranges precede DB-IP so an overlap counts only once.
+      const match = hosting.find(
+        (source) => fresh(source, time) && source.matcher.matchesParsed(parsed),
       )
+      if (!match || exemptions.some((source) => source.matcher.matchesParsed(parsed))) return false
+      return match.row.source.slice(3)
     },
   }
 }
@@ -124,6 +127,8 @@ export function createDatacenterStore({
  * versioned signature ruleset and its metrics. */
 export function isDatacenter(
   deps: CollectorDeps,
+  logger: Logger,
+  siteId: string,
   enabled: boolean,
   address: string | null,
   endpoint: 'events' | 'heartbeat' | 'server_events',
@@ -134,6 +139,9 @@ export function isDatacenter(
   if (match === null) {
     deps.metrics.increment(COLLECTOR_METRICS.datacenterRangesDegraded, { endpoint }, cost)
   }
-  if (match) deps.metrics.increment(COLLECTOR_METRICS.datacenterFiltered, { endpoint }, cost)
-  return match === true
+  if (!match) return false
+  const labels = { site_id: siteId, endpoint, source: match }
+  deps.metrics.increment(COLLECTOR_METRICS.datacenterFiltered, labels, cost)
+  logger.info(COLLECTOR_METRICS.datacenterFiltered, { ...labels, count: cost })
+  return true
 }

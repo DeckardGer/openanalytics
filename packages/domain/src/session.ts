@@ -26,7 +26,7 @@ import { z } from 'zod'
  *   - A session is the activity of one visitor with no meaningful gap longer
  *     than 30 minutes. A gap over 30 minutes splits; the client's session hint
  *     can never make a session outlast that rule.
- *   - An SPA route change is a new pageview inside the same session, never a new
+ *   - An SPA pathname change is a new pageview inside the same session, never a new
  *     session — which falls out naturally here because consecutive pageviews
  *     under the gap rule stay in one session regardless of URL.
  *
@@ -485,7 +485,7 @@ export function mergedActiveDurationMs(
 /**
  * Whether a session is engaged (docs snapshot 02 §10): at least 10 seconds of
  * active time, OR a meaningful custom event / conversion, OR two or more
- * pageviews. Bounce is exactly the negation.
+ * pageviews. A visit bounces when it has a pageview but no engagement.
  *
  * "Meaningful custom event/conversion" is taken here as any `custom_event` or
  * `conversion`; distinguishing dashboard-defined "meaningful" events from
@@ -615,7 +615,9 @@ function finalizeSession(
     endIso: new Date(endMs).toISOString(),
     pageviews,
     engaged,
-    bounced: !engaged,
+    // Event-only facts can acquire a late view and still own goals. Only
+    // sessions with a view enter the visit denominator.
+    bounced: pageviews > 0 && !engaged,
     activeDurationMs,
     sessionDurationMs: endMs - startMs,
     entryPagePath: entryPage ? entryPage.pagePath : '',

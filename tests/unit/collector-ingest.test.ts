@@ -277,6 +277,10 @@ class FakeRealtime implements RealtimeCache {
   }
 
   /** The api's read; the collector never calls it. */
+  async readDatacenterFiltered() {
+    return 0
+  }
+
   async readGeoResolvedAt(): Promise<string | null> {
     return null
   }

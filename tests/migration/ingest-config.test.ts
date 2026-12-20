@@ -190,20 +190,20 @@ describeIfPostgres('site ingest config resolution', () => {
     expect(store.matches('198.51.100.1')).toBeNull()
     await run()
     await store.refresh()
-    for (const ip of [
-      '45.32.0.1',
-      '2600:3c00::1',
-      '203.0.113.1',
-      '203.0.113.101',
-      '203.0.113.112',
-      '2001:db8:4::ff',
-      '198.51.100.1',
-      '::ffff:198.51.100.1',
-      '192.0.2.1',
-      '2001:db8:1::1',
-      '2001:db8:2::1',
-    ]) {
-      expect(store.matches(ip)).toBe(true)
+    for (const [ip, source] of [
+      ['45.32.0.1', 'vultr'],
+      ['2600:3c00::1', 'linode'],
+      ['203.0.113.1', 'oracle'],
+      ['203.0.113.101', 'dbip'],
+      ['203.0.113.112', 'dbip'],
+      ['2001:db8:4::ff', 'dbip'],
+      ['198.51.100.1', 'aws'],
+      ['::ffff:198.51.100.1', 'aws'],
+      ['192.0.2.1', 'gcp'],
+      ['2001:db8:1::1', 'aws'],
+      ['2001:db8:2::1', 'digitalocean'],
+    ] as const) {
+      expect(store.matches(ip)).toBe(source)
     }
     // Residential, WARP, Private Relay (even inside EC2), CloudFront, global Google.
     for (const ip of [
@@ -234,8 +234,8 @@ describeIfPostgres('site ingest config resolution', () => {
       before.find((r) => r.source === 'dc-vultr'),
     )
     await store.refresh()
-    expect(store.matches('2600:3c01::1')).toBe(true)
-    expect(store.matches('45.32.0.1')).toBe(true)
+    expect(store.matches('2600:3c01::1')).toBe('linode')
+    expect(store.matches('45.32.0.1')).toBe('vultr')
     requests.length = 0
     time += 300000
     expect((await run()).ran).toBe(false)
@@ -243,7 +243,7 @@ describeIfPostgres('site ingest config resolution', () => {
     time += 86400001
     // Stale hosting no longer matches, but other sources remain effective.
     expect(store.matches('45.32.0.1')).toBe(false)
-    expect(store.matches('198.51.100.1')).toBe(true)
+    expect(store.matches('198.51.100.1')).toBe('aws')
     files['https://mask-api.icloud.com/egress-ip-ranges.csv'] = 'invalid'
     files['https://ip-ranges.amazonaws.com/ip-ranges.json'] = JSON.stringify({
       ...aws,
@@ -251,7 +251,7 @@ describeIfPostgres('site ingest config resolution', () => {
     })
     expect((await run()).ran).toBe(false)
     await store.refresh()
-    expect(store.matches('198.51.100.1')).toBe(true)
+    expect(store.matches('198.51.100.1')).toBe('aws')
     expect(store.matches('203.0.113.77')).toBe(false)
     expect(store.matches('172.224.226.1')).toBe(false)
     time += 6 * 86400000

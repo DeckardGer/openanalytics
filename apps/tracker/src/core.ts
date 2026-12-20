@@ -273,8 +273,9 @@ export function createTracker(options: TrackerOptions): Tracker {
   // leaves cookieless, retire that page's advance grant so a late response
   // cannot split its events. This never deletes a returning visitor's token.
   let waiting = granted && !options.config && !strict
+  const visitor = { id: undefined as string | undefined, expires: 0 }
   const token = (clear = false) =>
-    strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear)
+    strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear, visitor)
   // Keep the public API installed for automated page tests. The browser's
   // explicit signal stays local and suppresses events, retries and presence.
   const automated = win.navigator?.webdriver === true
@@ -381,6 +382,15 @@ export function createTracker(options: TrackerOptions): Tracker {
       sendLinks()
     }
   }
+  const checkPurchase = (spot: Spot) => {
+    // Polar's success page: `checkout_id={CHECKOUT_ID}` on the URL.
+    // A UUID's length and alphabet; the matcher compares the whole id anyway.
+    const checkout =
+      options.autoPurchase !== false &&
+      !blocked() &&
+      /[?&]checkout_id=([\da-f-]{36})(&|$)/.exec(spot.search)
+    if (checkout) link('oa:purchase', checkout[1] as string)
+  }
   let ref = ''
 
   /**
@@ -397,13 +407,7 @@ export function createTracker(options: TrackerOptions): Tracker {
     const page = pageOf(urlOf(spot), title)
     if (!page) return
     lastPage = page
-    // Polar's success page: `checkout_id={CHECKOUT_ID}` on the URL.
-    // A UUID's length and alphabet; the matcher compares the whole id anyway.
-    const checkout =
-      options.autoPurchase !== false &&
-      !blocked() &&
-      /[?&]checkout_id=([\da-f-]{36})(&|$)/.exec(spot.search)
-    if (checkout) link('oa:purchase', checkout[1] as string)
+    checkPurchase(spot)
 
     emit(
       'page_view',
@@ -534,11 +538,15 @@ export function createTracker(options: TrackerOptions): Tracker {
     options.onRouteChange?.()
   }
 
+  // Compare raw paths, even while a route waits for its title. The arrival
+  // URL stays with its pageview. Later signals read the current, sanitized URL.
+  let path = here().pathname
   const onRouteChange = (): void => {
     const l = here()
     const s: Spot = { href: l.href, pathname: l.pathname, search: l.search }
-    const url = urlOf(s)
-    if (url === '' || url === (pending ? urlOf(pending.s) : lastPage?.url)) return
+    if (s.pathname === path) return checkPurchase(s)
+    if (!urlOf(s)) return
+    path = s.pathname
 
     // The page being left, if it is still waiting for its title.
     settle(true)
@@ -580,55 +588,31 @@ export function createTracker(options: TrackerOptions): Tracker {
       leave()
       return
     }
-    // Back on the site: say so now rather than at the next interval, so the
-    // realtime board shows them again within a second instead of up to 15
+    // Refresh a still-active visitor now instead of waiting up to 15 seconds
     // (ADR-0035, D10). Still no ping while hidden, at any cadence — `ping`
     // re-checks visibility itself, so an event on the wrong edge sends nothing.
     heartbeat.ping()
   }
 
-  /**
-   * KNOWN DEFECT, parked with a reason rather than fixed (ADR-0035, D10).
-   *
-   * `left` is a one-way latch, so the **first** `hidden` ends the visit for data
-   * purposes. On Chrome and Safari a window *occlusion* — another window simply
-   * covering the tab — fires `visibilitychange`, so a visitor who alt-tabs at
-   * second 10 and then reads for twenty minutes reports **ten seconds of
-   * engagement and never reports again**.
-   *
-   * It is not fixed here because fixing it increases engagement-event volume,
-   * and that worsens the separate, already-open "more visitors than pageviews in
-   * a bucket" symptom — a metric-definition question. Decide the two together or
-   * the fix for one will be read as the cause of the other.
-   *
-   * Presence is unaffected: `heartbeat.ping()` above is not gated on this latch,
-   * so the occluded-then-returning visitor is still on the realtime board.
-   */
-  let left = false
+  // Keep the existing once-per-document reports on the first hide. This
+  // latch must never suppress a later flush after the tab becomes visible.
+  let reported = false
   const leave = (): void => {
     // A route-change pageview still waiting for its title goes now, on every
     // way out — including one after the latch below has closed, or a visitor
     // who switched tabs once would lose the pageview of the last page they saw.
-    const p = pending
     settle(true)
-    if (left) {
-      if (p) transport.flush({ beacon: true })
-      return
-    }
-    left = true
-    if (waiting) {
-      granted = false
-      waiting = false
-    }
+    if (!reported) {
+      reported = true
+      if (waiting) {
+        granted = false
+        waiting = false
+      }
 
-    if (config.features.web_vitals) vitals.report()
-    collectEngagement()
-    // Both calls above go through `emit`, so a disabled tracker has buffered
-    // nothing — but the retry queue can still hold events from before it was
-    // disabled, and the unload flush would carry them to a door that is now
-    // known to be shut. "Sends nothing further" (ADR-0081 D1) has to mean the
-    // queue too, or a page on an excluded host ends its life with one last
-    // refused batch.
+      if (config.features.web_vitals) vitals.report()
+      collectEngagement()
+    }
+    // A returning tab may have queued new goals since the first hide.
     transport.flush({ beacon: true })
   }
 
