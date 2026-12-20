@@ -8,7 +8,7 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.21.0] - 2026-12-20
 
 **Upgrade notes for 0.21.0 (minor).** The tracker changed. On manual deploys,
 stop the worker before applying ClickHouse migration 0041, then start the
