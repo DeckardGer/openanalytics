@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, like, notLike, or } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, like, notLike, or } from 'drizzle-orm'
 import { siteIngestSettings } from '../schema/ingest.ts'
 import { sites } from '../schema/sites.ts'
 import type { Executor } from '../client.ts'
@@ -17,14 +17,47 @@ export interface CrawlerRangeRow {
 
 /** Keep the two consumers separate even on installs with both refreshes enabled. */
 export async function listCrawlerRanges(db: Executor): Promise<CrawlerRangeRow[]> {
-  return listRanges(db, false)
+  return listRanges(db)
 }
 
-export async function listDatacenterRanges(db: Executor): Promise<CrawlerRangeRow[]> {
-  return listRanges(db, true)
+/** A durable signal from the worker, the only service that reads the switch.
+ * The marker has no ranges, and never changes a site's stored preference. */
+export async function setDatacenterRefreshEnabled(db: Executor, enabled: boolean) {
+  if (enabled) {
+    await db.delete(crawlerIpRanges).where(eq(crawlerIpRanges.source, 'dc-disabled'))
+  } else {
+    await storeCrawlerRanges(db, {
+      source: 'dc-disabled',
+      prefixes: [],
+      creationTime: null,
+      fetchedAt: new Date(),
+    })
+  }
 }
 
-async function listRanges(db: Executor, datacenters: boolean): Promise<CrawlerRangeRow[]> {
+export async function datacenterFetchTimes(db: Executor) {
+  const rows = await db
+    .select({ source: crawlerIpRanges.source, fetchedAt: crawlerIpRanges.fetchedAt })
+    .from(crawlerIpRanges)
+    .where(and(like(crawlerIpRanges.source, 'dc-%'), isNotNull(crawlerIpRanges.fetchedAt)))
+  return new Map(rows.map((row) => [row.source, row.fetchedAt!.getTime()]))
+}
+
+/** Leave unchanged arrays in Postgres. Preserve identity on a cache hit so
+ * collectors can also skip parsing and compiling the ranges. */
+export async function listDatacenterRanges(
+  db: Executor,
+  previous: readonly CrawlerRangeRow[] = [],
+): Promise<readonly CrawlerRangeRow[]> {
+  const versions = await datacenterFetchTimes(db)
+  const keep = previous.filter((row) => versions.get(row.source) === row.fetchedAt.getTime())
+  if (keep.length === previous.length && keep.length === versions.size) return previous
+  for (const row of keep) versions.delete(row.source)
+  if (versions.size === 0) return keep
+  return [...keep, ...(await listRanges(db, [...versions.keys()]))]
+}
+
+async function listRanges(db: Executor, sources?: string[]): Promise<CrawlerRangeRow[]> {
   const rows = await db
     .select({
       source: crawlerIpRanges.source,
@@ -35,7 +68,9 @@ async function listRanges(db: Executor, datacenters: boolean): Promise<CrawlerRa
     .where(
       and(
         isNotNull(crawlerIpRanges.fetchedAt),
-        (datacenters ? like : notLike)(crawlerIpRanges.source, 'dc-%'),
+        sources
+          ? inArray(crawlerIpRanges.source, sources)
+          : notLike(crawlerIpRanges.source, 'dc-%'),
       ),
     )
   return rows.flatMap((row) =>

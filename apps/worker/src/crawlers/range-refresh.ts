@@ -210,7 +210,7 @@ export function startCrawlerRangeRefresh(deps: CrawlerRangeRefreshDeps): Crawler
 
 export function startRangeRefreshLoop(
   deps: CrawlerRangeRefreshDeps,
-  refresh: () => Promise<{ ran: boolean }>,
+  refresh: () => Promise<{ ran: boolean; retry?: boolean; oldest?: number }>,
   failureMessage: string,
 ): CrawlerRangeRefreshLoop {
   const intervalMs = deps.intervalMs ?? CRAWLER_RANGE_REFRESH_INTERVAL_MS
@@ -218,6 +218,7 @@ export function startRangeRefreshLoop(
   let running = false
   let stopped = false
   let lastRanAtMs: number | null = null
+  let retryMs = 0
 
   const tick = async (): Promise<void> => {
     if (running || stopped) return
@@ -225,7 +226,10 @@ export function startRangeRefreshLoop(
     running = true
     try {
       const result = await refresh()
-      if (result.ran) lastRanAtMs = now().getTime()
+      // A partial pass retries only the failed files, with a bounded delay.
+      // A successful retry must not postpone the other sources' next refresh.
+      retryMs = result.retry ? Math.min(CHECK_INTERVAL_MS, retryMs ? retryMs * 2 : 5 * 60_000) : 0
+      if (result.ran) lastRanAtMs = result.oldest ?? now().getTime()
     } catch (err) {
       deps.logger.error(failureMessage, { err, retryable: true })
     } finally {
@@ -243,7 +247,7 @@ export function startRangeRefreshLoop(
       void tick().finally(() => {
         schedule(
           Math.min(
-            lastRanAtMs === null ? FIRST_KEY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS,
+            retryMs || (lastRanAtMs === null ? FIRST_KEY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS),
             intervalMs,
           ),
         )

@@ -19585,6 +19585,7 @@ components:
         - exclusions
         - exclusions_country_active
         - filter_datacenters
+        - datacenter_refresh_enabled
       description: |
         A site's tracker/ingest settings — the stored values `GET
         /v1/tracker/config` is projected from. A site with no settings row is
@@ -19660,6 +19661,13 @@ components:
             `DELETE /v1/sites/{site_id}/customer-emails` or the site's
             deletion. Turning this on means storing personal data, which the
             site's privacy notice has to say.
+        datacenter_refresh_enabled:
+          type: boolean
+          readOnly: true
+          description: |
+            Whether this install allows hosting range downloads. When disabled
+            the site preference is preserved but has no effect. Enabled does
+            not guarantee that fresh lists are available.
         filter_datacenters:
           type: boolean
           description: |

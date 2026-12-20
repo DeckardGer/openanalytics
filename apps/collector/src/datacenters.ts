@@ -1,9 +1,12 @@
 import {
   CRAWLER_RANGE_MAX_AGE_MS,
   createIpRangeMatcher,
+  DATACENTER_MAX_PREFIXES,
+  parseClientAddress,
   isSafeHostingList,
   type IpRangeMatcher,
 } from '@openanalytics/domain'
+import type { Metrics } from '@openanalytics/observability'
 import type { CrawlerRangeRow } from '@openanalytics/postgres'
 import {
   CRAWLER_RANGE_STORE_EMPTY_TTL_MS,
@@ -12,65 +15,86 @@ import {
 import type { CollectorDeps } from './deps.ts'
 import { COLLECTOR_METRICS } from './metrics.ts'
 
-interface Snapshot {
-  readonly hosting: IpRangeMatcher
-  readonly exempt: IpRangeMatcher
-  readonly fetchedAt: number
+const hostingSources = ['aws', 'gcp', 'digitalocean', 'oracle', 'linode', 'vultr', 'dbip']
+const exemptionSources = ['apple', 'aws-exempt']
+
+interface Source {
+  readonly row: CrawlerRangeRow
+  readonly matcher: IpRangeMatcher
 }
 
-/** The age of the last successful download, never the last Postgres read,
- * controls expiry. Even a hung refresh cannot extend it. No request waits
- * for a download or a cache refill. */
+/** Postgres supplies only changed arrays. Keep source timestamps alongside
+ * their indexes so expiry also works while a database read is hanging. */
 export function createDatacenterStore({
   load,
   now = Date.now,
+  metrics,
 }: {
-  load: () => Promise<readonly CrawlerRangeRow[]>
+  load: (previous: readonly CrawlerRangeRow[]) => Promise<readonly CrawlerRangeRow[]>
   now?: () => number
+  metrics?: Metrics
 }) {
-  let snapshot: Snapshot | null = null
+  let rows: readonly CrawlerRangeRow[] = []
+  let hosting: Source[] = []
+  let exemptions: Source[] = []
+  let disabled = false
   let inFlight: Promise<void> | null = null
   let reloadAt = 0
-  const fresh = (copy: Snapshot) => {
-    const age = now() - copy.fetchedAt
+  const fresh = (source: Source, time: number) => {
+    const age = time - source.row.fetchedAt.getTime()
     return age >= 0 && age < CRAWLER_RANGE_MAX_AGE_MS
+  }
+  const ready = (time: number) =>
+    exemptions.length === exemptionSources.length &&
+    exemptions.every((source) => fresh(source, time)) &&
+    hosting.some((source) => fresh(source, time))
+
+  const install = (next: readonly CrawlerRangeRow[]) => {
+    const off = next.some((row) => row.source === 'dc-disabled')
+    if (off && !disabled) metrics?.increment(COLLECTOR_METRICS.datacenterDisabled)
+    disabled = off
+    if (next === rows) return
+    const existing = [...hosting, ...exemptions]
+    const compile = (names: string[], positive: boolean) =>
+      names.flatMap((name) => {
+        const row = next.find((row) => row.source === 'dc-' + name)
+        if (!row || !row.prefixes.length || row.prefixes.length > DATACENTER_MAX_PREFIXES) return []
+        const cached = existing.find((source) => source.row === row)
+        if (cached) return [cached]
+        if (positive && !isSafeHostingList(row.prefixes)) return []
+        const matcher = createIpRangeMatcher(row.prefixes)
+        return matcher.size === row.prefixes.length ? [{ row, matcher }] : []
+      })
+    const candidates = compile(hostingSources, true)
+    const exceptions = compile(exemptionSources, false)
+    // Check the combined reach too, even when each individual file was safe.
+    hosting = isSafeHostingList(candidates.flatMap((source) => source.row.prefixes))
+      ? candidates
+      : []
+    exemptions = exceptions
+    rows = next
   }
   const refresh = (): Promise<void> => {
     inFlight ??= (async () => {
       try {
-        const rows = await load()
-        const hosting = rows.find((row) => row.source === 'dc-hosting')
-        const exempt = rows.find((row) => row.source === 'dc-exempt')
-        if (!hosting || !exempt || hosting.fetchedAt.getTime() !== exempt.fetchedAt.getTime()) {
-          snapshot = null
-          return
-        }
-        const fetchedAt = hosting.fetchedAt.getTime()
-        if (snapshot?.fetchedAt === fetchedAt) return
-        if (!isSafeHostingList(hosting.prefixes)) {
-          snapshot = null
-          return
-        }
-        const candidate = {
-          fetchedAt,
-          hosting: createIpRangeMatcher(hosting.prefixes),
-          exempt: createIpRangeMatcher(exempt.prefixes),
-        }
-        snapshot =
-          candidate.hosting.size &&
-          candidate.exempt.size &&
-          candidate.hosting.size === hosting.prefixes.length &&
-          candidate.exempt.size === exempt.prefixes.length
-            ? candidate
-            : null
+        install(await load(rows))
       } catch {
         // A database outage leaves the previous, independently expiring copy.
       } finally {
+        const time = now()
+        if (!disabled) {
+          const sources = [...hosting, ...exemptions]
+          for (const source of [...hostingSources, ...exemptionSources]) {
+            if (
+              !sources.some((entry) => entry.row.source === 'dc-' + source && fresh(entry, time))
+            ) {
+              metrics?.increment(COLLECTOR_METRICS.datacenterSourceDegraded, { source })
+            }
+          }
+        }
         reloadAt =
-          now() +
-          (snapshot && fresh(snapshot)
-            ? CRAWLER_RANGE_STORE_TTL_MS
-            : CRAWLER_RANGE_STORE_EMPTY_TTL_MS)
+          time +
+          (disabled || ready(time) ? CRAWLER_RANGE_STORE_TTL_MS : CRAWLER_RANGE_STORE_EMPTY_TTL_MS)
         inFlight = null
       }
     })()
@@ -80,10 +104,17 @@ export function createDatacenterStore({
   return {
     refresh,
     matches(address: string): boolean | null {
-      if (now() >= reloadAt) void refresh()
-      if (!snapshot || !fresh(snapshot)) return null
+      const time = now()
+      if (time >= reloadAt) void refresh()
+      if (disabled) return false
+      // Either exception feed can overlap any provider. Without both fresh
+      // lists, counting visitors is safer than dropping legitimate traffic.
+      if (!ready(time)) return null
+      const parsed = parseClientAddress(address)
+      if (!parsed) return false
       return (
-        snapshot.hosting.matches(address) === true && snapshot.exempt.matches(address) === false
+        hosting.some((source) => fresh(source, time) && source.matcher.matchesParsed(parsed)) &&
+        exemptions.every((source) => !source.matcher.matchesParsed(parsed))
       )
     },
   }

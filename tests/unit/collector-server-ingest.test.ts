@@ -683,8 +683,9 @@ describe('POST /v1/server/events — cookie-mode identity', () => {
     const store = createDatacenterStore({
       now: () => NOW.getTime(),
       load: async () => [
-        { source: 'dc-hosting', fetchedAt: NOW, prefixes: ['3.5.140.0/22', '172.224.226.0/24'] },
-        { source: 'dc-exempt', fetchedAt: NOW, prefixes: ['172.224.226.0/27'] },
+        { source: 'dc-aws', fetchedAt: NOW, prefixes: ['3.5.140.0/22', '172.224.226.0/24'] },
+        { source: 'dc-aws-exempt', fetchedAt: NOW, prefixes: ['192.0.2.0/24'] },
+        { source: 'dc-apple', fetchedAt: NOW, prefixes: ['172.224.226.0/27'] },
       ],
     })
     await store.refresh()
@@ -703,15 +704,31 @@ describe('POST /v1/server/events — cookie-mode identity', () => {
       now: () => NOW.getTime(),
       load: async () => [
         {
-          source: 'dc-hosting',
+          source: 'dc-aws',
           fetchedAt: NOW,
           prefixes: Array.from({ length: 1024 }, (_, i) => `${i >> 2}.${(i % 4) * 64}.0.0/10`),
         },
-        { source: 'dc-exempt', fetchedAt: NOW, prefixes: ['172.224.226.0/27'] },
+        { source: 'dc-aws-exempt', fetchedAt: NOW, prefixes: ['192.0.2.0/24'] },
+        { source: 'dc-apple', fetchedAt: NOW, prefixes: ['172.224.226.0/27'] },
       ],
     })
     await store.refresh()
     expect(store.matches(VISITOR_IP)).toBeNull()
+  })
+
+  it('counts an install-wide disable once while continuing to accept traffic', async () => {
+    const metrics = createRecordingMetrics()
+    const store = createDatacenterStore({
+      metrics,
+      now: () => NOW.getTime(),
+      load: async () => [{ source: 'dc-disabled', fetchedAt: NOW, prefixes: [] }],
+    })
+    await store.refresh()
+    const h = harness({ datacenters: store })
+    await browser(h, {}, CLOUD_IP)
+    await browser(h, {}, CLOUD_IP)
+    expect(h.metrics.countOf('collector_datacenter_ranges_degraded')).toBe(0)
+    expect(metrics.countOf('collector_datacenter_disabled')).toBe(1)
   })
 
   it('silently filters a cloud browser before enqueue or presence and counts only the drop', async () => {

@@ -71,6 +71,7 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     readSiteIngestSettings: async (_db: unknown, siteId: string) => {
       calls.reads.push(siteId)
       return {
+        datacenterRefreshEnabled: false,
         configVersion: stored.configVersion,
         settings: { ...stored.settings },
         exclusions: stored.exclusions,
@@ -196,6 +197,7 @@ describe('GET /v1/sites/{site_id}/ingest-settings', () => {
     expect(body['attributed_revenue']).toBe(false)
     expect(body['timezone']).toBe('UTC')
     expect(body['filter_datacenters']).toBe(true)
+    expect(body['datacenter_refresh_enabled']).toBe(false)
     expect(body['features']).toEqual({
       web_vitals: true,
       engagement: true,

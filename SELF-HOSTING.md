@@ -534,6 +534,12 @@ it for you. The attribution is a licence condition rather than a courtesy: keep
 **IP Geolocation by DB-IP (https://db-ip.com)** wherever the data is shown. It
 is in this repository's README for the same reason.
 
+[IP to ASN Lite by DB-IP](https://db-ip.com/db/download/ip-to-asn-lite)
+also uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The worker converts selected hosting networks to CIDRs for
+[data-centre filtering](#data-centre-filtering). Keep the DB-IP attribution
+and link when displaying results.
+
 MaxMind's GeoLite2-City.mmdb works equally well if you already have one — the
 schemas are interchangeable, so drop it in the same directory and point
 `GEOIP_DB_PATH` at it. Nothing here fetches it: it needs a MaxMind account and
@@ -2464,8 +2470,12 @@ bridge that reposts the `text` field.
 every site from 0.20.0, including sites created before the upgrade. An owner
 or admin can turn it off without changing the four exclusion lists. The
 collector picks up the change on its next site configuration refresh.
-**Commercial VPNs hosted on a listed network are filtered too.** Turn the
-switch off if you want to count those visitors.
+**A B2B site can lose many real employee visits.** The filter also drops
+traffic that exits through a listed cloud range from commercial VPNs,
+corporate secure gateways such as Palo Alto Prisma Access, remote browser
+isolation services such as Menlo, and cloud desktops such as AppStream or
+Citrix on cloud infrastructure. WorkSpaces gateways are exempt. Turn the
+switch off for that site to count these visitors.
 
 The collector checks browser events and heartbeats after rate limiting and
 user-agent checks, before queueing or updating live presence. It uses the same
@@ -2479,8 +2489,8 @@ address or ASN goes into storage, logs, metrics or responses.
 
 **Sources and attribution.** The worker downloads these public network
 directories directly from their publishers under their respective terms.
-OpenAnalytics distributes no copy of the feeds and needs no ASN database,
-licence key, GeoIP installation or extra volume.
+OpenAnalytics distributes no copy of the feeds. No licence key, local GeoIP
+installation or extra volume is needed.
 
 - [Amazon Web Services](https://ip-ranges.amazonaws.com/ip-ranges.json)
   supplies EC2 ranges. CloudFront, CloudFront origin-facing and WorkSpaces
@@ -2488,36 +2498,62 @@ licence key, GeoIP installation or extra volume.
 - [Google Cloud](https://www.gstatic.com/ipranges/cloud.json) supplies
   regional customer ranges. Global ranges and Google's general network
   stay out of the filter.
-- [DigitalOcean](https://www.digitalocean.com/geo/google.csv) supplies its
-  hosting ranges. Only the network column is used.
+- [Oracle Cloud](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json)
+  supplies OCI-only ranges. OSN and Object Storage are excluded.
+- [DigitalOcean](https://www.digitalocean.com/geo/google.csv),
+  [Linode / Akamai Cloud](https://geoip.linode.com/) and
+  [Vultr](https://geofeed.constant.com/?csv) publish geofeeds. The worker
+  reads only the network column.
+- [IP to ASN Lite by DB-IP](https://db-ip.com/db/download/ip-to-asn-lite)
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) supplies the
+  monthly address intervals. The worker streams the compressed CSV and
+  converts only these hosting ASNs to exact prefixes: Hetzner (24940, 213230),
+  OVH (16276), Scaleway (12876), Contabo (51167, 141995), Alibaba (45102),
+  Tencent (132203), Leaseweb (60781, 16265), Hostinger (47583) and M247 (9009).
 - [Apple](https://mask-api.icloud.com/egress-ip-ranges.csv) supplies iCloud
   Private Relay exits. They override hosting matches. The worker groups
   small exits into IPv4 /24 and IPv6 /40 exceptions to keep the list compact.
 
-This limits coverage to the named hosting networks. Cloudflare WARP / 1.1.1.1,
-Google, Fastly and Akamai relay networks, ISPs and mobile carriers are outside
-the hosting lists. Other hosting providers and bots using residential proxies
-can still be counted.
+Any exemption overrides every hosting match. Mixed networks, CDNs and
+corporate gateway providers are never included by ASN. A service such as
+Cloudflare WARP can still be counted. Azure is omitted because its Service
+Tags download URL changes weekly. Other hosting providers and residential
+proxies can also pass through.
 
-**Worker network access.** With an active site using the filter, the worker
-makes one anonymous HTTPS GET per source on startup and daily thereafter.
-Allow outbound HTTPS to `ip-ranges.amazonaws.com`, `www.gstatic.com`,
-`www.digitalocean.com` and `mask-api.icloud.com`. No visitor or site
-information is sent. Set `DATACENTER_RANGE_REFRESH_ENABLED=false` in
-`env/worker.env` or the platform environment to stop those requests.
-The AI crawler refresh switch and server-ingest keys are independent.
+**Worker network access.** With an active site using the filter the worker
+checks for due sources at startup and downloads each daily by anonymous
+HTTPS GET. Allow outbound HTTPS to `ip-ranges.amazonaws.com`, `www.gstatic.com`,
+`docs.oracle.com`, `geoip.linode.com`, `geofeed.constant.com`,
+`www.digitalocean.com`, `mask-api.icloud.com` and `download.db-ip.com`.
+No visitor or site information is sent. Set
+`DATACENTER_RANGE_REFRESH_ENABLED=false` in `env/worker.env` or the platform
+environment and restart all workers to stop downloads and filtering. The
+worker records the install setting in Postgres (`dc-disabled`). The dashboard
+then shows filtering as unavailable and keeps each site's preference.
+AI crawler refresh and server-ingest keys remain independent.
 
-The worker replaces the hosting and exemption lists together in Postgres
-(`crawler_ip_ranges`, keys `dc-hosting` and `dc-exempt`). If any source
-fails, the last successful set remains usable offline for up to seven days
-from download. With missing or expired data the collector counts traffic as
-usual. It refreshes its in-memory copy on traffic after five minutes, or
-after 30 seconds while missing a fresh copy. Past visits are never rechecked.
+Each source has its own download time in Postgres (`crawler_ip_ranges`,
+keys prefixed with `dc-`). The worker writes AWS hosting and exemptions in
+one transaction. A failed download keeps that source's previous copy.
+Retries start after five minutes and double up to an hour. Successful
+sources keep their daily schedule.
+
+A hosting source expires seven days after its last successful download.
+The collector continues using other fresh hosting sources. **If either
+Apple or AWS exemptions are missing or seven days old, all visits pass this
+check.** Either list can overlap any hosting provider, so continuing could
+drop real visitors. On traffic the collector checks timestamps every five
+minutes, or every 30 seconds without a usable set, and reloads only changed
+arrays. Expiry also applies during database outages. Past visits are never
+rechecked.
 
 `worker_datacenter_range_fetch{source,status}` reports each download.
+`collector_datacenter_source_degraded{source}` counts refresh checks with
+a missing, invalid or expired source. `collector_datacenter_disabled`
+counts entry into the disabled state once per collector.
 `collector_datacenter_filtered{endpoint}` counts dropped events and
 heartbeats. `collector_datacenter_ranges_degraded{endpoint}` counts units
-that skipped the check because a fresh copy was unavailable. The aggregate
+that skipped the check because fresh data was unavailable. The aggregate
 bot counter uses `datacenter`. The shared user-agent ruleset stays at v3
 because its signatures and verdicts are unchanged.
 

@@ -12,6 +12,7 @@ import {
   type SiteTrackerSettings,
 } from '@openanalytics/domain'
 import type { Database } from '../client.ts'
+import { crawlerIpRanges } from '../schema/crawler-ranges.ts'
 import { apiKeys } from '../schema/api-keys.ts'
 import { siteDomains, sites } from '../schema/sites.ts'
 import { siteIngestSettings } from '../schema/ingest.ts'
@@ -302,10 +303,12 @@ export async function readSiteIngestSettings(
 ): Promise<{
   settings: SiteTrackerSettings
   exclusions: IngestExclusions
+  datacenterRefreshEnabled: boolean
   configVersion: number
 } | null> {
   const [row] = await db
     .select({
+      datacenterRefreshEnabled: sql<boolean>`not exists (select 1 from ${crawlerIpRanges} where ${crawlerIpRanges.source} = 'dc-disabled')`,
       configVersion: sites.configVersion,
       visitorIdentity: siteIngestSettings.visitorIdentity,
       timezone: siteIngestSettings.timezone,
@@ -328,6 +331,7 @@ export async function readSiteIngestSettings(
   if (!row) return null
 
   return {
+    datacenterRefreshEnabled: row.datacenterRefreshEnabled,
     configVersion: row.configVersion,
     exclusions: exclusionsFrom(row),
     settings: {

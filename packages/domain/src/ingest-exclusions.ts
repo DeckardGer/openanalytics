@@ -247,6 +247,28 @@ function formatRange(range: CidrRange): string {
   return `${address}/${range.prefix}`
 }
 
+/** Cover an inclusive DB-IP interval exactly, without rounding out to a
+ * neighbouring customer's network. Each block is aligned and fits the tail. */
+export function ipIntervalToCidrs(first: string, last: string): string[] {
+  const start = parseAddress(first)
+  const end = parseAddress(last)
+  if (!start || !end || start.version !== end.version || start.value > end.value) {
+    throw new Error('invalid address interval')
+  }
+  const bits = start.version === 4 ? IPV4_BITS : IPV6_BITS
+  const result: string[] = []
+  let network = start.value
+  while (network <= end.value) {
+    // The least significant set bit gives the largest aligned block.
+    let size = network === 0n ? 1n << BigInt(bits) : network & -network
+    while (network + size - 1n > end.value) size >>= 1n
+    const prefix = bits - (size.toString(2).length - 1)
+    result.push(formatRange({ version: start.version, network, prefix }))
+    network += size
+  }
+  return result
+}
+
 /**
  * An IPv6 range shorter than /96 that contains `::ffff:0:0/96`. Client
  * addresses in that block are matched as the IPv4 addresses they carry, so
@@ -284,7 +306,7 @@ export function normalizeExclusionIpRange(input: string): string | null {
  * port (`1.2.3.4:5678`), or bracketed with one (`[2001:db8::1]:443`). A zone
  * id (`fe80::1%eth0`) is not a public address and never matches.
  */
-function parseClientAddress(raw: string): ParsedAddress | null {
+export function parseClientAddress(raw: string): ParsedAddress | null {
   let text = raw.trim()
   const bracketed = /^\[([^\]]+)\](?::\d{1,5})?$/.exec(text)
   if (bracketed) text = bracketed[1] ?? ''
@@ -686,6 +708,8 @@ export interface IpRangeMatcher {
    * answers to whoever asked.
    */
   matches(rawAddress: string): boolean | null
+  /** Share one transient parse when checking several independent indexes. */
+  matchesParsed(address: ParsedAddress): boolean
 }
 
 export function createIpRangeMatcher(entries: readonly string[]): IpRangeMatcher {
@@ -706,29 +730,36 @@ export function createIpRangeMatcher(entries: readonly string[]): IpRangeMatcher
     networks.add(range.network)
     size++
   }
+  function matchesParsed(address: ParsedAddress) {
+    for (const [mask, networks] of byVersion[address.version]) {
+      if (networks.has(address.value & mask)) return true
+    }
+    return false
+  }
   return {
     size,
+    matchesParsed,
     matches(rawAddress: string): boolean | null {
       const address = parseClientAddress(rawAddress)
-      if (address === null) return null
-      for (const [mask, networks] of byVersion[address.version]) {
-        if (networks.has(address.value & mask)) return true
-      }
-      return false
+      return address === null ? null : matchesParsed(address)
     },
   }
 }
+
+export const DATACENTER_MAX_PREFIXES = 50_000
 
 /**
  * Bound the total reach of a downloaded hosting list as well as each prefix.
  * A /0 split into many small networks must fail just like a single /0.
  * Counting overlaps twice errs toward disabling the filter. The initial
- * feeds cover ~2% of IPv4 and less than a /26 of IPv6 in total.
+ * feeds plus hosting ASNs cover ~3% of IPv4 and just under a /23 of IPv6.
  */
 export function isSafeHostingList(entries: Iterable<string>): boolean {
+  let count = 0
   let v4 = 0
   let v6 = 0
   for (const entry of entries) {
+    if (++count > DATACENTER_MAX_PREFIXES) return false
     const range = parseRange(entry)
     if (!range) return false
     if (range.version === 4) {
@@ -739,5 +770,5 @@ export function isSafeHostingList(entries: Iterable<string>): boolean {
       v6 += 2 ** -range.prefix
     }
   }
-  return v4 + v6 > 0 && v4 < 2 ** -4 && v6 < 2 ** -24
+  return v4 + v6 > 0 && v4 < 2 ** -4 && v6 < 2 ** -22
 }

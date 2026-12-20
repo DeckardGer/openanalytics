@@ -193,14 +193,26 @@ function IngestEditor({
                 <div>
                   <p className="text-sm">Filter data-centre traffic</p>
                   <p className="text-xs leading-5 text-muted-foreground">
-                    Exclude visits from known cloud hosting networks, including VPNs hosted there.
+                    {settings.datacenter_refresh_enabled ? (
+                      <>
+                        Exclude visits from known hosting networks. This can hide many real employees
+                        on B2B sites. Turn this off to count people using commercial VPNs, corporate
+                        secure gateways like Palo Alto Prisma Access, remote browser isolation services
+                        like Menlo, or cloud desktops like AppStream or Citrix when they connect
+                        through those networks.
+                        WorkSpaces gateways are exempt. Network data by{" "}
+                        <a className="underline" href="https://db-ip.com">DB-IP</a>.
+                      </>
+                    ) : (
+                      "Filtering is unavailable on this install because range downloads are disabled."
+                    )}
                   </p>
                 </div>
                 <Switch
                   aria-label="Filter data-centre traffic"
-                  checked={settings.filter_datacenters}
+                  checked={settings.datacenter_refresh_enabled && settings.filter_datacenters}
                   className="mt-0.5"
-                  disabled={busy}
+                  disabled={busy || !settings.datacenter_refresh_enabled}
                   onCheckedChange={(filter_datacenters: boolean) =>
                     write.run({ filter_datacenters })
                   }

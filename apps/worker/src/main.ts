@@ -463,9 +463,10 @@ if (env.DATABASE_URL) {
       })
     : undefined
 
-  const datacenters = env.DATACENTER_RANGE_REFRESH_ENABLED
-    ? startDatacenterRefresh({ db, logger, metrics: serviceMetrics.metrics })
-    : undefined
+  const datacenters = startDatacenterRefresh(
+    { db, logger, metrics: serviceMetrics.metrics },
+    env.DATACENTER_RANGE_REFRESH_ENABLED,
+  )
 
   // The published AI crawler ranges (Postgres migration 0054). Needs Postgres
   // and nothing else, and fetches nothing until a site holds a server ingest
@@ -879,7 +880,7 @@ if (env.DATABASE_URL) {
     await revenueReconcile?.stop()
     await revenueRenormalize?.stop()
     await currencyRates?.stop()
-    await Promise.all([crawlerRanges?.stop(), datacenters?.stop()])
+    await Promise.all([crawlerRanges?.stop(), datacenters.stop()])
     // After the sweep, for the sweep's own reason one level down: the sweep is
     // what produces new object heads, so stopping it first means the projection
     // drains a set nothing is still adding to.

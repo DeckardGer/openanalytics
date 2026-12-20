@@ -157,7 +157,10 @@ const ingest: CollectorDeps | undefined =
   db && configStore && queueClient && realtimeCache && env.ANONYMOUS_IDENTITY_SECRET
     ? {
         configStore,
-        datacenters: createDatacenterStore({ load: () => listDatacenterRanges(db) }),
+        datacenters: createDatacenterStore({
+          metrics,
+          load: (previous) => listDatacenterRanges(db, previous),
+        }),
         queue: createEventStreamQueue({ client: queueClient, policy: env }),
         identifyInbox: createIdentityEmailInbox({ client: queueClient }),
         realtime: realtimeCache,

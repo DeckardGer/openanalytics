@@ -19662,6 +19662,12 @@ export interface components {
              */
             customer_emails: boolean;
             /**
+             * @description Whether this install allows hosting range downloads. When disabled
+             *     the site preference is preserved but has no effect. Enabled does
+             *     not guarantee that fresh lists are available.
+             */
+            readonly datacenter_refresh_enabled: boolean;
+            /**
              * @description Filter visits from known hosting networks before enqueueing.
              *     Enabled by default. Applies to browser events, heartbeats and
              *     forwarded visitor addresses on server events. Exempts crawler hits.
