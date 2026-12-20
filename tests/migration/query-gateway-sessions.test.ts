@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@clickhouse/client'
 import {
@@ -751,6 +753,96 @@ describeIfClickHouse('session-read and funnel gateway operations', () => {
       }
     },
   )
+
+  it('resumes pending 0041 between inserts when the visit count alone still matches', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'oa-0041-'))
+    const siteId = randomUUID()
+    const store = createSessionFactsStore({ url, database, username: USERNAME, password: PASSWORD })
+    const units = ['15m', '1d'] as const
+    const read = (unit: (typeof units)[number]) =>
+      store.readStoredRollups({
+        siteId,
+        unit,
+        loMs: Date.parse('2026-07-01'),
+        hiMs: Date.parse('2026-07-02'),
+      })
+    try {
+      await insertFacts([factRow({ site_id: siteId, session_id: 'event', pageviews: 0 })])
+      for (const unit of units) {
+        await store.insertRollups({
+          unit,
+          rows: [
+            {
+              site_id: siteId,
+              bucket_start: unit === '15m' ? '2026-07-01 09:00:00' : '2026-07-01 00:00:00',
+              generation: 5,
+              sessions: 1,
+              engaged_sessions: 0,
+              bounced_sessions: 1,
+              pageviews: 0,
+              total_session_duration_ms: 0,
+              total_active_duration_ms: 0,
+              computed_at: '2026-07-02 00:00:00.000',
+            },
+          ],
+        })
+      }
+      // A late visit replaces the event-only session in the count, but
+      // changes every other measure after the last finalizer run.
+      await insertFacts([
+        factRow({
+          site_id: siteId,
+          session_id: 'late',
+          pageviews: 2,
+          engaged: 1,
+          session_duration_ms: 8000,
+          active_duration_ms: 7000,
+        }),
+      ])
+      const corrected = {
+        generation: 6,
+        sessions: 1,
+        engagedSessions: 1,
+        bouncedSessions: 0,
+        pageviews: 2,
+        totalSessionDurationMs: 8000,
+        totalActiveDurationMs: 7000,
+      }
+
+      // Replay 0041 at the end of the ledger so adding later migrations
+      // won't turn the retry into an out-of-order migration.
+      await cp(MIGRATIONS_DIR, directory, { recursive: true })
+      const file = join(directory, '9999_retry_pageview_visits.sql')
+      const sql = await readFile(MIGRATIONS_DIR + '0041_pageview_visits.sql', 'utf8')
+      const statements = splitStatements(sql)
+      const migrate = () =>
+        migrateClickHouse({
+          url,
+          database,
+          username: USERNAME,
+          password: PASSWORD,
+          directory,
+          logger: createCapturedLogger().logger,
+        })
+      // Fail after the first insert so the runner leaves a real pending row.
+      await writeFile(
+        file,
+        statements[0]! + "; SELECT throwIf(1, 'interrupted before daily insert');",
+      )
+      await expect(migrate()).rejects.toThrow('interrupted before daily insert')
+      expect.soft(await read('15m')).toMatchObject([corrected])
+      expect(await read('1d')).toMatchObject([{ generation: 5 }])
+
+      await writeFile(file, sql)
+      expect((await migrate()).applied).toEqual(['9999'])
+      for (const unit of units) expect.soft(await read(unit), unit).toMatchObject([corrected])
+      for (const query of statements) await client.command({ query })
+      for (const unit of units) expect.soft(await read(unit), unit).toMatchObject([corrected])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+      await store.close()
+    }
+  })
 
   it('provisional layer: argMax over version flips a bounce, retraction drops a session, sums are additive', async () => {
     const hourFrom = '2026-07-01T09:00:00.000Z'

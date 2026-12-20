@@ -214,6 +214,14 @@ export async function migrateClickHouse(options: ClickHouseMigrateOptions): Prom
     username: options.username,
     password: options.password,
     database: options.database,
+    // Data migrations can scan the full history. Keep idle connections alive
+    // and allow room for the progress headers that accumulate on each request.
+    request_timeout: 30 * 60 * 1000,
+    max_response_headers_size: 1024 * 1024,
+    clickhouse_settings: {
+      send_progress_in_http_headers: 1,
+      http_headers_progress_interval_ms: '10000',
+    },
   })
 
   try {

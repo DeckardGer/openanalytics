@@ -15,6 +15,9 @@ stop the worker before applying ClickHouse migration 0041, then start the
 updated services and recreate `tracker-build`. The standard upgrade handles
 these steps. Allow time for two scans of the session facts. The migration
 writes corrected generations for affected 15-minute and daily rollups.
+Large aggregations can use temporary disk space. If interrupted, let any
+running insert finish and retry with the worker still stopped. The migration
+skips buckets whose six measures already match.
 No separate recompute or history re-import is needed. Previously collected
 query-only pageviews remain in history. Cached trackers can take an hour
 to update.

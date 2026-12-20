@@ -3,7 +3,8 @@
 -- even when no visits remain, so old readers also see the corrected totals.
 -- Compare against the latest generation for safe retries after a partial run.
 -- Run with the finalizer stopped. In-order aggregation streams the version
--- selection on the fact table's sorting key.
+-- selection on the fact table's sorting key. Allow large aggregations to
+-- spill at the self-host read profile's default threshold.
 
 INSERT INTO session_rollups_15m
     (site_id, bucket_start, generation, sessions, engaged_sessions, bounced_sessions,
@@ -11,7 +12,9 @@ INSERT INTO session_rollups_15m
 SELECT old.site_id, old.bucket_start, old.gen + 1, v.visits, v.engaged, v.visits - v.engaged,
        v.views, v.duration, v.active, now64(3)
 FROM (
-    SELECT site_id, bucket_start, max(generation) AS gen, argMax(sessions, generation) AS visits
+    SELECT site_id, bucket_start, max(generation) AS gen,
+           argMax((sessions, engaged_sessions, bounced_sessions, pageviews,
+                   total_session_duration_ms, total_active_duration_ms), generation) AS measures
     FROM session_rollups_15m
     GROUP BY site_id, bucket_start
 ) AS old
@@ -32,8 +35,9 @@ INNER JOIN (
     GROUP BY site_id, bucket
     HAVING countIf(cur.views = 0) > 0
 ) AS v ON old.site_id = v.site_id AND old.bucket_start = v.bucket
-WHERE old.visits != v.visits
-SETTINGS optimize_aggregation_in_order = 1, max_partitions_per_insert_block = 0;
+WHERE old.measures != (v.visits, v.engaged, v.visits - v.engaged, v.views, v.duration, v.active)
+SETTINGS optimize_aggregation_in_order = 1, max_partitions_per_insert_block = 0,
+         max_bytes_before_external_group_by = 250000000;
 
 INSERT INTO session_rollups_1d
     (site_id, bucket_start, generation, sessions, engaged_sessions, bounced_sessions,
@@ -41,7 +45,9 @@ INSERT INTO session_rollups_1d
 SELECT old.site_id, old.bucket_start, old.gen + 1, v.visits, v.engaged, v.visits - v.engaged,
        v.views, v.duration, v.active, now64(3)
 FROM (
-    SELECT site_id, bucket_start, max(generation) AS gen, argMax(sessions, generation) AS visits
+    SELECT site_id, bucket_start, max(generation) AS gen,
+           argMax((sessions, engaged_sessions, bounced_sessions, pageviews,
+                   total_session_duration_ms, total_active_duration_ms), generation) AS measures
     FROM session_rollups_1d
     GROUP BY site_id, bucket_start
 ) AS old
@@ -62,5 +68,6 @@ INNER JOIN (
     GROUP BY site_id, bucket
     HAVING countIf(cur.views = 0) > 0
 ) AS v ON old.site_id = v.site_id AND old.bucket_start = v.bucket
-WHERE old.visits != v.visits
-SETTINGS optimize_aggregation_in_order = 1, max_partitions_per_insert_block = 0;
+WHERE old.measures != (v.visits, v.engaged, v.visits - v.engaged, v.views, v.duration, v.active)
+SETTINGS optimize_aggregation_in_order = 1, max_partitions_per_insert_block = 0,
+         max_bytes_before_external_group_by = 250000000;
