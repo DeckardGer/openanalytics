@@ -222,9 +222,9 @@ export interface Tracker {
    */
   checkoutRef(): string
   /**
-   * Manual pageview, for frameworks that route in ways history patching misses.
-   * Handled exactly like a patched route change: the URL now, the title once
-   * the route has had `ROUTE_SETTLE_MS` to set it.
+   * Call `oa.pageview()` after a route change that history patching missed.
+   * A call on the same pathname does not record another pageview. On a new
+   * path, capture the URL now and the title after `ROUTE_SETTLE_MS`.
    */
   pageview(): void
   consent(state: 'granted' | 'denied' | 'unknown'): void

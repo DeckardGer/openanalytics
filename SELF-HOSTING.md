@@ -1589,6 +1589,8 @@ pageview and its attribution intact. Later custom events and heartbeats use
 the current sanitized URL. Engagement stays with the original pageview.
 A checkout ID can still trigger the purchase signal on the same path.
 Returning to a path after visiting another one counts immediately.
+If the tracker misses a route change, call `oa.pageview()` after navigation.
+A manual call on the same pathname does not record another pageview.
 
 A visit requires at least one pageview, including in imported visitor
 timelines. Engagement, sign-ins and server-only goals can still be recorded

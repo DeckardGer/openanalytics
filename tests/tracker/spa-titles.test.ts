@@ -236,6 +236,27 @@ describe('leaving with a pageview pending', () => {
   })
 })
 
+it('records a manual pageview only when the pathname changes', () => {
+  const h = createHarness()
+  try {
+    // Bypass the patched history method, as a router the tracker missed would.
+    History.prototype.replaceState.call(window.history, null, '', '/pricing?plan=annual')
+    h.tracker.pageview()
+    h.runTimers()
+    History.prototype.replaceState.call(window.history, null, '', '/checkout')
+    h.tracker.pageview()
+    h.runTimers()
+    h.tracker.pageview()
+    h.runTimers()
+    expect(h.eventsOfType('page_view').map((event) => page(event)?.['url'])).toEqual([
+      'https://shop.example.com/pricing?utm_source=google',
+      'https://shop.example.com/checkout',
+    ])
+  } finally {
+    h.stop()
+  }
+})
+
 it('counts pathname transitions, retaining arrival attribution and current event URLs', () => {
   const h = createHarness()
   try {

@@ -24,8 +24,9 @@ to update.
 
 ### Fixed
 
-- The tracker counts SPA pathname changes as pageviews. Query and fragment
-  edits keep the original pageview's attribution. Later events use the
+- The tracker counts SPA pathname changes as pageviews. Calling
+  `oa.pageview()` on the same pathname does not add a pageview. Query and
+  fragment edits keep the original pageview's attribution. Later events use the
   current sanitized URL. A tab that was previously hidden now sends buffered
   goals on departure.
 - A consenting page keeps its first visitor token across cookie reordering

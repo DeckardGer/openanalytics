@@ -60,6 +60,21 @@ it.each(['dc-apple', 'dc-aws-exempt'])(
   },
 )
 
+it('credits AWS ahead of an overlapping DB-IP range even when DB-IP loads first', async () => {
+  const fetchedAt = new Date()
+  const store = createDatacenterStore({
+    load: async () => [
+      { source: 'dc-dbip', fetchedAt, prefixes: ['3.5.140.0/22'] },
+      { source: 'dc-aws', fetchedAt, prefixes: ['3.5.140.0/24'] },
+      { source: 'dc-apple', fetchedAt, prefixes: ['192.0.2.0/24'] },
+      { source: 'dc-aws-exempt', fetchedAt, prefixes: ['192.0.2.0/24'] },
+    ],
+  })
+  await store.refresh()
+  expect(store.matches('3.5.140.1')).toBe('aws')
+  expect(store.matches('3.5.141.1')).toBe('dbip')
+})
+
 it('expires only the old hosting source and counts it by source', async () => {
   let time = 6 * day
   const metrics = createRecordingMetrics()
