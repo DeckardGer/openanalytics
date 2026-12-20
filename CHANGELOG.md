@@ -34,6 +34,8 @@ to update.
 - A visit requires a pageview. Event-only activity no longer adds visits,
   bounces or duration to live or imported totals. Profiles show that activity
   separately in `event_groups`. Realtime requires a pageview to open presence.
+- The Visitor Types card and its filters now agree when an account has
+  event-only activity on a known browser and a visit on a new one.
 
 ### Added
 

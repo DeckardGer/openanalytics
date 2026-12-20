@@ -174,9 +174,10 @@ describe('the visitor_type filter slot', () => {
     const operation = findOperation('analytics.filtered_sessions_hour')!
     expect(operation.sql).toContain('sipHash128(sfv.visitor_id) IN (')
     expect(operation.sql).toContain('SELECT fsv.visitor')
-    // The returning visitors are taken from current, live sessions.
-    expect(operation.sql).toContain('LIMIT 1 BY fsr.site_id, fsr.session_id')
-    expect(operation.sql).toMatch(/WHERE fsv\.retracted = 0\s+AND fsv\.seen_before = 1/)
+    // Require a pageview only after selecting each session's latest version.
+    expect(operation.sql).toMatch(
+      /LIMIT 1 BY fsr\.site_id, fsr\.session_id\s+\) AS fsv\s+WHERE fsv\.retracted = 0\s+AND fsv\.pageviews > 0\s+AND fsv\.seen_before = 1/,
+    )
   })
 })
 

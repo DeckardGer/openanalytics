@@ -6839,9 +6839,10 @@ function eventSlotConjuncts(alias: string, indent: string): string {
 //
 // A type belongs to a VISITOR -- `visitor_id`, the resolved identity every
 // visitor count here uses -- and never to a session. There is one rule: a
-// visitor is returning when any live session of theirs in the window carries
-// an identity seen before the range. The `visitor_type` filter slot of every
-// filtered statement reads it as the set of the window's returning visitors
+// visitor is returning when any visit in the window carries an identity seen
+// before the range. Only live sessions with a pageview in their latest version
+// qualify as visits for either classification. The `visitor_type` filter
+// reads the set of the window's returning visitors
 // (`returningVisitorsSql`), and the split's card computes the same thing in
 // its own grouping (`VISITOR_KIND`). So a card row and the list its click
 // opens are the same visitors and the same sessions.
@@ -7039,7 +7040,7 @@ function seenBeforeRangeSql(window: VisitorTypeWindow): string {
 /**
  * Whether the fact row aliased `alias` carries an identity seen before the
  * range: 1 or 0. What ONE session says about its visitor, and the only place
- * that is spelled; a visitor is returning when any live session of theirs in
+ * that is spelled. A visitor is returning when any visit of theirs in
  * the window says 1 (`returningVisitorsSql`, and the split's own grouping).
  */
 function sessionSeenBeforeExpr(alias: string, window: VisitorTypeWindow, indent: string): string {
@@ -7059,7 +7060,7 @@ function recognisedExpr(alias: string): string {
  * THE classification: the window's returning visitors, as a set of visitor
  * keys (`visitorKeyExpr`). Step 3 of the section above.
  *
- * A visitor is in it when a current, live session of theirs in the window
+ * A visitor is in it when a visit of theirs in the window
  * carries an identity seen before the range. Every other visitor of the
  * window is new or unknown, and which of the two is a property of the visitor
  * id itself (`visitorTypeExpr`).
@@ -7074,6 +7075,7 @@ function returningVisitorsSql(window: VisitorTypeWindow): string {
     '  SELECT',
     `    ${visitorKeyExpr('fsr')} AS visitor,`,
     `${sessionSeenBeforeExpr('fsr', window, '    ')} AS seen_before,`,
+    '    fsr.pageviews AS pageviews,',
     '    fsr.retracted AS retracted',
     '  FROM session_facts_versions AS fsr',
     '  WHERE fsr.site_id = {site_id:UUID}',
@@ -7084,6 +7086,7 @@ function returningVisitorsSql(window: VisitorTypeWindow): string {
     '  LIMIT 1 BY fsr.site_id, fsr.session_id',
     ') AS fsv',
     'WHERE fsv.retracted = 0',
+    '  AND fsv.pageviews > 0',
     '  AND fsv.seen_before = 1',
   ].join('\n')
 }
@@ -8089,8 +8092,9 @@ const filteredSessionOperations: readonly QueryOperation[] = [
 // ## A visitor is typed once
 //
 // The measures are grouped by visitor, and a visitor's type is decided there,
-// over every live session they have in the window (`VISITOR_KIND`) -- not
-// only the selected ones. So `new + returning + unknown` is the number of
+// over every visit in the window (`VISITOR_KIND`), including those outside
+// the selection. As in `returningVisitorsSql`, event-only sessions cannot
+// establish a visitor's type. So `new + returning + unknown` is the number of
 // distinct visitors with a selected session starting in the range, each
 // counted once -- and it is the same number, of the same people, that the
 // `visitor_type` filter selects when a row is clicked.
@@ -8104,7 +8108,7 @@ const filteredSessionOperations: readonly QueryOperation[] = [
 // new, so with no filter it is `new_visitors`. With one it is not: a filter
 // can keep a new visitor's second session and drop their first, and then that
 // visitor has no first visit among the selected sessions. So the grouping
-// reads every live session of the window, selected or not, and asks of each
+// reads every visit of the window, selected or not, and asks of each
 // new visitor whether the earliest of them was selected.
 //
 // ## Bounds
@@ -8116,12 +8120,12 @@ const filteredSessionOperations: readonly QueryOperation[] = [
 /**
  * A visitor's type from their sessions, as a rank: 2 returning, 1 new,
  * 0 unknown. THE classification again, and the same one: a visitor is
- * returning when any live session of theirs in the window carries an identity
+ * returning when any visit of theirs in the window carries an identity
  * seen before the range.
  *
  * `returningVisitorsSql` answers that as a set, with a pass over the window of
  * its own, because a filtered statement tests one session at a time. The split
- * does not need the set: it already reads every live session of the window,
+ * does not need the set: it already reads every visit of the window,
  * selected or not, and groups them by visitor, so the same question is this
  * `max` over the same per-session bit (`sessionSeenBeforeExpr`) -- one pass
  * over the facts fewer, on the heaviest statement of the family.

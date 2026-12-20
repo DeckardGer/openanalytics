@@ -79,6 +79,7 @@ interface Seed {
   readonly start: string
   readonly anonymousId: string
   readonly userId?: string
+  readonly pageviews?: number
   readonly country?: string
   readonly referrer?: string
   readonly version?: number
@@ -260,16 +261,17 @@ function firstSeenOf(seed: readonly Seed[]): Map<string, number> {
 /** Who made a session: the resolved identity, as the fact row carries it. */
 const visitorOf = (row: Seed): string => row.userId ?? row.anonymousId
 
-const inWindow = (row: Seed): boolean => ms(row.start) >= FROM_MS && ms(row.start) < TO_MS
+const visitInWindow = (row: Seed): boolean =>
+  (row.pageviews ?? 2) > 0 && ms(row.start) >= FROM_MS && ms(row.start) < TO_MS
 
 /**
- * The domain's rule over a seed: every visitor with a session in the window,
- * typed ONCE from all of their sessions in it (`classifyVisitor`).
+ * The domain's rule over a seed: every visitor with a visit in the window,
+ * typed ONCE from all of their visits in it (`classifyVisitor`).
  */
 function visitorTypes(seed: readonly Seed[]): Map<string, VisitorType> {
   const firstSeen = firstSeenOf(seed)
   const said = new Map<string, VisitorType[]>()
-  for (const row of current(seed).filter(inWindow)) {
+  for (const row of current(seed).filter(visitInWindow)) {
     const type = classifyVisitorType({
       identities: stableVisitorIdentities({
         anonymousId: row.anonymousId,
@@ -286,7 +288,7 @@ function visitorTypes(seed: readonly Seed[]): Map<string, VisitorType> {
 /** The split by the rule, over the sessions `keep` selects. */
 function expectedSplit(seed: readonly Seed[], keep: (row: Seed) => boolean = () => true) {
   const types = visitorTypes(seed)
-  const window = current(seed).filter(inWindow)
+  const window = current(seed).filter(visitInWindow)
   const count = (type: VisitorType) => {
     const sessions = window.filter((row) => keep(row) && types.get(visitorOf(row)) === type)
     return { visitors: new Set(sessions.map(visitorOf)).size, sessions: sessions.length }
@@ -369,7 +371,7 @@ describeIfClickHouse('new and returning visitors (ClickHouse 0035)', () => {
     midnight_bridged: 0,
     session_start: seed.start,
     session_end: seed.start,
-    pageviews: 2,
+    pageviews: seed.pageviews ?? 2,
     engaged: 1,
     active_duration_ms: 1000,
     session_duration_ms: 60_000,
@@ -481,7 +483,7 @@ describeIfClickHouse('new and returning visitors (ClickHouse 0035)', () => {
   const expectedSessions = (filters: readonly AnalyticsFilter[]) => {
     const types = visitorTypes(written)
     return current(written)
-      .filter(inWindow)
+      .filter(visitInWindow)
       .filter((row) =>
         sessionMatchesFilters(
           {
@@ -901,6 +903,38 @@ describeIfClickHouse('new and returning visitors (ClickHouse 0035)', () => {
       // is still returning: the type does not depend on what else is filtered.
       const be = await split([{ dimension: 'country', operator: 'is', values: ['BE'] }])
       expect(be.returning).toEqual({ visitors: 1, sessions: 1 })
+    })
+
+    it('ignores an event-only session on a known browser when typing a new visit', async () => {
+      const account = { userId: 'u_alice', country: 'AU' }
+      const old = {
+        id: 'old',
+        start: '2026-07-09 08:00:00.000',
+        anonymousId: cookie('old'),
+        ...account,
+      }
+      await write([
+        { id: 'prior', start: '2026-07-01 08:00:00.000', anonymousId: cookie('old') },
+        old,
+        { id: 'new', start: '2026-07-10 08:00:00.000', anonymousId: cookie('new'), ...account },
+      ])
+      // Only the latest version counts. Filtering before version selection
+      // would bring the old browser's superseded pageview back.
+      await write([{ ...old, version: 2, pageviews: 0 }])
+
+      const au: AnalyticsFilter = { dimension: 'country', operator: 'is', values: ['AU'] }
+      const card = await split([au])
+      expect(card.new).toEqual({ visitors: 1, sessions: 1 })
+      expect(card.returning).toEqual(zero)
+      expect(card.firstVisits).toBe(1)
+      for (const type of ['new', 'returning'] as const) {
+        const clicked: AnalyticsFilter[] = [
+          au,
+          { dimension: 'visitor_type', operator: 'is', values: [type] },
+        ]
+        expect.soft(await sessionsUnder(clicked), type).toBe(card[type].sessions)
+        expect.soft((await split(clicked))[type], type).toEqual(card[type])
+      }
     })
   })
 
