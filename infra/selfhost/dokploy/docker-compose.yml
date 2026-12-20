@@ -521,6 +521,7 @@ services:
       ENVIRONMENT: production
       LOG_LEVEL: info
       PORT: 8085
+      DATACENTER_RANGE_REFRESH_ENABLED: '${DATACENTER_RANGE_REFRESH_ENABLED:-true}'
       DATABASE_URL: postgres://openanalytics:${POSTGRES_PASSWORD}@postgres:5432/openanalytics
       EVENT_STREAM_REDIS_URL: redis://:${VALKEY_QUEUE_PASSWORD}@valkey-queue:6379
       REALTIME_CACHE_REDIS_URL: redis://:${VALKEY_REALTIME_PASSWORD}@valkey-realtime:6379

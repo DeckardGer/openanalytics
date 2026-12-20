@@ -1225,6 +1225,7 @@ export {
 export {
   canonicalIpAddress,
   createIpRangeMatcher,
+  isSafeHostingList,
   type IpRangeMatcher,
 } from './ingest-exclusions.ts'
 

@@ -1649,8 +1649,8 @@ events. (An `ingest:write` key vouches too.) The proxy sends the key and the
 address only with the event batch and the heartbeat, talks only to the
 collector's https origin with its certificate verified, and never follows a
 redirect. The collector uses the forwarded
-address for geo, the rate limits, the cookieless visitor hash and the IP
-exclusions only when that key is live, unexpired and belongs to the site the
+address for geo, rate limits, the cookieless visitor hash, IP exclusions
+and data-centre filtering only when that key is live, unexpired and belongs to the site the
 tracking key resolved to, and the address is one bare IP — no port, brackets
 or zone id. It then uses the address in one canonical spelling (IPv4 for an
 IPv4-mapped IPv6 address), so two hops that spell one visitor differently still
@@ -2458,6 +2458,69 @@ and the worker; that also allows plain `http`.
 Slack is not a channel yet; a Slack incoming webhook can sit behind a small
 bridge that reposts the `text` field.
 
+### Data-centre filtering
+
+**Settings → General → Exclusions → Filter data-centre traffic** is on for
+every site from 0.20.0, including sites created before the upgrade. An owner
+or admin can turn it off without changing the four exclusion lists. The
+collector picks up the change on its next site configuration refresh.
+**Commercial VPNs hosted on a listed network are filtered too.** Turn the
+switch off if you want to count those visitors.
+
+The collector checks browser events and heartbeats after rate limiting and
+user-agent checks, before queueing or updating live presence. It uses the same
+visitor address as IP exclusions. [Check the proxy headers](#putting-your-own-proxy-in-front)
+and the key on any first-party proxy. A cloud proxy presenting its own address
+can cause all its visitors to be filtered. On `POST /v1/server/events` only
+the individual event's forwarded `ip` is eligible. An event without one skips
+this check. The response includes filtered events in `bot`.
+`POST /v1/server/crawler-hits` keeps its own verification path. No visitor
+address or ASN goes into storage, logs, metrics or responses.
+
+**Sources and attribution.** The worker downloads these public network
+directories directly from their publishers under their respective terms.
+OpenAnalytics distributes no copy of the feeds and needs no ASN database,
+licence key, GeoIP installation or extra volume.
+
+- [Amazon Web Services](https://ip-ranges.amazonaws.com/ip-ranges.json)
+  supplies EC2 ranges. CloudFront, CloudFront origin-facing and WorkSpaces
+  gateway ranges take precedence as exceptions where service tags overlap.
+- [Google Cloud](https://www.gstatic.com/ipranges/cloud.json) supplies
+  regional customer ranges. Global ranges and Google's general network
+  stay out of the filter.
+- [DigitalOcean](https://www.digitalocean.com/geo/google.csv) supplies its
+  hosting ranges. Only the network column is used.
+- [Apple](https://mask-api.icloud.com/egress-ip-ranges.csv) supplies iCloud
+  Private Relay exits. They override hosting matches. The worker groups
+  small exits into IPv4 /24 and IPv6 /40 exceptions to keep the list compact.
+
+This limits coverage to the named hosting networks. Cloudflare WARP / 1.1.1.1,
+Google, Fastly and Akamai relay networks, ISPs and mobile carriers are outside
+the hosting lists. Other hosting providers and bots using residential proxies
+can still be counted.
+
+**Worker network access.** With an active site using the filter, the worker
+makes one anonymous HTTPS GET per source on startup and daily thereafter.
+Allow outbound HTTPS to `ip-ranges.amazonaws.com`, `www.gstatic.com`,
+`www.digitalocean.com` and `mask-api.icloud.com`. No visitor or site
+information is sent. Set `DATACENTER_RANGE_REFRESH_ENABLED=false` in
+`env/worker.env` or the platform environment to stop those requests.
+The AI crawler refresh switch and server-ingest keys are independent.
+
+The worker replaces the hosting and exemption lists together in Postgres
+(`crawler_ip_ranges`, keys `dc-hosting` and `dc-exempt`). If any source
+fails, the last successful set remains usable offline for up to seven days
+from download. With missing or expired data the collector counts traffic as
+usual. It refreshes its in-memory copy on traffic after five minutes, or
+after 30 seconds while missing a fresh copy. Past visits are never rechecked.
+
+`worker_datacenter_range_fetch{source,status}` reports each download.
+`collector_datacenter_filtered{endpoint}` counts dropped events and
+heartbeats. `collector_datacenter_ranges_degraded{endpoint}` counts units
+that skipped the check because a fresh copy was unavailable. The aggregate
+bot counter uses `datacenter`. The shared user-agent ruleset stays at v3
+because its signatures and verdicts are unchanged.
+
 ### Server-side events and AI crawlers
 
 Two authenticated routes on the **collector** take data from a site's own
@@ -2485,7 +2548,7 @@ vouches for a first-party proxy and is refused here with `403`
 routes let the caller forward a visitor's address and user agent.
 
 **The forwarded address is never stored or logged.** On the events route it is
-used in memory for the country, the site's IP exclusions and the anonymous
+used in memory for the country, IP exclusions, data-centre filtering and the anonymous
 visitor hash, exactly as the visitor's own address is on the browser route. On
 the crawler route it is compared with the vendor's published ranges and only
 the verdict (`verified`, `unverified`, `unknown`) is kept. Neither route puts
@@ -2531,7 +2594,7 @@ The hosts are `openai.com`, `claude.com`, `www.perplexity.ai`,
 `amzndevresources.com`, `mistral.ai`, `duckduckgo.com` and
 `index.commoncrawl.org`; allow outbound HTTPS to them from the worker if your
 network restricts egress. With no ingest key on the install it fetches
-nothing. The first fetch starts within a minute of the install's first server
+no AI crawler ranges. The first fetch starts within a minute of the install's first server
 ingest key and reaches the collector within half a minute of finishing; a hit
 received before then is recorded `unknown`, and stays so, because its address
 was never kept to judge it again. A list that cannot be refreshed keeps serving for a week and then

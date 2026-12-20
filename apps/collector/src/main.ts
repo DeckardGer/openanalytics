@@ -1,7 +1,7 @@
 import { serve } from '@hono/node-server'
 import { loadVerifyKey } from '@openanalytics/auth/service-signature'
 import { createServiceMetrics } from '@openanalytics/observability'
-import { createDatabase, createPool } from '@openanalytics/postgres'
+import { createDatabase, createPool, listDatacenterRanges } from '@openanalytics/postgres'
 import {
   createEventStreamQueue,
   createIdentityEmailInbox,
@@ -15,6 +15,7 @@ import { createIdentifyLookupApp, type IdentifyLookupOptions } from './identify-
 import type { CollectorDeps } from './deps.ts'
 import { createFallbackLimiter } from './fallback-limiter.ts'
 import { createGeoLookupFromFile } from './geoip.ts'
+import { createDatacenterStore } from './datacenters.ts'
 import { createCrawlerRangeStore } from './crawler-range-store.ts'
 import {
   createIngestConfigStore,
@@ -156,6 +157,7 @@ const ingest: CollectorDeps | undefined =
   db && configStore && queueClient && realtimeCache && env.ANONYMOUS_IDENTITY_SECRET
     ? {
         configStore,
+        datacenters: createDatacenterStore({ load: () => listDatacenterRanges(db) }),
         queue: createEventStreamQueue({ client: queueClient, policy: env }),
         identifyInbox: createIdentityEmailInbox({ client: queueClient }),
         realtime: realtimeCache,

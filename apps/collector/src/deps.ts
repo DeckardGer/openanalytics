@@ -44,6 +44,8 @@ export interface CollectorDeps {
    * simply null on every event — a degradation, never a failure.
    */
   readonly geo?: GeoLookup
+  /** Null when the hosting or relay lists are unavailable. */
+  readonly datacenters?: { matches(address: string): boolean | null }
   /** Injectable clock, so acceptance-time boundaries are testable. */
   readonly now?: () => Date
   /**

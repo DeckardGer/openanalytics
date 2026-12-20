@@ -1,4 +1,6 @@
-import { isNotNull } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, like, notLike, or } from 'drizzle-orm'
+import { siteIngestSettings } from '../schema/ingest.ts'
+import { sites } from '../schema/sites.ts'
 import type { Executor } from '../client.ts'
 import { crawlerIpRanges } from '../schema/crawler-ranges.ts'
 
@@ -13,8 +15,16 @@ export interface CrawlerRangeRow {
   readonly fetchedAt: Date
 }
 
-/** Every list that has been fetched at least once. */
+/** Keep the two consumers separate even on installs with both refreshes enabled. */
 export async function listCrawlerRanges(db: Executor): Promise<CrawlerRangeRow[]> {
+  return listRanges(db, false)
+}
+
+export async function listDatacenterRanges(db: Executor): Promise<CrawlerRangeRow[]> {
+  return listRanges(db, true)
+}
+
+async function listRanges(db: Executor, datacenters: boolean): Promise<CrawlerRangeRow[]> {
   const rows = await db
     .select({
       source: crawlerIpRanges.source,
@@ -22,7 +32,12 @@ export async function listCrawlerRanges(db: Executor): Promise<CrawlerRangeRow[]
       fetchedAt: crawlerIpRanges.fetchedAt,
     })
     .from(crawlerIpRanges)
-    .where(isNotNull(crawlerIpRanges.fetchedAt))
+    .where(
+      and(
+        isNotNull(crawlerIpRanges.fetchedAt),
+        (datacenters ? like : notLike)(crawlerIpRanges.source, 'dc-%'),
+      ),
+    )
   return rows.flatMap((row) =>
     row.fetchedAt === null
       ? []
@@ -67,4 +82,20 @@ export async function recordCrawlerRangeFailure(
     .insert(crawlerIpRanges)
     .values({ source: input.source, ...values })
     .onConflictDoUpdate({ target: crawlerIpRanges.source, set: values })
+}
+
+/** A site without a settings row uses the enabled default. */
+export async function needsDatacenterRanges(db: Executor): Promise<boolean> {
+  const rows = await db
+    .select({ id: sites.id })
+    .from(sites)
+    .leftJoin(siteIngestSettings, eq(sites.id, siteIngestSettings.siteId))
+    .where(
+      and(
+        eq(sites.status, 'active'),
+        or(isNull(siteIngestSettings.siteId), eq(siteIngestSettings.filterDatacenters, true)),
+      ),
+    )
+    .limit(1)
+  return rows.length > 0
 }

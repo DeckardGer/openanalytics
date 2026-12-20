@@ -1642,6 +1642,7 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
     visitor_identity: result.settings.visitorIdentity,
     attributed_revenue: result.settings.attributedRevenue,
     customer_emails: result.settings.customerEmails,
+    filter_datacenters: result.settings.filterDatacenters,
     exclusions: {
       ip_ranges: [...result.exclusions.ipRanges],
       paths: [...result.exclusions.paths],

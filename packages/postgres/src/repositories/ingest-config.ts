@@ -182,6 +182,7 @@ async function resolveIngestConfigFor(
       featureHeartbeat: siteIngestSettings.featureHeartbeat,
       attributedRevenue: siteIngestSettings.attributedRevenue,
       customerEmails: siteIngestSettings.customerEmails,
+      filterDatacenters: siteIngestSettings.filterDatacenters,
       ...exclusionColumns,
       allowedDomains: sql<string[]>`coalesce(
         (SELECT array_agg(lower(domain)) FROM site_domains WHERE site_id = ${sites.id}),
@@ -241,6 +242,7 @@ type IngestConfigRow = ExclusionColumns & {
   readonly featureHeartbeat: boolean | null
   readonly attributedRevenue: boolean | null
   readonly customerEmails: boolean | null
+  readonly filterDatacenters: boolean | null
   readonly allowedDomains: string[] | null
   readonly noCodeRules: ResolvedNoCodeRule[] | null
 }
@@ -277,6 +279,7 @@ function resolvedFromRow(row: IngestConfigRow): ResolvedIngestConfig {
       },
       attributedRevenue: row.attributedRevenue ?? DEFAULT_TRACKER_SETTINGS.attributedRevenue,
       customerEmails: row.customerEmails ?? DEFAULT_TRACKER_SETTINGS.customerEmails,
+      filterDatacenters: row.filterDatacenters ?? DEFAULT_TRACKER_SETTINGS.filterDatacenters,
     },
   }
 }
@@ -315,6 +318,7 @@ export async function readSiteIngestSettings(
       featureHeartbeat: siteIngestSettings.featureHeartbeat,
       attributedRevenue: siteIngestSettings.attributedRevenue,
       customerEmails: siteIngestSettings.customerEmails,
+      filterDatacenters: siteIngestSettings.filterDatacenters,
       ...exclusionColumns,
     })
     .from(sites)
@@ -341,6 +345,7 @@ export async function readSiteIngestSettings(
       },
       attributedRevenue: row.attributedRevenue ?? DEFAULT_TRACKER_SETTINGS.attributedRevenue,
       customerEmails: row.customerEmails ?? DEFAULT_TRACKER_SETTINGS.customerEmails,
+      filterDatacenters: row.filterDatacenters ?? DEFAULT_TRACKER_SETTINGS.filterDatacenters,
     },
   }
 }
@@ -355,6 +360,7 @@ export interface UpsertSiteIngestSettingsInput {
   readonly features?: Partial<SiteTrackerSettings['features']>
   readonly attributedRevenue?: boolean
   readonly customerEmails?: boolean
+  readonly filterDatacenters?: boolean
   /** Present means "replace all four lists"; already normalised by the domain. */
   readonly exclusions?: IngestExclusions
 }
@@ -411,6 +417,9 @@ export async function upsertSiteIngestSettings(
       ? {}
       : { attributedRevenue: input.attributedRevenue }),
     ...(input.customerEmails === undefined ? {} : { customerEmails: input.customerEmails }),
+    ...(input.filterDatacenters === undefined
+      ? {}
+      : { filterDatacenters: input.filterDatacenters }),
     ...(input.exclusions === undefined
       ? {}
       : {

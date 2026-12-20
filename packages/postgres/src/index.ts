@@ -424,6 +424,8 @@ export { chargeReadCost, readCostSpent, sweepReadCostLedger } from './repositori
 
 export {
   listCrawlerRanges,
+  listDatacenterRanges,
+  needsDatacenterRanges,
   recordCrawlerRangeFailure,
   storeCrawlerRanges,
   type CrawlerRangeRow,

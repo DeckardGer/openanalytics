@@ -90,6 +90,9 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
           attributedRevenue: input['attributedRevenue'] as boolean,
         }
       }
+      if (typeof input['filterDatacenters'] === 'boolean') {
+        stored.settings.filterDatacenters = input['filterDatacenters']
+      }
       if (input['exclusions'] !== undefined) {
         stored.exclusions = input['exclusions'] as IngestExclusions
       }
@@ -192,6 +195,7 @@ describe('GET /v1/sites/{site_id}/ingest-settings', () => {
     expect(body['config_version']).toBe(3)
     expect(body['attributed_revenue']).toBe(false)
     expect(body['timezone']).toBe('UTC')
+    expect(body['filter_datacenters']).toBe(true)
     expect(body['features']).toEqual({
       web_vitals: true,
       engagement: true,
@@ -226,6 +230,14 @@ describe('GET /v1/sites/{site_id}/ingest-settings', () => {
 })
 
 describe('PATCH /v1/sites/{site_id}/ingest-settings', () => {
+  it('updates the data-centre switch independently of the four lists', async () => {
+    expect((await send('PATCH', OWNER, { filter_datacenters: 'false' })).status).toBe(400)
+    const response = await send('PATCH', ADMIN, { filter_datacenters: false })
+    expect(response.status).toBe(200)
+    expect(calls.writes).toEqual([{ siteId: SITE, filterDatacenters: false }])
+    expect(await response.json()).toMatchObject({ config_version: 4, filter_datacenters: false })
+  })
+
   it('writes only what was sent, and bumps the config version', async () => {
     const response = await send('PATCH', OWNER, { attributed_revenue: true })
     expect(response.status).toBe(200)

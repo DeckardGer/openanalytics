@@ -8,6 +8,24 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+**Upgrade notes for 0.20.0 (minor).** Apply Postgres migration 0070 before
+updating the services. The normal upgrade runs it. Data-centre filtering turns
+on for **existing and new sites**. Check that your proxy forwards the visitor
+address. A cloud proxy that forwards its own address can hide every visit.
+Allow the worker outbound HTTPS to the [four range sources](SELF-HOSTING.md#data-centre-filtering)
+or set `DATACENTER_RANGE_REFRESH_ENABLED=false` to stop downloads. No new
+volume, tracker update or `BOT_RULESET_VERSION` change is needed.
+
+### Added
+
+- Settings → General → Exclusions now has **Filter data-centre traffic**.
+  It drops browser events, heartbeats and server events with visitor addresses
+  on known hosting networks. Commercial VPNs on those networks are also
+  filtered. Turn it off for sites that need to count them. Crawler hits and
+  stored history are unaffected. Missing or expired lists let visits through.
+
 ## [0.19.0] - 2026-12-18
 
 **Upgrade notes for 0.19.0 (minor).** Apply ClickHouse migration 0040.

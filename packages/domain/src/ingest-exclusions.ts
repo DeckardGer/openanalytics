@@ -689,20 +689,55 @@ export interface IpRangeMatcher {
 }
 
 export function createIpRangeMatcher(entries: readonly string[]): IpRangeMatcher {
-  const ranges = entries
-    .map((entry) => parseRange(entry))
-    .filter((range): range is CidrRange => range !== null)
+  // Thousands of cloud prefixes share a few dozen masks. Index by mask once
+  // so each event pays for the distinct prefix lengths, never a linear scan.
+  const byVersion = { 4: new Map<bigint, Set<bigint>>(), 6: new Map<bigint, Set<bigint>>() }
+  let size = 0
+  for (const entry of entries) {
+    const range = parseRange(entry)
+    if (!range) continue
+    const masks = byVersion[range.version]
+    const mask = maskOf(range.version === 4 ? IPV4_BITS : IPV6_BITS, range.prefix)
+    let networks = masks.get(mask)
+    if (!networks) {
+      networks = new Set()
+      masks.set(mask, networks)
+    }
+    networks.add(range.network)
+    size++
+  }
   return {
-    size: ranges.length,
+    size,
     matches(rawAddress: string): boolean | null {
       const address = parseClientAddress(rawAddress)
       if (address === null) return null
-      const bits = address.version === 4 ? IPV4_BITS : IPV6_BITS
-      return ranges.some(
-        (range) =>
-          range.version === address.version &&
-          (address.value & maskOf(bits, range.prefix)) === range.network,
-      )
+      for (const [mask, networks] of byVersion[address.version]) {
+        if (networks.has(address.value & mask)) return true
+      }
+      return false
     },
   }
+}
+
+/**
+ * Bound the total reach of a downloaded hosting list as well as each prefix.
+ * A /0 split into many small networks must fail just like a single /0.
+ * Counting overlaps twice errs toward disabling the filter. The initial
+ * feeds cover ~2% of IPv4 and less than a /26 of IPv6 in total.
+ */
+export function isSafeHostingList(entries: Iterable<string>): boolean {
+  let v4 = 0
+  let v6 = 0
+  for (const entry of entries) {
+    const range = parseRange(entry)
+    if (!range) return false
+    if (range.version === 4) {
+      if (range.prefix < 10) return false
+      v4 += 2 ** -range.prefix
+    } else {
+      if (range.prefix < 28) return false
+      v6 += 2 ** -range.prefix
+    }
+  }
+  return v4 + v6 > 0 && v4 < 2 ** -4 && v6 < 2 ** -24
 }

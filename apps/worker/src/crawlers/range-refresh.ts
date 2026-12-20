@@ -67,13 +67,16 @@ export interface CrawlerRangeRefreshResult {
 }
 
 /** Reads a body up to the cap, so a hostile or broken file costs one buffer. */
-async function readCapped(response: Response): Promise<string | null> {
+export async function readCapped(
+  response: Response,
+  maxBytes = CRAWLER_RANGE_FILE_MAX_BYTES,
+): Promise<string | null> {
   const declared = Number(response.headers.get('content-length') ?? '0')
-  if (Number.isFinite(declared) && declared > CRAWLER_RANGE_FILE_MAX_BYTES) return null
+  if (Number.isFinite(declared) && declared > maxBytes) return null
   const reader = response.body?.getReader()
   if (reader === undefined) {
     const text = await response.text()
-    return text.length > CRAWLER_RANGE_FILE_MAX_BYTES ? null : text
+    return text.length > maxBytes ? null : text
   }
   const chunks: Uint8Array[] = []
   let total = 0
@@ -81,7 +84,7 @@ async function readCapped(response: Response): Promise<string | null> {
     const { done, value } = await reader.read()
     if (done) break
     total += value.byteLength
-    if (total > CRAWLER_RANGE_FILE_MAX_BYTES) {
+    if (total > maxBytes) {
       await reader.cancel().catch(() => undefined)
       return null
     }
@@ -198,6 +201,18 @@ const CHECK_INTERVAL_MS = 60 * 60 * 1000
 const FIRST_KEY_CHECK_INTERVAL_MS = 60 * 1000
 
 export function startCrawlerRangeRefresh(deps: CrawlerRangeRefreshDeps): CrawlerRangeRefreshLoop {
+  return startRangeRefreshLoop(
+    deps,
+    () => refreshCrawlerRangesOnce(deps),
+    'crawler_range_tick_failed',
+  )
+}
+
+export function startRangeRefreshLoop(
+  deps: CrawlerRangeRefreshDeps,
+  refresh: () => Promise<{ ran: boolean }>,
+  failureMessage: string,
+): CrawlerRangeRefreshLoop {
   const intervalMs = deps.intervalMs ?? CRAWLER_RANGE_REFRESH_INTERVAL_MS
   const now = deps.now ?? (() => new Date())
   let running = false
@@ -209,10 +224,10 @@ export function startCrawlerRangeRefresh(deps: CrawlerRangeRefreshDeps): Crawler
     if (lastRanAtMs !== null && now().getTime() - lastRanAtMs < intervalMs) return
     running = true
     try {
-      const result = await refreshCrawlerRangesOnce(deps)
+      const result = await refresh()
       if (result.ran) lastRanAtMs = now().getTime()
     } catch (err) {
-      deps.logger.error('crawler_range_tick_failed', { err, retryable: true })
+      deps.logger.error(failureMessage, { err, retryable: true })
     } finally {
       running = false
     }

@@ -89,6 +89,16 @@ beforeEach(() => {
 afterEach(() => unmountAll());
 
 describe("the tracking features panel", () => {
+  it("saves the data-centre switch without replacing the exclusion lists", async () => {
+    const host = mount(createElement(IngestSettingsPanels, { site: site("admin"), revealed: true }));
+    await settle();
+    const toggle = byRole("switch", "Filter data-centre traffic", host);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await click(toggle);
+    expect(world.updates).toEqual([["site_1", { filter_datacenters: false }]]);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+  });
+
   it("shows each feature with what it records and where it shows up, set to the stored values", async () => {
     const scope = await open();
     expect(byRole("switch", "Web vitals", scope).getAttribute("aria-checked")).toBe("true");

@@ -102,6 +102,8 @@ export interface SiteTrackerSettings {
    * deletes it or the site goes.
    */
   readonly customerEmails: boolean
+  /** Server-side only. Never projected into tracker config. */
+  readonly filterDatacenters: boolean
 }
 
 /**
@@ -134,6 +136,7 @@ export const DEFAULT_TRACKER_SETTINGS: SiteTrackerSettings = {
   },
   attributedRevenue: false,
   customerEmails: false,
+  filterDatacenters: true,
 }
 
 /** The patch a settings write may carry. Every field is optional and absent
@@ -147,6 +150,7 @@ export interface TrackerSettingsPatch {
   readonly features?: Partial<TrackerFeatureFlags>
   readonly attributedRevenue?: boolean
   readonly customerEmails?: boolean
+  readonly filterDatacenters?: boolean
   /**
    * Server-side exclusions. Never part of what a browser is served — they are
    * read by the collector alone — but written through the same settings
@@ -208,6 +212,7 @@ export function normalizeTrackerSettingsPatch(
     features?: Partial<TrackerFeatureFlags>
     attributedRevenue?: boolean
     customerEmails?: boolean
+    filterDatacenters?: boolean
     exclusions?: IngestExclusions
   } = {}
 
@@ -316,6 +321,12 @@ export function normalizeTrackerSettingsPatch(
     } else {
       patch.customerEmails = value
     }
+  }
+
+  if (Object.hasOwn(body, 'filter_datacenters')) {
+    const value = body['filter_datacenters']
+    if (typeof value === 'boolean') patch.filterDatacenters = value
+    else issues.push({ field: 'filter_datacenters', code: 'not_a_boolean' })
   }
 
   if (Object.hasOwn(body, 'exclusions')) {

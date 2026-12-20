@@ -3,6 +3,8 @@ import {
   createDatabase,
   createPool,
   createSiteWithOwner,
+  listCrawlerRanges,
+  listDatacenterRanges,
   newId,
   readSiteIngestSettings,
   resolveIngestConfig,
@@ -17,6 +19,7 @@ import {
   InvalidHeartbeatIntervalError,
   decideIngestAdmission,
 } from '@openanalytics/domain'
+import { createRecordingMetrics, type Metrics } from '@openanalytics/observability'
 import { createCapturedLogger } from '@openanalytics/testkit'
 import { Client, type Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -95,6 +98,104 @@ describeIfPostgres('site ingest config resolution', () => {
     } finally {
       await admin.end()
     }
+  })
+
+  it('defaults hosting filtering on with and without a settings row and keeps an opt-out', async () => {
+    const { siteId, trackingKey } = await newSiteWithKey()
+    expect((await resolveIngestConfig(db, trackingKey))?.settings.filterDatacenters).toBe(true)
+    await upsertSiteIngestSettings(db, { siteId, timezone: 'UTC' })
+    expect((await readSiteIngestSettings(db, siteId))?.settings.filterDatacenters).toBe(true)
+    await upsertSiteIngestSettings(db, { siteId, filterDatacenters: false })
+    await upsertSiteIngestSettings(db, { siteId, exclusions: EMPTY_INGEST_EXCLUSIONS })
+    expect((await resolveIngestConfig(db, trackingKey))?.settings.filterDatacenters).toBe(false)
+  })
+
+  it('refreshes hosting and relay ranges independently of crawler keys and fails open at expiry', async () => {
+    const { refreshDatacenterRangesOnce } =
+      await import('../../apps/worker/src/datacenter-refresh.ts')
+    const { createDatacenterStore } = await import('../../apps/collector/src/datacenters.ts')
+    await newSiteWithKey()
+    const { logger } = createCapturedLogger()
+    const metrics = createRecordingMetrics()
+    let time = Date.parse('2026-12-19T00:00:00Z')
+    const now = () => time
+    const aws = {
+      prefixes: [
+        { service: 'EC2', ip_prefix: '198.51.100.0/24' },
+        { service: 'CLOUDFRONT', ip_prefix: '198.51.100.128/25' },
+        { service: 'AMAZON', ip_prefix: '203.0.113.0/24' },
+        { service: 'EC2', ip_prefix: '172.224.226.0/24' },
+      ],
+      ipv6_prefixes: [{ service: 'EC2', ipv6_prefix: '2001:db8:1::/48' }],
+    }
+    const files: Record<string, string> = {
+      'https://ip-ranges.amazonaws.com/ip-ranges.json': JSON.stringify(aws),
+      'https://www.gstatic.com/ipranges/cloud.json': JSON.stringify({
+        prefixes: [
+          { service: 'Google Cloud', scope: 'us-east1', ipv4Prefix: '192.0.2.0/25' },
+          { service: 'Google Cloud', scope: 'global', ipv4Prefix: '192.0.2.128/25' },
+        ],
+      }),
+      'https://www.digitalocean.com/geo/google.csv': '2001:db8:2::/48,US,US-NY,New York,\n',
+      'https://mask-api.icloud.com/egress-ip-ranges.csv': '172.224.226.0/27,GB,GB-EN,London,\n',
+    }
+    const fetchImpl: typeof fetch = async (url, init) => {
+      expect(init?.redirect).toBe('error')
+      expect(Object.keys(init?.headers ?? {})).toEqual(['accept'])
+      return new Response(files[String(url)])
+    }
+    const run = () =>
+      refreshDatacenterRangesOnce({
+        db,
+        logger,
+        metrics: metrics as Metrics,
+        fetchImpl,
+        now: () => new Date(time),
+      })
+    const store = createDatacenterStore({ load: () => listDatacenterRanges(db), now })
+    await store.refresh()
+    expect(store.matches('198.51.100.1')).toBeNull()
+    await run()
+    await store.refresh()
+    for (const ip of [
+      '198.51.100.1',
+      '::ffff:198.51.100.1',
+      '192.0.2.1',
+      '2001:db8:1::1',
+      '2001:db8:2::1',
+    ]) {
+      expect(store.matches(ip)).toBe(true)
+    }
+    // Residential, WARP, Private Relay (even inside EC2), CloudFront, global Google.
+    for (const ip of [
+      '203.0.113.77',
+      '104.28.0.1',
+      '172.224.226.1',
+      '198.51.100.220',
+      '192.0.2.155',
+    ]) {
+      expect(store.matches(ip)).toBe(false)
+    }
+    expect(await listCrawlerRanges(db)).toEqual([])
+    time += 6 * 86400000
+    // Neither a broken exemption list nor a catch-all replaces a good snapshot.
+    const apple = 'https://mask-api.icloud.com/egress-ip-ranges.csv'
+    const good = files[apple]!
+    files[apple] = 'invalid'
+    await run()
+    files[apple] = good
+    files['https://ip-ranges.amazonaws.com/ip-ranges.json'] = JSON.stringify({
+      ...aws,
+      prefixes: [...aws.prefixes, { service: 'EC2', ip_prefix: '0.0.0.0/0' }],
+    })
+    await run()
+    await store.refresh()
+    expect(store.matches('198.51.100.1')).toBe(true)
+    expect(store.matches('203.0.113.77')).toBe(false)
+    expect(store.matches('172.224.226.1')).toBe(false)
+    time += 86400001
+    expect(store.matches('198.51.100.1')).toBeNull()
+    expect(metrics.countOf('worker_datacenter_range_fetch')).toBeGreaterThanOrEqual(6)
   })
 
   // Migration 0055 (cookie mode): `site_ingest_settings.visitor_identity`.

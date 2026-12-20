@@ -262,6 +262,7 @@ export const WORKER_METRICS = {
    * (`ok`/`unavailable`/`too_large`/`unparseable`). A source stuck on anything
    * but `ok` for a week turns that vendor's crawler hits `unknown`. */
   crawlerRangeFetch: 'worker_crawler_range_fetch',
+  datacenterRangeFetch: 'worker_datacenter_range_fetch',
 
   // ---------------------------------------------------------------------------
   // M12 revenue projection (ADR-0033, D5). CP3.

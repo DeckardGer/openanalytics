@@ -5930,7 +5930,8 @@ export interface paths {
          *
          *     Everything after authentication is the browser path's: the same body
          *     limits, the same validation, the site rate ceiling and daily ceiling,
-         *     the bot ruleset (applied to the forwarded `user_agent`), the site's
+         *     the bot ruleset (applied to the forwarded `user_agent`), the data-centre
+         *     filter (only on a forwarded `ip`, never the sender), the site's
          *     server-side exclusions, sanitization and redaction, and the same
          *     durable queue. Acceptance is all-or-nothing, and a `202` is only
          *     answered after the queue write succeeded.
@@ -9775,8 +9776,8 @@ export interface paths {
          *     realtime interval, the signal feature flags, `visitor_identity`,
          *     `attributed_revenue` and `customer_emails`.
          *
-         *     It also carries the site's server-side `exclusions`, which are never
-         *     part of the tracker config: the collector reads them, no browser does.
+         *     The collector also reads `exclusions` and `filter_datacenters`.
+         *     Both stay out of the tracker config.
          *
          *     A site that has never written these has no settings row at all, and this
          *     endpoint answers with the product defaults rather than a 404 — that is
@@ -9807,6 +9808,7 @@ export interface paths {
          *     default for every site created after 2026-08-13; sites that had already
          *     connected a revenue provider were backfilled to `true` (Postgres 0045).
          *
+         *     `filter_datacenters` changes independently of the four exclusion lists.
          *     `exclusions`, when present, **replaces the whole set** — all four lists
          *     are required, and an empty list clears that kind. Entries are
          *     normalised (IP addresses become CIDR, hosts are lowercased, countries
@@ -15943,7 +15945,7 @@ export interface components {
             accepted: number;
             /** @description Events whose id was already accepted with the same content. */
             duplicate: number;
-            /** @description Events dropped because the forwarded user agent is an automated client. */
+            /** @description Events dropped by the user-agent rules or the site's data-centre filter. */
             bot: number;
         };
         /**
@@ -19608,7 +19610,7 @@ export interface components {
          *     served the product defaults, and this shape does not distinguish the two:
          *     what a browser gets is the same either way.
          *
-         *     `exclusions` and `exclusions_country_active` are the exception: they
+         *     `exclusions`, `exclusions_country_active` and `filter_datacenters`
          *     are read by the collector and never projected into the tracker config.
          */
         SiteIngestSettings: {
@@ -19659,6 +19661,12 @@ export interface components {
              *     site's privacy notice has to say.
              */
             customer_emails: boolean;
+            /**
+             * @description Filter visits from known hosting networks before enqueueing.
+             *     Enabled by default. Applies to browser events, heartbeats and
+             *     forwarded visitor addresses on server events. Exempts crawler hits.
+             */
+            filter_datacenters: boolean;
             exclusions: components["schemas"]["IngestExclusions"];
             /**
              * @description Whether country exclusions can take effect on this install: `true`
@@ -19765,6 +19773,12 @@ export interface components {
             visitor_identity?: components["schemas"]["VisitorIdentity"];
             attributed_revenue?: boolean;
             customer_emails?: boolean;
+            /**
+             * @description Filter visits from known hosting networks before enqueueing.
+             *     Enabled by default. Applies to browser events, heartbeats and
+             *     forwarded visitor addresses on server events. Exempts crawler hits.
+             */
+            filter_datacenters?: boolean;
             exclusions?: components["schemas"]["IngestExclusions"];
         };
         /** @description A site's public-dashboard sharing configuration (docs snapshot 02 §20). */

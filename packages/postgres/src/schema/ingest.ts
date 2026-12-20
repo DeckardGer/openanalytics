@@ -50,6 +50,7 @@ export const siteIngestSettings = pgTable(
     // database's clock; null if never. Every write of an address refuses one
     // received at or before it (`repositories/customer-emails.ts`).
     customerEmailsClearedAt: timestamp('customer_emails_cleared_at', { withTimezone: true }),
+    filterDatacenters: boolean('filter_datacenters').notNull().default(true),
     // Server-side exclusions (migration 0051). Read by the collector through
     // `resolveIngestConfig` and never projected into the tracker config.
     excludeIpRanges: text('exclude_ip_ranges')

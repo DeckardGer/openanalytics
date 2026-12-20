@@ -17,6 +17,7 @@ import type { CollectorDeps } from './deps.ts'
 import { COLLECTOR_METRICS } from './metrics.ts'
 import type { CloudIngestFacts } from './cloud-extension.ts'
 import { countExclusions, noteGeoResolved, originHostname } from './exclusions.ts'
+import { isDatacenter } from './datacenters.ts'
 import { vouchForwardedAddress } from './proxy.ts'
 
 /**
@@ -81,12 +82,9 @@ export interface IngestGateContext {
 }
 
 export class BotRequest extends Error {
-  readonly verdict: BotVerdict
-
-  constructor(verdict: BotVerdict) {
+  constructor() {
     super('bot traffic')
     this.name = 'BotRequest'
-    this.verdict = verdict
   }
 }
 
@@ -285,23 +283,29 @@ export async function passIngestGate(
   }
 
   const bot = classifyUserAgent(userAgent)
-  if (bot.bot) {
-    deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
-      site_id: config.siteId,
-      endpoint: input.endpoint,
-      signature: bot.signature ?? 'unknown',
-    })
+  if (
+    bot.bot ||
+    isDatacenter(deps, settings.filterDatacenters, rawAddress, input.endpoint, input.cost)
+  ) {
+    const signature = bot.bot ? (bot.signature ?? 'unknown') : 'datacenter'
+    if (bot.bot) {
+      deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
+        site_id: config.siteId,
+        endpoint: input.endpoint,
+        signature,
+      })
+    }
     // Aggregate-only, and never allowed to fail the request: a security counter
     // that could 500 a request would be a denial-of-service surface of its own.
     void deps.realtime
       .countBot({
         siteId: config.siteId,
-        signature: bot.signature ?? 'unknown',
+        signature,
         at: acceptedAt,
         cost: input.cost,
       })
       .catch(() => undefined)
-    throw new BotRequest(bot)
+    throw new BotRequest()
   }
 
   // After the limits for the same reason bots are: a request dropped for GPC

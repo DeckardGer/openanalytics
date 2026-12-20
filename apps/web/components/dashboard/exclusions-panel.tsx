@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { Switch } from "@/components/ui/switch";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import {
   ExclusionsForm,
@@ -126,11 +127,11 @@ function IngestEditor({
     setConfirmed(next);
   });
 
-  const write = useAction(async (exclusions: ExclusionLists) => {
+  const write = useAction(async (patch: { exclusions: ExclusionLists } | { filter_datacenters: boolean }) => {
     if (!settings) return;
     const next = LIVE_API
-      ? await ingestSettings.update(siteId, { exclusions })
-      : { ...settings, exclusions };
+      ? await ingestSettings.update(siteId, patch)
+      : { ...settings, ...patch };
     setConfirmed(next);
   });
 
@@ -187,14 +188,33 @@ function IngestEditor({
           {resource.status === "error" ? (
             <ApiErrorPanel error={resource.error} onRetry={resource.retry} />
           ) : settings ? (
-            <ExclusionsForm
-              busy={busy}
-              canEdit
-              countryActive={settings.exclusions_country_active}
-              error={write.error}
-              exclusions={settings.exclusions}
-              onChange={(next) => write.run(next)}
-            />
+            <>
+              <div className="flex items-start justify-between gap-4 border-b px-5 py-3">
+                <div>
+                  <p className="text-sm">Filter data-centre traffic</p>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Exclude visits from known cloud hosting networks, including VPNs hosted there.
+                  </p>
+                </div>
+                <Switch
+                  aria-label="Filter data-centre traffic"
+                  checked={settings.filter_datacenters}
+                  className="mt-0.5"
+                  disabled={busy}
+                  onCheckedChange={(filter_datacenters: boolean) =>
+                    write.run({ filter_datacenters })
+                  }
+                />
+              </div>
+              <ExclusionsForm
+                busy={busy}
+                canEdit
+                countryActive={settings.exclusions_country_active}
+                error={write.error}
+                exclusions={settings.exclusions}
+                onChange={(exclusions) => write.run({ exclusions })}
+              />
+            </>
           ) : null}
         </SkeletonReveal>
       </SettingsPanel>
