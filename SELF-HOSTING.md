@@ -2515,7 +2515,10 @@ event in the batch).
 `rule_id` names the first matching rule, such as `headless-chrome` or
 `googlebot`. In ruleset 4, `missing_user_agent` also covers short user agents
 and the literal string `undefined`. Use `ruleset_version` to identify the
-[rules](packages/domain/src/bot-ruleset.ts) in the running build. The existing
+rules in the running build. Look up a `rule_id` in the
+[bot rules](packages/domain/src/bot-ruleset.ts) first, then in the
+[crawler directory](packages/domain/src/crawler-directory.ts), which names
+crawlers such as `claude-user`. The existing
 `signature` label stays redacted in logs. Neither the metric nor its log line
 contains the visitor's user agent or IP address.
 

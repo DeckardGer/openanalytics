@@ -15,6 +15,8 @@ Releases before 0.6.0 have their notes on the
 - The `collector_bot_filtered` metric and its log line now include `rule_id`
   and `ruleset_version` for browser events, heartbeats and server events.
   Bot filtering is unchanged. This patch needs no migration or operator action.
+  The new labels start new `collector_bot_filtered` series, so alerts that
+  match an exact label set should be updated.
 
 ## [0.22.0] - 2026-12-21
 

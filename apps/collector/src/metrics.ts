@@ -44,8 +44,9 @@ export const COLLECTOR_METRICS = {
   /** D-103: accepted, but into the unpaid buffer. Precedes the cut-off. */
   quotaBuffer: 'collector_quota_buffer_used',
 
-  /** G-005 bot ruleset matched. Labelled by site, endpoint, rule_id and
-   * ruleset_version. Browser events and heartbeats fail silently (ADR-0035, D9). */
+  /** G-005 bot ruleset matched. Labelled by site, endpoint, signature, rule_id
+   * and ruleset_version, never by user agent. Browser events and heartbeats
+   * fail silently (ADR-0035, D9). */
   botFiltered: 'collector_bot_filtered',
   datacenterDisabled: 'collector_datacenter_disabled',
   datacenterSourceDegraded: 'collector_datacenter_source_degraded',
