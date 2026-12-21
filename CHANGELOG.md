@@ -8,6 +8,14 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Changed
+
+- The `collector_bot_filtered` metric and its log line now include `rule_id`
+  and `ruleset_version` for browser events, heartbeats and server events.
+  Bot filtering is unchanged. This patch needs no migration or operator action.
+
 ## [0.22.0] - 2026-12-21
 
 **Upgrade notes for 0.22.0 (minor).** On manual deployments apply

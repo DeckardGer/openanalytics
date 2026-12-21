@@ -12,6 +12,7 @@ import type {
 } from '../../apps/collector/src/cloud-extension.ts'
 import { ApiError, persistedEventSchema } from '@openanalytics/contracts'
 import {
+  BOT_RULESET_VERSION,
   DEFAULT_TRACKER_SETTINGS,
   EMPTY_INGEST_EXCLUSIONS,
   compileIngestExclusions,
@@ -21,10 +22,11 @@ import {
   type SiteTrackerSettings,
 } from '@openanalytics/domain'
 import {
+  combineMetrics,
+  createLoggingMetrics,
   createRecordingMetrics,
   createServiceMetadata,
   createLogger,
-  type Metrics,
 } from '@openanalytics/observability'
 import type {
   ChargedRateLimits,
@@ -387,6 +389,13 @@ function harness(
   const noCodeRules = options.noCodeRules ?? []
   const exclusions = compileIngestExclusions(options.exclusions ?? EMPTY_INGEST_EXCLUSIONS)
   const logs: string[] = []
+  const service = createServiceMetadata({
+    name: 'collector',
+    version: '0.0.0',
+    commit: 'test',
+    environment: 'test',
+  })
+  const logger = createLogger({ service, sink: (line) => logs.push(line) })
 
   const ingest: CollectorDeps = {
     configStore: {
@@ -408,22 +417,16 @@ function harness(
     realtime,
     policy: options.policy ?? POLICY,
     identityKey: { keyVersion: 1, secret: 'identity-secret-for-tests-0000' },
-    metrics: metrics as Metrics,
+    metrics: combineMetrics(metrics, createLoggingMetrics(logger)),
     fallbackLimiter: createFallbackLimiter({ perMinute: 120, maxEntries: 100 }),
     now: () => options.now ?? NOW,
     ...(options.cloud ? { cloud: options.cloud } : {}),
     ...(options.geo ? { geo: options.geo } : {}),
   }
 
-  const service = createServiceMetadata({
-    name: 'collector',
-    version: '0.0.0',
-    commit: 'test',
-    environment: 'test',
-  })
   const app = createApp({
     service,
-    logger: createLogger({ service, sink: (line) => logs.push(line) }),
+    logger,
     env: { ...POLICY, PORT: 0 } as never,
     ingest,
   })
@@ -442,6 +445,28 @@ function harness(
         body: JSON.stringify(body),
       }),
   }
+}
+
+function expectBotMetric(h: Harness, endpoint: string, ruleId: string) {
+  const labels = {
+    site_id: 'site-1',
+    endpoint,
+    rule_id: ruleId,
+    ruleset_version: BOT_RULESET_VERSION,
+  }
+  const name = 'collector_bot_filtered'
+  expect(h.metrics.recorded.find((entry) => entry.name === name)?.labels).toEqual({
+    ...labels,
+    signature: ruleId,
+  })
+  const lines = h.logs.map((line) => JSON.parse(line) as Record<string, unknown>)
+  expect(lines.find((line) => line['metric'] === name)).toMatchObject({
+    ...labels,
+    signature: '[redacted]',
+  })
+  expect(JSON.stringify([h.metrics.recorded, h.logs])).not.toMatch(
+    /Mozilla|private-ua|203\.0\.113\.9/,
+  )
 }
 
 const CHROME =
@@ -838,7 +863,8 @@ describe('POST /v1/events', () => {
 
     it('filters bot traffic without billing it or storing it', async () => {
       const response = await h.post('/v1/events', batchOf([pageView()]), {
-        'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+        'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; private-ua)',
+        'x-real-ip': '203.0.113.9',
       })
 
       // Answered like a success: telling a crawler it was identified only
@@ -854,9 +880,7 @@ describe('POST /v1/events', () => {
       // collector middleware's mount `/*`, so without this a dropped heartbeat
       // and a dropped batch are one series and "presence stopped updating" has
       // nothing that can say why.
-      expect(
-        h.metrics.recorded.find((entry) => entry.name === 'collector_bot_filtered')?.labels,
-      ).toMatchObject({ endpoint: 'events' })
+      expectBotMetric(h, 'events', 'googlebot')
     })
 
     it('charges the rate limit before it filters a bot', async () => {
@@ -1459,16 +1483,15 @@ describe('POST /v1/realtime/heartbeat', () => {
     const h = harness()
 
     const response = await h.post('/v1/realtime/heartbeat', heartbeat(), {
-      'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+      'user-agent': 'Mozilla/5.0 (private-ua) HeadlessChrome/141.0.0.0',
+      'x-real-ip': '203.0.113.9',
     })
 
     // Still 204, so a crawler learns nothing from the difference — which is also
     // why the counter is the only place this is visible at all.
     expect(response.status).toBe(204)
     expect(h.realtime.visitors).toHaveLength(0)
-    expect(
-      h.metrics.recorded.find((entry) => entry.name === 'collector_bot_filtered')?.labels,
-    ).toMatchObject({ endpoint: 'heartbeat' })
+    expectBotMetric(h, 'heartbeat', 'headless-chrome')
   })
 
   it('drops a heartbeat whose request carries Sec-GPC: 1 (ADR-0057 D5)', async () => {

@@ -1,3 +1,5 @@
+import type { BotVerdict } from '@openanalytics/domain'
+
 /**
  * Collector metric names.
  *
@@ -42,9 +44,8 @@ export const COLLECTOR_METRICS = {
   /** D-103: accepted, but into the unpaid buffer. Precedes the cut-off. */
   quotaBuffer: 'collector_quota_buffer_used',
 
-  /** G-005 bot ruleset matched. Labelled by signature name and `endpoint`,
-   * never by user agent — a bot-filtered heartbeat and a bot-filtered batch are
-   * different failures and both are silent to the caller (ADR-0035, D9). */
+  /** G-005 bot ruleset matched. Labelled by site, endpoint, rule_id and
+   * ruleset_version. Browser events and heartbeats fail silently (ADR-0035, D9). */
   botFiltered: 'collector_bot_filtered',
   datacenterDisabled: 'collector_datacenter_disabled',
   datacenterSourceDegraded: 'collector_datacenter_source_degraded',
@@ -143,3 +144,10 @@ export const COLLECTOR_METRICS = {
 } as const
 
 export type CollectorMetric = (typeof COLLECTOR_METRICS)[keyof typeof COLLECTOR_METRICS]
+
+/** Keep the existing signature label for metrics consumers. The logger redacts
+ * that key, so expose the fixed rule name separately for log queries. */
+export function botRuleLabels(bot: BotVerdict) {
+  const signature = bot.signature ?? 'unknown'
+  return { signature, rule_id: signature, ruleset_version: bot.rulesetVersion }
+}

@@ -2505,6 +2505,20 @@ and the worker; that also allows plain `http`.
 Slack is not a channel yet; a Slack incoming webhook can sit behind a small
 bridge that reposts the `text` field.
 
+### Diagnosing bot filtering
+
+Check `collector_bot_filtered` in collector logs or metrics for the affected
+`site_id`. The `endpoint` label identifies `events` (one count per browser
+batch), `heartbeat` (one per heartbeat) or `server_events` (one per filtered
+event in the batch).
+
+`rule_id` names the first matching rule, such as `headless-chrome` or
+`googlebot`. In ruleset 4, `missing_user_agent` also covers short user agents
+and the literal string `undefined`. Use `ruleset_version` to identify the
+[rules](packages/domain/src/bot-ruleset.ts) in the running build. The existing
+`signature` label stays redacted in logs. Neither the metric nor its log line
+contains the visitor's user agent or IP address.
+
 ### Data-centre filtering
 
 From 0.22, OpenAnalytics counts visits from hosting networks by default.

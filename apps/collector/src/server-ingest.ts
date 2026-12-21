@@ -36,7 +36,7 @@ import { buildPersistedEvent, payloadHashOf } from './events.ts'
 import { countExclusions, noteGeoResolved } from './exclusions.ts'
 import type { CachedIngestConfig } from './ingest-config-store.ts'
 import type { IngestLimiter } from './limiter.ts'
-import { COLLECTOR_METRICS } from './metrics.ts'
+import { botRuleLabels, COLLECTOR_METRICS } from './metrics.ts'
 import { presencePageFrom } from './presence.ts'
 import { mintId, storedIdFor } from './server-ids.ts'
 
@@ -389,7 +389,7 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
         address,
         geo,
         userAgent,
-        signature: bot?.bot ? (bot.signature ?? 'unknown') : null,
+        bot: bot?.bot ? bot : null,
         datacenterSource:
           bot?.bot || exclusion
             ? undefined
@@ -421,19 +421,19 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
     // Bots first, as on the browser route: a crawler from an excluded range is
     // still counted as a crawler. They are dropped here, before the queue, and
     // never reach a dedup record: an automated request is not an event.
-    const bots = units.filter((unit) => unit.signature !== null)
-    for (const unit of bots) {
-      const signature = unit.signature ?? 'unknown'
+    const bots = units.map((unit) => unit.bot).filter((bot) => bot !== null)
+    for (const bot of bots) {
+      const labels = botRuleLabels(bot)
       deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
         site_id: config.siteId,
         endpoint: 'server_events',
-        signature,
+        ...labels,
       })
       void deps.realtime
-        .countBot({ siteId: config.siteId, signature, at: acceptedAt, cost: 1 })
+        .countBot({ siteId: config.siteId, signature: labels.signature, at: acceptedAt, cost: 1 })
         .catch(() => undefined)
     }
-    const kept = units.filter((unit) => unit.signature === null)
+    const kept = units.filter((unit) => unit.bot === null)
 
     countExclusions(deps, {
       siteId: config.siteId,

@@ -12,6 +12,7 @@ import {
   type PersistedEvent,
 } from '@openanalytics/contracts'
 import {
+  BOT_RULESET_VERSION,
   DEFAULT_TRACKER_SETTINGS,
   EMPTY_INGEST_EXCLUSIONS,
   compileIngestExclusions,
@@ -24,10 +25,11 @@ import {
   type StoredCrawlerRanges,
 } from '@openanalytics/domain'
 import {
+  combineMetrics,
   createLogger,
+  createLoggingMetrics,
   createRecordingMetrics,
   createServiceMetadata,
-  type Metrics,
 } from '@openanalytics/observability'
 import type {
   EnqueueBatchResult,
@@ -238,6 +240,13 @@ function harness(
   const realtime = new FakeRealtime()
   const metrics = createRecordingMetrics()
   const logs: string[] = []
+  const service = createServiceMetadata({
+    name: 'collector',
+    version: '0.0.0',
+    commit: 'test',
+    environment: 'test',
+  })
+  const logger = createLogger({ service, sink: (line) => logs.push(line) })
   const resolved = {
     config: options.config ?? siteConfig(),
     settings: options.settings ?? DEFAULT_TRACKER_SETTINGS,
@@ -260,7 +269,7 @@ function harness(
     realtime: realtime as unknown as RealtimeCache,
     policy: POLICY,
     identityKey: IDENTITY_KEY,
-    metrics: metrics as Metrics,
+    metrics: combineMetrics(metrics, createLoggingMetrics(logger)),
     ...(options.datacenters ? { datacenters: options.datacenters } : {}),
     fallbackLimiter: createFallbackLimiter({ perMinute: 120, maxEntries: 100 }),
     now: () => NOW,
@@ -284,15 +293,9 @@ function harness(
         }),
   }
 
-  const service = createServiceMetadata({
-    name: 'collector',
-    version: '0.0.0',
-    commit: 'test',
-    environment: 'test',
-  })
   const app = createApp({
     service,
-    logger: createLogger({ service, sink: (line) => logs.push(line) }),
+    logger,
     env: { ...POLICY, PORT: 0 } as never,
     ingest,
   })
@@ -970,6 +973,25 @@ describe('POST /v1/server/events — bots, exclusions and limits', () => {
     expect(await response.json()).toEqual({ accepted: 1, duplicate: 0, bot: 2 })
     expect(h.events()).toHaveLength(1)
     expect(h.realtime.bots.map((bot) => bot.signature).sort()).toEqual(['claude-user', 'gptbot'])
+    const name = 'collector_bot_filtered'
+    const lines = h.logs.map((line) => JSON.parse(line) as Record<string, unknown>)
+    expect(h.metrics.countOf(name)).toBe(2)
+    for (const rule of ['gptbot', 'claude-user']) {
+      const labels = {
+        site_id: 'site-1',
+        endpoint: 'server_events',
+        rule_id: rule,
+        ruleset_version: BOT_RULESET_VERSION,
+      }
+      expect(h.metrics.recorded).toContainEqual(
+        expect.objectContaining({ name, labels: { ...labels, signature: rule } }),
+      )
+      expect(lines).toContainEqual(
+        expect.objectContaining({ metric: name, ...labels, signature: '[redacted]' }),
+      )
+    }
+    expect(JSON.stringify([h.metrics.recorded, h.logs])).not.toContain('Mozilla')
+    expect(JSON.stringify([h.metrics.recorded, h.logs])).not.toContain(VISITOR_IP)
   })
 
   it('does not judge the backend’s own user agent', async () => {

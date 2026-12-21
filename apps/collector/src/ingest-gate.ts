@@ -14,7 +14,7 @@ import type { ResolvedNoCodeRule } from '@openanalytics/postgres'
 import type { Context } from 'hono'
 import { readClientIdentity, readRawClientAddress, type ClientIdentity } from './client-identity.ts'
 import type { CollectorDeps } from './deps.ts'
-import { COLLECTOR_METRICS } from './metrics.ts'
+import { botRuleLabels, COLLECTOR_METRICS } from './metrics.ts'
 import type { CloudIngestFacts } from './cloud-extension.ts'
 import { countExclusions, noteGeoResolved, originHostname } from './exclusions.ts'
 import { markDatacenter } from './datacenters.ts'
@@ -285,18 +285,18 @@ export async function passIngestGate(
 
   const bot = classifyUserAgent(userAgent)
   if (bot.bot) {
-    const signature = bot.signature ?? 'unknown'
+    const labels = botRuleLabels(bot)
     deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
       site_id: config.siteId,
       endpoint: input.endpoint,
-      signature,
+      ...labels,
     })
     // Aggregate-only, and never allowed to fail the request: a security counter
     // that could 500 a request would be a denial-of-service surface of its own.
     void deps.realtime
       .countBot({
         siteId: config.siteId,
-        signature,
+        signature: labels.signature,
         at: acceptedAt,
         cost: input.cost,
       })
