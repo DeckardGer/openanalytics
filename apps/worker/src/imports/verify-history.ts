@@ -235,25 +235,27 @@ function indexPeople(observed: Observed) {
     }
   }
   const group = (id: string) => groups.get(id) || id
+  const retained = new Map<string, Set<string>>()
+  for (const b of [...observed.browsers, ...observed.outsideAccounts]) {
+    const id = groups.get(b.browser)
+    if (!id) continue
+    const users = retained.get(id) ?? new Set<string>()
+    for (const user of b.accounts) users.add(user)
+    retained.set(id, users)
+  }
+  // Decide the entire group before changing any of its memberships.
+  const rejected = new Set<string>()
+  for (const [member, id] of groups) {
+    if (id && (groups.get(id) !== id || (retained.get(id)?.size ?? 0) > 1)) rejected.add(member)
+  }
+  for (const member of rejected) groups.delete(member)
+
   const accounts = new Map<string, Set<string>>()
   for (const b of observed.browsers) {
     const id = group(b.browser)
     const users = accounts.get(id) ?? new Set<string>()
     for (const user of b.accounts) users.add(user)
     accounts.set(id, users)
-  }
-  // Mirror the gateway. Contested owners and conflicting sign-ins
-  // invalidate every candidate in the affected group, including resets.
-  const rejected = new Set<string>()
-  for (const [member, id] of groups) {
-    if (id && (groups.get(id) !== id || (accounts.get(id)?.size ?? 0) > 1)) rejected.add(member)
-  }
-  for (const member of rejected) {
-    groups.delete(member)
-    accounts.delete(member)
-  }
-  for (const b of observed.browsers) {
-    if (rejected.has(b.browser)) accounts.set(b.browser, new Set(b.accounts))
   }
   function owner(browser: string) {
     const id = group(browser)

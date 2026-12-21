@@ -1135,7 +1135,9 @@ visitor whose activity landed in such a browser fails on its own row.
 
 The checker finds the seeded browser, the staged session owner, all live
 browser aliases for the digest through the comparison interval and any
-matching identify account. It compares their combined activity.
+matching identify account. It compares their combined activity. Sign-ins
+outside the comparison window can veto a browser link but never add activity
+or establish an account for that window.
 `splitVisitor` means those events still belong to separate OpenAnalytics
 profiles, even if the totals match. A live alias alone cannot prove that
 the published profile links them. `historyIdentity` means the first

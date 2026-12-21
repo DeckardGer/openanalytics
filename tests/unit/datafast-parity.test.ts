@@ -84,6 +84,7 @@ it('compares private profile activity with actual history, flags extra browsers 
     const live = 'v_' + 'a'.repeat(64)
     const session = reconstruct(row, 'site', 'run', key).sessions[0]!
     const actual = {
+      outsideAccounts: [],
       aliases: [{ digest, browser: live }],
       browsers: [
         {

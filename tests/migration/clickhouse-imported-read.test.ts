@@ -910,7 +910,8 @@ describeIfClickHouse('the imported read path', () => {
         await client.insert({
           table: 'events_raw',
           format: 'JSONEachRow',
-          values: [{ ...event(old, 70), type: 'identify', user_id: 'other-account' }],
+          // The later sign-in must veto the join even outside the export.
+          values: [{ ...event(old, 1470), type: 'identify', user_id: 'other-account' }],
         })
         expect(await read('visitor_search', {})).toHaveLength(2)
         const conflict = await readHistoryParity(

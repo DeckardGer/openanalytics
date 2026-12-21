@@ -70,7 +70,22 @@ export async function readHistoryParity(
     const owners = await read<{ session: string; browser: string; links: string[] }>(`
       SELECT session_id AS session,anonymous_id AS browser,linked_browsers AS links FROM history_sessions
       WHERE site_id={site:UUID} AND import_run_id={run:UUID}
-        AND session_start >= ${from} AND session_start < ${boundary}`)
+        AND session_start < ${boundary}`)
+    // Outside-window sign-ins can veto a candidate link. They must never
+    // add activity or establish account ownership for this comparison.
+    const outsideAccounts = owners.some((owner) => owner.links.length)
+      ? await read<{ browser: string; accounts: string[] }>(`
+          SELECT anonymous_id AS browser,groupUniqArray(2)(user_id) AS accounts FROM (
+            SELECT anonymous_id,user_id FROM history_events
+            WHERE site_id={site:UUID} AND import_run_id={run:UUID}
+              AND occurred_at < ${boundary} AND occurred_at < ${from}
+              AND type='identify' AND user_id!=''
+            UNION ALL
+            SELECT anonymous_id,user_id FROM events_raw
+            WHERE site_id={site:UUID} AND occurred_at >= ${boundary} AND occurred_at >= ${to}
+              AND type='identify' AND user_id!=''
+          ) GROUP BY anonymous_id`)
+      : []
     // Keep timestamps and opaque step hashes so interleaved browsers can
     // be merged in time order without exporting private paths or names.
     const browsers = await read<BrowserActivity>(`
@@ -111,7 +126,7 @@ export async function readHistoryParity(
         ) GROUP BY object_id
       ) AS a ON a.object_id=f.object_id
       WHERE buyer!=''`)
-    return { aliases, owners, browsers, payments }
+    return { aliases, owners, browsers, payments, outsideAccounts }
   } finally {
     await client.close()
   }
