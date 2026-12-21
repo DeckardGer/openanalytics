@@ -541,7 +541,10 @@ export function createTracker(options: TrackerOptions): Tracker {
   }
   const onRouteChange = (manual = false): void => {
     const l = here()
-    if (l.pathname === path) return checkPurchase(l)
+    // Read the success page's checkout id now: an app may strip it before the
+    // debounced capture. `link` sends each order id once.
+    checkPurchase(l)
+    if (l.pathname === path) return
     if (!urlOf(l)) return
     path = l.pathname
     if (pending?.s) settle(true)

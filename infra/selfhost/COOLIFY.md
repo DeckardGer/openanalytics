@@ -66,6 +66,12 @@ If you want the tree pinned as well, set `OA_IMAGE_TAG` in the environment
 variables to the release you mean and redeploy after each release rather than on
 every push.
 
+Read the release's upgrade notes before you redeploy. Coolify recreates the
+services in place, so for a moment a new collector can run beside the old
+worker. When the notes say to update workers before collectors, stop the
+collector container first, then redeploy. When they say to stop the worker,
+stop it first.
+
 ## 2. Domains, one per service
 
 **Domains** in the left menu, then a row per service. Four of them:

@@ -13,7 +13,10 @@ Releases before 0.6.0 have their notes on the
 **Upgrade notes for 0.22.0 (minor).** On manual deployments apply
 ClickHouse migration 0042 before starting the new gateway or worker.
 Update workers before collectors so they understand the optional event
-field. Recreate `tracker-build`. Cached trackers can take an hour to update.
+field. An older worker rejects a marked event permanently. `upgrade.sh`
+stops the stack first. On Coolify or Dokploy, stop the collector before
+redeploying, because those platforms can start the new collector while the
+old worker still runs. Recreate `tracker-build`. Cached trackers can take an hour to update.
 Remove any `BOT_RULESET_VERSION` override or set it to `4` before startup.
 Finish any DataFast staging job before upgrading. For missing browser links,
 stage the complete original timeline ZIP again with the same site, timezone
@@ -27,7 +30,10 @@ Existing published imports gain no new links automatically.
   The old site-wide ingest switch is retired. Exclusions shows today's marked
   events and heartbeats and opens reversible report filters for these visits.
   Previously discarded traffic cannot be recovered. Update monitoring from
-  `collector_datacenter_filtered` to `collector_datacenter_marked`.
+  `collector_datacenter_filtered` to `collector_datacenter_marked`. API
+  clients must read `datacenter_marked_today` instead of
+  `datacenter_filtered_today` in ingest settings. A request that sets
+  `filter_datacenters: true` now returns 400 `use_report_filter`.
 - The tracker checks additional browser automation markers. The collector
   rejects short, undefined and scripted user agents under ruleset v4.
 - SPA pageviews follow pathname changes on push and back/forward navigation.

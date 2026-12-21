@@ -206,6 +206,11 @@ back. Move it only when the release notes say the blueprint still matches; the
 env shape and the migrations are versioned with the images. When the catalogue
 template itself is bumped, a fresh import carries the new pin.
 
+Dokploy recreates services in place, so for a moment a new collector can run
+beside the old worker. When the release notes say to update workers before
+collectors, stop the collector container before you redeploy. When they say
+to stop the worker, stop it first.
+
 ## If something is wrong
 
 `docker logs` on the service that is unhealthy, first. The services say why

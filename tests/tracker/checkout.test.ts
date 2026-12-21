@@ -85,6 +85,16 @@ describe('the success page (oa:purchase)', () => {
     expect(linking(harness, 'oa:purchase')).toHaveLength(1)
     harness.stop()
   })
+
+  it('keeps the purchase when the app strips checkout_id before the pageview is captured', () => {
+    const harness = createHarness({ config: { attributedRevenue: true } })
+    window.history.pushState(null, '', `/thanks?checkout_id=${CHECKOUT_ID}`)
+    window.history.replaceState(null, '', '/thanks')
+    harness.runTimers()
+    expect(linking(harness, 'oa:purchase')).toHaveLength(1)
+    expect(harness.eventsOfType('page_view')).toHaveLength(2)
+    harness.stop()
+  })
 })
 
 describe('oa.checkoutRef() (oa:checkout)', () => {
