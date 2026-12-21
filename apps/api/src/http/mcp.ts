@@ -770,6 +770,12 @@ const mcpTools: McpToolDefinition[] = [
     path: '/read/analytics/visitor-profile',
     params: [
       {
+        name: 'timeline_cursor',
+        description:
+          'Pass next_timeline_cursor for older activity with the same visitor, context and days. Each page covers up to 1,000 entries.',
+        required: false,
+      },
+      {
         name: 'hash',
         description: 'The visitor id, from a recent_visitors or visitor_search row.',
         required: true,

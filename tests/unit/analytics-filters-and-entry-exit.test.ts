@@ -668,3 +668,8 @@ describe('every read surface can ask the same question', () => {
     }
   })
 })
+
+it('exposes the continuation cursor on the visitor tool', () => {
+  const visitor = MCP_TOOLS.find((tool) => tool.path === '/read/analytics/visitor-profile')
+  expect(visitor?.params.map((param) => param.name)).toContain('timeline_cursor')
+})

@@ -395,7 +395,7 @@ function ProfileBody({
           {identity.linked_visitors.length > 0 ? (
             <Section title="Also seen as">
               <p className="text-xs text-muted-foreground">
-                The same signed-in user under other visitor IDs in this range.
+                Other visitor IDs linked by a browser or sign-in.
                 {profile.truncation.linked_visitors ? " The most recent 49 are shown." : ""}
               </p>
               <ul className="flex flex-wrap gap-1.5">
@@ -436,7 +436,11 @@ function ProfileBody({
           ) : null}
           {profile.next_timeline_cursor ? (
             <Button disabled={loading} onClick={() => void more()} variant="secondary">
-              {loading ? "Loading…" : failed ? "Couldn’t load older activity. Try again" : "Load older activity"}
+              {loading
+                ? "Loading…"
+                : failed
+                  ? "Couldn’t load older activity. Try again"
+                  : "Load older activity"}
             </Button>
           ) : null}
         </>

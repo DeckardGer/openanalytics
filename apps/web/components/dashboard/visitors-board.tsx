@@ -339,7 +339,7 @@ export function VisitorsBoard() {
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-secondary/60 px-3 py-2 text-xs text-muted-foreground">
           <span>
             {useFilters
-              ? `Visitors matching your overview filters (Account totals cover all ${days} days)`
+              ? "Visitors matching your overview filters (Account totals cover the full range)"
               : "Your overview filters are not applied here:"}
           </span>
           <span className="font-medium text-foreground">
@@ -355,7 +355,7 @@ export function VisitorsBoard() {
         </div>
       ) : null}
 
-      {failure !== null ? (
+      {invalid !== null ? null : failure !== null ? (
         <div className="flex flex-col items-center gap-2 py-16 text-center">
           <p className="text-sm font-medium">{failure.title}</p>
           <p className="max-w-sm text-sm text-muted-foreground">{failure.body}</p>

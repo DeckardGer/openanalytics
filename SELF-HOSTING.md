@@ -1148,11 +1148,9 @@ several source rows against a combined profile. Review these individually.
 It cannot be matched to a cookie or profile filename by prefix.
 `owners` lists short hashes of the matching OpenAnalytics profiles.
 When present, paste `visitorPrefix` (a short prefix of the browser HMAC)
-into **Visitors → Visitor ID**. Search covers up to
-92 recent days. Open the result and select **All time** for older visits.
-An inactive visitor outside the search window can still be compared in
-the report. Profiles show at most 50 linked IDs and the latest 1,000
-timeline entries. The verifier checks the whole exported interval.
+into **Visitors → Visitor ID**. Select **All time** to find older activity.
+Profiles cover up to 50 linked IDs and page through the timeline in blocks
+of 1,000 entries. The verifier checks the whole exported interval.
 
 - Sessions compare DataFast visit count with distinct profile session
   hints on pageviews. When the visit count is missing or activity is clipped,
@@ -2826,10 +2824,17 @@ you put your own proxy in front of the collector, refuse `/internal/*` there as
 starting at the first retained event across the linked IDs in live data or
 a published timeline import. A visitor first seen after the import cutover
 has a live-only timeline. The picker can narrow this to 7, 30 or 90 days.
-Search and browse keep their 92-day limit. A profile covers up to 50 IDs
-and shows the newest 1,000 timeline entries, with
-truncation reported separately from the full activity totals. In a published
-DataFast timeline, linked cookies count as one browser for profile lookup,
+For **All time** search on the dashboard, enter a user ID, visitor ID
+prefix or email and clear session filters. This searches all retained
+history. Browsing, filtered search and `/v1/read` searches remain bounded
+to 92 days or the configured lower limit. A profile covers up to 50 IDs.
+Choose **Load older activity** for the next 1,000 timeline entries.
+API clients pass `next_timeline_cursor` back as `timeline_cursor` with the
+same visitor, range and context until the response cursor is null. Merge
+entries by session ID across pages. Activity totals cover the full range,
+while goals and session groups on each response cover that page.
+In a published DataFast timeline, linked cookies count as one browser for
+profile lookup,
 including when the selected dates fall after cutover. These links alone
 never mark a visitor signed in. The profile follows the
 visitor's ID **plus every other ID the same `identify()` user was seen under**

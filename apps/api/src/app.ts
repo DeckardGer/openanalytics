@@ -337,9 +337,9 @@ function defaultTestEmailLimiter(): RateLimiter {
 /**
  * The dashboard's visitor search, per person.
  *
- * A search is a raw-event scan over up to 92 days and, by user id, a signed
- * call to the collector; the dashboard has no cost ledger the way `/v1/read`
- * does, so this is its bound. Thirty a minute is a person typing and paging
+ * Browsing scans up to 92 days. A targeted lookup can scan all retained
+ * events and, by user id, makes a signed call to the collector. The dashboard
+ * has no cost ledger like `/v1/read`. Thirty a minute is a person typing and paging
  * with room to spare, and far below what a script enumerating user ids would
  * want — which is the use this exists to make slow.
  */

@@ -231,16 +231,22 @@ describe("searchBodyFor and the user id's length", () => {
 });
 
 it("requests all history only for a lookup", () => {
-  const args = {mode: "visitor", kind: "recent", days: "all"} as const;
-  expect(searchBodyFor({...args, query: "v_older"})).toMatchObject({body:{all_time:true}});
-  expect(searchBodyFor({...args, query:""}).ok).toBe(false);
+  const args = { mode: "visitor", kind: "recent", days: "all" } as const;
+  expect(searchBodyFor({ ...args, query: "v_older" })).toMatchObject({
+    body: { all_time: true },
+  });
+  expect(searchBodyFor({ ...args, query: "" }).ok).toBe(false);
 });
 
 it("reunites a session split across timeline pages", () => {
   const profile = MOCK_VISITOR_PROFILE;
   const session = profile.sessions[0]!;
-  const older = {...session, pageviews: 0, entries: [{...session.entries[0]!, type:"identify" as const, event_id:"older"}]};
-  const result = mergeTimeline(profile, {...profile, sessions:[], event_groups:[older]});
+  const older = {
+    ...session,
+    pageviews: 0,
+    entries: [{ ...session.entries[0]!, type: "identify" as const, event_id: "older" }],
+  };
+  const result = mergeTimeline(profile, { ...profile, sessions: [], event_groups: [older] });
   expect(result.sessions[0]?.entries[0]?.event_id).toBe("older");
   expect(result.sessions).toHaveLength(profile.sessions.length);
   expect(result.event_groups).toHaveLength(0);

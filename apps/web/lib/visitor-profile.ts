@@ -41,7 +41,10 @@ export function searchBodyFor(input: {
   | { ok: false; message: string } {
   const query = input.query.trim();
   if (input.days === "all" && (!query || input.filters)) {
-    return { ok: false, message: "To search all time, enter an ID or email and clear overview filters." };
+    return {
+      ok: false,
+      message: "To search all time, enter an ID or email and clear overview filters.",
+    };
   }
   const base: VisitorSearchRequest = {
     kind: input.kind,
@@ -166,6 +169,42 @@ export function profileHref(
 /** The `context` search parameter, if it is one the server could have issued. */
 export function identityContextFrom(value: string | null): string | undefined {
   return value !== null && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
+}
+
+// A page boundary may split a session, even between its last pageview and
+// a run of events. Reclassify groups only after joining their entries.
+export function mergeTimeline(current: VisitorProfile, older: VisitorProfile): VisitorProfile {
+  const groups = new Map<string, VisitorProfileSession>();
+  for (const part of [current, older]) {
+    for (const group of [...part.sessions, ...(part.event_groups ?? [])]) {
+      const newer = groups.get(group.session_id);
+      groups.set(
+        group.session_id,
+        newer
+          ? {
+              ...group,
+              ended_at: newer.ended_at,
+              pageviews: group.pageviews + newer.pageviews,
+              entries: [...group.entries, ...newer.entries],
+            }
+          : group
+      );
+    }
+  }
+  const ordered = [...groups.values()].sort((a, b) =>
+    b.started_at.localeCompare(a.started_at) || b.session_id.localeCompare(a.session_id)
+  );
+  const goals = new Map(current.goals.map((goal) => [goal.name, goal]));
+  for (const goal of older.goals) {
+    const newer = goals.get(goal.name);
+    goals.set(goal.name, newer ? { ...newer, count: newer.count + goal.count } : goal);
+  }
+  return {
+    ...older,
+    sessions: ordered.filter((group) => group.pageviews > 0),
+    event_groups: ordered.filter((group) => group.pageviews === 0),
+    goals: [...goals.values()],
+  };
 }
 
 /* Mock data — what the screens were designed against (`NEXT_PUBLIC_MOCK_API`). */
@@ -391,35 +430,3 @@ export const MOCK_VISITOR_PROFILE: VisitorProfile = {
     },
   ],
 };
-
-
-// A page boundary may split a session, even between its last pageview and
-// a run of events. Reclassify groups only after joining their entries.
-export function mergeTimeline(current: VisitorProfile, older: VisitorProfile): VisitorProfile {
-  const groups = new Map<string, VisitorProfileSession>();
-  for (const part of [current, older]) {
-    for (const group of [...part.sessions, ...(part.event_groups ?? [])]) {
-      const newer = groups.get(group.session_id);
-      groups.set(group.session_id, newer ? {
-        ...group,
-        ended_at: newer.ended_at,
-        pageviews: group.pageviews + newer.pageviews,
-        entries: [...group.entries, ...newer.entries],
-      } : group);
-    }
-  }
-  const ordered = [...groups.values()].sort((a, b) =>
-    b.started_at.localeCompare(a.started_at) || b.session_id.localeCompare(a.session_id)
-  );
-  const goals = new Map(current.goals.map(goal => [goal.name, goal]));
-  for (const goal of older.goals) {
-    const newer = goals.get(goal.name);
-    goals.set(goal.name, newer ? { ...newer, count: newer.count + goal.count } : goal);
-  }
-  return {
-    ...older,
-    sessions: ordered.filter(group => group.pageviews > 0),
-    event_groups: ordered.filter(group => group.pageviews === 0),
-    goals: [...goals.values()],
-  };
-}
