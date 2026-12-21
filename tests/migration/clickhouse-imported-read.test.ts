@@ -789,115 +789,140 @@ describeIfClickHouse('the imported read path', () => {
     expect(compareHistory(scope, [{ ...expected, user: 'account' }], identified).exitCode).toBe(0)
   })
 
-  it('keeps an alias browser and a seed that first appears after staging together', async () => {
-    const siteId = randomUUID(),
-      runId = randomUUID()
-    const key = { secret: 'synthetic', keyVersion: 1 }
-    const start = Date.parse('2024-01-30'),
-      cutover = Date.parse('2024-02-01'),
-      end = cutover + 86400000
-    const scope = { siteId, runId, key, start, cutover, end }
-    const hash = (s: string) => createHash('sha256').update(s).digest('hex')
-    const profile = {
-      visitorId: 'late-seed',
-      identity: {},
-      activity: {
-        pageViewCount: 1,
-        completedGoals: [],
-        visitedPages: [{ timestamp: new Date(start).toISOString(), url: '/before' }],
-      },
-    }
-    const row = timeline(profile, {}, start, end, 'example.org')
-    const seed = reconstruct(row, siteId, runId, key).sessions[0]!.anonymous_id
-    const old = 'v_' + 'c'.repeat(64)
-    const encoded = row.id.replace(/./g, (hex) => String.fromCharCode(97 + parseInt(hex, 16)))
-    const event = (anonymous_id: string, minute: number, name = '', page_path = '') => ({
-      site_id: siteId,
-      event_id: randomUUID(),
-      origin: 'live',
-      sdk: 'web',
-      anonymous_id,
-      type: name ? 'custom_event' : 'page_view',
-      name,
-      page_path,
-      occurred_at: new Date(cutover + minute * 60000).toISOString().slice(0, -1).replace('T', ' '),
-      session_id: String(minute),
-      properties: name === 'datafast_alias' ? JSON.stringify({ df_sha256: encoded }) : '{}',
-    })
-    // Staged while only the random-token browser had been seen.
-    await client.insert({
-      table: 'events_raw',
-      format: 'JSONEachRow',
-      values: [event(old, 2, 'datafast_alias'), event(old, 3, '', '/random')],
-    })
-    const aliases = await writer.readDatafastAliases!(siteId, (id) =>
-      seededVisitor(id, siteId, key),
-    )
-    const data = reconstruct(row, siteId, runId, key, aliases)
-    expect(data.sessions[0]?.anonymous_id).toBe(old)
-    expect(data.sessions[0]?.linked_browsers).toContain(seed)
-    for (const report of ['events', 'sessions'] as const)
-      await writer.insertHistory!({
-        report,
-        rows: data[report],
-        insertDeduplicationToken: runId + report,
-      })
-    // The browser later lost its OpenAnalytics cookie and came back seeded.
-    await client.insert({
-      table: 'events_raw',
-      format: 'JSONEachRow',
-      values: [event(seed, 60, '', '/seed')],
-    })
-    const read = async (name: string, extra: Record<string, unknown>) => {
-      const op = findOperation('analytics.' + name)!
-      const params = op.bindParams({
+  it.each(['', 'account'])(
+    'links browser resets without crossing accounts (historical user %s)',
+    async (user) => {
+      const siteId = randomUUID(),
+        runId = randomUUID()
+      const key = { secret: 'synthetic', keyVersion: 1 }
+      const start = Date.parse('2024-01-30'),
+        cutover = Date.parse('2024-02-01'),
+        end = cutover + 86400000
+      const scope = { siteId, runId, key, start, cutover, end }
+      const hash = (s: string) => createHash('sha256').update(s).digest('hex')
+      const profile = {
+        visitorId: 'late-seed',
+        identity: {},
+        activity: {
+          pageViewCount: 1,
+          completedGoals: [],
+          visitedPages: [{ timestamp: new Date(start).toISOString(), url: '/before' }],
+        },
+      }
+      const row = { ...timeline(profile, {}, start, end, 'example.org'), user }
+      const seed = reconstruct(row, siteId, runId, key).sessions[0]!.anonymous_id
+      const old = 'v_' + 'c'.repeat(64)
+      const encoded = row.id.replace(/./g, (hex) => String.fromCharCode(97 + parseInt(hex, 16)))
+      const event = (anonymous_id: string, minute: number, name = '', page_path = '') => ({
         site_id: siteId,
-        from: new Date(start).toISOString(),
-        to: new Date(end).toISOString(),
-        ...operationParamsFor(op.id, null, 'UTC'),
-        ...extra,
+        event_id: randomUUID(),
+        origin: 'live',
+        sdk: 'web',
+        anonymous_id,
+        type: name ? 'custom_event' : 'page_view',
+        name,
+        page_path,
+        occurred_at: new Date(cutover + minute * 60000)
+          .toISOString()
+          .slice(0, -1)
+          .replace('T', ' '),
+        session_id: String(minute),
+        properties: name === 'datafast_alias' ? JSON.stringify({ df_sha256: encoded }) : '{}',
       })
-      return (
-        await reader.query({
-          sql: historyPlan(op.id)!,
-          parameters: { ...params, history_run: runId, history_cutover: '2024-02-01 00:00:00.000' },
-          signal: new AbortController().signal,
-          queryId: randomUUID(),
-          settings: { max_execution_time: 20 },
+      // Staged while only the random-token browser had been seen.
+      await client.insert({
+        table: 'events_raw',
+        format: 'JSONEachRow',
+        values: [event(old, 2, 'datafast_alias'), event(old, 3, '', '/random')],
+      })
+      const aliases = await writer.readDatafastAliases!(siteId, (id) =>
+        seededVisitor(id, siteId, key),
+      )
+      const data = reconstruct(row, siteId, runId, key, aliases)
+      expect(data.sessions[0]?.anonymous_id).toBe(user ? seed : old)
+      expect(data.sessions[0]?.linked_browsers).toContain(user ? old : seed)
+      for (const report of ['events', 'sessions'] as const)
+        await writer.insertHistory!({
+          report,
+          rows: data[report],
+          insertDeduplicationToken: runId + report,
         })
-      ).rows
-    }
-    const search = await read('visitor_search', {})
-    expect(search).toHaveLength(1)
-    expect(Number(search[0]?.['pageviews'])).toBe(3)
-    for (const visitor of [old, seed]) {
-      const identity = await read('visitor_identity', { visitor })
-      expect.soft(identity[0]?.['browser_ids']).toEqual(expect.arrayContaining([seed, old]))
-    }
-    const observed = await readHistoryParity(
-      { url, database, username: USERNAME, password: PASSWORD },
-      scope,
-    )
-    const expected = {
-      id: row.id,
-      user: '',
-      orders: [],
-      inferred: false,
-      firstActivity: start,
-      first: start,
-      firstPage: start,
-      last: cutover + 3600000,
-      pageviews: 3,
-      sessions: 3,
-      goals: 0,
-      conversions: 0,
-      source: '',
-      trail: hash(['/before', '/random', '/seed'].map((p) => hash('page_view:' + p)).join('')),
-    }
-    const result = compareHistory(scope, [expected], observed)
-    expect.soft(result.visitors[0]?.mismatches).toEqual([])
-    expect(result.exitCode).toBe(0)
-  })
+      // The browser later lost its OpenAnalytics cookie and came back seeded.
+      await client.insert({
+        table: 'events_raw',
+        format: 'JSONEachRow',
+        values: [event(seed, 60, '', '/seed')],
+      })
+      const read = async (name: string, extra: Record<string, unknown>) => {
+        const op = findOperation('analytics.' + name)!
+        const params = op.bindParams({
+          site_id: siteId,
+          from: new Date(start).toISOString(),
+          to: new Date(end).toISOString(),
+          ...operationParamsFor(op.id, null, 'UTC'),
+          ...extra,
+        })
+        return (
+          await reader.query({
+            sql: historyPlan(op.id)!,
+            parameters: {
+              ...params,
+              history_run: runId,
+              history_cutover: '2024-02-01 00:00:00.000',
+            },
+            signal: new AbortController().signal,
+            queryId: randomUUID(),
+            settings: { max_execution_time: 20 },
+          })
+        ).rows
+      }
+      const search = await read('visitor_search', {})
+      expect(search).toHaveLength(1)
+      expect(Number(search[0]?.['pageviews'])).toBe(3)
+      for (const visitor of [old, seed]) {
+        const identity = await read('visitor_identity', { visitor })
+        expect.soft(identity[0]?.['browser_ids']).toEqual(expect.arrayContaining([seed, old]))
+      }
+      const observed = await readHistoryParity(
+        { url, database, username: USERNAME, password: PASSWORD },
+        scope,
+      )
+      const expected = {
+        id: row.id,
+        user,
+        orders: [],
+        inferred: false,
+        firstActivity: start,
+        first: start,
+        firstPage: start,
+        last: cutover + 3600000,
+        pageviews: 3,
+        sessions: 3,
+        goals: 0,
+        conversions: 0,
+        source: '',
+        trail: hash(['/before', '/random', '/seed'].map((p) => hash('page_view:' + p)).join('')),
+      }
+      const result = compareHistory(scope, [expected], observed)
+      expect.soft(result.visitors[0]?.mismatches).toEqual([])
+      expect(result.exitCode).toBe(0)
+      if (user) {
+        await client.insert({
+          table: 'events_raw',
+          format: 'JSONEachRow',
+          values: [{ ...event(old, 70), type: 'identify', user_id: 'other-account' }],
+        })
+        expect(await read('visitor_search', {})).toHaveLength(2)
+        const conflict = await readHistoryParity(
+          { url, database, username: USERNAME, password: PASSWORD },
+          scope,
+        )
+        expect(compareHistory(scope, [expected], conflict).visitors[0]?.mismatches).toContain(
+          'splitVisitor',
+        )
+      }
+    },
+  )
 
   it('joins anonymous DataFast history across Perth midnight and keeps only real activity visible', async () => {
     const siteId = randomUUID()

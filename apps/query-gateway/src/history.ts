@@ -117,14 +117,26 @@ const cards = `(SELECT site_id,bucket_start,events,event_type,visitors
 
 // Expand only the links frozen in the selected generation. A browser
 // claimed by two different owners cannot be used to bridge them.
+// Check all retained sign-ins, even outside the requested range. A later
+// conflict must split a candidate group without rewriting imported events.
 const browserLinks = `SELECT member, canonical,
     groupArray(member) OVER (PARTITION BY canonical) AS browser_ids
   FROM (
-    SELECT member, any(owner) AS canonical FROM (
-      SELECT anonymous_id AS owner, arrayJoin(arrayPushFront(linked_browsers, anonymous_id)) AS member
-      FROM ${sessions} AND notEmpty(linked_browsers)
-    ) GROUP BY member HAVING uniqExact(owner) = 1
-  )`
+    SELECT member, canonical, minIf(user_id,user_id!='') AS lo, max(user_id) AS hi
+    FROM (
+      SELECT member, any(owner) AS canonical FROM (
+        SELECT anonymous_id AS owner, arrayJoin(arrayPushFront(linked_browsers, anonymous_id)) AS member
+        FROM ${sessions} AND notEmpty(linked_browsers)
+      ) GROUP BY member HAVING uniqExact(owner) = 1
+    ) AS candidates
+    LEFT JOIN (
+      SELECT DISTINCT anonymous_id,user_id FROM ${raw.traffic}
+      WHERE type='identify' AND user_id!=''
+    ) AS accounts ON candidates.member=accounts.anonymous_id
+    GROUP BY member, canonical
+  )
+  QUALIFY has(browser_ids,canonical) AND
+    minIf(lo,lo!='') OVER (PARTITION BY canonical) = max(hi) OVER (PARTITION BY canonical)`
 
 // Fold cookie resets before counting distinct sign-ins. The API still gets
 // the individual browser ids for timeline reads and payment ownership.

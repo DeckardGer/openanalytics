@@ -325,7 +325,7 @@ async function runPrepare(context: PrepareContext, run: ImportRunRow): Promise<J
       if (history && review) {
         const key = job.resources?.historyKey
         if (!key) throw new ImportRunFailure('adapter_unavailable', 'Missing history identity key')
-        const identity = historyHash(context.runId, context.siteId, key, 'seed-v2')
+        const identity = historyHash(context.runId, context.siteId, key, 'seed-v3')
         const aliases = await snapshotAliases(
           context.runId,
           async () => {

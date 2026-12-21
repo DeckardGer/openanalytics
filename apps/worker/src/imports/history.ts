@@ -67,11 +67,13 @@ export function reconstruct(
   const hash = (label: string) => historyHash(row.id, siteId, key, label)
   // A browser hint cannot assign an account. Preserve the identify path,
   // and keep all per-visit keys scoped to their original DataFast visitor.
-  const alias = row.user.trim() ? undefined : aliases?.get(row.id)
+  const alias = aliases?.get(row.id)
   // Pageview rollups count browser ids even on identified sessions. Keep
   // the seed there too, while identify and payment ownership use user_id.
   const seed = seededVisitor(row.id, siteId, key)
-  const anonymous_id = alias?.[0] ?? seed
+  // Identified rows keep their own seed. Store candidates separately so
+  // even a later conflicting sign-in can veto the link at read time.
+  const anonymous_id = row.user.trim() ? seed : (alias?.[0] ?? seed)
   // Keep the seed reachable even if the cookie resets after publication.
   const links = alias ? [...new Set([...alias, seed])].filter((id) => id !== anonymous_id) : []
   const user_id = row.user.trim()

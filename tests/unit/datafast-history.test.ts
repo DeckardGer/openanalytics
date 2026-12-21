@@ -647,14 +647,16 @@ it('classifies every registry operation and covers every traffic reference withi
       '',
     )
     const liveRefs = [...plan.matchAll(table)]
-    expect(liveRefs.length, id).toBe(refs.length)
+    // The alias guard reads both sides once for retained sign-ins.
+    const signIns = Number(plan.includes('AS accounts ON candidates.member'))
+    expect(liveRefs.length, id).toBe(refs.length + signIns)
     for (const m of liveRefs)
       expect(
         plan.slice(m.index + m[0].length).startsWith(' WHERE site_id = {site_id:UUID} AND '),
         id,
       ).toBe(true)
     expect(plan.match(/\{history_cutover:String\}/g)?.length, id).toBe(
-      refs.length + (plan.match(/FROM history_(events|sessions|crawler_hits)/g)?.length ?? 0),
+      liveRefs.length + (plan.match(/FROM history_(events|sessions|crawler_hits)/g)?.length ?? 0),
     )
     if (id === 'analytics.sessions_finalized_day')
       expect(sql).toContain('toStartOfDay(cur.bucket_start) AS bucket')
@@ -677,9 +679,9 @@ it('uses the matched browser on anonymous events and sessions without rekeying s
   expect(joined.sessions.map((s) => s.session_id)).toEqual(
     original.sessions.map((s) => s.session_id),
   )
-  expect(reconstruct(row, 'site', 'run', key, aliases)).toEqual(
-    reconstruct(row, 'site', 'run', key),
-  )
+  const signed = reconstruct(row, 'site', 'run', key, aliases)
+  expect(signed.sessions[0]?.linked_browsers).toEqual([live])
+  expect(signed.events).toEqual(reconstruct(row, 'site', 'run', key).events)
   expect(reconstruct(anonymous, 'site', 'run', key, new Map())).toEqual(original)
 })
 

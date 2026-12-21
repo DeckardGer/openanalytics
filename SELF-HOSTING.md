@@ -1070,9 +1070,16 @@ imported session. **Visitors** can then show one profile even if a random
 cookie resets to the seed after publication. Pageview uniques still count
 distinct browser IDs. A browser claimed by competing groups cannot link
 them. Shared browsers can still mix journeys. Profiles with a DataFast
-account use the seed and their identify hash and ignore anonymous aliases.
+account retain their seed and identify hash. From 0.22 the worker also
+records their browser links. Visitor reads check sign-ins across retained
+history and live traffic since cutover, even outside the requested dates.
+Different account hashes disable the link, including conflicts that appear
+after publication. A browser link alone never assigns a new account.
 
-The worker freezes this mapping beside the private ZIP for retries.
+The worker freezes the candidates beside the private ZIP for retries.
+Finish staging older runs before upgrading. If interrupted across the
+upgrade, start a new run from the retained archive. Published generations
+do not gain missing links automatically.
 **DataFast visitors joined** counts each anonymous DataFast visitor once
 only when an alias changed the imported browser ID away from the seed.
 An alias equal to the seed and an older cookie linked to a live seed
