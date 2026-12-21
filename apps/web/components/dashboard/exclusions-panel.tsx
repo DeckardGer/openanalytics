@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Switch } from "@/components/ui/switch";
+import { serializeFilters } from "@/lib/analytics-filters";
 import { ApiErrorPanel } from "@/components/dashboard/api-error";
 import {
   ExclusionsForm,
@@ -60,6 +60,7 @@ export function IngestSettingsPanels({
         key={site.site_id}
         revealed={revealed}
         siteId={site.site_id}
+        slug={site.slug}
       />
     );
   }
@@ -82,9 +83,11 @@ export function IngestSettingsPanels({
 }
 
 function IngestEditor({
+  slug,
   siteId,
   revealed,
 }: {
+  slug: string;
   siteId: string;
   revealed: boolean;
 }) {
@@ -127,7 +130,7 @@ function IngestEditor({
     setConfirmed(next);
   });
 
-  const write = useAction(async (patch: { exclusions: ExclusionLists } | { filter_datacenters: boolean }) => {
+  const write = useAction(async (patch: { exclusions: ExclusionLists }) => {
     if (!settings) return;
     const next = LIVE_API
       ? await ingestSettings.update(siteId, patch)
@@ -189,39 +192,38 @@ function IngestEditor({
             <ApiErrorPanel error={resource.error} onRetry={resource.retry} />
           ) : settings ? (
             <>
-              <div className="flex items-start justify-between gap-4 border-b px-5 py-3">
-                <div>
-                  <p className="text-sm">Filter data-centre traffic</p>
-                  <p className="text-xs leading-5 text-muted-foreground">
-                    {settings.datacenter_refresh_enabled ? (
-                      <>
-                        Exclude visits from known hosting networks. This can hide many real employees
-                        on B2B sites. Turn this off to count people using commercial VPNs, corporate
-                        secure gateways like Palo Alto Prisma Access, remote browser isolation services
-                        like Menlo, or cloud desktops like AppStream or Citrix when they connect
-                        through those networks.
-                        WorkSpaces gateways are exempt. Network data by{" "}
-                        <a className="underline" href="https://db-ip.com">DB-IP</a>.
-                      </>
-                    ) : (
-                      "Filtering is unavailable on this install because range downloads are disabled."
-                    )}
-                  </p>
-                  {settings.datacenter_filtered_today != null && (
-                    <p className="mt-1 text-xs tabular-nums">
-                      Filtered today (UTC) · {settings.datacenter_filtered_today.toLocaleString()} events and heartbeats
-                    </p>
+              <div className="space-y-1 border-b px-5 py-3">
+                <p className="text-sm">Data-centre traffic</p>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {settings.datacenter_refresh_enabled ? (
+                    <>
+                      Reports include visits from hosting networks by default. VPNs, corporate
+                      gateways and cloud desktops can match too. Network data by{" "}
+                      <a className="underline" href="https://db-ip.com">DB-IP</a>.
+                    </>
+                  ) : (
+                    "New network matches are unavailable on this install. Earlier marks remain filterable."
                   )}
+                </p>
+                {settings.datacenter_marked_today != null && (
+                  <p className="text-xs tabular-nums">
+                    Marked today (UTC) · {settings.datacenter_marked_today.toLocaleString()} events and heartbeats
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-3 pt-1 text-xs">
+                  {(["is_not", "is"] as const).map((operator) => {
+                    const filters = serializeFilters([{ dimension: "datacenter", operator, values: ["marked"] }]);
+                    return (
+                      <a
+                        className="underline underline-offset-2"
+                        href={`/dashboard/${encodeURIComponent(slug)}?filters=${encodeURIComponent(filters!)}`}
+                        key={operator}
+                      >
+                        {operator === "is_not" ? "Exclude data-centre traffic" : "Show only data-centre traffic"}
+                      </a>
+                    );
+                  })}
                 </div>
-                <Switch
-                  aria-label="Filter data-centre traffic"
-                  checked={settings.datacenter_refresh_enabled && settings.filter_datacenters}
-                  className="mt-0.5"
-                  disabled={busy || !settings.datacenter_refresh_enabled}
-                  onCheckedChange={(filter_datacenters: boolean) =>
-                    write.run({ filter_datacenters })
-                  }
-                />
               </div>
               <ExclusionsForm
                 busy={busy}

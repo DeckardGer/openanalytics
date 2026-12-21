@@ -54,7 +54,9 @@ describe("the URL round trip", () => {
               ? ["paid", "organic_search"]
               : dimension === "visitor_type"
                 ? ["new", "returning"]
-                : ["a", "b c"],
+                : dimension === "datacenter"
+                  ? ["marked", "aws"]
+                  : ["a", "b c"],
         }
         expect(throughUrl([clause]), `${dimension} ${operator}`).toEqual([clause])
       }
@@ -337,7 +339,7 @@ describe("how a clause reads", () => {
 
 describe("visitor type", () => {
   it("is a dimension with two operators and three values", () => {
-    expect(FILTER_DIMENSIONS.at(-1)).toBe("visitor_type")
+    expect(FILTER_DIMENSIONS.slice(-2)).toEqual(["visitor_type", "datacenter"])
     expect(operatorsFor("visitor_type")).toEqual(["is", "is_not"])
   })
 

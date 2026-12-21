@@ -200,6 +200,10 @@ class FakeRealtime {
     this.touches.push(input)
   }
 
+  marked = 0
+  async countDatacenter({ cost }: { cost: number }) {
+    this.marked += cost
+  }
   async countBot(input: { siteId: string; signature: string; cost: number }) {
     this.bots.push(input)
   }
@@ -334,8 +338,9 @@ const pageView = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-function expectDatacenterDrop(h: Harness, endpoint: string) {
-  const name = 'collector_datacenter_filtered'
+function expectDatacenterMark(h: Harness, endpoint: string) {
+  expect(h.realtime.marked).toBe(1)
+  const name = 'collector_datacenter_marked'
   const labels = { site_id: 'site-1', endpoint, source: 'dbip' }
   expect(h.metrics.countOf(name)).toBe(1)
   expect(h.metrics.recorded).toContainEqual(expect.objectContaining({ name, labels }))
@@ -705,7 +710,8 @@ describe('POST /v1/server/events — cookie-mode identity', () => {
       h.realtime.addressCount = 1
       const response = await browser(h, {}, ip)
       expect(response.status).toBe(202)
-      expect(h.events()).toHaveLength(ip === '3.5.140.1' ? 0 : 1)
+      expect(h.events()).toHaveLength(1)
+      expect(h.events()[0]?.source.datacenter_source).toBe(ip === '3.5.140.1' ? 'aws' : undefined)
       expect(everythingWritten(h, await response.text())).not.toContain(ip)
     }
   })
@@ -742,20 +748,20 @@ describe('POST /v1/server/events — cookie-mode identity', () => {
     expect(metrics.countOf('collector_datacenter_disabled')).toBe(1)
   })
 
-  it('silently filters a cloud browser before enqueue or presence and counts only the drop', async () => {
+  it('marks a cloud browser while keeping the visit and presence', async () => {
     const h = harness({ datacenters })
     h.realtime.addressCount = 1
     const response = await browser(h, {}, CLOUD_IP)
     expect(response.status).toBe(202)
     const body = await response.text()
-    expect(JSON.parse(body)).toEqual({ accepted: 0, duplicate: 0 })
-    expect(h.queue.batches).toHaveLength(0)
-    expect(h.realtime.touches).toHaveLength(0)
-    expectDatacenterDrop(h, 'events')
+    expect(JSON.parse(body)).toEqual({ accepted: 1, duplicate: 0 })
+    expect(h.events()[0]?.source.datacenter_source).toBe('dbip')
+    expect(h.realtime.touches).toHaveLength(1)
+    expectDatacenterMark(h, 'events')
     expect(everythingWritten(h, body)).not.toContain(CLOUD_IP)
   })
 
-  it('keeps filtered browsers out of realtime presence', async () => {
+  it('counts matching heartbeats in realtime presence', async () => {
     const h = harness({ datacenters })
     h.realtime.addressCount = 1
     const response = await h.post(
@@ -769,8 +775,8 @@ describe('POST /v1/server/events — cookie-mode identity', () => {
       { origin: 'https://shop.example.com', 'user-agent': CHROME, 'x-real-ip': CLOUD_IP },
     )
     expect(response.status).toBe(204)
-    expect(h.realtime.touches).toHaveLength(0)
-    expectDatacenterDrop(h, 'heartbeat')
+    expect(h.realtime.touches).toHaveLength(1)
+    expectDatacenterMark(h, 'heartbeat')
   })
 
   it('uses the address vouched for by a first-party proxy', async () => {
@@ -940,10 +946,14 @@ describe('POST /v1/server/events — bots, exclusions and limits', () => {
       },
       { 'x-real-ip': CLOUD_IP },
     )
-    expect(await response.json()).toEqual({ accepted: 2, duplicate: 0, bot: 2 })
-    expect(h.events()).toHaveLength(2)
-    expectDatacenterDrop(h, 'server_events')
-    expect(h.realtime.bots.map((b) => b.signature)).toEqual(['datacenter', 'gptbot'])
+    expect(await response.json()).toEqual({ accepted: 3, duplicate: 0, bot: 1 })
+    expect(h.events().map((e) => e.source.datacenter_source)).toEqual([
+      undefined,
+      undefined,
+      'dbip',
+    ])
+    expectDatacenterMark(h, 'server_events')
+    expect(h.realtime.bots.map((b) => b.signature)).toEqual(['gptbot'])
     expect(everythingWritten(h, '')).not.toContain(CLOUD_IP)
   })
 

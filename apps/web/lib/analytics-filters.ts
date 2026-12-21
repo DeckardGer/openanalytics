@@ -33,6 +33,7 @@
  * the one that refuses what this copy gets wrong.
  */
 
+import { DATACENTER_SOURCES } from "@openanalytics/contracts";
 import { VISITOR_TYPE_LABEL, VISITOR_TYPES } from "./new-vs-returning";
 import { trackerEventLabel } from "./outbound-links";
 
@@ -55,7 +56,10 @@ export const FILTER_DIMENSIONS = [
   "hostname",
   "event",
   "visitor_type",
+  "datacenter",
 ] as const;
+
+export const DATACENTER_VALUES: readonly string[] = ["marked", ...DATACENTER_SOURCES];
 
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number];
 
@@ -64,6 +68,7 @@ export const EVENT_FILTER_DIMENSIONS: readonly FilterDimension[] = [
   "page",
   "hostname",
   "event",
+  "datacenter",
 ];
 
 export const FILTER_OPERATORS = [
@@ -121,7 +126,7 @@ export function isSubstring(operator: FilterOperator): boolean {
  * rather than typed: a channel (eight) and a visitor type (three).
  */
 export function isFixedValueDimension(dimension: FilterDimension): boolean {
-  return dimension === "channel" || dimension === "visitor_type";
+  return dimension === "channel" || dimension === "visitor_type" || dimension === "datacenter";
 }
 
 /**
@@ -154,6 +159,7 @@ export const DIMENSION_LABEL: Record<FilterDimension, string> = {
   hostname: "Hostname",
   event: "Event",
   visitor_type: "Visitor type",
+  datacenter: "Data-centre traffic",
 };
 
 /** The builder's groups, in the order a visit happens. */
@@ -175,7 +181,7 @@ export const DIMENSION_GROUPS: readonly {
   },
   {
     label: "Visitor",
-    dimensions: ["visitor_type", "country", "city", "device_type", "browser", "os"],
+    dimensions: ["visitor_type", "datacenter", "country", "city", "device_type", "browser", "os"],
   },
   {
     label: "Behaviour",
@@ -267,6 +273,19 @@ export function filterValueLabel(
   if (!exact) return value;
   if (value === "") return dimension === "referrer_domain" ? "Direct" : "(none)";
   if (dimension === "country") return countryLabel(value);
+  if (dimension === "datacenter") {
+    const labels: Record<string, string> = {
+      marked: "Any hosting network",
+      aws: "AWS",
+      gcp: "Google Cloud",
+      digitalocean: "DigitalOcean",
+      oracle: "Oracle Cloud",
+      linode: "Linode",
+      vultr: "Vultr",
+      dbip: "DB-IP",
+    };
+    return labels[value] ?? value;
+  }
   // The tracker's own events read as the Custom events card names them
   // ("Scrolled 50%"), so a chip says what the row it came from said.
   if (dimension === "event") return trackerEventLabel(value) ?? value;
@@ -443,6 +462,7 @@ export function isValueAllowed(
   operator: FilterOperator,
   value: string
 ): boolean {
+  if (dimension === "datacenter") return DATACENTER_VALUES.includes(value);
   if (value === "") return !isSubstring(operator) && !isEventDimension(dimension);
   if (dimension === "channel") {
     return (CHANNELS as readonly string[]).includes(value);

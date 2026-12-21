@@ -119,6 +119,7 @@ export {
   VISITOR_PAGES_PREFIX,
   VISITOR_PRESENCE_PREFIX,
   botCounterKey,
+  datacenterCounterKey,
   identityEmailInboxKey,
   dailyBillableKey,
   dailyCeilingKey,

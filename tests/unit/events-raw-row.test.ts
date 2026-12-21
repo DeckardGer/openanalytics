@@ -289,6 +289,7 @@ describe('row mapping', () => {
           ...BASE.source,
           referrer_domain: 'producthunt.com',
           ref_source: 'producthunt',
+          datacenter_source: 'dbip',
         },
       }),
       { batchId: 'b1_ref' },
@@ -296,6 +297,7 @@ describe('row mapping', () => {
 
     expect(row.referrer_domain).toBe('producthunt.com')
     expect(row.ref_source).toBe('producthunt')
+    expect(row.datacenter_source).toBe('dbip')
     // Mutually exclusive with the click-id column: both fill the same field and
     // the collector runs only one of the two inferences.
     expect(row.click_id_source).toBe('')
@@ -312,6 +314,7 @@ describe('row mapping', () => {
     expect(row.page_title).toBe('')
     expect(row.referrer_domain).toBe('')
     expect(row.ref_source).toBe('')
+    expect(row.datacenter_source).toBe('')
   })
 
   it('carries the batch token onto every row', () => {

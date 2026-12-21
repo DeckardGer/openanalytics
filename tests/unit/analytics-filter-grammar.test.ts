@@ -61,13 +61,21 @@ describe('the vocabulary', () => {
       'hostname',
       'event',
       'visitor_type',
+      'datacenter',
     ])
   })
 
   it('accepts each dimension with each operator it takes', () => {
     for (const dimension of FILTER_DIMENSIONS) {
       for (const operator of operatorsFor(dimension)) {
-        const value = dimension === 'channel' ? 'paid' : dimension === 'visitor_type' ? 'new' : 'x'
+        const value =
+          dimension === 'channel'
+            ? 'paid'
+            : dimension === 'visitor_type'
+              ? 'new'
+              : dimension === 'datacenter'
+                ? 'marked'
+                : 'x'
         expect(accepted([{ dimension, operator, values: [value] }])).toEqual([
           { dimension, operator, values: [value] },
         ])

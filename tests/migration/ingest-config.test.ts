@@ -2,6 +2,7 @@ import { gzipSync } from 'node:zlib'
 import {
   createApiKey,
   createDatabase,
+  needsDatacenterRanges,
   createPool,
   createSiteWithOwner,
   listCrawlerRanges,
@@ -101,14 +102,15 @@ describeIfPostgres('site ingest config resolution', () => {
     }
   })
 
-  it('defaults hosting filtering on with and without a settings row and keeps an opt-out', async () => {
+  it('refreshes ranges for active sites even with the legacy ingest switch off', async () => {
     const { siteId, trackingKey } = await newSiteWithKey()
-    expect((await resolveIngestConfig(db, trackingKey))?.settings.filterDatacenters).toBe(true)
+    expect((await resolveIngestConfig(db, trackingKey))?.settings.filterDatacenters).toBe(false)
     await upsertSiteIngestSettings(db, { siteId, timezone: 'UTC' })
-    expect((await readSiteIngestSettings(db, siteId))?.settings.filterDatacenters).toBe(true)
+    expect((await readSiteIngestSettings(db, siteId))?.settings.filterDatacenters).toBe(false)
     await upsertSiteIngestSettings(db, { siteId, filterDatacenters: false })
     await upsertSiteIngestSettings(db, { siteId, exclusions: EMPTY_INGEST_EXCLUSIONS })
     expect((await resolveIngestConfig(db, trackingKey))?.settings.filterDatacenters).toBe(false)
+    expect(await needsDatacenterRanges(db)).toBe(true)
   })
 
   it('refreshes hosting and relay ranges independently of crawler keys and fails open at expiry', async () => {
@@ -265,7 +267,7 @@ describeIfPostgres('site ingest config resolution', () => {
     await setDatacenterRefreshEnabled(db, false)
     expect(await readSiteIngestSettings(db, siteId)).toMatchObject({
       datacenterRefreshEnabled: false,
-      settings: { filterDatacenters: true },
+      settings: { filterDatacenters: false },
     })
     expect((await listDatacenterRanges(db)).some((r) => r.source === 'dc-disabled')).toBe(true)
     await setDatacenterRefreshEnabled(db, true)

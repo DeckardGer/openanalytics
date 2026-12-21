@@ -48,7 +48,7 @@ export const COLLECTOR_METRICS = {
   botFiltered: 'collector_bot_filtered',
   datacenterDisabled: 'collector_datacenter_disabled',
   datacenterSourceDegraded: 'collector_datacenter_source_degraded',
-  datacenterFiltered: 'collector_datacenter_filtered',
+  datacenterMarked: 'collector_datacenter_marked',
   datacenterRangesDegraded: 'collector_datacenter_ranges_degraded',
 
   /** Request carried `Sec-GPC: 1`; dropped silently server-side (G-008,

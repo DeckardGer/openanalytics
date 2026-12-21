@@ -1,5 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, like, notLike, or } from 'drizzle-orm'
-import { siteIngestSettings } from '../schema/ingest.ts'
+import { and, eq, inArray, isNotNull, like, notLike } from 'drizzle-orm'
 import { sites } from '../schema/sites.ts'
 import type { Executor } from '../client.ts'
 import { crawlerIpRanges } from '../schema/crawler-ranges.ts'
@@ -119,18 +118,12 @@ export async function recordCrawlerRangeFailure(
     .onConflictDoUpdate({ target: crawlerIpRanges.source, set: values })
 }
 
-/** A site without a settings row uses the enabled default. */
+/** Every active site can filter marked visits, regardless of the retired ingest preference. */
 export async function needsDatacenterRanges(db: Executor): Promise<boolean> {
   const rows = await db
     .select({ id: sites.id })
     .from(sites)
-    .leftJoin(siteIngestSettings, eq(sites.id, siteIngestSettings.siteId))
-    .where(
-      and(
-        eq(sites.status, 'active'),
-        or(isNull(siteIngestSettings.siteId), eq(siteIngestSettings.filterDatacenters, true)),
-      ),
-    )
+    .where(eq(sites.status, 'active'))
     .limit(1)
   return rows.length > 0
 }

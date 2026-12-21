@@ -277,7 +277,8 @@ class FakeRealtime implements RealtimeCache {
   }
 
   /** The api's read; the collector never calls it. */
-  async readDatacenterFiltered() {
+  async countDatacenter() {}
+  async readDatacenterMarked() {
     return 0
   }
 

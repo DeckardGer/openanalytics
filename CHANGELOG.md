@@ -8,6 +8,40 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+**Upgrade notes for 0.22.0 (minor).** On manual deployments apply
+ClickHouse migration 0042 before starting the new gateway or worker.
+Update workers before collectors so they understand the optional event
+field. Recreate `tracker-build`. Cached trackers can take an hour to update.
+Remove any `BOT_RULESET_VERSION` override or set it to `4` before startup.
+Finish any DataFast staging job before upgrading. For missing browser links,
+stage the complete original timeline ZIP again with the same site, timezone
+and cutover, verify the new run, then publish it. See
+[the import procedure](SELF-HOSTING.md#verify-datafast-timelines).
+Existing published imports gain no new links automatically.
+
+### Changed
+
+- Hosting network matches now count in reports and live presence by default.
+  The old site-wide ingest switch is retired. Exclusions shows today's marked
+  events and heartbeats and opens reversible report filters for these visits.
+  Previously discarded traffic cannot be recovered. Update monitoring from
+  `collector_datacenter_filtered` to `collector_datacenter_marked`.
+- The tracker checks additional browser automation markers. The collector
+  rejects short, undefined and scripted user agents under ruleset v4.
+- SPA pageviews follow pathname changes on push and back/forward navigation.
+  A 100 ms debounce captures the destination of a quick redirect.
+  A standalone `replaceState` starts no pageview or checkout check.
+
+### Added
+
+- Dashboard visitor lookups by ID or email can search all retained history.
+  Profiles load older activity in 1,000-entry pages, including sessions that
+  cross page boundaries.
+- DataFast timeline imports retain browser links for signed-in profiles.
+  Visitor reads refuse links when retained sign-ins name different accounts.
+
 ## [0.21.0] - 2026-12-20
 
 **Upgrade notes for 0.21.0 (minor).** The tracker changed. On manual deploys,

@@ -128,7 +128,7 @@ const auth = {
 
 const { logger } = createCapturedLogger()
 const appWith = (
-  cache?: Partial<Pick<RealtimeCache, 'readGeoResolvedAt' | 'readDatacenterFiltered'>>,
+  cache?: Partial<Pick<RealtimeCache, 'readGeoResolvedAt' | 'readDatacenterMarked'>>,
 ) =>
   createApp({
     service: createServiceMetadata({ name: 'api', version: '0.0.0-test', environment: 'test' }),
@@ -198,9 +198,9 @@ describe('GET /v1/sites/{site_id}/ingest-settings', () => {
     expect(body['config_version']).toBe(3)
     expect(body['attributed_revenue']).toBe(false)
     expect(body['timezone']).toBe('UTC')
-    expect(body['filter_datacenters']).toBe(true)
+    expect(body['filter_datacenters']).toBe(false)
     expect(body['datacenter_refresh_enabled']).toBe(false)
-    expect(body['datacenter_filtered_today']).toBeNull()
+    expect(body['datacenter_marked_today']).toBeNull()
     expect(body['features']).toEqual({
       web_vitals: true,
       engagement: true,
@@ -211,20 +211,20 @@ describe('GET /v1/sites/{site_id}/ingest-settings', () => {
   })
 
   it('reads only the authorised site counter and isolates a failed read', async () => {
-    const readDatacenterFiltered = vi
+    const readDatacenterMarked = vi
       .fn()
       .mockResolvedValueOnce(17)
       .mockRejectedValueOnce(new Error('offline'))
-    const target = appWith({ readGeoResolvedAt: async () => null, readDatacenterFiltered })
+    const target = appWith({ readGeoResolvedAt: async () => null, readDatacenterMarked })
     expect((await send('GET', VIEWER, undefined, target)).status).toBe(403)
-    expect(readDatacenterFiltered).not.toHaveBeenCalled()
+    expect(readDatacenterMarked).not.toHaveBeenCalled()
     expect(await (await send('GET', ADMIN, undefined, target)).json()).toMatchObject({
-      datacenter_filtered_today: 17,
+      datacenter_marked_today: 17,
     })
-    expect(readDatacenterFiltered).toHaveBeenCalledWith({ siteId: SITE, at: expect.any(Date) })
+    expect(readDatacenterMarked).toHaveBeenCalledWith({ siteId: SITE, at: expect.any(Date) })
     expect(
       await (await send('PATCH', OWNER, { filter_datacenters: false }, target)).json(),
-    ).toMatchObject({ datacenter_filtered_today: null })
+    ).toMatchObject({ datacenter_marked_today: null })
   })
 
   it('answers an admin too, and refuses a viewer', async () => {
@@ -254,6 +254,7 @@ describe('GET /v1/sites/{site_id}/ingest-settings', () => {
 describe('PATCH /v1/sites/{site_id}/ingest-settings', () => {
   it('updates the data-centre switch independently of the four lists', async () => {
     expect((await send('PATCH', OWNER, { filter_datacenters: 'false' })).status).toBe(400)
+    expect((await send('PATCH', ADMIN, { filter_datacenters: true })).status).toBe(400)
     const response = await send('PATCH', ADMIN, { filter_datacenters: false })
     expect(response.status).toBe(200)
     expect(calls.writes).toEqual([{ siteId: SITE, filterDatacenters: false }])

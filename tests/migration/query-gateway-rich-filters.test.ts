@@ -87,6 +87,7 @@ interface SeedSession {
 
 const pv = (at: string, hint: string, pagePath: string, hostname = 'example.com'): SeedEvent => ({
   type: 'page_view',
+  datacenterSource: hint === 'h-direct' ? 'dbip' : '',
   at,
   hint,
   pagePath,
@@ -408,6 +409,7 @@ const PROBES: Record<FilterDimension, { is: string[]; contains: string[] }> = {
   hostname: { is: ['app.example.com'], contains: ['BLOG.'] },
   event: { is: ['signup'], contains: ['OUTBOUND'] },
   visitor_type: { is: ['new', 'returning'], contains: [] },
+  datacenter: { is: ['marked'], contains: [] },
 }
 
 describeIfClickHouse('rich filters on the gateway', () => {
@@ -547,6 +549,7 @@ describeIfClickHouse('rich filters on the gateway', () => {
         ? `https://${event.hostname ?? 'example.com'}${event.pagePath}`
         : '',
     page_path: event.pagePath ?? '',
+    datacenter_source: event.datacenterSource ?? '',
     referrer_domain: session.attributes.referrer_domain ?? '',
     utm_source: session.attributes.utm_source ?? '',
     utm_medium: session.attributes.utm_medium ?? '',
@@ -557,6 +560,14 @@ describeIfClickHouse('rich filters on the gateway', () => {
     browser: session.attributes.browser ?? '',
     os: session.attributes.os ?? '',
     properties: JSON.stringify(event.properties ?? {}),
+  })
+
+  it('excludes marked sessions reversibly and selects a hosting source', async () => {
+    for (const value of ['dbip', 'marked']) {
+      const only = await check([{ dimension: 'datacenter', operator: 'is', values: [value] }])
+      expect(only.pageviews).toBe(1)
+      await check([{ dimension: 'datacenter', operator: 'is_not', values: [value] }])
+    }
   })
 
   beforeAll(async () => {
@@ -648,8 +659,8 @@ describeIfClickHouse('rich filters on the gateway', () => {
         checked += 1
       }
     }
-    // 16 dimensions × 4 operators, and channel and visitor_type × 2.
-    expect(checked).toBe(68)
+    // 16 dimensions × 4 operators, plus channel, visitor_type and datacenter × 2.
+    expect(checked).toBe(70)
   })
 
   it('reports everything the selected sessions did, not just the matching page', async () => {

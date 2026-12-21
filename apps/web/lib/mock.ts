@@ -876,7 +876,7 @@ export function mockIngestSettings(): SiteIngestSettings {
     visitor_identity: "cookieless",
     attributed_revenue: false,
     customer_emails: true,
-    filter_datacenters: true,
+    filter_datacenters: false,
     datacenter_refresh_enabled: true,
     exclusions: {
       ip_ranges: ["203.0.113.0/24", "2001:db8:85a3::/48"],

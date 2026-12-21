@@ -195,6 +195,7 @@ function filterMark(clause: FilterClause, value: string): React.ReactNode {
       return <Logout01Icon className={plain} />;
     case "page":
       return <File01Icon className={plain} />;
+    case "datacenter":
     case "hostname":
       return <InternetIcon className={plain} />;
     case "event":

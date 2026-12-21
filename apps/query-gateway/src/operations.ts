@@ -3,6 +3,7 @@ import {
   ApiError,
   LINKING_EVENT_NAMES,
   DATAFAST_ALIAS_EVENT,
+  DATACENTER_SOURCES,
   OUTBOUND_LINK_EVENT,
   propertyKeySchema,
   timezoneSchema,
@@ -6779,6 +6780,7 @@ function eventSlotConjuncts(alias: string, indent: string): string {
       // statement is planned, so an unused slot folds to 0 and costs nothing
       // per row.
       `${indent}      ${String(2 ** (k - 1))} * toUInt8({${slot}_on:UInt8} = 1 AND multiIf(`,
+      `${indent}        {${slot}_dim:String} = 'datacenter', fe.datacenter_source != '' AND (has(JSONExtract({${slot}_vals:String}, 'Array(String)'), 'marked') OR has(JSONExtract({${slot}_vals:String}, 'Array(String)'), fe.datacenter_source)),`,
       `${indent}        {${slot}_dim:String} = 'page', fe.type = 'page_view' AND ${slotMatch(slot, 'fe.page_path')} = 1,`,
       `${indent}        {${slot}_dim:String} = 'hostname', fe.type = 'page_view' AND ${slotMatch(slot, 'lower(domain(fe.page_url))')} = 1,`,
       `${indent}        fe.type IN ('custom_event', 'conversion') AND ${slotMatch(slot, 'fe.name')} = 1 AND ${property}))${k < EVENT_SLOT_COUNT ? ' +' : ''}`,
@@ -7518,6 +7520,19 @@ const filtersParamSchema = z
           code: 'custom',
           path: [index, 'values'],
           message: `a filter takes between 1 and ${MAX_FILTER_VALUES} values`,
+        })
+      }
+      if (
+        filter.dimension === 'datacenter' &&
+        (isSubstringOperator(filter.operator) ||
+          filter.values.some(
+            (value) => value !== 'marked' && !DATACENTER_SOURCES.some((source) => source === value),
+          ))
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index],
+          message: 'datacenter takes is or is_not with marked or a known source',
         })
       }
       if (filter.dimension === 'visitor_type') {

@@ -17,7 +17,7 @@ import type { CollectorDeps } from './deps.ts'
 import { COLLECTOR_METRICS } from './metrics.ts'
 import type { CloudIngestFacts } from './cloud-extension.ts'
 import { countExclusions, noteGeoResolved, originHostname } from './exclusions.ts'
-import { isDatacenter } from './datacenters.ts'
+import { markDatacenter } from './datacenters.ts'
 import { vouchForwardedAddress } from './proxy.ts'
 
 /**
@@ -48,6 +48,7 @@ import { vouchForwardedAddress } from './proxy.ts'
  */
 
 export interface IngestGateContext {
+  readonly datacenterSource: ReturnType<typeof markDatacenter>
   readonly config: SiteIngestConfig
   readonly settings: SiteTrackerSettings
   /** The site's published no-code rules, for establishing event origin (D5). */
@@ -283,26 +284,13 @@ export async function passIngestGate(
   }
 
   const bot = classifyUserAgent(userAgent)
-  if (
-    bot.bot ||
-    isDatacenter(
-      deps,
-      c.get('logger'),
-      config.siteId,
-      settings.filterDatacenters,
-      rawAddress,
-      input.endpoint,
-      input.cost,
-    )
-  ) {
-    const signature = bot.bot ? (bot.signature ?? 'unknown') : 'datacenter'
-    if (bot.bot) {
-      deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
-        site_id: config.siteId,
-        endpoint: input.endpoint,
-        signature,
-      })
-    }
+  if (bot.bot) {
+    const signature = bot.signature ?? 'unknown'
+    deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
+      site_id: config.siteId,
+      endpoint: input.endpoint,
+      signature,
+    })
     // Aggregate-only, and never allowed to fail the request: a security counter
     // that could 500 a request would be a denial-of-service surface of its own.
     void deps.realtime
@@ -344,6 +332,15 @@ export async function passIngestGate(
   }
 
   return {
+    datacenterSource: markDatacenter(
+      deps,
+      c.get('logger'),
+      config.siteId,
+      acceptedAt,
+      rawAddress,
+      input.endpoint,
+      input.cost - excluded.filter(Boolean).length,
+    ),
     config,
     settings,
     // Carried out of the gate rather than re-resolved: establishing an event's

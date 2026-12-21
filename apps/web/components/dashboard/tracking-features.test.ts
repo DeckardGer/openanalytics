@@ -89,33 +89,34 @@ beforeEach(() => {
 afterEach(() => unmountAll());
 
 describe("the tracking features panel", () => {
-  it("shows an unavailable switch when downloads are disabled on this install", async () => {
+  it("shows a notice when downloads are disabled on this install", async () => {
     world.stored = { ...mockIngestSettings(), datacenter_refresh_enabled: false };
     const host = mount(createElement(IngestSettingsPanels, { site: site("admin"), revealed: true }));
     await settle();
-    const toggle = byRole("switch", "Filter data-centre traffic", host);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(host.textContent).toContain("unavailable on this install");
-    await click(toggle);
     expect(world.updates).toEqual([]);
   });
 
-  it("shows the UTC filtered signal count even when zero", async () => {
-    world.stored = { ...mockIngestSettings(), datacenter_filtered_today: 0 };
+  it("shows the UTC marked signal count even when zero", async () => {
+    world.stored = { ...mockIngestSettings(), datacenter_marked_today: 0 };
     const host = mount(createElement(IngestSettingsPanels, { site: site("admin"), revealed: true }));
     await settle();
-    expect(host.textContent).toContain("Filtered today (UTC) · 0 events and heartbeats");
+    expect(host.textContent).toContain("Marked today (UTC) · 0 events and heartbeats");
   });
 
-  it("saves the data-centre switch without replacing the exclusion lists", async () => {
+  it("opens a reversible report filter without changing collection", async () => {
     const host = mount(createElement(IngestSettingsPanels, { site: site("admin"), revealed: true }));
     await settle();
-    const toggle = byRole("switch", "Filter data-centre traffic", host);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(host.textContent).toContain("Prisma Access");
-    await click(toggle);
-    expect(world.updates).toEqual([["site_1", { filter_datacenters: false }]]);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    for (const [label, operator] of [
+      ["Exclude data-centre traffic", "is_not"],
+      ["Show only data-centre traffic", "is"],
+    ] as const) {
+      const link = byRole("link", label, host) as HTMLAnchorElement;
+      expect(JSON.parse(new URL(link.href).searchParams.get("filters")!)).toEqual([
+        { dimension: "datacenter", operator, values: ["marked"] },
+      ]);
+    }
+    expect(world.updates).toEqual([]);
   });
 
   it("shows each feature with what it records and where it shows up, set to the stored values", async () => {

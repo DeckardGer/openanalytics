@@ -1,3 +1,4 @@
+import { DATACENTER_SOURCES as hostingSources } from '@openanalytics/contracts'
 import {
   CRAWLER_RANGE_MAX_AGE_MS,
   createIpRangeMatcher,
@@ -15,7 +16,6 @@ import {
 import type { CollectorDeps } from './deps.ts'
 import { COLLECTOR_METRICS } from './metrics.ts'
 
-const hostingSources = ['aws', 'gcp', 'digitalocean', 'oracle', 'linode', 'vultr', 'dbip']
 const exemptionSources = ['apple', 'aws-exempt']
 
 interface Source {
@@ -55,7 +55,7 @@ export function createDatacenterStore({
     disabled = off
     if (next === rows) return
     const existing = [...hosting, ...exemptions]
-    const compile = (names: string[], positive: boolean) =>
+    const compile = (names: readonly string[], positive: boolean) =>
       names.flatMap((name) => {
         const row = next.find((row) => row.source === 'dc-' + name)
         if (!row || !row.prefixes.length || row.prefixes.length > DATACENTER_MAX_PREFIXES) return []
@@ -108,7 +108,7 @@ export function createDatacenterStore({
       if (time >= reloadAt) void refresh()
       if (disabled) return false
       // Either exception feed can overlap any provider. Without both fresh
-      // lists, counting visitors is safer than dropping legitimate traffic.
+      // lists, leave the source unmarked.
       if (!ready(time)) return null
       const parsed = parseClientAddress(address)
       if (!parsed) return false
@@ -125,23 +125,25 @@ export function createDatacenterStore({
 
 /** UA classification takes precedence. Keep network decisions out of the
  * versioned signature ruleset and its metrics. */
-export function isDatacenter(
+export function markDatacenter(
   deps: CollectorDeps,
   logger: Logger,
   siteId: string,
-  enabled: boolean,
+  at: Date,
   address: string | null,
   endpoint: 'events' | 'heartbeat' | 'server_events',
   cost: number,
-): boolean {
-  if (!enabled || !address) return false
+) {
+  if (!address || !cost) return
   const match = deps.datacenters?.matches(address) ?? null
   if (match === null) {
     deps.metrics.increment(COLLECTOR_METRICS.datacenterRangesDegraded, { endpoint }, cost)
   }
-  if (!match) return false
-  const labels = { site_id: siteId, endpoint, source: match }
-  deps.metrics.increment(COLLECTOR_METRICS.datacenterFiltered, labels, cost)
-  logger.info(COLLECTOR_METRICS.datacenterFiltered, { ...labels, count: cost })
-  return true
+  const source = hostingSources.find((name) => name === match)
+  if (!source) return
+  const labels = { site_id: siteId, endpoint, source }
+  deps.metrics.increment(COLLECTOR_METRICS.datacenterMarked, labels, cost)
+  logger.info(COLLECTOR_METRICS.datacenterMarked, { ...labels, count: cost })
+  void deps.realtime.countDatacenter({ siteId, at, cost }).catch(() => undefined)
+  return source
 }

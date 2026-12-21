@@ -1419,8 +1419,9 @@ Two things worth knowing before you rely on any of it:
 
 If you pinned `BOT_RULESET_VERSION`, remove the override or set it to `4`
 before upgrading. Services check the version at startup. The default follows
-the build. Ruleset v3 counts TikTok and Douyin in-app browsers while keeping
-Bytespider filtered.
+the build. Ruleset v4 also rejects short or undefined user agents and
+scripted HTTP clients embedded in browser strings. TikTok and Douyin in-app
+browsers remain eligible.
 
 ```sh
 git fetch --tags
@@ -1688,7 +1689,7 @@ address only with the event batch and the heartbeat, talks only to the
 collector's https origin with its certificate verified, and never follows a
 redirect. The collector uses the forwarded
 address for geo, rate limits, the cookieless visitor hash, IP exclusions
-and data-centre filtering only when that key is live, unexpired and belongs to the site the
+and data-centre marking only when that key is live, unexpired and belongs to the site the
 tracking key resolved to, and the address is one bare IP — no port, brackets
 or zone id. It then uses the address in one canonical spelling (IPv4 for an
 IPv4-mapped IPv6 address), so two hops that spell one visitor differently still
@@ -2506,26 +2507,35 @@ bridge that reposts the `text` field.
 
 ### Data-centre filtering
 
-**Settings → General → Exclusions → Filter data-centre traffic** is on for
-every site from 0.20.0, including sites created before the upgrade. An owner
-or admin can turn it off without changing the four exclusion lists. The
-collector picks up the change on its next site configuration refresh.
-**A B2B site can lose many real employee visits.** The filter also drops
-traffic that exits through a listed cloud range from commercial VPNs,
-corporate secure gateways such as Palo Alto Prisma Access, remote browser
-isolation services such as Menlo, and cloud desktops such as AppStream or
-Citrix on cloud infrastructure. WorkSpaces gateways are exempt. Turn the
-switch off for that site to count these visitors.
+From 0.22, OpenAnalytics counts visits from hosting networks by default.
+VPNs, corporate gateways and cloud desktops often use these networks.
+The collector marks matching events with the list name in
+`events_raw.datacenter_source`. No address or ASN is stored. Heartbeats
+update live presence normally. Older and imported events have an empty mark.
+Upgrading cannot recover signals dropped by earlier versions.
 
-The collector checks browser events and heartbeats after rate limiting and
-user-agent checks, before queueing or updating live presence. It uses the same
-visitor address as IP exclusions. [Check the proxy headers](#putting-your-own-proxy-in-front)
-and the key on any first-party proxy. A cloud proxy presenting its own address
-can cause all its visitors to be filtered. On `POST /v1/server/events` only
-the individual event's forwarded `ip` is eligible. An event without one skips
-this check. The response includes filtered events in `bot`.
-`POST /v1/server/crawler-hits` keeps its own verification path. No visitor
-address or ASN goes into storage, logs, metrics or responses.
+**Settings → General → Exclusions** shows the number of marked signals
+since midnight UTC. Choose **Exclude data-centre traffic** or **Show only
+data-centre traffic** to open a filtered overview. In any report that accepts
+session filters, choose **Filter → Data-centre traffic** and select any
+hosting network or an individual source. Remove the chip to restore all
+visits. The filter travels with the report URL and covers up to 92 days.
+This replaces the old site-wide ingest switch, whose saved value is ignored.
+Unfiltered totals, live presence and public dashboards include these visits.
+
+The filter selects whole sessions. For example, the following `filters`
+value excludes visits with at least one marked event.
+
+```json
+[{ "dimension": "datacenter", "operator": "is_not", "values": ["marked"] }]
+```
+
+The collector uses the same visitor address as IP exclusions.
+[Check the proxy headers](#putting-your-own-proxy-in-front) and the key on
+any first-party proxy. A cloud proxy presenting its own address can mark
+every visit. On `POST /v1/server/events` only the individual event's
+forwarded `ip` is eligible. Hosting matches do not increment `bot`.
+`POST /v1/server/crawler-hits` keeps its own verification path.
 
 **Sources and attribution.** The worker downloads these public network
 directories directly from their publishers under their respective terms.
@@ -2556,20 +2566,20 @@ installation or extra volume is needed.
 
 Any exemption overrides every hosting match. Mixed networks, CDNs and
 corporate gateway providers are never included by ASN. A service such as
-Cloudflare WARP can still be counted. Azure is omitted because its Service
+Cloudflare WARP can still go unmarked. Azure is omitted because its Service
 Tags download URL changes weekly. Other hosting providers and residential
-proxies can also pass through.
+proxies can also go unmarked.
 
-**Worker network access.** With an active site using the filter the worker
+**Worker network access.** With any active site the worker
 checks for due sources at startup and downloads each daily by anonymous
 HTTPS GET. Allow outbound HTTPS to `ip-ranges.amazonaws.com`, `www.gstatic.com`,
 `docs.oracle.com`, `geoip.linode.com`, `geofeed.constant.com`,
 `www.digitalocean.com`, `mask-api.icloud.com` and `download.db-ip.com`.
 No visitor or site information is sent. Set
 `DATACENTER_RANGE_REFRESH_ENABLED=false` in `env/worker.env` or the platform
-environment and restart all workers to stop downloads and filtering. The
+environment and restart all workers to stop downloads and marking. The
 worker records the install setting in Postgres (`dc-disabled`). The dashboard
-then shows filtering as unavailable and keeps each site's preference.
+then reports that new marks are unavailable. Existing marks remain filterable.
 AI crawler refresh and server-ingest keys remain independent.
 
 Each source has its own download time in Postgres (`crawler_ip_ranges`,
@@ -2580,9 +2590,9 @@ sources keep their daily schedule.
 
 A hosting source expires seven days after its last successful download.
 The collector continues using other fresh hosting sources. **If either
-Apple or AWS exemptions are missing or seven days old, all visits pass this
-check.** Either list can overlap any hosting provider, so continuing could
-drop real visitors. On traffic the collector checks timestamps every five
+Apple or AWS exemptions are missing or seven days old, all visits go
+unmarked.** Either list can overlap any hosting provider, so continuing could
+mislabel real visitors. On traffic the collector checks timestamps every five
 minutes, or every 30 seconds without a usable set, and reloads only changed
 arrays. Expiry also applies during database outages. Past visits are never
 rechecked.
@@ -2591,19 +2601,18 @@ rechecked.
 `collector_datacenter_source_degraded{source}` counts refresh checks with
 a missing, invalid or expired source. `collector_datacenter_disabled`
 counts entry into the disabled state once per collector.
-`collector_datacenter_filtered{site_id,endpoint,source}` counts dropped events
+`collector_datacenter_marked{site_id,endpoint,source}` counts matched events
 and heartbeats. Collector logs carry the same fields and a count. Overlaps
 count once, using the first matching list in this order, `aws`, `gcp`,
 `digitalocean`, `oracle`, `linode`, `vultr`, `dbip`. Exemptions win.
 **Exclusions** shows the site's total since midnight UTC when Valkey is
 available. This best-effort count can reset if Valkey loses data. One visitor
-can generate many signals, so it cannot tell how many people were blocked
-or how many used a VPN.
+can generate many signals. The count includes retries and can include
+signals that never reached storage. Use the report filter for visits.
 
 `collector_datacenter_ranges_degraded{endpoint}` counts units
-that skipped the check because fresh data was unavailable. The aggregate
-bot counter uses `datacenter`. The shared user-agent ruleset stays at v3
-because its signatures and verdicts are unchanged.
+that skipped the check because fresh data was unavailable. Hosting matches use
+a separate counter from bots.
 
 ### Server-side events and AI crawlers
 
@@ -2632,7 +2641,7 @@ vouches for a first-party proxy and is refused here with `403`
 routes let the caller forward a visitor's address and user agent.
 
 **The forwarded address is never stored or logged.** On the events route it is
-used in memory for the country, IP exclusions, data-centre filtering and the anonymous
+used in memory for the country, IP exclusions, data-centre marking and the anonymous
 visitor hash, exactly as the visitor's own address is on the browser route. On
 the crawler route it is compared with the vendor's published ranges and only
 the verdict (`verified`, `unverified`, `unknown`) is kept. Neither route puts

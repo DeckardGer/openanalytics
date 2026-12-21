@@ -19,7 +19,7 @@ const eventColumns = `schema_version,site_id,event_id,batch_id,type,name,origin,
  clock_skewed,ingest_generation,billing_user_id,billing_assignment_version,usage_window_start,billing_grace,
  billable,anonymous_id,session_id,user_id,page_url,page_path,page_title,referrer_domain,referrer_path,
  utm_source,utm_medium,utm_campaign,utm_content,utm_term,properties,sdk,sdk_version,device_type,browser,os,
- country,city,rule_id,click_id_source,ref_source`
+ country,city,rule_id,click_id_source,ref_source,datacenter_source`
 const sessionColumns = `site_id,session_id,version,visitor_id,user_id,anonymous_id,session_hint,midnight_bridged,
  session_start,session_end,pageviews,engaged,active_duration_ms,session_duration_ms,entry_page_path,exit_page_path,
  referrer_domain,utm_source,utm_medium,utm_campaign,device_type,browser,os,country,finalized,retracted,computed_at,

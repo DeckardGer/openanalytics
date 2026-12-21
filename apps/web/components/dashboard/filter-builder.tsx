@@ -33,6 +33,7 @@ import {
   CHANNELS,
   DIMENSION_GROUPS,
   DIMENSION_LABEL,
+  DATACENTER_VALUES,
   MAX_VALUES_PER_CLAUSE,
   MAX_VALUE_LENGTH,
   canAddClause,
@@ -54,6 +55,7 @@ import { cn } from "@/lib/utils";
 
 /** The names a fixed-value dimension is picked from, instead of typed. */
 function fixedValues(dimension: FilterDimension): readonly string[] {
+  if (dimension === "datacenter") return DATACENTER_VALUES;
   return dimension === "visitor_type" ? VISITOR_TYPES : CHANNELS;
 }
 
@@ -91,6 +93,7 @@ const VALUE_PLACEHOLDER: Record<FilterDimension, string> = {
   browser: "chrome",
   os: "macos",
   visitor_type: "",
+  datacenter: "",
   entry_page: "/pricing",
   exit_page: "/pricing",
   page: "/pricing",
@@ -105,6 +108,11 @@ const VALUE_PLACEHOLDER: Record<FilterDimension, string> = {
  */
 function meaning(dimension: FilterDimension, operator: FilterOperator): string {
   const negative = isNegative(operator);
+  if (dimension === "datacenter") {
+    return negative
+      ? "Exclude visits with any event from the selected hosting networks."
+      : "Show visits with at least one event from the selected hosting networks.";
+  }
   const fragment = isSubstring(operator)
     ? " Matching ignores case and looks anywhere in the value."
     : " The match is exact.";

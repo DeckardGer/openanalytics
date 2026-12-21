@@ -224,9 +224,9 @@ const FILTERS_PARAM = {
     'Event-scoped dimensions match what happened inside the session: page (a path it ' +
     'viewed), hostname (a host it viewed a page on), event (a custom event or ' +
     'conversion it fired, by name; add "where":{"key":"value"} for one property ' +
-    'condition). ' +
+    'condition), datacenter (marked for any hosting network, or a source such as aws). ' +
     'Operators: is, is_not (exact, case-sensitive), contains, not_contains ' +
-    '(case-insensitive substring). channel and visitor_type take is and is_not only. ' +
+    '(case-insensitive substring). channel, datacenter and visitor_type take is and is_not only. ' +
     'Values within one clause are OR; clauses combine with AND. ' +
     'On an event-scoped dimension is means "at least once" and is_not means "never": ' +
     '{"dimension":"page","operator":"is_not","values":["/pricing"]} is the sessions ' +

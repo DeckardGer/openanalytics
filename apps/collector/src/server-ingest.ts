@@ -28,7 +28,7 @@ import {
 import type { EnqueueInput, ExcludedEnqueueInput } from '@openanalytics/redis'
 import type { RequestContextVariables } from '@openanalytics/observability/hono'
 import { Hono, type Context } from 'hono'
-import { isDatacenter } from './datacenters.ts'
+import { markDatacenter } from './datacenters.ts'
 import { readIngestBody } from './body.ts'
 import { hashAddress } from './client-identity.ts'
 import type { CollectorDeps } from './deps.ts'
@@ -389,19 +389,19 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
         address,
         geo,
         userAgent,
-        signature: bot?.bot
-          ? (bot.signature ?? 'unknown')
-          : isDatacenter(
+        signature: bot?.bot ? (bot.signature ?? 'unknown') : null,
+        datacenterSource:
+          bot?.bot || exclusion
+            ? undefined
+            : markDatacenter(
                 deps,
                 c.get('logger'),
                 config.siteId,
-                settings.filterDatacenters,
+                acceptedAt,
                 address,
                 'server_events',
                 1,
-              )
-            ? 'datacenter'
-            : null,
+              ),
         exclusion,
         time: times[index] as (typeof times)[number],
         eventId: storedIdFor(config.siteId, event.event_id),
@@ -424,13 +424,11 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
     const bots = units.filter((unit) => unit.signature !== null)
     for (const unit of bots) {
       const signature = unit.signature ?? 'unknown'
-      if (signature !== 'datacenter') {
-        deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
-          site_id: config.siteId,
-          endpoint: 'server_events',
-          signature,
-        })
-      }
+      deps.metrics.increment(COLLECTOR_METRICS.botFiltered, {
+        site_id: config.siteId,
+        endpoint: 'server_events',
+        signature,
+      })
       void deps.realtime
         .countBot({ siteId: config.siteId, signature, at: acceptedAt, cost: 1 })
         .catch(() => undefined)
@@ -506,6 +504,7 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
       visitors[position] = visitor
 
       const persisted = buildPersistedEvent({
+        datacenterSource: unit.datacenterSource,
         event: clientEvents[position] as ClientEvent,
         batch: { context: SERVER_SDK },
         gateConfig: config,

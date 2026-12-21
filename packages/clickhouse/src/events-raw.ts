@@ -78,6 +78,8 @@ export interface EventsRawRow {
    * and only one inference runs, so a row carries at most one provenance.
    */
   readonly ref_source: string
+  /** Hosting range matched at collection, empty for unmarked traffic. */
+  readonly datacenter_source: string
   readonly utm_source: string
   readonly utm_medium: string
   readonly utm_campaign: string
@@ -233,6 +235,7 @@ export function toEventsRawRow(
     referrer_domain: event.source.referrer_domain ?? '',
     referrer_path: event.source.referrer_path ?? '',
     click_id_source: event.source.click_id_source ?? '',
+    datacenter_source: event.source.datacenter_source ?? '',
     ref_source: event.source.ref_source ?? '',
     utm_source: event.source.utm_source ?? '',
     utm_medium: event.source.utm_medium ?? '',

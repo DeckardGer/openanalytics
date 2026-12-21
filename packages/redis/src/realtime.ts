@@ -3,6 +3,7 @@ import {
   DAY_IN_SECONDS,
   RATE_LIMIT_WINDOW_TTL_SECONDS,
   botCounterKey,
+  datacenterCounterKey,
   dailyBillableKey,
   dailyCeilingKey,
   minuteBucketOf,
@@ -644,7 +645,8 @@ export interface RealtimeCache {
   countBot(input: { siteId: string; signature: string; at: Date; cost: number }): Promise<void>
 
   /** Best-effort UTC daily total, using the same key the collector increments. */
-  readDatacenterFiltered(input: { siteId: string; at: Date }): Promise<number>
+  countDatacenter(input: { siteId: string; at: Date; cost: number }): Promise<void>
+  readDatacenterMarked(input: { siteId: string; at: Date }): Promise<number>
 
   /**
    * Records that the site's tag fetched its configuration from an origin
@@ -1293,8 +1295,17 @@ export function createRealtimeCache(options: RealtimeCacheOptions): RealtimeCach
       ])
     },
 
-    async readDatacenterFiltered({ siteId, at }) {
-      return Number(await client.get(key(botCounterKey(siteId, utcDayOf(at), 'datacenter'))))
+    async countDatacenter({ siteId, at, cost }) {
+      await incrementWindows([
+        {
+          key: key(datacenterCounterKey(siteId, utcDayOf(at))),
+          increment: cost,
+          ttlSeconds: dailyTtlSeconds(at),
+        },
+      ])
+    },
+    async readDatacenterMarked({ siteId, at }) {
+      return Number(await client.get(key(datacenterCounterKey(siteId, utcDayOf(at)))))
     },
 
     async recordTagSighting(input: RecordTagSightingInput): Promise<void> {

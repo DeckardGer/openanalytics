@@ -52,6 +52,7 @@ const PUBLIC_FILTER_SURFACE: Readonly<Record<FilterDimension, PublicSurface | nu
   hostname: 'pages',
   event: null,
   visitor_type: null,
+  datacenter: null,
 }
 
 /**

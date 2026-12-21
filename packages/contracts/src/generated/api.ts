@@ -2418,6 +2418,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -2448,7 +2449,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -2484,8 +2485,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -2644,6 +2645,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -2674,7 +2676,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -2710,8 +2712,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -2868,6 +2870,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -2898,7 +2901,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -2934,8 +2937,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -3258,6 +3261,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -3288,7 +3292,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -3324,8 +3328,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -3480,6 +3484,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -3510,7 +3515,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -3546,8 +3551,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -3687,6 +3692,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -3717,7 +3723,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -3753,8 +3759,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -3894,6 +3900,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -3924,7 +3931,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -3960,8 +3967,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -4094,6 +4101,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -4124,7 +4132,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -4160,8 +4168,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -4299,6 +4307,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -4329,7 +4338,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -4365,8 +4374,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -4506,6 +4515,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -4536,7 +4546,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -4572,8 +4582,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -4719,6 +4729,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -4749,7 +4760,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -4785,8 +4796,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -4947,6 +4958,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -4977,7 +4989,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -5013,8 +5025,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -5230,6 +5242,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -5260,7 +5273,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -5296,8 +5309,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -6236,6 +6249,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -6266,7 +6280,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -6302,8 +6316,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -6433,6 +6447,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -6463,7 +6478,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -6499,8 +6514,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -6638,6 +6653,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -6668,7 +6684,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -6704,8 +6720,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -6950,6 +6966,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -6980,7 +6997,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -7016,8 +7033,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -7144,6 +7161,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -7174,7 +7192,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -7210,8 +7228,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -7331,6 +7349,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -7361,7 +7380,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -7397,8 +7416,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -7509,6 +7528,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -7539,7 +7559,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -7575,8 +7595,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -7683,6 +7703,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -7713,7 +7734,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -7749,8 +7770,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -7865,6 +7886,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -7895,7 +7917,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -7931,8 +7953,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -8060,6 +8082,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -8090,7 +8113,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -8126,8 +8149,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -8283,6 +8306,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -8313,7 +8337,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -8349,8 +8373,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -8470,6 +8494,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -8500,7 +8525,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -8536,8 +8561,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -8743,6 +8768,7 @@ export interface paths {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -8773,7 +8799,7 @@ export interface paths {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -8809,8 +8835,8 @@ export interface paths {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -9178,7 +9204,7 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -9242,7 +9268,7 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -9307,7 +9333,7 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -9388,7 +9414,7 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -9450,7 +9476,7 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -9518,7 +9544,7 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -9583,7 +9609,7 @@ export interface paths {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -9783,8 +9809,7 @@ export interface paths {
          *     realtime interval, the signal feature flags, `visitor_identity`,
          *     `attributed_revenue` and `customer_emails`.
          *
-         *     The collector also reads `exclusions` and `filter_datacenters`.
-         *     Both stay out of the tracker config.
+         *     The collector also reads `exclusions`, which stay out of the tracker config.
          *
          *     A site that has never written these has no settings row at all, and this
          *     endpoint answers with the product defaults rather than a 404 — that is
@@ -9815,7 +9840,7 @@ export interface paths {
          *     default for every site created after 2026-08-13; sites that had already
          *     connected a revenue provider were backfilled to `true` (Postgres 0045).
          *
-         *     `filter_datacenters` changes independently of the four exclusion lists.
+         *     The retired `filter_datacenters` switch accepts only false. Use the datacenter report filter.
          *     `exclusions`, when present, **replaces the whole set** — all four lists
          *     are required, and an empty list clears that kind. Entries are
          *     normalised (IP addresses become CIDR, hosts are lowercased, countries
@@ -15952,7 +15977,7 @@ export interface components {
             accepted: number;
             /** @description Events whose id was already accepted with the same content. */
             duplicate: number;
-            /** @description Events dropped by the user-agent rules or the site's data-centre filter. */
+            /** @description Events dropped by the user-agent rules. Hosting network matches do not increment this count. */
             bot: number;
         };
         /**
@@ -19629,8 +19654,7 @@ export interface components {
          *     served the product defaults, and this shape does not distinguish the two:
          *     what a browser gets is the same either way.
          *
-         *     `exclusions`, `exclusions_country_active` and `filter_datacenters`
-         *     are read by the collector and never projected into the tracker config.
+         *     `exclusions` and the data-centre status stay out of tracker config.
          */
         SiteIngestSettings: {
             /**
@@ -19682,22 +19706,22 @@ export interface components {
             customer_emails: boolean;
             /**
              * @description Best-effort count of browser events, server events and heartbeats
-             *     filtered for this site since midnight UTC. A single visitor can
+             *     matching hosting ranges for this site since midnight UTC. A single visitor can
              *     send many signals. Null when the realtime store is unavailable.
              */
-            readonly datacenter_filtered_today?: number | null;
+            readonly datacenter_marked_today?: number | null;
             /**
              * @description Whether this install allows hosting range downloads. When disabled
-             *     the site preference is preserved but has no effect. Enabled does
+             *     new signals are unmarked. Enabled does
              *     not guarantee that fresh lists are available.
              */
             readonly datacenter_refresh_enabled: boolean;
             /**
-             * @description Filter visits from known hosting networks before enqueueing.
-             *     Enabled by default. Applies to browser events, heartbeats and
-             *     forwarded visitor addresses on server events. Exempts crawler hits.
+             * @deprecated
+             * @description Retired ingest switch. Use the datacenter report filter.
+             * @enum {boolean}
              */
-            filter_datacenters: boolean;
+            filter_datacenters: false;
             exclusions: components["schemas"]["IngestExclusions"];
             /**
              * @description Whether country exclusions can take effect on this install: `true`
@@ -19805,11 +19829,11 @@ export interface components {
             attributed_revenue?: boolean;
             customer_emails?: boolean;
             /**
-             * @description Filter visits from known hosting networks before enqueueing.
-             *     Enabled by default. Applies to browser events, heartbeats and
-             *     forwarded visitor addresses on server events. Exempts crawler hits.
+             * @deprecated
+             * @description Retired ingest switch. Use the datacenter report filter.
+             * @enum {boolean}
              */
-            filter_datacenters?: boolean;
+            filter_datacenters?: false;
             exclusions?: components["schemas"]["IngestExclusions"];
         };
         /** @description A site's public-dashboard sharing configuration (docs snapshot 02 §20). */
@@ -20810,6 +20834,7 @@ export interface components {
          *     | --- | --- |
          *     | `page` | viewed a page with this path. |
          *     | `hostname` | viewed a page on this host (lower-case, no port). |
+         *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
          *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
          *
          *     An `event` clause may carry one property condition,
@@ -20840,7 +20865,7 @@ export interface components {
          *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
          *     | `not_contains` | Contains none of `values`. |
          *
-         *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+         *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
          *     `in`, the names an earlier version used, are still read as `is`.
          *
          *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -20876,8 +20901,8 @@ export interface components {
          *
          *     ## Limits
          *
-         *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-         *     `event` together. At most **20** values per clause (after merging),
+         *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+         *     `event` and `datacenter` together. At most **20** values per clause (after merging),
          *     **256** characters per value, **4096** characters across all values. An
          *     empty value is accepted only with `is` / `is_not` on a session attribute.
          *
@@ -21006,7 +21031,7 @@ export interface components {
          *     | `device_type`, `browser`, `os` | `devices` |
          *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
          *
-         *     `city`, `event` and `visitor_type` are never accepted here: public
+         *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
          *     geography hides a city below a visitor threshold, which a city filter
          *     would read around, and no public surface shows custom events or new
          *     and returning visitors.
@@ -23822,6 +23847,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -23852,7 +23878,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -23888,8 +23914,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -24048,6 +24074,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -24078,7 +24105,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -24114,8 +24141,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -24272,6 +24299,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -24302,7 +24330,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -24338,8 +24366,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -24686,6 +24714,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -24716,7 +24745,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -24752,8 +24781,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -24914,6 +24943,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -24944,7 +24974,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -24980,8 +25010,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -25122,6 +25152,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -25152,7 +25183,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -25188,8 +25219,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -25330,6 +25361,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -25360,7 +25392,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -25396,8 +25428,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -25536,6 +25568,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -25566,7 +25599,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -25602,8 +25635,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -25742,6 +25775,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -25772,7 +25806,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -25808,8 +25842,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -25950,6 +25984,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -25980,7 +26015,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -26016,8 +26051,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -26160,6 +26195,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -26190,7 +26226,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -26226,8 +26262,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -26373,6 +26409,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -26403,7 +26440,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -26439,8 +26476,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -26657,6 +26694,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -26687,7 +26725,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -26723,8 +26761,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -27847,6 +27885,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -27877,7 +27916,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -27913,8 +27952,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -28047,6 +28086,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -28077,7 +28117,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -28113,8 +28153,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -28245,6 +28285,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -28275,7 +28316,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -28311,8 +28352,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -28555,6 +28596,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -28585,7 +28627,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -28621,8 +28663,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -28757,6 +28799,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -28787,7 +28830,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -28823,8 +28866,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -28939,6 +28982,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -28969,7 +29013,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -29005,8 +29049,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -29121,6 +29165,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -29151,7 +29196,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -29187,8 +29232,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -29303,6 +29348,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -29333,7 +29379,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -29369,8 +29415,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -29487,6 +29533,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -29517,7 +29564,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -29553,8 +29600,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -29674,6 +29721,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -29704,7 +29752,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -29740,8 +29788,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -29890,6 +29938,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -29920,7 +29969,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -29956,8 +30005,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -30070,6 +30119,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -30100,7 +30150,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -30136,8 +30186,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -30269,6 +30319,7 @@ export interface operations {
                  *     | --- | --- |
                  *     | `page` | viewed a page with this path. |
                  *     | `hostname` | viewed a page on this host (lower-case, no port). |
+                 *     | `datacenter` | A visit with a hosting network match on any event. Use `marked` for any source or `aws`, `gcp`, `digitalocean`, `oracle`, `linode`, `vultr`, `dbip` for specific lists. Use `is_not` with `marked` to exclude these visits. Unmarked and historical visits remain. |
                  *     | `event` | fired a custom event or conversion with this name, whatever produced it. Never matches a page view. |
                  *
                  *     An `event` clause may carry one property condition,
@@ -30299,7 +30350,7 @@ export interface operations {
                  *     | `contains` | Contains one of `values` as a substring, case-insensitively. |
                  *     | `not_contains` | Contains none of `values`. |
                  *
-                 *     `channel` and `visitor_type` take `is` and `is_not` only. `eq` and
+                 *     `channel`, `datacenter` and `visitor_type` take `is` and `is_not` only. `eq` and
                  *     `in`, the names an earlier version used, are still read as `is`.
                  *
                  *     A value is always literal text. `%`, `_` and `*` are not wildcards.
@@ -30335,8 +30386,8 @@ export interface operations {
                  *
                  *     ## Limits
                  *
-                 *     At most **10** clauses, of which at most **4** on `page`, `hostname` and
-                 *     `event` together. At most **20** values per clause (after merging),
+                 *     At most **10** clauses, of which at most **4** on `page`, `hostname`,
+                 *     `event` and `datacenter` together. At most **20** values per clause (after merging),
                  *     **256** characters per value, **4096** characters across all values. An
                  *     empty value is accepted only with `is` / `is_not` on a session attribute.
                  *
@@ -30578,7 +30629,7 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -30640,7 +30691,7 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -30706,7 +30757,7 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -30779,7 +30830,7 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -30841,7 +30892,7 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -30903,7 +30954,7 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.
@@ -30965,7 +31016,7 @@ export interface operations {
                  *     | `device_type`, `browser`, `os` | `devices` |
                  *     | `page`, `entry_page`, `exit_page`, `hostname` | `pages` |
                  *
-                 *     `city`, `event` and `visitor_type` are never accepted here: public
+                 *     `city`, `event`, `datacenter` and `visitor_type` are never accepted here: public
                  *     geography hides a city below a visitor threshold, which a city filter
                  *     would read around, and no public surface shows custom events or new
                  *     and returning visitors.

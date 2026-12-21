@@ -15,7 +15,7 @@ import {
 
 /*
  * The filter builder's two pickers are the app's own: "Filter by" is a
- * searchable list of the nineteen dimensions under their three headings, and
+ * searchable list of the dimensions under their three headings, and
  * "Condition" the house select. Driven by role and name, as a screen reader
  * would, and checked by the clause they add.
  */
@@ -29,6 +29,7 @@ const ALL = [
   "utm_term",
   "utm_content",
   "visitor_type",
+  "datacenter",
   "country",
   "city",
   "device_type",
@@ -74,7 +75,7 @@ describe("the filter builder's dimension picker", () => {
     expect(dimension().textContent).toContain("Source")
   })
 
-  it("lists all nineteen dimensions under their three headings", async () => {
+  it("lists all dimensions under their three headings", async () => {
     await click(dimension())
     expect(optionNames()).toHaveLength(ALL.length)
     const headings = [...document.querySelectorAll('[data-slot="combobox-group-label"]')].map(

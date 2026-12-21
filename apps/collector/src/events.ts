@@ -277,6 +277,7 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
       }
 
       const persisted = buildPersistedEvent({
+        datacenterSource: gate.datacenterSource,
         event,
         batch,
         visitorId,
@@ -496,6 +497,7 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
 }
 
 export interface BuildPersistedInput {
+  readonly datacenterSource?: PersistedEvent['source']['datacenter_source']
   readonly event: ClientEvent
   /** Only the SDK label is read; the server path supplies its own. */
   readonly batch: { readonly context: SdkLabel }
@@ -597,6 +599,7 @@ export function buildPersistedEvent(input: BuildPersistedInput): PersistedEvent 
   const ref = derivable ? refSourceOf(page) : null
   const clickId = derivable && ref === null ? clickIdSourceOf(page) : null
   const source = {
+    ...(input.datacenterSource && { datacenter_source: input.datacenterSource }),
     referrer_domain: ref?.domain ?? clickId?.domain ?? referrer.domain,
     referrer_path: referrer.path,
     click_id_source: clickId?.key ?? null,

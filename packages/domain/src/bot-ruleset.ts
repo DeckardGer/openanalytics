@@ -2,8 +2,8 @@
  * Bot filter, ruleset v4 (docs snapshot 05, G-005).
  *
  * G-005 fixes the rule and leaves the signatures to engineering: known
- * bot/crawler/headless user-agent signatures, plus an empty or absent user
- * agent, are bots. Bot traffic is not billed and does not enter analytics; it is
+ * bot/crawler/headless user-agent signatures, plus a missing, short or undefined
+ * user agent, are bots. Bot traffic stays out of analytics. It is
  * visible only as an aggregate security counter. JS challenges and IP reputation
  * are explicitly out of v1.
  *
@@ -18,8 +18,8 @@
  *
  * - **A false positive is invisible.** A misclassified visitor does not appear
  *   in the customer's dashboard and nobody reports the pageview that never
- *   arrived. So the generic `…bot` token carries an explicit exception list, and
- *   signatures are anchored tokens rather than loose substrings.
+ *   arrived. So the generic `…bot` token carries an explicit handset exception list.
+ *   Scripted client signatures also match inside a longer browser string.
  * - **The verdict carries no visitor data.** It names the signature that
  *   matched, never the user agent that matched it, because the counter it feeds
  *   is aggregate and lives outside the event pipeline's redaction.

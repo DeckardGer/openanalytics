@@ -1,4 +1,4 @@
-import { propertyKeySchema } from '@openanalytics/contracts'
+import { DATACENTER_SOURCES, propertyKeySchema } from '@openanalytics/contracts'
 import { CHANNELS, classifyChannel, isChannel, type Channel } from './channel.ts'
 import { linkingHintPredicateRefusal } from './property-output.ts'
 import { VISITOR_TYPES, isVisitorType, type VisitorType } from './visitor-type.ts'
@@ -90,9 +90,10 @@ export const FILTER_DIMENSIONS = [
   'page',
   'hostname',
   'event',
-  // Last, and it stays last: a normalized set lists its clauses in this
+  // Append only. A normalized set lists its clauses in this
   // order, so appending keeps every earlier clause where it was.
   'visitor_type',
+  'datacenter',
 ] as const
 
 export type FilterDimension = (typeof FILTER_DIMENSIONS)[number]
@@ -101,13 +102,14 @@ export type FilterDimension = (typeof FILTER_DIMENSIONS)[number]
  * The event-scoped dimensions: matched against the events inside a session
  * rather than against one stored value of it.
  *
+ * - `datacenter` — a hosting range match on any event.
  * - `page` — the path of a page view.
  * - `hostname` — the host of a page view's URL, lower-cased, without a port.
  * - `event` — the name of a custom event or a conversion, whatever produced it
  *   (the tracker, a no-code rule, a server-side call). It never matches a page
  *   view.
  */
-export const EVENT_FILTER_DIMENSIONS = ['page', 'hostname', 'event'] as const
+export const EVENT_FILTER_DIMENSIONS = ['page', 'hostname', 'event', 'datacenter'] as const
 
 export type EventFilterDimension = (typeof EVENT_FILTER_DIMENSIONS)[number]
 
@@ -164,11 +166,11 @@ export function isSubstringOperator(operator: FilterOperator): boolean {
 
 /**
  * The operators a dimension takes. Every dimension takes all four but
- * `channel` and `visitor_type`: each is one of a few fixed names, and a
+ * `channel`, `datacenter` and `visitor_type`: each is one of a few fixed names, and a
  * substring of a fixed name is not a question.
  */
 export function operatorsFor(dimension: FilterDimension): readonly FilterOperator[] {
-  return dimension === 'channel' || dimension === 'visitor_type'
+  return dimension === 'channel' || dimension === 'visitor_type' || dimension === 'datacenter'
     ? ['is', 'is_not']
     : FILTER_OPERATORS
 }
@@ -477,6 +479,18 @@ export function parseAnalyticsFilters(raw: string | undefined | null): FilterPar
           supported: VISITOR_TYPES,
         }
       }
+      if (
+        dimension === 'datacenter' &&
+        value !== 'marked' &&
+        !DATACENTER_SOURCES.some((name) => name === value)
+      ) {
+        return {
+          ok: false,
+          message: 'unsupported data-centre source',
+          dimension,
+          supported: ['marked', ...DATACENTER_SOURCES],
+        }
+      }
       totalLength += value.length
       values.push(value)
     }
@@ -708,6 +722,7 @@ export interface FilterSubject {
 }
 
 export interface FilterSubjectEvent {
+  readonly datacenterSource?: string
   readonly type: 'page_view' | 'custom_event' | 'conversion'
   /** The page path of a page view; ignored otherwise. */
   readonly pagePath?: string
@@ -739,6 +754,11 @@ function propertyText(value: unknown): string | null {
 
 function eventMatches(filter: AnalyticsFilter, event: FilterSubjectEvent): boolean {
   switch (filter.dimension) {
+    case 'datacenter':
+      return (
+        !!event.datacenterSource &&
+        (filter.values.includes('marked') || filter.values.includes(event.datacenterSource))
+      )
     case 'page':
       return (
         event.type === 'page_view' &&

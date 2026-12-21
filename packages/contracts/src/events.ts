@@ -131,6 +131,16 @@ export const trackingKeySchema = z.string().min(8).max(EVENT_LIMITS.trackingKeyM
  * a tracker that sends it ships, which is the expand-first order.
  */
 export const OUTBOUND_LINK_EVENT = 'oa:outbound_link'
+export const DATACENTER_SOURCES = [
+  'aws',
+  'gcp',
+  'digitalocean',
+  'oracle',
+  'linode',
+  'vultr',
+  'dbip',
+] as const
+
 // Optional migration hint sent by site code through the ordinary track API.
 // Keep it outside the tracker's reserved oa: namespace and payment conversions.
 export const DATAFAST_ALIAS_EVENT = 'datafast_alias'
@@ -564,6 +574,8 @@ export const persistedEventSchema = z.strictObject({
     .nullable(),
 
   source: z.strictObject({
+    // Set only by the collector. Older queue entries have no network mark.
+    datacenter_source: z.enum(DATACENTER_SOURCES).optional(),
     referrer_domain: z.string().nullable(),
     referrer_path: z.string().nullable(),
     utm_source: z.string().nullable(),

@@ -102,7 +102,7 @@ export interface SiteTrackerSettings {
    * deletes it or the site goes.
    */
   readonly customerEmails: boolean
-  /** Server-side only. Never projected into tracker config. */
+  /** Retired ingest switch. Always false, including on upgraded sites. */
   readonly filterDatacenters: boolean
 }
 
@@ -136,7 +136,7 @@ export const DEFAULT_TRACKER_SETTINGS: SiteTrackerSettings = {
   },
   attributedRevenue: false,
   customerEmails: false,
-  filterDatacenters: true,
+  filterDatacenters: false,
 }
 
 /** The patch a settings write may carry. Every field is optional and absent
@@ -325,7 +325,8 @@ export function normalizeTrackerSettingsPatch(
 
   if (Object.hasOwn(body, 'filter_datacenters')) {
     const value = body['filter_datacenters']
-    if (typeof value === 'boolean') patch.filterDatacenters = value
+    if (value === false) patch.filterDatacenters = false
+    else if (value === true) issues.push({ field: 'filter_datacenters', code: 'use_report_filter' })
     else issues.push({ field: 'filter_datacenters', code: 'not_a_boolean' })
   }
 

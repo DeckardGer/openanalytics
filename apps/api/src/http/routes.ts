@@ -1635,12 +1635,12 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
     logger: Logger,
     siteId: string,
   ) => {
-    const [countryActive, filtered] = await Promise.all([
+    const [countryActive, marked] = await Promise.all([
       countryExclusionsActive(logger, siteId),
-      filteredToday(siteId),
+      markedToday(siteId),
     ])
     return {
-      datacenter_filtered_today: filtered,
+      datacenter_marked_today: marked,
       config_version: result.configVersion,
       timezone: result.settings.timezone,
       redact_query_keys: [...result.settings.redactQueryKeys],
@@ -1662,9 +1662,9 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
     }
   }
 
-  async function filteredToday(siteId: string): Promise<number | null> {
+  async function markedToday(siteId: string): Promise<number | null> {
     try {
-      return (await deps.realtime?.cache.readDatacenterFiltered({ siteId, at: new Date() })) ?? null
+      return (await deps.realtime?.cache.readDatacenterMarked({ siteId, at: new Date() })) ?? null
     } catch {
       // Loss of the realtime store must never prevent editing exclusions.
       return null

@@ -351,3 +351,7 @@ export function tagSightingKey(siteId: string): string {
 export function botCounterKey(siteId: string, day: string, signature: string): string {
   return `${BOT_COUNTER_PREFIX}:${assertSafe('siteId', siteId)}:${assertSafe('utcDay', day)}:${assertSafe('signature', signature)}`
 }
+
+export function datacenterCounterKey(siteId: string, day: string): string {
+  return `oa:datacenter:marked:${assertSafe('siteId', siteId)}:${assertSafe('utcDay', day)}`
+}

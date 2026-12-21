@@ -84,8 +84,8 @@ function parse(clauses: unknown) {
 }
 
 describe('the visitor_type filter', () => {
-  it('is the last dimension, so every earlier one keeps its place in a normalized set', () => {
-    expect(FILTER_DIMENSIONS.at(-1)).toBe('visitor_type')
+  it('keeps its position when a new dimension is appended', () => {
+    expect(FILTER_DIMENSIONS.slice(-2)).toEqual(['visitor_type', 'datacenter'])
   })
 
   it('takes is and is_not only: a type is one of three fixed names', () => {
