@@ -1400,3 +1400,36 @@ describe('search parsing and response hygiene', () => {
     expect(listing.headers.get('cache-control')).toBeNull()
   })
 })
+
+it('allows an all-time dashboard lookup but guards unbounded browsing and filtered scans', async () => {
+  const { app } = buildApp()
+  const input = { visitor: 'v_cookie123', all_time: true }
+  expect((await search(app, dashboard('visitors/search'), asSession, input)).status).toBe(200)
+  expect(gatewayParams['analytics.visitor_search']!['from']).toBe(new Date(0).toISOString())
+  for (const body of [{ all_time: true }, { ...input, days: 30 }, { ...input, filters: '[]' }])
+    expect((await search(app, dashboard('visitors/search'), asSession, body)).status).toBe(400)
+})
+
+it('continues a timeline at the exact event and rejects malformed cursors', async () => {
+  const { app } = buildApp()
+  const load = (cursor = '') =>
+    app.fetch(
+      new Request(dashboard('visitor-profile?hash=v_cookie123' + cursor), { headers: asSession }),
+    )
+  const id = 'ba82d9ac-02f7-4f88-86a0-2181a5274b7f'
+  overrides['analytics.visitor_timeline'] = [
+    { event_id: id, session_id: 's', type: 'page_view', occurred_at: '2026-07-23 14:00:00.000' },
+  ]
+  truncatedOps.add('analytics.visitor_timeline')
+  const first = (await (await load()).json()) as { next_timeline_cursor: string }
+  expect(first.next_timeline_cursor).toEqual(expect.any(String))
+  truncatedOps.clear()
+  expect(await (await load('&timeline_cursor=' + first.next_timeline_cursor)).json()).toMatchObject(
+    { next_timeline_cursor: null },
+  )
+  expect(gatewayParams['analytics.visitor_timeline']).toMatchObject({
+    before_at: '2026-07-23T14:00:00.000Z',
+    before_id: id,
+  })
+  expect((await load('&timeline_cursor=nope')).status).toBe(400)
+})

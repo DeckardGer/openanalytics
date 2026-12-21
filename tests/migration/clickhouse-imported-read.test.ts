@@ -1666,6 +1666,26 @@ describeIfClickHouse('the imported read path', () => {
     expect(Number((await read('visitor_profile', all))[0]?.['rows'])).toBe(1)
     expect(await read('visitor_timeline', all)).toMatchObject([{ type: 'identify' }])
     await expect(read('visitor_search', whole)).rejects.toThrow()
+    const epoch = { ...whole, from: new Date(0).toISOString() }
+    await expect(read('visitor_search', epoch)).rejects.toThrow()
+    expect(await read('visitor_search', { ...epoch, visitor_prefix: 'v_import' })).toHaveLength(1)
+    const batch = Array.from({ length: 1217 }, () => ({
+      site_id: site,
+      event_id: randomUUID(),
+      anonymous_id: 'v_long',
+      occurred_at: '2024-03-01 12:00:00.000',
+      type: 'page_view',
+    }))
+    await client.insert({ table: 'events_raw', format: 'JSONEachRow', values: batch })
+    const timeline = { ...whole, visitors: ['v_long'] }
+    const page = (await read('visitor_timeline', timeline)).slice(0, 1000)
+    const more = await read('visitor_timeline', {
+      ...timeline,
+      before_at: '2024-03-01T12:00:00.000Z',
+      before_id: page.at(-1)?.['event_id'],
+    })
+    expect(more).toHaveLength(217)
+    expect(new Set([...page, ...more].map((r) => r['event_id'])).size).toBe(1217)
     for (const rows of [
       await read('recent_visitors', { limit: 5 }),
       await read('visitor_search'),

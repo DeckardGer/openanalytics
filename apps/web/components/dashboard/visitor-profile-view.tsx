@@ -41,6 +41,7 @@ import {
   acquisitionLabel,
   idKindNote,
   identityContextFrom,
+  mergeTimeline,
   profileHref,
   sessionSummary,
   timelineEntries,
@@ -182,7 +183,17 @@ export function VisitorProfileView() {
         <ProfileBody
           days={days}
           openedForUser={context !== undefined}
-          profile={profile.data}
+          key={JSON.stringify([slug, visitor, context, days])}
+          initial={profile.data}
+          loadOlder={async (timeline_cursor) => {
+            const site = await resolveSiteSlugCached(slug);
+            return getVisitorProfile(site.site_id, {
+              hash: visitor,
+              timeline_cursor,
+              ...(days === "all" ? {} : { days }),
+              ...(context === undefined ? {} : { context }),
+            });
+          }}
           slug={slug}
         />
       )}
@@ -191,17 +202,35 @@ export function VisitorProfileView() {
 }
 
 function ProfileBody({
-  profile,
+  initial,
+  loadOlder,
   slug,
   days,
   openedForUser,
 }: {
-  profile: VisitorProfile;
+  initial: VisitorProfile;
+  loadOlder: (cursor: string) => Promise<VisitorProfile>;
   slug: string;
   days: number | "all";
   /** Opened from a user ID or email search, with that row's identity context. */
   openedForUser: boolean;
 }) {
+  const [profile, setProfile] = React.useState(initial);
+  const [loading, setLoading] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+  const more = async () => {
+    if (loading || !profile.next_timeline_cursor) return;
+    setLoading(true);
+    setFailed(false);
+    try {
+      const older = await loadOlder(profile.next_timeline_cursor);
+      setProfile(mergeTimeline(profile, older));
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  };
   const { identity, activity, acquisition } = profile;
   const kind = identity.is_account ? "account" : identity.id_kind;
   const dailyOnly = kind === "daily" && identity.linked_visitors.length === 0;
@@ -385,14 +414,7 @@ function ProfileBody({
             </Section>
           ) : null}
 
-          <Section
-            aside={
-              profile.truncation.timeline ? (
-                <span className="text-xs text-muted-foreground">Newest 1,000 entries</span>
-              ) : null
-            }
-            title="Sessions"
-          >
+          <Section title="Sessions">
             {profile.sessions.length === 0 ? (
               <p className="text-sm text-muted-foreground">No sessions in this range.</p>
             ) : (
@@ -411,6 +433,11 @@ function ProfileBody({
                 ))}
               </ol>
             </Section>
+          ) : null}
+          {profile.next_timeline_cursor ? (
+            <Button disabled={loading} onClick={() => void more()} variant="secondary">
+              {loading ? "Loading…" : failed ? "Couldn’t load older activity. Try again" : "Load older activity"}
+            </Button>
           ) : null}
         </>
       )}

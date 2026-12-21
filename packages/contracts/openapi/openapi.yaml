@@ -2903,6 +2903,7 @@ paths:
       - $ref: '#/components/parameters/SiteSelector'
       - $ref: '#/components/parameters/VisitorHash'
       - $ref: '#/components/parameters/VisitorProfileDays'
+      - $ref: '#/components/parameters/VisitorTimelineCursor'
       - $ref: '#/components/parameters/VisitorIdentityContext'
     get:
       operationId: readAnalyticsVisitorProfile
@@ -4729,6 +4730,7 @@ paths:
       - $ref: '#/components/parameters/SiteIdPath'
       - $ref: '#/components/parameters/VisitorHash'
       - $ref: '#/components/parameters/VisitorProfileDays'
+      - $ref: '#/components/parameters/VisitorTimelineCursor'
       - $ref: '#/components/parameters/VisitorIdentityContext'
     get:
       operationId: getAnalyticsVisitorProfile
@@ -4765,8 +4767,9 @@ paths:
 
         **Sessions** are the client-hinted sessions the visitor trail groups by,
         newest first, each with its page views and events oldest first. The
-        timeline is capped at 1,000 entries; past that the *oldest* are dropped
-        and `truncation.timeline` is true. Tracker events (`oa:` names) carry a
+        timeline returns up to 1,000 entries per page. Pass `next_timeline_cursor`
+        as `timeline_cursor` for older entries. Goals and session groups cover
+        the page. Merge groups by session_id across pages. Tracker events (`oa:` names) carry a
         `label` in words. An event's `properties` never include a linking hint
         (`order_id`, checkout, payment and reference ids, `oa_*` keys), and an
         event definition that declares its properties is an allowlist.
@@ -18800,8 +18803,12 @@ components:
           type: integer
           minimum: 1
           maximum: 92
-          default: 30
-          description: How many days back the search reaches, ending now.
+          description: How many days back the search reaches, ending now. Defaults to 30.
+        all_time:
+          type: boolean
+          description: |
+            Dashboard only. Search all retained live and imported history by
+            visitor, user_id or email. Omit days and session filters.
         filters:
           type: string
           maxLength: 8192
@@ -19257,6 +19264,9 @@ components:
       properties:
         meta:
           $ref: '#/components/schemas/VisitorReadMeta'
+        next_timeline_cursor:
+          type: [string, 'null']
+          description: Opaque cursor for older entries, null on the last page.
         truncation:
           $ref: '#/components/schemas/VisitorProfileTruncation'
         visitor:
@@ -19325,7 +19335,7 @@ components:
       properties:
         timeline:
           type: boolean
-          description: More than 1,000 timeline entries; the oldest were dropped.
+          description: Older timeline entries are available.
         linked_visitors:
           type: boolean
           description: More linked ids than the profile spans (49).
@@ -21159,6 +21169,13 @@ components:
       schema:
         type: string
         pattern: '^[0-9a-f]{64}$'
+    VisitorTimelineCursor:
+      name: timeline_cursor
+      in: query
+      description: Pass next_timeline_cursor with the same visitor, context and range for older entries.
+      schema:
+        type: string
+        maxLength: 512
     VisitorProfileDays:
       name: days
       in: query

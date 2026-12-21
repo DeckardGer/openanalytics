@@ -2174,12 +2174,13 @@ export function searchVisitors(
  */
 export function getVisitorProfile(
   siteId: string,
-  input: { hash: string; days?: number; context?: string },
+  input: { hash: string; days?: number; context?: string; timeline_cursor?: string },
   options?: RequestOptions
 ): Promise<VisitorProfile> {
   const query = new URLSearchParams({ hash: input.hash });
   if (input.days !== undefined) query.set("days", String(input.days));
   if (input.context !== undefined) query.set("context", input.context);
+  if (input.timeline_cursor) query.set("timeline_cursor", input.timeline_cursor);
   return api.get<VisitorProfile>(
     `/v1/sites/${encodeURIComponent(siteId)}/analytics/visitor-profile?${query}`,
     options

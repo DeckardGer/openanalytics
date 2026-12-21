@@ -5609,6 +5609,8 @@ export interface paths {
                  *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
+                /** @description Pass next_timeline_cursor with the same visitor, context and range for older entries. */
+                timeline_cursor?: components["parameters"]["VisitorTimelineCursor"];
                 /**
                  * @description A user-id search row's `identity_context`: the profile follows that
                  *     user's `identify()` links only, even when the id was shared. Opaque.
@@ -9073,6 +9075,8 @@ export interface paths {
                  *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
+                /** @description Pass next_timeline_cursor with the same visitor, context and range for older entries. */
+                timeline_cursor?: components["parameters"]["VisitorTimelineCursor"];
                 /**
                  * @description A user-id search row's `identity_context`: the profile follows that
                  *     user's `identify()` links only, even when the id was shared. Opaque.
@@ -9117,8 +9121,9 @@ export interface paths {
          *
          *     **Sessions** are the client-hinted sessions the visitor trail groups by,
          *     newest first, each with its page views and events oldest first. The
-         *     timeline is capped at 1,000 entries; past that the *oldest* are dropped
-         *     and `truncation.timeline` is true. Tracker events (`oa:` names) carry a
+         *     timeline returns up to 1,000 entries per page. Pass `next_timeline_cursor`
+         *     as `timeline_cursor` for older entries. Goals and session groups cover
+         *     the page. Merge groups by session_id across pages. Tracker events (`oa:` names) carry a
          *     `label` in words. An event's `properties` never include a linking hint
          *     (`order_id`, checkout, payment and reference ids, `oa_*` keys), and an
          *     event definition that declares its properties is an allowlist.
@@ -19194,11 +19199,13 @@ export interface components {
              * @enum {string}
              */
             kind: "recent" | "identified" | "revenue";
+            /** @description How many days back the search reaches, ending now. Defaults to 30. */
+            days?: number;
             /**
-             * @description How many days back the search reaches, ending now.
-             * @default 30
+             * @description Dashboard only. Search all retained live and imported history by
+             *     visitor, user_id or email. Omit days and session filters.
              */
-            days: number;
+            all_time?: boolean;
             /**
              * @description A session filter set, the `AnalyticsFilters` grammar as the same
              *     JSON text the query parameter takes.
@@ -19449,6 +19456,8 @@ export interface components {
         };
         AnalyticsVisitorProfileResponse: {
             meta: components["schemas"]["VisitorReadMeta"];
+            /** @description Opaque cursor for older entries, null on the last page. */
+            next_timeline_cursor?: string | null;
             truncation: components["schemas"]["VisitorProfileTruncation"];
             /** @description Echoed back. The dashboard draws the visitor's generated name from it. */
             visitor: string;
@@ -19491,7 +19500,7 @@ export interface components {
          *     is true when any is.
          */
         VisitorProfileTruncation: {
-            /** @description More than 1,000 timeline entries; the oldest were dropped. */
+            /** @description Older timeline entries are available. */
             timeline: boolean;
             /** @description More linked ids than the profile spans (49). */
             linked_visitors: boolean;
@@ -21070,6 +21079,8 @@ export interface components {
          *     user's `identify()` links only, even when the id was shared. Opaque.
          */
         VisitorIdentityContext: string;
+        /** @description Pass next_timeline_cursor with the same visitor, context and range for older entries. */
+        VisitorTimelineCursor: string;
         /**
          * @description Days back from now. Omit for all available history on the dashboard
          *     or the configured range ceiling on /v1/read.
@@ -27000,6 +27011,8 @@ export interface operations {
                  *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
+                /** @description Pass next_timeline_cursor with the same visitor, context and range for older entries. */
+                timeline_cursor?: components["parameters"]["VisitorTimelineCursor"];
                 /**
                  * @description A user-id search row's `identity_context`: the profile follows that
                  *     user's `identify()` links only, even when the id was shared. Opaque.
@@ -30507,6 +30520,8 @@ export interface operations {
                  *     or the configured range ceiling on /v1/read.
                  */
                 days?: components["parameters"]["VisitorProfileDays"];
+                /** @description Pass next_timeline_cursor with the same visitor, context and range for older entries. */
+                timeline_cursor?: components["parameters"]["VisitorTimelineCursor"];
                 /**
                  * @description A user-id search row's `identity_context`: the profile follows that
                  *     user's `identify()` links only, even when the id was shared. Opaque.

@@ -126,6 +126,7 @@ export interface VisitorSearchInput {
 }
 
 export interface VisitorProfileInput {
+  readonly timelineCursor?: string
   readonly allTime?: boolean
   readonly siteId: string
   readonly cacheEpoch?: number | undefined
@@ -175,7 +176,7 @@ export interface ParsedSearchBody {
   readonly email?: string
   readonly visitor?: string
   readonly kind: VisitorSearchKind
-  readonly days: number
+  readonly days: number | 'all'
   readonly filters?: string
   readonly cursor?: string
   readonly limit: number
@@ -183,7 +184,7 @@ export interface ParsedSearchBody {
 
 const SEARCH_FIELDS = new Set(['user_id', 'visitor', 'kind', 'days', 'filters', 'cursor', 'limit'])
 /** The dashboard's: a search by email address does not exist on `/v1/read`. */
-const DASHBOARD_SEARCH_FIELDS = new Set([...SEARCH_FIELDS, 'email'])
+const DASHBOARD_SEARCH_FIELDS = new Set([...SEARCH_FIELDS, 'email', 'all_time'])
 
 export function parseSearchBody(
   body: unknown,
@@ -250,12 +251,20 @@ export function parseSearchBody(
   }
   const filters = optionalString('filters', 0, 8192)
   const cursor = optionalString('cursor', 1, 512)
+  const all = record['all_time']
+  if (all !== undefined && typeof all !== 'boolean') throw invalid('all_time', 'expected a boolean')
+  if (all && (record['days'] !== undefined || filters || !(userId || email || visitor))) {
+    throw invalid(
+      'all_time',
+      'All time requires a visitor, user ID or email without days or session filters',
+    )
+  }
   return {
     ...(userId === undefined ? {} : { userId }),
     ...(email === undefined ? {} : { email }),
     ...(visitor === undefined ? {} : { visitor }),
     kind: kindRaw,
-    days: integer('days', 1, VISITOR_SEARCH_MAX_DAYS, VISITOR_SEARCH_DEFAULT_DAYS),
+    days: all ? 'all' : integer('days', 1, VISITOR_SEARCH_MAX_DAYS, VISITOR_SEARCH_DEFAULT_DAYS),
     ...(filters === undefined || filters === '' ? {} : { filters }),
     ...(cursor === undefined ? {} : { cursor }),
     limit: integer('limit', 1, 100, VISITOR_SEARCH_DEFAULT_LIMIT),
@@ -286,7 +295,13 @@ export function decodeVisitorCursor(
   if (text.slice(0, first) !== CURSOR_VERSION) return null
   const ms = Number(text.slice(first + 1, second))
   const visitor = text.slice(second + 1)
-  if (!Number.isSafeInteger(ms) || ms < 0 || visitor.length === 0 || visitor.length > 128) {
+  if (
+    !Number.isSafeInteger(ms) ||
+    ms < 0 ||
+    ms > 8640000000000000 ||
+    visitor.length === 0 ||
+    visitor.length > 128
+  ) {
     return null
   }
   return { lastSeen: new Date(ms).toISOString(), visitor }
@@ -707,6 +722,15 @@ export async function visitorProfile(
   req: VisitorProfileInput,
 ): Promise<Schemas['AnalyticsVisitorProfileResponse']> {
   const range = { from: req.from, to: req.to }
+  // Timeline cursors name an event within the already authorized identity set.
+  let before: { before_at: string; before_id: string } | undefined
+  if (req.timelineCursor !== undefined) {
+    const parts = /^vt1_([0-9]{1,13})_([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(
+      req.timelineCursor,
+    )
+    if (!parts) throw invalid('timeline_cursor', 'Invalid timeline cursor')
+    before = { before_at: new Date(Number(parts[1])).toISOString(), before_id: parts[2]! }
+  }
   const scope = { cacheEpoch: req.cacheEpoch }
 
   // 1. Who "the visitor" is: the id plus its identify() links — through one
@@ -770,7 +794,7 @@ export async function visitorProfile(
       const first = iso(row['first_seen'])
       if (first && !isEpoch(first)) range.from = first
     }
-    return query('analytics.visitor_timeline', { ...set, ...range })
+    return query('analytics.visitor_timeline', { ...set, ...range, ...before })
   }
   const [summary, timeline, lifetime, payments, subscriptions, addresses] = await Promise.all([
     summaryRead,
@@ -803,6 +827,7 @@ export async function visitorProfile(
 
   const activity = timeline.rows.filter((entry) => entry['name'] !== DATAFAST_ALIAS_EVENT)
   const groups = groupTimeline(activity, req.propertyAllowlists)
+  const last = timeline.rows.at(-1)
   const response: Schemas['AnalyticsVisitorProfileResponse'] = {
     meta: meta(range, freshness, Object.values(truncation).some(Boolean), deps.now()),
     visitor: req.visitor,
@@ -841,6 +866,10 @@ export async function visitorProfile(
           }),
         }
       : null,
+    next_timeline_cursor:
+      timeline.meta.truncated && last
+        ? 'vt1_' + Date.parse(iso(last['occurred_at'])) + '_' + str(last['event_id'])
+        : null,
     sessions: groups.filter((group) => group.pageviews > 0),
     event_groups: groups.filter((group) => group.pageviews === 0),
     goals: goalsOf(activity),

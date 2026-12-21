@@ -98,7 +98,7 @@ const KINDS: { value: VisitorSearchKind; label: string; ownerOnly: boolean }[] =
   { value: "revenue", label: "With revenue", ownerOnly: true },
 ];
 
-const DAY_CHOICES = [7, 30, 90] as const;
+const DAY_CHOICES = [7, 30, 90, "all"] as const;
 
 type Page = {
   readonly items: readonly VisitorSearchRow[];
@@ -151,7 +151,7 @@ export function VisitorsBoard() {
     query: "",
   });
   const [kind, setKind] = React.useState<VisitorSearchKind>("recent");
-  const [days, setDays] = React.useState<number>(30);
+  const [days, setDays] = React.useState<number | "all">(30);
 
   const [pages, setPages] = React.useState<{ key: string; page: Page } | null>(null);
   const [error, setError] = React.useState<{ key: string; error: ErrorPresentation } | null>(
@@ -329,7 +329,7 @@ export function VisitorsBoard() {
               onClick={() => setDays(choice)}
               type="button"
             >
-              {choice}d
+              {choice === "all" ? "All time" : `${choice}d`}
             </button>
           ))}
         </div>
@@ -382,9 +382,9 @@ export function VisitorsBoard() {
           </p>
           <p className="max-w-sm text-sm leading-6 text-muted-foreground">
             {submitted.mode === "user" && submitted.query.trim() !== ""
-              ? `No visitor signed in with that ID in the last ${days} days. IDs are matched exactly, as your site sent them.`
+              ? `No visitor signed in with that ID in this range. IDs are matched exactly, as your site sent them.`
               : submitted.mode === "email" && submitted.query.trim() !== ""
-                ? `No signed-in visitor with a matching address was here in the last ${days} days. Only addresses your site passed to identify() or your payment provider sent are known.`
+                ? `No signed-in visitor with a matching address was here in this range. Only addresses your site passed to identify() or your payment provider sent are known.`
                 : "Widen the range or clear the filters."}
           </p>
         </div>
@@ -397,7 +397,7 @@ export function VisitorsBoard() {
         >
           {page.items.map((row) => (
             <VisitorRow
-              href={profileHref(slug, row.visitor, row.identity_context, days)}
+              href={profileHref(slug, row.visitor, row.identity_context, days === "all" ? undefined : days)}
               key={row.visitor}
               name={names.get(row.visitor) ?? ""}
               row={row}

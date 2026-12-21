@@ -478,6 +478,7 @@ export function visitorProfileQuery(
       ? { from: new Date(0).toISOString(), to: now.toISOString(), allTime: true }
       : trailingDays(days, now)),
     visitor: parseVisitorHash(query),
+    ...(query['timeline_cursor'] === undefined ? {} : { timelineCursor: query['timeline_cursor'] }),
     ...(context === undefined ? {} : { context }),
   }
 }
@@ -485,7 +486,9 @@ export function visitorProfileQuery(
 /** A parsed search body as the service takes it, its range ending `now`. */
 export function visitorSearchInput(body: ParsedSearchBody, now: Date) {
   return {
-    ...trailingDays(body.days, now),
+    ...(body.days === 'all'
+      ? { from: new Date(0).toISOString(), to: now.toISOString() }
+      : trailingDays(body.days, now)),
     kind: body.kind,
     ...(body.userId === undefined ? {} : { userId: body.userId }),
     ...(body.email === undefined ? {} : { email: body.email }),

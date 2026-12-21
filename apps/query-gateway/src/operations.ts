@@ -2654,8 +2654,8 @@ const recentVisitorOperations: readonly QueryOperation[] = [
 //
 // The days-deep companion to the recent-visitor reads above. Same row identity
 // (the D-102 anonymous id, ADR-0036 D3), same identify() fold, and the same
-// exception for reading `events_raw`: a hard site filter, a span cap (the
-// funnel's 92 days, the widest raw-event scan this registry already allows),
+// exception for reading `events_raw`: a hard site filter, a 92-day cap on
+// browse and filtered searches (targeted lookups can span all history),
 // a row cap on every operation, and an aggregate or a bounded event list as the
 // result.
 //
@@ -2904,7 +2904,13 @@ function defineVisitorSearch(filtered: boolean): QueryOperation {
   const shape = visitorSearchShape()
   const params = filtered
     ? z.strictObject({ ...shape, filters: filtersParamSchema }).superRefine(searchSpan)
-    : z.strictObject(shape).superRefine(searchSpan)
+    : z.strictObject(shape).superRefine((value, ctx) => {
+        // The dashboard can request the entire site partition only for a
+        // targeted lookup. Keep ordinary browsing and session joins bounded.
+        if (Date.parse(value.from) === 0 && (value.user_ids.length || value.visitor_prefix))
+          profileSpan(value, ctx)
+        else searchSpan(value, ctx)
+      })
 
   return defineOperation({
     id: filtered ? 'analytics.visitor_search_filtered' : 'analytics.visitor_search',
@@ -3177,7 +3183,7 @@ const visitorProfileSummaryOperation = defineOperation({
 
 /**
  * The identity set's page views, events, conversions and identify() calls,
- * newest first and capped — the cap drops the oldest, as the trail's does. The
+ * newest first, keyset-paged by the final two columns of the sort key. The
  * api groups the rows into sessions on the client hint.
  */
 const visitorTimelineOperation = defineOperation({
@@ -3186,7 +3192,14 @@ const visitorTimelineOperation = defineOperation({
   requiresSiteScope: true,
   allowRawEvents: true,
   admission: 'heavy',
-  params: profileSetSchema,
+  params: z
+    .strictObject({
+      ...profileSetSchema.shape,
+      before_at: utcInstantSchema.optional(),
+      before_id: z.guid().optional(),
+    })
+    .superRefine(profileSpan)
+    .refine((p) => !!p.before_at === !!p.before_id),
   sql: [
     'SELECT',
     '  er.session_id AS session_id,',
@@ -3208,8 +3221,9 @@ const visitorTimelineOperation = defineOperation({
     RAW_IN_RANGE,
     "  AND er.type IN ('page_view', 'custom_event', 'conversion', 'identify')",
     PROFILE_IDENTITY_PREDICATE,
+    "  AND (er.occurred_at, er.event_id) < (toDateTime64({before_at:String}, 3, 'UTC'), {before_id:UUID})",
     'ORDER BY er.occurred_at DESC, er.event_id DESC',
-    // One past the cap, so the gateway can say the oldest were dropped.
+    // Read one extra row to distinguish the last page.
     `LIMIT ${VISITOR_TIMELINE_MAX_ROWS + 1}`,
   ].join('\n'),
   maxRows: VISITOR_TIMELINE_MAX_ROWS,
@@ -3219,6 +3233,8 @@ const visitorTimelineOperation = defineOperation({
     from: toClickHouseInstant(params.from),
     to: toClickHouseInstant(params.to),
     visitors: toClickHouseStringArray(params.visitors),
+    before_at: toClickHouseInstant(params.before_at ?? params.to),
+    before_id: params.before_id ?? '00000000-0000-0000-0000-000000000000',
   }),
 })
 
