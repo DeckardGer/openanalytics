@@ -201,3 +201,19 @@ describe('ruleset v2: the crawler directory is part of the filter', () => {
     expect(classifyUserAgent('Mozilla/5.0 (compatible; GPTBot/1.4)').signature).toBe('gptbot')
   })
 })
+
+it.each([
+  'abcd',
+  'undefined',
+  'xPython',
+  'xCuRL',
+  'xWget',
+  'xJava/',
+  'xGo-HTTP',
+  'xNode.js',
+  'xAxios',
+  'xPostman',
+  'CUBOT WebDriver',
+])('rejects scripted user agent %s', (ua) => {
+  expect(classifyUserAgent(ua).bot).toBe(true)
+})

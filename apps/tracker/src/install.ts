@@ -71,7 +71,7 @@ export function installTracker(
   } else if (existing != null && (existing as Record<string, unknown>)[BRAND] !== true) {
     namespace = 'openanalytics'
     outcome = 'namespace_conflict'
-    win.console?.warn?.('[oa] window.oa is taken by another script; using window.openanalytics')
+    win.console?.warn?.('[oa] window.oa busy, using window.openanalytics')
   }
 
   globals[namespace] = tracker

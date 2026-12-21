@@ -56,7 +56,7 @@ import { createWebVitals, type ObserverHost } from './vitals.ts'
  *   linking hint additionally passes the site's own switch (ADR-0064);
  * - an SPA route change ends the previous route's engagement, resets the
  *   interaction ceiling and starts a new pageview — but not a new session
- *   (§10). The pageview takes the URL at the route change and the title
+ *   (§10). The pageview samples the URL after 100 ms and the title
  *   `ROUTE_SETTLE_MS` later, because a router renders the new route — and only
  *   then sets its title — after the URL has changed;
  * - the way out (`pagehide`, first `hidden`) reports vitals, collects final
@@ -239,7 +239,7 @@ export interface Tracker {
 export function createTracker(options: TrackerOptions): Tracker {
   const win = options.window ?? (globalThis as unknown as Window & typeof globalThis)
   const doc = win.document
-  const now = options.now ?? (() => Date.now())
+  const now = options.now ?? Date.now
   const random = options.random ?? (() => Math.random())
 
   let config: TrackerRuntimeConfig = {
@@ -278,7 +278,15 @@ export function createTracker(options: TrackerOptions): Tracker {
     strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear, visitor)
   // Keep the public API installed for automated page tests. The browser's
   // explicit signal stays local and suppresses events, retries and presence.
-  const automated = win.navigator?.webdriver === true
+  const automated =
+    win.navigator?.webdriver === true ||
+    'callPhantom _phantom __nightmare __webdriver_evaluate __selenium_evaluate __webdriver_script_function __webdriver_unwrapped __fxdriver_evaluate __driver_evaluate _Selenium_IDE_Recorder _selenium calledSelenium $cdc_asdjflasutopfhvcZLmcfl_'
+      .split(' ')
+      .some((key, i) => {
+        const value = Reflect.get(win, key)
+        return i < 3 ? !!value : value !== undefined
+      }) ||
+    doc?.documentElement?.matches('[webdriver],[selenium],[driver]')
   const blocked = () => automated || config.disabled || !privacy.mayCollect()
   const visitorId = () => (granted && config.cookie && !blocked() ? token() : undefined)
   const transport = createTransport({
@@ -507,23 +515,10 @@ export function createTracker(options: TrackerOptions): Tracker {
     if (payload) emit('engagement', { page: lastPage, engagement: payload })
   }
 
-  /**
-   * The route-change pageview waiting for its title.
-   *
-   * An SPA router changes the URL first and sets `document.title` once the new
-   * route has rendered, so a pageview read at the route change carries the
-   * previous page's title. The pageview therefore keeps what the route change
-   * knew — the location, the time and the referrer — and reads the title
-   * `ROUTE_SETTLE_MS` later, when `settle` sends it. Only one is ever pending.
-   *
-   * It is sent early, never dropped, when the page is left first: on the next
-   * route change (A → B → C quickly records B and C, each with its own URL),
-   * and on `pagehide` or the first `hidden`. A page left early sends the title
-   * only if it changed since the route change — otherwise the title is still
-   * the previous page's, and no title is better than a wrong one. A redirect
-   * that replaces the URL before the route ever renders is that case.
-   */
-  let pending: { s: Spot; t: string; at: number; r: string } | undefined
+  // Automatic routes coalesce until the URL snapshot at 100 ms. The title
+  // still has the full settle window from navigation. Leaving early flushes
+  // the current location and omits a title the router hasn't updated.
+  let pending: { s: Spot | undefined; t: string; at: number; r: string } | undefined
   const schedule = options.schedule ?? ((task: () => void, ms: number) => win.setTimeout(task, ms))
 
   const settle = (early?: boolean): void => {
@@ -538,18 +533,18 @@ export function createTracker(options: TrackerOptions): Tracker {
     options.onRouteChange?.()
   }
 
-  // Compare raw paths, even while a route waits for its title. The arrival
-  // URL stays with its pageview. Later signals read the current, sanitized URL.
   let path = here().pathname
-  const onRouteChange = (): void => {
+  const capture = () => {
+    const url = new URL(here().href)
+    path = url.pathname
+    return url
+  }
+  const onRouteChange = (manual = false): void => {
     const l = here()
-    const s: Spot = { href: l.href, pathname: l.pathname, search: l.search }
-    if (s.pathname === path) return checkPurchase(s)
-    if (!urlOf(s)) return
-    path = s.pathname
-
-    // The page being left, if it is still waiting for its title.
-    settle(true)
+    if (l.pathname === path) return checkPurchase(l)
+    if (!urlOf(l)) return
+    path = l.pathname
+    if (pending?.s) settle(true)
 
     // Duration belongs to the route it was spent on, so the previous route's
     // engagement closes before the new pageview opens.
@@ -559,7 +554,16 @@ export function createTracker(options: TrackerOptions): Tracker {
     // visitor scrolls from here on is the new page's, pageview sent or not.
     scroll.onPageView()
 
-    const p = (pending = { s, t: doc?.title ?? '', at: now(), r: lastPage?.url ?? '' })
+    const p: NonNullable<typeof pending> = (pending = {
+      s: manual ? capture() : undefined,
+      t: doc?.title ?? '',
+      at: now(),
+      r: lastPage?.url ?? '',
+    })
+    if (!manual)
+      schedule(() => {
+        if (pending === p) p.s = capture()
+      }, 100)
     schedule(() => {
       if (pending === p) settle()
     }, ROUTE_SETTLE_MS)
@@ -570,17 +574,14 @@ export function createTracker(options: TrackerOptions): Tracker {
   const patchHistory = (): void => {
     const history = win.history
     if (!history) return
-    for (const key of ['pushState', 'replaceState'] as const) {
-      const original = history[key]
-      history[key] = (...args: Parameters<History['pushState']>) => {
-        const result = original.apply(history, args)
-        onRouteChange()
-        return result
-      }
-      cleanups.push(() => {
-        history[key] = original
-      })
+    const original = history.pushState
+    history.pushState = (...args) => {
+      original.apply(history, args)
+      onRouteChange()
     }
+    cleanups.push(() => {
+      history.pushState = original
+    })
   }
 
   const onVisibility = (): void => {
@@ -645,7 +646,7 @@ export function createTracker(options: TrackerOptions): Tracker {
 
   patchHistory()
   cleanups.push(
-    on(win, 'popstate', onRouteChange),
+    on(win, 'popstate', () => onRouteChange()),
     on(win, 'pagehide', leave),
     on(doc, 'visibilitychange', onVisibility),
   )
@@ -703,7 +704,7 @@ export function createTracker(options: TrackerOptions): Tracker {
       return ref
     },
 
-    pageview: onRouteChange,
+    pageview: () => onRouteChange(true),
 
     consent(state) {
       privacy.setConsent(state)

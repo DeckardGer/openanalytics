@@ -1410,7 +1410,7 @@ Two things worth knowing before you rely on any of it:
 
 ### Upgrades and going back
 
-If you pinned `BOT_RULESET_VERSION`, remove the override or set it to `3`
+If you pinned `BOT_RULESET_VERSION`, remove the override or set it to `4`
 before upgrading. Services check the version at startup. The default follows
 the build. Ruleset v3 counts TikTok and Douyin in-app browsers while keeping
 Bytespider filtered.
@@ -1576,19 +1576,19 @@ services by hand:
 
 ### The tracker
 
-The tracker skips events and heartbeats when `navigator.webdriver === true`.
+The tracker skips events and heartbeats when WebDriver, PhantomJS, Nightmare or Selenium browser markers are present.
 The check stays in the browser. A WebDriver test can call the tracker API
 and load configuration, but to verify a visit in the dashboard use a regular
 browser. Linux, a search referrer and a visit without clicks are all allowed.
 
 **Pageviews and visits.** Each document load counts once. In a single-page
-app the tracker follows `pushState`, `replaceState` and back/forward navigation
-(`popstate`). Only a pathname change adds a pageview. Changing filters,
-fragments or campaign parameters on the same path leaves the original
-pageview and its attribution intact. Later custom events and heartbeats use
-the current sanitized URL. Engagement stays with the original pageview.
-A checkout ID can still trigger the purchase signal on the same path.
-Returning to a path after visiting another one counts immediately.
+app the tracker follows `pushState` and back/forward navigation (`popstate`).
+Only pathname changes start pageviews. The tracker waits 100 ms after the
+last change to capture the sanitized URL, and up to 500 ms from navigation
+for the title. A `replaceState` redirect during that wait for the URL changes
+the destination without starting another pageview. Later events and heartbeats
+use the current URL. Query and fragment changes alone do not count. A checkout
+ID on a same-path push can still trigger a purchase signal.
 If the tracker misses a route change, call `oa.pageview()` after navigation.
 A manual call on the same pathname does not record another pageview.
 

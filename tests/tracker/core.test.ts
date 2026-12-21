@@ -90,11 +90,11 @@ describe('pageviews', () => {
 
     window.history.replaceState(null, '', '/features/compare')
     harness.runTimers()
-    expect(harness.eventsOfType('page_view')).toHaveLength(3)
+    expect(harness.eventsOfType('page_view')).toHaveLength(2)
 
     window.dispatchEvent(new PopStateEvent('popstate'))
     harness.runTimers()
-    // popstate without a URL change is not a new pageview.
+    // Back/forward to a different pathname starts a pageview.
     expect(harness.eventsOfType('page_view')).toHaveLength(3)
     harness.stop()
   })
@@ -291,4 +291,39 @@ describe('page lifecycle', () => {
     expect(harness.sent.length).toBe(after)
     harness.stop()
   })
+})
+
+it.each([
+  'callPhantom',
+  '_phantom',
+  '__nightmare',
+  '__webdriver_evaluate',
+  '__selenium_evaluate',
+  '__webdriver_script_function',
+  '__webdriver_unwrapped',
+  '__fxdriver_evaluate',
+  '__driver_evaluate',
+  '_Selenium_IDE_Recorder',
+  '_selenium',
+  'calledSelenium',
+  '$cdc_asdjflasutopfhvcZLmcfl_',
+])('blocks automation global %s', (key) => {
+  Reflect.set(window, key, true)
+  const h = createHarness()
+  try {
+    expect(h.events()).toEqual([])
+  } finally {
+    h.stop()
+    Reflect.deleteProperty(window, key)
+  }
+})
+it.each(['driver', 'selenium', 'webdriver'])('blocks automation attribute %s', (key) => {
+  document.documentElement.setAttribute(key, '')
+  const h = createHarness()
+  try {
+    expect(h.events()).toEqual([])
+  } finally {
+    h.stop()
+    document.documentElement.removeAttribute(key)
+  }
 })

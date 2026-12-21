@@ -99,7 +99,7 @@ const result = await build({
   // them are internal: `new Set().size` or `xhr.send` in a future module would
   // break silently, and nothing would catch it before a customer did.
   mangleProps:
-    /^(?:trackingKey|collectorUrl|setIntervalImpl|clearIntervalImpl|fetchImpl|beaconImpl|intervalSeconds|onRouteChange|mayCollect|setConsent|privacyPolicy|respectGpc|respectDnt|requireConsent|newActionId|sendHeartbeat|visitorId|onPageView|onError|ruleId|randomBytes|waiting|blocked|transient|signals|enqueue|storage|emit|tracker|namespace|outcome|ignored|changed|sampling|report|collect|ping|restart|take|setPolicy|policy|immediate|beacon|gpc|dnt|schedule|rules|config|pageHost|outboundLinks|scrollDepth)$/,
+    /^(?:trackingKey|collectorUrl|setIntervalImpl|clearIntervalImpl|fetchImpl|beaconImpl|intervalSeconds|onRouteChange|mayCollect|setConsent|privacyPolicy|respectGpc|respectDnt|requireConsent|newActionId|sendHeartbeat|visitorId|onPageView|onError|ruleId|randomBytes|waiting|blocked|transient|signals|enqueue|storage|emit|tracker|namespace|outcome|ignored|changed|sampling|report|collect|ping|restart|take|setPolicy|policy|immediate|beacon|gpc|dnt|schedule|rules|config|pageHost|outboundLinks|scrollDepth|autoPurchase)$/,
 
   format: 'iife',
   // Wide enough for the browsers a customer's visitors actually use, without

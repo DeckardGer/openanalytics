@@ -62,7 +62,7 @@ describe('tracker performance budget', () => {
 
     window.addEventListener = original
     expect(added).toHaveLength(0)
-    expect(harness.eventsOfType('page_view')).toHaveLength(21)
+    expect(harness.eventsOfType('page_view')).toHaveLength(2)
     harness.stop()
   })
 })

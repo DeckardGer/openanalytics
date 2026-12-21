@@ -75,7 +75,7 @@ function boot(): void {
   }
 
   if (options.trackingKey === '' || options.collectorUrl === '') {
-    win.console?.warn?.('[oa] missing data-key or data-collector; tracker not started')
+    win.console?.warn?.('[oa] missing data-key or data-collector')
     return
   }
 
@@ -86,17 +86,11 @@ function boot(): void {
   // through the config fetch; a site that came back resumes on its own. In
   // strict mode `localStore` is the memory one, so the check is simply false
   // there and the stand-down happens per page through `applyConfig` instead.
-  const now = () => Date.now()
+  const now = Date.now
   if (isSiteGone(localStore, now(), options.trackingKey)) return
 
-  const fetchImpl =
-    typeof win.fetch === 'function'
-      ? (url: string, init: RequestInit) => win.fetch(url, init)
-      : undefined
-  const beaconImpl =
-    typeof win.navigator?.sendBeacon === 'function'
-      ? (url: string, payload: string) => win.navigator.sendBeacon(url, payload)
-      : undefined
+  const fetchImpl = win.fetch?.bind(win)
+  const beaconImpl = win.navigator?.sendBeacon?.bind(win.navigator)
 
   const configDeps = {
     collectorUrl: options.collectorUrl,
@@ -158,8 +152,7 @@ function boot(): void {
     // written before it was parsed); an empty one is a site that has not
     // configured domains, and the server admits every host for it. Neither is a
     // refusal, so neither says anything.
-    if (!allowedDomains || allowedDomains.length === 0) return config
-    if (isHostAllowed(hostname, allowedDomains)) return config
+    if (!allowedDomains || isHostAllowed(hostname, allowedDomains)) return config
 
     if (!hostWarned) {
       hostWarned = true

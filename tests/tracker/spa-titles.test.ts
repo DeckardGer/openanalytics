@@ -139,12 +139,11 @@ describe('route-change pageview titles', () => {
 })
 
 describe('rapid navigation', () => {
-  it('records every route with its own URL and the title it set', () => {
+  it('coalesces pushes inside the debounce window', () => {
     const h = createHarness()
 
     window.history.pushState(null, '', '/b')
     document.title = 'B'
-    // Left before the deferred read: the title is taken as it leaves.
     window.history.pushState(null, '', '/c')
     document.title = 'C'
     h.runTimers()
@@ -152,26 +151,25 @@ describe('rapid navigation', () => {
     const views = h.eventsOfType('page_view').map((view) => [page(view), view['referrer']])
     expect(views.slice(1)).toEqual([
       [
-        { url: 'https://shop.example.com/b', title: 'B' },
+        { url: 'https://shop.example.com/c', title: 'C' },
         'https://shop.example.com/pricing?utm_source=google',
       ],
-      [{ url: 'https://shop.example.com/c', title: 'C' }, 'https://shop.example.com/b'],
     ])
     h.stop()
   })
 
-  it('sends no title for a route left before it set one, rather than the previous page’s', () => {
+  it('records only the final path after a 10 ms redirect', () => {
     // A redirect: /login is pushed and replaced before it ever renders.
     const h = createHarness()
 
     window.history.pushState(null, '', '/login')
+    h.advance(10)
     window.history.replaceState(null, '', '/dashboard')
     document.title = 'Dashboard'
     h.runTimers()
 
     const views = h.eventsOfType('page_view').map(page)
     expect(views.slice(1)).toEqual([
-      { url: 'https://shop.example.com/login' },
       { url: 'https://shop.example.com/dashboard', title: 'Dashboard' },
     ])
     h.stop()
@@ -190,7 +188,6 @@ describe('rapid navigation', () => {
     const urls = h.eventsOfType('page_view').map((view) => page(view)?.['url'])
     expect(urls).toEqual([
       'https://shop.example.com/pricing?utm_source=google',
-      'https://shop.example.com/b',
       'https://shop.example.com/c',
     ])
     h.stop()
@@ -257,7 +254,7 @@ it('records a manual pageview only when the pathname changes', () => {
   }
 })
 
-it('counts pathname transitions, retaining arrival attribution and current event URLs', () => {
+it('counts pathname transitions, using the URL at debounce time and current event URLs', () => {
   const h = createHarness()
   try {
     window.history.pushState(null, '', '?q=one')
@@ -273,7 +270,7 @@ it('counts pathname transitions, retaining arrival attribution and current event
     h.runTimers()
     expect(h.eventsOfType('page_view').map((e) => page(e)?.['url'])).toEqual([
       'https://shop.example.com/pricing?utm_source=google',
-      'https://shop.example.com/bookmarks?utm_source=arrival',
+      'https://shop.example.com/bookmarks?utm_source=later&ref=x&gclid=y',
       'https://shop.example.com/pricing',
     ])
     expect(page(h.eventsOfType('custom_event')[0])?.['url']).toBe(
@@ -303,6 +300,29 @@ it('beacons a buffered goal after a hide and return, without sending an empty ba
     expect(h.sent).toHaveLength(count)
   } finally {
     delete (document as unknown as Record<string, unknown>)['visibilityState']
+    h.stop()
+  }
+})
+
+it('freezes the URL at 100 ms while waiting for the title and ignores a later replace', () => {
+  const timers = new Map<number, () => void>()
+  const h = createHarness({
+    schedule(task, ms) {
+      timers.set(ms, task)
+    },
+  })
+  try {
+    window.history.pushState(null, '', '/settings')
+    window.history.replaceState(null, '', '/settings/account')
+    timers.get(100)!()
+    window.history.replaceState(null, '', '/ignored')
+    document.title = 'Account'
+    timers.get(500)!()
+    expect(page(h.eventsOfType('page_view')[1])).toEqual({
+      url: 'https://shop.example.com/settings/account',
+      title: 'Account',
+    })
+  } finally {
     h.stop()
   }
 })

@@ -1,5 +1,5 @@
 /**
- * Bot filter, ruleset v3 (docs snapshot 05, G-005).
+ * Bot filter, ruleset v4 (docs snapshot 05, G-005).
  *
  * G-005 fixes the rule and leaves the signatures to engineering: known
  * bot/crawler/headless user-agent signatures, plus an empty or absent user
@@ -30,6 +30,8 @@ import { classifyCrawler } from './crawler-directory.ts'
 /**
  * Bumped by PR whenever what counts as a bot changes (G-005).
  *
+ * v4: reject short agents and scripted HTTP clients embedded in browser strings.
+ *
  * v3: distinguish TikTok and Douyin WebViews from Bytespider.
  *
  * v2: every crawler the crawler directory names is a bot (see
@@ -40,7 +42,7 @@ import { classifyCrawler } from './crawler-directory.ts'
  * v1 never saw them; a site forwarding user agents through server-side ingest
  * would have counted each as a visitor.
  */
-export const BOT_RULESET_VERSION = 3
+export const BOT_RULESET_VERSION = 4
 
 export type BotReason = 'missing_user_agent' | 'known_bot' | 'headless_browser'
 
@@ -128,14 +130,14 @@ export const BOT_SIGNATURES: readonly BotSignature[] = [
   signature('lighthouse', /chrome-lighthouse|\blighthouse\b/i, 'headless_browser'),
 
   // Scripted HTTP clients. A browser never identifies itself this way.
-  signature('curl', /^curl\/|\bcurl\/\d/i),
-  signature('wget', /^wget[/ ]|\bwget\/\d/i),
-  signature('python-http', /python-requests|python-urllib|aiohttp|httpx\//i),
-  signature('go-http', /go-http-client/i),
-  signature('java-http', /^java\/|okhttp|apache-httpclient|jakarta/i),
-  signature('node-http', /node-fetch|axios\/|got \(|undici/i),
+  signature('curl', /curl/i),
+  signature('wget', /wget/i),
+  signature('python-http', /python|aiohttp|httpx\//i),
+  signature('go-http', /go-http/i),
+  signature('java-http', /java\/|okhttp|apache-httpclient|jakarta/i),
+  signature('node-http', /node-fetch|axios|node\.js|got \(|undici/i),
   signature('perl-php-http', /libwww-perl|php-curl|guzzlehttp|symfony httpclient/i),
-  signature('api-client', /postmanruntime|insomnia|restsharp|httpie/i),
+  signature('api-client', /postman|insomnia|restsharp|httpie/i),
 
   // Generic tokens, last so a named crawler reports under its own name. `bot`
   // is matched only where a word boundary follows, and the NOT_A_BOT exception
@@ -173,7 +175,12 @@ const HUMAN: BotVerdict = {
  * many regular expressions is work a request should not be able to demand.
  */
 export function classifyUserAgent(userAgent: string | null | undefined): BotVerdict {
-  if (userAgent === null || userAgent === undefined || userAgent.trim() === '') {
+  if (
+    userAgent === null ||
+    userAgent === undefined ||
+    userAgent.trim().length < 5 ||
+    userAgent === 'undefined'
+  ) {
     return {
       bot: true,
       reason: 'missing_user_agent',
@@ -183,9 +190,9 @@ export function classifyUserAgent(userAgent: string | null | undefined): BotVerd
   }
 
   const value = userAgent.slice(0, 512)
-  if (NOT_A_BOT.test(value)) return HUMAN
 
   for (const candidate of BOT_SIGNATURES) {
+    if (candidate.name === 'generic-bot' && NOT_A_BOT.test(value)) continue
     if (candidate.pattern.test(value)) {
       return {
         bot: true,
