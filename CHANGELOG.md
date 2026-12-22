@@ -8,6 +8,31 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [0.25.0] - 2026-12-22
+
+**Upgrade notes for 0.25.0 (minor).** No migrations and no configuration. This
+is a minor because the tracker (`oa.js`) changed. `upgrade.sh`, Coolify and
+Dokploy need no manual steps. On manual deployments recreate `tracker-build`.
+Cached trackers can take an hour to update. If your site uses First-party
+cookie, add `data-visitor-id="cookie"` to its script tag. Tags without it keep
+working as before.
+
+### Added
+
+- `data-visitor-id="cookie"` on the script tag says that the site uses the
+  first-party cookie. A visitor with permission then has their ID from the
+  first event, and the first page view no longer waits for site settings.
+  Without it, a tab hidden early or a failed settings request records those
+  events under a separate one-day visitor. It is not permission by itself, and
+  the site setting still overrules it. Remove it if you switch a site back to
+  Cookieless.
+
+### Fixed
+
+- The DataFast loader in `SELF-HOSTING.md` sets the collector address. Copies
+  of the old example send events to the site's own address, so add
+  `script.dataset.collector` to them.
+
 ## [0.24.0] - 2026-12-22
 
 **Upgrade notes for 0.24.0 (minor).** No migrations and no configuration. This
