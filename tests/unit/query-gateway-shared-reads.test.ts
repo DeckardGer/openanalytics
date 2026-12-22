@@ -30,7 +30,7 @@ interface Held {
   readonly fail: (error: Error) => void
 }
 
-function harness() {
+function harness(env: Record<string, string> = {}) {
   /** Every read that reached ClickHouse, answered by hand. */
   const reads: Held[] = []
   const app = createApp({
@@ -42,6 +42,7 @@ function harness() {
         QUERY_SIGNING_PUBLIC_KEY: PUBLIC,
         QUERY_SIGNING_KEY_ID: 'k1',
         QUERY_GATEWAY_AUDIENCE: 'query-gateway',
+        ...env,
       }),
     ),
     reader: {
@@ -176,5 +177,23 @@ describe('identical reads in flight together', () => {
     await settle()
     reads[1]?.answer(5)
     expect((await retry).buckets).toBe(5)
+  })
+
+  it('leaves room at the door for other cards while they wait', async () => {
+    const { ask, reads, settle } = harness({ QUERY_MAX_CONCURRENCY: '2' })
+    const cards: Promise<{ status: number }>[] = []
+    // One at a time, as separate requests arrive: each waits without a slot.
+    for (let card = 0; card < 5; card += 1) {
+      cards.push(ask())
+      await settle()
+    }
+    const other = ask(SITE_B)
+    await settle()
+    expect(reads.map((read) => read.query.parameters['site_id'])).toEqual([SITE_A, SITE_B])
+
+    for (const read of reads) read.answer(1)
+    expect((await Promise.all([...cards, other])).map((answer) => answer.status)).toEqual(
+      Array(6).fill(200),
+    )
   })
 })

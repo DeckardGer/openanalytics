@@ -1,6 +1,6 @@
 import { createAuth, memoryAdapter } from '@openanalytics/auth'
 import { createHash, randomBytes } from 'node:crypto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * No grant without a consent screen, driven through the real handler.
@@ -133,6 +133,27 @@ describe('OAuth consent', () => {
     expect(location.startsWith(`${CONSENT}?consent_code=`)).toBe(true)
   })
 
+  it.each(['/api/auth/mcp/token', '/api/auth/oauth2/token'])(
+    'gives no token at %s for a code nobody approved',
+    async (tokenPath) => {
+      const cookie = cookiesOf(await signIn())
+      const authorize = await get(`/api/auth/oauth2/authorize?${query}`, cookie)
+      const code = new URL(authorize.headers.get('location') ?? '').searchParams.get('consent_code')
+
+      const res = await postForm(tokenPath, {
+        grant_type: 'authorization_code',
+        code: code ?? '',
+        client_id: 'dcr_client',
+        redirect_uri: REDIRECT,
+        code_verifier: verifier,
+      })
+
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ error: 'invalid_grant' })
+      expect(db['oauthAccessToken']).toEqual([])
+    },
+  )
+
   it('advertises the authorize endpoint that asks, in both discovery documents', async () => {
     for (const document of ['oauth-authorization-server', 'openid-configuration']) {
       const metadata = (await (await get(`/api/auth/.well-known/${document}`)).json()) as Row
@@ -173,5 +194,46 @@ describe('OAuth consent', () => {
       client_id: 'dcr_client',
     })
     expect(refreshed.status).toBe(200)
+  })
+
+  it('keeps a failed query’s values out of the console and in the caller’s hands', async () => {
+    const written: unknown[][] = []
+    const spies = (['log', 'info', 'warn', 'error'] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => void written.push(args)),
+    )
+    const lines: { level: string; message: string; err?: Error | undefined }[] = []
+    const failure = new Error('Failed query: select 1 where token = $1\nparams: the-session-token')
+    const working = memoryAdapter(db)
+    const failing = createAuth({
+      database: ((options: never) => ({
+        ...(working as (options: never) => object)(options),
+        findOne: () => Promise.reject(failure),
+        findMany: () => Promise.reject(failure),
+      })) as never,
+      secret: randomBytes(32).toString('base64url'),
+      baseURL: BASE,
+      productName: 'Acme Metrics',
+      trustedOrigins: [],
+      sendVerificationEmail: async () => {},
+      log: (level, message, err) => lines.push({ level, message, err }),
+    })
+
+    await expect(
+      failing.handler(
+        new Request(`${BASE}/api/auth/mcp/token`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'refresh_token',
+            refresh_token: 'a-refresh-token',
+            client_id: 'dcr_client',
+          }),
+        }),
+      ),
+    ).rejects.toBe(failure)
+
+    for (const spy of spies) spy.mockRestore()
+    expect(JSON.stringify(written)).not.toContain('the-session-token')
+    expect(JSON.stringify(lines)).not.toContain('the-session-token')
   })
 })

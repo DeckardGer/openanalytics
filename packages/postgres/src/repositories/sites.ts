@@ -706,11 +706,6 @@ export async function addMember(
 }
 
 /**
- * Removes a member. The database refuses to remove the last owner
- * (`OwnershipError('last_owner')`) or the billing owner
- * (`OwnershipError('billing_owner')`); a non-billing member is removed cleanly.
- */
-/**
  * Refuses an actor who is not an owner of the site.
  *
  * `team:manage` is an admin's too, so on its own it let an admin invite a second
@@ -730,6 +725,11 @@ export async function requireOwnerActor(
   }
 }
 
+/**
+ * Removes a member. The database refuses to remove the last owner
+ * (`OwnershipError('last_owner')`) or the billing owner
+ * (`OwnershipError('billing_owner')`); a non-billing member is removed cleanly.
+ */
 export async function removeMember(
   db: Database,
   input: { siteId: string; userId: string; actorUserId?: string },

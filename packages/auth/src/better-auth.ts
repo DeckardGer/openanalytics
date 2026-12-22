@@ -1,4 +1,5 @@
 import { betterAuth, type BetterAuthOptions } from 'better-auth'
+import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { memoryAdapter } from 'better-auth/adapters/memory'
 import { deviceAuthorization, magicLink, mcp, oidcProvider } from 'better-auth/plugins'
@@ -77,6 +78,14 @@ export interface BuildAuthOptionsDeps {
   /** Product display name from typed config, never a hard-coded brand (D-005). */
   readonly productName: string
   readonly trustedOrigins: readonly string[]
+  /**
+   * Where the library's own log lines go.
+   *
+   * Without it they go to `console`, unredacted, and a failed query there prints
+   * its values: the session token of whoever was asking, a refresh token, an
+   * address. The service's logger removes them.
+   */
+  readonly log?: (level: 'debug' | 'info' | 'warn' | 'error', message: string, err?: Error) => void
   readonly social?: {
     readonly google?: OAuthCredentials
     readonly github?: OAuthCredentials
@@ -414,6 +423,26 @@ export function buildAuthOptions(deps: BuildAuthOptionsDeps): BetterAuthOptions 
         await deps.sendVerificationEmail({ to: user.email, url, token })
       },
     },
+    ...(deps.log
+      ? {
+          logger: {
+            level: 'warn' as const,
+            log: (level, message, ...args: unknown[]) => {
+              const err = args.find((arg) => arg instanceof Error)
+              deps.log?.(level, message, err)
+            },
+          },
+        }
+      : {}),
+    onAPIError: {
+      // An unexpected failure goes to whoever called the handler, which logs it
+      // once and redacted. The library's own way is to print it and answer an
+      // empty 500. Its `APIError`s are answers, and are still sent as they are.
+      onError: (error) => {
+        if (!isAPIError(error)) throw error
+      },
+    },
+    hooks: { before: refuseUnapprovedCodes },
     session: {
       expiresIn: SESSION_MAX_AGE_SECONDS,
       updateAge: SESSION_UPDATE_AGE_SECONDS,
@@ -496,6 +525,38 @@ export function buildAuthOptions(deps: BuildAuthOptionsDeps): BetterAuthOptions 
     ],
   }
 }
+
+/** The endpoints that turn an authorization code into a token. */
+const TOKEN_PATHS = new Set(['/mcp/token', '/oauth2/token'])
+
+/**
+ * Refuses a code whose owner has not approved it yet.
+ *
+ * The library checks that nowhere: the code in the consent page's own URL
+ * already redeems, and only its secrecy stood between a client and a token.
+ * Approving replaces it with a new code, so no approved flow is affected.
+ */
+const refuseUnapprovedCodes = createAuthMiddleware(async (ctx) => {
+  if (!TOKEN_PATHS.has(ctx.path)) return
+  const body: unknown =
+    ctx.body instanceof FormData ? Object.fromEntries(ctx.body.entries()) : ctx.body
+  const code = (body as { code?: unknown } | undefined)?.code
+  if (typeof code !== 'string' || code === '') return
+  const stored = await ctx.context.internalAdapter.findVerificationValue(code)
+  if (!stored) return
+  let value: { requireConsent?: unknown } | null = null
+  try {
+    value = JSON.parse(stored.value) as { requireConsent?: unknown } | null
+  } catch {
+    // Not an authorization code. The endpoint refuses it on its own terms.
+  }
+  if (value?.requireConsent === true) {
+    throw new APIError('BAD_REQUEST', {
+      error: 'invalid_grant',
+      error_description: 'The authorization has not been approved',
+    })
+  }
+})
 
 export type Auth = ReturnType<typeof betterAuth>
 

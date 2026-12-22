@@ -25,7 +25,8 @@ Releases before 0.6.0 have their notes on the
   could use up the container's memory. The API accepts up to 2 MiB.
 - A failed database query no longer writes its values to the log. They could
   include sign-in links, OAuth tokens and email addresses. The log line now
-  names the database's error code instead.
+  names the database's error code instead. The login library's own messages go
+  to the same redacted log, as `auth_library`.
 
 - An admin can no longer invite someone as owner, resend such an invite, or
   remove an owner. Only an owner can. If your sites have admins, check for
@@ -39,8 +40,8 @@ Releases before 0.6.0 have their notes on the
 - A Postgres restart or a dropped connection no longer crashes the API, worker
   and collector. They log `postgres_connection_lost` and reconnect.
 - Events are no longer moved to the dead-letter stream because ClickHouse was
-  unreachable for more than a minute. The batch waits and is written when
-  ClickHouse is back.
+  down for more than a minute and refused connections. The batch waits and is
+  written when ClickHouse is back.
 - Two events about a second and a half apart, followed by silence, could stay
   unwritten until the next event arrived, and could hang a worker's shutdown.
 - One queued event older than a day no longer makes the tracker lose every

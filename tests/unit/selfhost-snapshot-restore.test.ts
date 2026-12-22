@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -23,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
  * not exist is created, empty, instead of being refused.
  */
 
-const script = fileURLToPath(new URL('../../infra/selfhost/snapshot.sh', import.meta.url))
+const infra = fileURLToPath(new URL('../../infra/selfhost/', import.meta.url))
 
 const DOCKER = `#!/bin/bash
 if [ "$1" = compose ]; then
@@ -61,8 +62,8 @@ describe('snapshot.sh', () => {
   let install: string
 
   const volume = (name: string): string => join(root, 'volumes', name)
-  const run = (args: string[], env: Record<string, string> = {}) =>
-    spawnSync('bash', [join(install, 'snapshot.sh'), ...args], {
+  const run = (args: string[], env: Record<string, string> = {}, name = 'snapshot.sh') =>
+    spawnSync('bash', [join(install, name), ...args], {
       encoding: 'utf8',
       env: { PATH: `${join(root, 'bin')}:${process.env['PATH'] ?? ''}`, OA_TEST: root, ...env },
     })
@@ -89,7 +90,10 @@ describe('snapshot.sh', () => {
     for (const directory of [join(install, 'env'), join(root, 'bin')]) {
       mkdirSync(directory, { recursive: true })
     }
-    copyFileSync(script, join(install, 'snapshot.sh'))
+    for (const name of ['snapshot.sh', 'rollback.sh']) {
+      copyFileSync(join(infra, name), join(install, name))
+      chmodSync(join(install, name), 0o755)
+    }
     writeFileSync(join(install, 'env/api.env'), 'DATABASE_URL=postgres://u:p@postgres:5432/d\n')
     writeFileSync(join(root, 'bin/docker'), DOCKER, { mode: 0o755 })
     for (const store of ['postgres', 'clickhouse']) {
@@ -130,8 +134,25 @@ describe('snapshot.sh', () => {
     const restored = run(['restore', '--from', `backups/${name}`, '--no-start'])
 
     expect(restored.status).not.toBe(0)
-    expect(restored.stderr).toContain('Nothing has been changed')
+    expect(restored.stderr).toContain('No data has been replaced')
     expect(stored()).toEqual(['after', 'after'])
     expect(composeCalls()).toBe('')
+  })
+
+  it('rolls back only once it knows the snapshot can be read', () => {
+    const name = snapshotThenChange(join(install, 'backups'))
+    const archive = join(install, 'backups', name, 'ch-data.tar.gz')
+    const whole = readFileSync(archive)
+    writeFileSync(archive, whole.subarray(0, 40))
+    const rollback = () => run(['--to', `backups/${name}`, '--yes'], {}, 'rollback.sh')
+
+    // Before the stack is stopped to save the current state.
+    expect(rollback().status).not.toBe(0)
+    expect(composeCalls()).toBe('')
+    expect(stored()).toEqual(['after', 'after'])
+
+    writeFileSync(archive, whole)
+    rollback()
+    expect(stored()).toEqual(['before', 'before'])
   })
 })

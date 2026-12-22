@@ -1,4 +1,4 @@
-import { abandoned } from './limits.ts'
+import { abandoned, type DoorSlot } from './limits.ts'
 
 /**
  * One execution for identical reads that are in flight together.
@@ -26,15 +26,20 @@ export class SharedReads<T> {
     key: string,
     signal: AbortSignal,
     read: () => Promise<T>,
+    /** Put down while waiting for another's read, as a queued read does. */
+    doorSlot?: DoorSlot,
   ): Promise<{ readonly value: T; readonly shared: boolean }> {
     for (;;) {
       const running = this.#running.get(key)
       if (running === undefined)
         return { value: await this.#start(key, signal, read), shared: false }
+      doorSlot?.leave()
       try {
         return { value: await unlessAborted(running, signal), shared: true }
       } catch (error) {
         if (signal.aborted || !(error instanceof StarterLeft)) throw error
+      } finally {
+        doorSlot?.rejoin()
       }
     }
   }

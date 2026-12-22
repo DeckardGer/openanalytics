@@ -68,7 +68,7 @@ if (env.DATABASE_URL && env.AUTH_SECRET) {
       }),
   })
   db = createDatabase(pool)
-  auth = createApiAuth({ env, db, metrics: serviceMetrics.metrics })
+  auth = createApiAuth({ env, db, logger, metrics: serviceMetrics.metrics })
   logger.info('auth_mounted', {})
 } else {
   logger.warn('auth_not_mounted', { reason: 'DATABASE_URL or AUTH_SECRET missing' })

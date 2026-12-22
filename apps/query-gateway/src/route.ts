@@ -182,7 +182,7 @@ export function createQueryRoute(deps: QueryRouteDeps): Hono<{ Variables: DoorVa
     let truncated: boolean
     let shared: boolean
     try {
-      const answer = await sharedReads.run(readKey, caller, read)
+      const answer = await sharedReads.run(readKey, caller, read, c.get('doorSlot'))
       ;({ rows, truncated } = answer.value)
       shared = answer.shared
     } catch (error) {

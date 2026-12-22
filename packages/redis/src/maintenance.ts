@@ -128,12 +128,17 @@ export function createQueueMaintenance(options: QueueMaintenanceOptions): QueueM
     },
 
     async trimAcked({ before }): Promise<{ trimmed: number; minId: string }> {
-      const summary = parsePendingSummary(await client.call('XPENDING', streamKey, groupName))
       // Unfinished is pending *or* never read. An entry no worker has taken yet
-      // is in nobody's pending list, and trimming by age alone deleted it. Ids
-      // are delivered in order, so anything pending is older than anything
-      // undelivered.
-      const minId = safeTrimMinId(minIdFor(before), summary.minId ?? (await oldestUndeliveredId()))
+      // is in nobody's pending list, and trimming by age alone deleted it.
+      //
+      // The undelivered cursor is read FIRST. A worker reads between these two
+      // commands, and in the other order entries it took in that gap were in
+      // neither answer, so their payloads were trimmed before they were stored.
+      // This way they are undelivered in one or pending in the other.
+      const undelivered = await oldestUndeliveredId()
+      const summary = parsePendingSummary(await client.call('XPENDING', streamKey, groupName))
+      // Ids are delivered in order, so anything pending is older.
+      const minId = safeTrimMinId(minIdFor(before), summary.minId ?? undelivered)
 
       // MINID rather than MAXLEN: retention here is an age, and a length cap
       // would discard by volume — so a traffic spike would silently shorten the

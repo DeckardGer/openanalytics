@@ -178,6 +178,11 @@ if [ "$ASSUME_YES" -eq 0 ]; then
 	[ "$answer" = "$(basename "$FROM")" ] || die "that did not match — nothing was changed"
 fi
 
+# --- the snapshot, while the stack is still up -------------------------------
+# Saving the current state stops the stack, so a snapshot that cannot be restored
+# has to be found out before that and not after.
+./snapshot.sh verify --from "$FROM"
+
 # --- the current state, before it is gone ------------------------------------
 if [ "$PRE_BACKUP" -eq 1 ]; then
 	echo "rollback: snapshotting the current state first, so this is reversible too"

@@ -175,6 +175,37 @@ describe('trimAcked', () => {
   })
 })
 
+describe('trimAcked against a worker that is reading', () => {
+  it('keeps entries delivered between its two questions', async () => {
+    // The worker takes the backlog after the trimmer's first command, whichever
+    // that is: before it the entry is unread, after it the entry is pending.
+    const entry = `${NOW.getTime() - 8_000}-0`
+    let asked = 0
+    const trims: string[] = []
+    const client = {
+      call: (...args: unknown[]) => {
+        const [command] = args.map(String)
+        const delivered = asked > 0
+        if (command === 'XTRIM') trims.push(String(args[3]))
+        if (command === 'XPENDING') {
+          asked += 1
+          return Promise.resolve(pendingReply(delivered ? entry : null))
+        }
+        if (command === 'XINFO') return Promise.resolve(groupsReply(delivered ? entry : '0-0'))
+        if (command === 'XRANGE') {
+          asked += 1
+          return Promise.resolve(delivered ? [] : [[entry, ['payload', '{}']]])
+        }
+        return Promise.resolve(1)
+      },
+    } as unknown as ClientStub
+
+    await createQueueMaintenance({ client }).trimAcked({ before: new Date(NOW.getTime() - 1_000) })
+
+    expect(trims).toEqual([entry])
+  })
+})
+
 describe('ensureGroup on a full instance', () => {
   const consumerOn = (groups: unknown) =>
     createEventStreamConsumer({

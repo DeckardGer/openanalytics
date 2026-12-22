@@ -59,7 +59,13 @@ const firstEventFill = createFirstEventFill()
 
 export type BatchOutcome =
   | { readonly kind: 'completed'; readonly rows: number; readonly billable: number }
-  | { readonly kind: 'retry'; readonly errorCode: string; readonly ambiguous: boolean }
+  | {
+      readonly kind: 'retry'
+      readonly errorCode: string
+      readonly ambiguous: boolean
+      /** Nothing answered, so the next batch would fail the same way. */
+      readonly unreachable: boolean
+    }
   | { readonly kind: 'dead_lettered'; readonly errorCode: string }
 
 interface LoadedBatch {
@@ -462,5 +468,5 @@ async function handleFailure(
     countsAsAttempt: !unreachable,
   })
   deps.metrics.increment(WORKER_METRICS.batchRetried, { ambiguous: String(ambiguous) })
-  return { kind: 'retry', errorCode, ambiguous }
+  return { kind: 'retry', errorCode, ambiguous, unreachable }
 }

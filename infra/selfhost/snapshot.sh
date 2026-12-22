@@ -97,6 +97,7 @@ usage() {
 	cat >&2 <<'USAGE'
 usage: ./snapshot.sh create  [--label <name>] [--keep <n>] [--start | --no-start]
        ./snapshot.sh restore --from <dir> [--start | --no-start]
+       ./snapshot.sh verify  --from <dir>
        ./snapshot.sh list
 
   create   stop the stack, archive both data volumes and the configuration,
@@ -110,6 +111,9 @@ usage: ./snapshot.sh create  [--label <name>] [--keep <n>] [--start | --no-start
            Everything written since the snapshot is gone. This does not touch
            env/*.env — ./rollback.sh handles configuration, because whether the
            old configuration is wanted depends on why you are going back.
+
+  verify   read a snapshot's archives to the end, without stopping or changing
+           anything. ./rollback.sh does this before it takes the stack down.
 
   list     what is in backups/, oldest first, with sizes.
 USAGE
@@ -209,7 +213,7 @@ verify_archive() {
 	local in_dir="$1" name="$2"
 	docker run --rm -v "$in_dir:/in:ro" "$HELPER_IMAGE" \
 		sh -c 'tar tzf "/in/'"$name"'" >/dev/null' ||
-		die "$in_dir/$name cannot be read. Nothing has been changed."
+		die "$in_dir/$name cannot be read. No data has been replaced."
 }
 
 restore_volume() {
@@ -427,6 +431,17 @@ do_restore() {
 	echo "snapshot: restored from $from"
 }
 
+# --- verify -----------------------------------------------------------------
+do_verify() {
+	[ "${1:-}" = --from ] && [ -n "${2:-}" ] || die "verify needs --from <snapshot directory>"
+	local from="$2" from_dir
+	[ -f "$from/manifest" ] || die "$from is not a snapshot (no manifest)"
+	from_dir="$(absolute "$from")"
+	[ "$(manifest_value "$from" postgres)" = external ] || verify_archive "$from_dir" pg-data.tar.gz
+	verify_archive "$from_dir" ch-data.tar.gz
+	echo "snapshot: every archive in $from reads to its end"
+}
+
 # --- list -------------------------------------------------------------------
 do_list() {
 	[ -d "$BACKUP_ROOT" ] || die "no $BACKUP_ROOT directory yet"
@@ -516,6 +531,7 @@ shift
 case "$subcommand" in
 create) do_create "$@" ;;
 restore) do_restore "$@" ;;
+verify) do_verify "$@" ;;
 list) do_list "$@" ;;
 -h | --help) usage ;;
 *) die "unknown subcommand '$subcommand'" ;;

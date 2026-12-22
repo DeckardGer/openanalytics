@@ -10,7 +10,7 @@ import {
   buildMagicLinkEmailPayload,
   buildVerificationEmailPayload,
 } from '@openanalytics/integrations'
-import type { Metrics } from '@openanalytics/observability'
+import type { Logger, Metrics } from '@openanalytics/observability'
 import { enqueueOutbox, type Database } from '@openanalytics/postgres'
 import { API_METRICS } from './metrics.ts'
 import { parseTrustedOrigins } from './http/cors.ts'
@@ -28,6 +28,8 @@ import { parseTrustedOrigins } from './http/cors.ts'
 export interface ApiAuthDeps {
   readonly env: ServiceEnv<'api'>
   readonly db: Database
+  /** Takes the auth library's own log lines, so they are redacted like ours. */
+  readonly logger?: Logger | undefined
   /**
    * The G-006 sink, for the enqueue counters below. Optional so a test that only
    * needs an auth instance need not build one.
@@ -142,7 +144,7 @@ export function createAuthEmailSenders(deps: {
 }
 
 export function createApiAuth(deps: ApiAuthDeps): Auth {
-  const { env, db, metrics } = deps
+  const { env, db, logger, metrics } = deps
 
   const secret = env.AUTH_SECRET
   if (!secret) {
@@ -163,6 +165,12 @@ export function createApiAuth(deps: ApiAuthDeps): Auth {
     ...(env.AUTH_BASE_URL === undefined ? {} : { baseURL: env.AUTH_BASE_URL }),
     productName,
     trustedOrigins,
+    ...(logger
+      ? {
+          log: (level, message, err) =>
+            logger[level]('auth_library', { detail: message, ...(err ? { err } : {}) }),
+        }
+      : {}),
     // Only ever set to `none` for the pre-launch localhost-testing window; the
     // rationale and the restore step live with the variable in
     // `packages/domain/src/env.ts` and in `docs/dev/localhost-live-testing.md`.

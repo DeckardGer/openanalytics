@@ -91,7 +91,11 @@ export async function processMessages(
     }
 
     deps.metrics.increment(WORKER_METRICS.manifestContinued)
-    outcomes.push(await runManifest(deps, plan.manifest))
+    const outcome = await runManifest(deps, plan.manifest)
+    outcomes.push(outcome)
+    // One refused connection answers for every batch behind it. What is left is
+    // still pending in the queue and is picked up again once the store is back.
+    if (isUnreachable(outcome)) return outcomes
 
     const remaining = new Set(plan.remaining)
     const next = pending.filter((message) => remaining.has(message.id))
@@ -121,11 +125,16 @@ export async function recoverManifests(deps: IngestDeps, limit: number): Promise
     if (!claimed) continue
 
     deps.metrics.increment(WORKER_METRICS.manifestRecovered, { state: manifest.state })
-    outcomes.push(await runManifest(deps, manifest))
+    const outcome = await runManifest(deps, manifest)
+    outcomes.push(outcome)
+    if (isUnreachable(outcome)) break
   }
 
   return outcomes
 }
+
+const isUnreachable = (outcome: BatchOutcome): boolean =>
+  outcome.kind === 'retry' && outcome.unreachable
 
 /**
  * Floor between two heartbeat writes (ADR-0025).

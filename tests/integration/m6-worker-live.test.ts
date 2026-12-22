@@ -954,6 +954,13 @@ describeIfLive('M6 batch worker against live stores', () => {
       ])
       await recoverManifests(down, 10)
     }
+
+    // With more waiting, a pass stops at the first refusal: every other batch
+    // would be refused the same way.
+    await enqueue([envelope({ site_id: siteId })])
+    await processMessages(down, await readAll())
+    await pool.query(`UPDATE ingest_batches SET next_attempt_at = NULL WHERE state != 'completed'`)
+    expect(await recoverManifests(down, 10)).toHaveLength(1)
     await down.clickhouse.close()
 
     const waiting = await getManifest(db, batchId)
@@ -962,15 +969,13 @@ describeIfLive('M6 batch worker against live stores', () => {
     expect(waiting?.lastErrorCode).toBe('ECONNREFUSED')
     expect(waiting?.nextAttemptAt?.getTime()).toBeGreaterThan(Date.now())
     expect(await redis.xlen(dlqKey)).toBe(deadLettersBefore)
-    expect(await pendingCount()).toBe(1)
+    expect(await pendingCount()).toBe(2)
 
     // Back up: the ordinary recovery pass writes it, once.
-    await pool.query(`UPDATE ingest_batches SET next_attempt_at = NULL WHERE batch_id = $1`, [
-      batchId,
-    ])
+    await pool.query(`UPDATE ingest_batches SET next_attempt_at = NULL WHERE state != 'completed'`)
     await recoverManifests(deps, 10)
-    expect(await rawCount(siteId)).toBe(1)
-    expect(await usageTotal(siteId)).toBe(1)
+    expect(await rawCount(siteId)).toBe(2)
+    expect(await usageTotal(siteId)).toBe(2)
     expect(await pendingCount()).toBe(0)
   })
 
