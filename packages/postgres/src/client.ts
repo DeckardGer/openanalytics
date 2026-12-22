@@ -15,8 +15,33 @@ import * as schema from './schema/index.ts'
 
 export type Schema = typeof schema
 
-export function createPool(connectionString: string): Pool {
-  return new Pool({ connectionString })
+export interface PoolOptions {
+  /** Told about a connection that failed while nothing was querying on it. */
+  readonly onError?: (error: Error) => void
+}
+
+/**
+ * A pool that survives losing its connections.
+ *
+ * The listeners are not optional, for the reason `createQueueClient` gives: an
+ * `error` event nobody listens for throws, and every service holds idle
+ * connections, so a Postgres restart would end the api, the collector and the
+ * worker with it. `pg` has already dropped the connection by then and the next
+ * query opens a new one. A query in flight still rejects to its own caller.
+ *
+ * Two of them, because the pool detaches its own listener while a client is
+ * checked out: a connection lost inside a transaction but between two
+ * statements emits on the client alone.
+ */
+export function createPool(connectionString: string, options: PoolOptions = {}): Pool {
+  const pool = new Pool({ connectionString })
+  const report = (error: Error): void => options.onError?.(error)
+  pool.on('error', report)
+  // `connect` fires once per connection, when it is opened rather than checked out.
+  pool.on('connect', (client) => {
+    client.on('error', () => undefined)
+  })
+  return pool
 }
 
 export function createDatabase(pool: Pool) {

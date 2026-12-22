@@ -44,7 +44,17 @@ const metrics = serviceMetrics.metrics
  * not mounted, which surfaces as a 404 an operator notices, rather than as a 202
  * for events nobody stored (docs snapshot 01 §4.3).
  */
-const pool = env.DATABASE_URL === undefined ? null : createPool(env.DATABASE_URL)
+const pool =
+  env.DATABASE_URL === undefined
+    ? null
+    : createPool(env.DATABASE_URL, {
+        onError: (error) =>
+          logger.warn('postgres_connection_lost', {
+            code: 'SERVICE_UNAVAILABLE',
+            retryable: true,
+            err: error,
+          }),
+      })
 const db = pool === null ? null : createDatabase(pool)
 
 const realtimeClient =

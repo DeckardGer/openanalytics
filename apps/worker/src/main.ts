@@ -91,7 +91,14 @@ export function onShutdown(hook: () => Promise<void>): void {
 // Email delivery drains the outbox (docs snapshot 02 §5). It needs a database;
 // without one the worker still runs its other jobs and serves health.
 if (env.DATABASE_URL) {
-  const pool = createPool(env.DATABASE_URL)
+  const pool = createPool(env.DATABASE_URL, {
+    onError: (error) =>
+      logger.warn('postgres_connection_lost', {
+        code: 'SERVICE_UNAVAILABLE',
+        retryable: true,
+        err: error,
+      }),
+  })
   const db = createDatabase(pool)
   const drain = startEmailDrain({ env, logger, db })
 

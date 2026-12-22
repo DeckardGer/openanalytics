@@ -24,6 +24,35 @@ describe('log redaction', () => {
     expect((nested['deeper'] as Record<string, unknown>)['email']).toBe(REDACTED)
   })
 
+  it('drops the bound values a failed query prints, and names the driver’s code', () => {
+    // What Drizzle throws. The values are the row: here an OAuth token, an
+    // invited address and a mail body, none of which has a shape to match on.
+    const values = [
+      'kdjyxuycfXFiQFGYFBwTpftHyIlBgsMb',
+      'person@example.test',
+      'line\n    at oa_inv_x',
+    ]
+    const cause = Object.assign(new Error('Key (email)=(person@example.test) already exists.'), {
+      code: '23505',
+    })
+    const error = new Error(
+      `Failed query: insert into "invites" values ($1, $2, $3)\nparams: ${values.join(',')}`,
+      { cause },
+    )
+
+    const result = redact(error) as Record<string, unknown>
+    const written = JSON.stringify([result, redact({ detail: error.message })])
+
+    for (const secret of ['kdjyxuyc', 'person@example.test', 'oa_inv_x']) {
+      expect(written).not.toContain(secret)
+    }
+    expect(result['message']).toBe(
+      `Failed query: insert into "invites" values ($1, $2, $3)\nparams: ${REDACTED}`,
+    )
+    expect(result['stack']).toContain('redaction.test.ts')
+    expect(result['cause']).toEqual({ name: 'Error', code: '23505' })
+  })
+
   it('drops arbitrary event properties wholesale', () => {
     // The collector accepts customer-defined properties; their contents are
     // unknowable, so the whole object is dropped rather than sampled.

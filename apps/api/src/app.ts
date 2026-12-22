@@ -22,7 +22,7 @@ import type {
   OpenAiChatClient,
 } from '@openanalytics/integrations'
 import type { Logger, Metrics, ServiceMetadata } from '@openanalytics/observability'
-import { createServiceApp } from '@openanalytics/observability/hono'
+import { createServiceApp, limitRequestBody } from '@openanalytics/observability/hono'
 import {
   getSiteReportingTimezone,
   markUserEmailVerified,
@@ -359,6 +359,15 @@ function authIssuer(auth: Auth | undefined, apiOrigin: string): string {
   return typeof options?.baseURL === 'string' ? options.baseURL : apiOrigin
 }
 
+/**
+ * The most any request to this service may carry.
+ *
+ * Above the largest limit a route sets for itself (1 MiB, the revenue webhook
+ * and the assistant's configurable maximum), so each keeps its own answer.
+ * Import archives go straight to object storage and never pass through here.
+ */
+const MAX_REQUEST_BODY_BYTES = 2 * 1_048_576
+
 export function createApp(deps: AppDeps) {
   /**
    * The api's own public origin.
@@ -398,6 +407,10 @@ export function createApp(deps: AppDeps) {
     logger: deps.logger,
     ...(deps.metrics ? { metrics: deps.metrics } : {}),
   })
+
+  // Before every route, because most of them read a body before they know who
+  // is asking: client registration, sign-in and the webhooks are anonymous.
+  app.use('*', limitRequestBody(MAX_REQUEST_BODY_BYTES))
 
   if (deps.auth) {
     const auth = deps.auth

@@ -59,7 +59,14 @@ let pool: Pool | undefined
 let auth: Auth | undefined
 let db: Database | undefined
 if (env.DATABASE_URL && env.AUTH_SECRET) {
-  pool = createPool(env.DATABASE_URL)
+  pool = createPool(env.DATABASE_URL, {
+    onError: (error) =>
+      logger.warn('postgres_connection_lost', {
+        code: 'SERVICE_UNAVAILABLE',
+        retryable: true,
+        err: error,
+      }),
+  })
   db = createDatabase(pool)
   auth = createApiAuth({ env, db, metrics: serviceMetrics.metrics })
   logger.info('auth_mounted', {})

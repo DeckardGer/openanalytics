@@ -2,3 +2,4 @@ export { requestContextMiddleware, type RequestContextVariables } from './reques
 export { errorEnvelopeHandler, notFoundHandler } from './errors.ts'
 export { createHealthRoute, type HealthCheck } from './health.ts'
 export { createServiceApp, type ServiceAppOptions } from './app.ts'
+export { limitRequestBody, readBoundedBody } from './bounded-body.ts'

@@ -82,9 +82,19 @@ const SECRET_VALUE_PATTERNS: readonly (readonly [RegExp, string])[] = [
   [/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]+/g, REDACTED],
 ]
 
+/**
+ * The bound values a Drizzle query error prints after its statement.
+ *
+ * `Failed query: … \nparams: a,b,c`, and they are the row itself: a session or
+ * OAuth token, an invited address, an email body with a sign-in link in it. No
+ * pattern can recognise all of those, so everything after the marker goes. The
+ * statement stays, since it holds placeholders and says which query failed.
+ */
+const QUERY_PARAMS = /(\bFailed query: [\s\S]*?\nparams: )[\s\S]*/
+
 /** Replaces credential-shaped substrings in free-form text. */
 export function scrubSecrets(value: string): string {
-  let out = value
+  let out = value.replace(QUERY_PARAMS, `$1${REDACTED}`)
   for (const [pattern, replacement] of SECRET_VALUE_PATTERNS) {
     out = out.replace(pattern, replacement)
   }
@@ -113,6 +123,37 @@ function safeString(value: string): string {
 }
 
 /**
+ * An error's stack, whose first lines repeat its message.
+ *
+ * The message is scrubbed before it is put back rather than scrubbing the whole
+ * stack, because a query error's values are cut to the end of the text and the
+ * frames come after them.
+ */
+function safeStack(error: Error): string | undefined {
+  const { stack, message } = error
+  if (!stack) return undefined
+  const at = message === '' ? -1 : stack.indexOf(message)
+  if (at === -1) return safeString(stack)
+  return truncate(
+    scrubSecrets(stack.slice(0, at) + message) + scrubSecrets(stack.slice(at + message.length)),
+  )
+}
+
+/**
+ * What kind of failure is underneath: the class and the driver's code (`57P01`,
+ * `ECONNREFUSED`). Never its message, which can quote a value of the row.
+ */
+function causeOf(error: Error): { name: string; code?: string } | undefined {
+  const { cause } = error
+  if (!(cause instanceof Error)) return undefined
+  const { code } = cause as { code?: unknown }
+  return {
+    name: cause.name,
+    ...(typeof code === 'string' && /^\w{2,40}$/.test(code) ? { code } : {}),
+  }
+}
+
+/**
  * Returns a structurally similar value with sensitive keys removed, deep
  * structures collapsed and long strings truncated. Never throws: a logger that
  * throws while formatting turns an observable error into an invisible one.
@@ -127,10 +168,12 @@ export function redact(value: unknown, depth = 0): unknown {
 
   if (value instanceof Date) return value.toISOString()
   if (value instanceof Error) {
+    const cause = causeOf(value)
     return {
       name: value.name,
       message: safeString(value.message),
-      stack: value.stack ? safeString(value.stack) : undefined,
+      stack: safeStack(value),
+      ...(cause ? { cause } : {}),
     }
   }
 

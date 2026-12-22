@@ -1,19 +1,23 @@
 import { gunzipSync, inflateSync } from 'node:zlib'
 import { ApiError, EVENT_LIMITS, SUPPORTED_CONTENT_ENCODINGS } from '@openanalytics/contracts'
+import { readBoundedBody } from '@openanalytics/observability/hono'
 import type { Context } from 'hono'
 
 /**
  * Reading an ingest request body (ADR-0008; docs snapshot 02 §7.1 items 1–2).
  *
  * The first thing the collector does, and the first place a hostile client can
- * make it do unbounded work. Three rules, in this order:
+ * make it do unbounded work. Four rules, in this order:
  *
- * 1. **The compressed body is checked before it is inflated.** A 64 KiB payload
+ * 1. **No more than the wire limit is ever read.** The key lookup and the rate
+ *    limiter both need the body, so an anonymous caller gets this far; reading
+ *    everything it sends and then measuring would let one upload exhaust memory.
+ * 2. **The compressed body is checked before it is inflated.** A 64 KiB payload
  *    of zeroes expands to gigabytes; checking only the decoded size would mean
  *    allocating those gigabytes to discover the request was too large.
- * 2. **The decoded body is checked after inflation, against its own limit.** The
+ * 3. **The decoded body is checked after inflation, against its own limit.** The
  *    contract's real cost is what a payload expands to, not what it arrived as.
- * 3. **Nothing is parsed until both hold.** `JSON.parse` on an attacker-sized
+ * 4. **Nothing is parsed until all three hold.** `JSON.parse` on an attacker-sized
  *    string is the same unbounded work by another route.
  *
  * Both content types carry the same JSON. `sendBeacon` cannot set a content type
@@ -74,24 +78,24 @@ export interface ReadBodyResult {
  */
 export async function readIngestBody(c: Context): Promise<ReadBodyResult> {
   const encoding = normalizeEncoding(c.req.header('content-encoding'))
-  const raw = Buffer.from(await c.req.arrayBuffer())
-
-  if (raw.byteLength === 0) {
-    throw new ApiError('VALIDATION_FAILED', 'The request body is empty.', {
-      details: { reason: 'empty_body' },
-    })
-  }
-
   // Checked before inflation: a compressed payload's cost on the wire is its own
   // limit, and a bomb must be refused without being expanded first.
   const wireLimit =
     encoding === 'identity' ? EVENT_LIMITS.maxBatchBytes : EVENT_LIMITS.maxCompressedBytes
-  if (raw.byteLength > wireLimit) {
+  const body = await readBoundedBody(c.req.raw, wireLimit)
+  if (body === null) {
     throw new ApiError('PAYLOAD_TOO_LARGE', 'The request body is too large.', {
       details: {
         reason: encoding === 'identity' ? 'body_too_large' : 'compressed_body_too_large',
         limit: wireLimit,
       },
+    })
+  }
+  const raw = Buffer.from(body.buffer)
+
+  if (raw.byteLength === 0) {
+    throw new ApiError('VALIDATION_FAILED', 'The request body is empty.', {
+      details: { reason: 'empty_body' },
     })
   }
 

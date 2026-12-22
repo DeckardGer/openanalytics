@@ -1,6 +1,6 @@
 import type { KeyObject } from 'node:crypto'
 import { ApiError } from '@openanalytics/contracts'
-import type { RequestContextVariables } from '@openanalytics/observability/hono'
+import { readBoundedBody, type RequestContextVariables } from '@openanalytics/observability/hono'
 import type { MiddlewareHandler } from 'hono'
 import type { NonceStore } from './nonce-store.ts'
 import {
@@ -232,25 +232,15 @@ export function boundedBody(
   options: BodyLimitOptions,
 ): MiddlewareHandler<{ Variables: SignedRequestVariables }> {
   return async (c, next) => {
-    const declared = c.req.header('content-length')
-    if (declared !== undefined && Number(declared) > options.maxBytes) {
+    const body = await readBoundedBody(c.req.raw, options.maxBytes)
+    if (body === null) {
       throw new ApiError('VALIDATION_FAILED', 'Request body is too large', {
         status: 413,
         details: { limit_bytes: options.maxBytes },
       })
     }
 
-    const rawBody = await c.req.text()
-    // Content-Length is advisory — chunked encoding omits it entirely — so the
-    // real length is what the limit is enforced against.
-    if (Buffer.byteLength(rawBody, 'utf8') > options.maxBytes) {
-      throw new ApiError('VALIDATION_FAILED', 'Request body is too large', {
-        status: 413,
-        details: { limit_bytes: options.maxBytes },
-      })
-    }
-
-    c.set('rawBody', rawBody)
+    c.set('rawBody', new TextDecoder().decode(body))
     await next()
   }
 }
