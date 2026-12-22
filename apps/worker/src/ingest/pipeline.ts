@@ -407,7 +407,14 @@ async function handleFailure(
 ): Promise<BatchOutcome> {
   const ambiguous = error instanceof ClickHouseInsertError ? error.ambiguous : true
   const errorCode = error instanceof ClickHouseInsertError ? error.code : 'unknown'
-  const attempts = manifest.attempts + 1
+
+  // ClickHouse being down is not the batch's fault, and giving up on it would
+  // turn a minute's restart into events missing from every report until someone
+  // replays the dead-letter stream by hand. The payloads are still pending in
+  // the queue, which trimming never passes, so waiting costs nothing but time.
+  const unreachable = error instanceof ClickHouseInsertError && error.unreachable
+  const attempts = manifest.attempts + (unreachable ? 0 : 1)
+  const exhausted = !unreachable && attempts >= deps.policy.WORKER_BATCH_MAX_ATTEMPTS
 
   deps.logger.error('ingest_batch_failed', {
     batch_id: manifest.batchId,
@@ -415,10 +422,10 @@ async function handleFailure(
     error_code: errorCode,
     ambiguous,
     err: error,
-    retryable: attempts < deps.policy.WORKER_BATCH_MAX_ATTEMPTS,
+    retryable: !exhausted,
   })
 
-  if (attempts >= deps.policy.WORKER_BATCH_MAX_ATTEMPTS) {
+  if (exhausted) {
     const { messages } = await deps.consumer.fetchByIds(
       manifest.items.map((item) => item.messageId),
     )
@@ -439,8 +446,20 @@ async function handleFailure(
   await markAttemptFailed(deps.db, {
     batchId: manifest.batchId,
     errorCode,
-    retryDelayMs: retryDelayMs(attempts, deps.policy),
+    // With no attempt to count, the wait grows with how long the batch has
+    // already waited: a short restart is caught quickly, a long one is not
+    // hammered.
+    retryDelayMs: unreachable
+      ? Math.min(
+          deps.policy.WORKER_RETRY_MAX_MS,
+          Math.max(
+            deps.policy.WORKER_RETRY_BASE_MS,
+            deps.now().getTime() - manifest.createdAt.getTime(),
+          ),
+        )
+      : retryDelayMs(attempts, deps.policy),
     ambiguous,
+    countsAsAttempt: !unreachable,
   })
   deps.metrics.increment(WORKER_METRICS.batchRetried, { ambiguous: String(ambiguous) })
   return { kind: 'retry', errorCode, ambiguous }

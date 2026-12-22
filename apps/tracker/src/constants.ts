@@ -37,8 +37,11 @@ export const MAX_BATCH_BYTES = 262_144
  * Retry horizon. Docs snapshot 02 §7.3: the offline queue is bounded and TTL'd,
  * and it never outlives the server's 24h acceptance boundary — an event the
  * collector would reject is dropped here rather than retried forever.
+ *
+ * A few minutes short of the 24 hours, for the time the request spends on the
+ * way: one event over the line costs every other event in its batch.
  */
-export const RETRY_TTL_MS = 86_400_000
+export const RETRY_TTL_MS = 86_000_000
 
 /** Hard cap on stored events, so a long offline period cannot fill storage. */
 export const RETRY_MAX_EVENTS = 200

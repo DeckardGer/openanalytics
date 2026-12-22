@@ -115,8 +115,6 @@ export function createSessionTracker(storage: SafeStorage, newId: () => string) 
 const QUEUE_KEY = 'oa.retry'
 
 interface QueuedEvent {
-  /** When the event was first queued, for the TTL. */
-  q: number
   e: TrackerEvent
 }
 
@@ -126,7 +124,8 @@ interface QueuedEvent {
  * Two rules the legacy tracker did not have: the queue never grows without
  * bound, and it never outlives the server's 24h acceptance boundary. An event
  * the collector would reject as too old is dropped here instead of being
- * retried until it is.
+ * retried until it is. Its age is its own `occurred_at`, which is what the
+ * collector measures: the time it was queued restarts at every failed send.
  */
 export function createRetryQueue(storage: SafeStorage) {
   const read = (): QueuedEvent[] => {
@@ -149,15 +148,12 @@ export function createRetryQueue(storage: SafeStorage) {
   }
 
   const live = (entries: readonly QueuedEvent[], now: number): QueuedEvent[] =>
-    entries.filter(
-      (entry) =>
-        typeof entry?.q === 'number' && now - entry.q < RETRY_TTL_MS && entry.e !== undefined,
-    )
+    entries.filter((entry) => now - Date.parse(entry?.e?.occurred_at) < RETRY_TTL_MS)
 
   return {
     /** Queue events for a later attempt, newest last, oldest dropped first. */
     push(events: readonly TrackerEvent[], now: number): void {
-      const pending = live(read(), now).concat(events.map((event) => ({ q: now, e: event })))
+      const pending = live(read(), now).concat(events.map((e) => ({ e })))
       write(pending.slice(-RETRY_MAX_EVENTS))
     },
 

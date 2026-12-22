@@ -47,6 +47,7 @@ export interface Manifest {
   readonly claimedBy: string | null
   readonly leaseExpiresAt: Date | null
   readonly nextAttemptAt: Date | null
+  readonly createdAt: Date
   /** Ordered by `position`. This ordering is the insert's row order. */
   readonly items: readonly ManifestItem[]
 }
@@ -87,6 +88,7 @@ async function loadManifest(db: Executor, batchId: string): Promise<Manifest | n
     claimedBy: batch.claimedBy,
     leaseExpiresAt: batch.leaseExpiresAt,
     nextAttemptAt: batch.nextAttemptAt,
+    createdAt: batch.createdAt,
     items: items.map((item) => ({
       position: item.position,
       messageId: item.messageId,
@@ -373,7 +375,14 @@ export async function markCompleted(db: Database, batchId: string): Promise<void
  */
 export async function markAttemptFailed(
   db: Database,
-  input: { batchId: string; errorCode: string; retryDelayMs: number; ambiguous: boolean },
+  input: {
+    batchId: string
+    errorCode: string
+    retryDelayMs: number
+    ambiguous: boolean
+    /** False for an outage, which is not evidence against the batch. */
+    countsAsAttempt: boolean
+  },
 ): Promise<void> {
   await transition(db, {
     batchId: input.batchId,
@@ -384,7 +393,7 @@ export async function markAttemptFailed(
       // insert is issued — an unreachable payload, a fence transaction that
       // deadlocked — still moves the batch toward the dead-letter decision
       // instead of retrying forever without ever incrementing anything.
-      attempts: sql`${ingestBatches.attempts} + 1`,
+      ...(input.countsAsAttempt ? { attempts: sql`${ingestBatches.attempts} + 1` } : {}),
       lastErrorCode: input.errorCode,
       nextAttemptAt: new Date(Date.now() + input.retryDelayMs),
       claimedBy: null,

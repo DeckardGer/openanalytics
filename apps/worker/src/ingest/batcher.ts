@@ -58,10 +58,14 @@ export class OpenBatch {
    * An empty batch may block for the full interval; a batch already holding
    * events may not, or a quiet moment after the first event would push the flush
    * past the SLO the section sets.
+   *
+   * Never 0: `BLOCK 0` tells Valkey to wait forever. A deadline reached between
+   * two reads used to produce it, and the batch then sat unwritten until the
+   * next event on the whole install, with `stop()` hung behind the read.
    */
   blockMsBudget(): number {
     if (this.#firstAt === null) return this.#policy.WORKER_BATCH_MAX_FLUSH_MS
-    return Math.max(0, this.#policy.WORKER_BATCH_MAX_FLUSH_MS - this.ageMs())
+    return Math.max(1, this.#policy.WORKER_BATCH_MAX_FLUSH_MS - this.ageMs())
   }
 
   /** Rows the next read may take before the row limit would be exceeded. */

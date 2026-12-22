@@ -13,6 +13,21 @@ import type { ClickHouseQuery, ClickHouseQueryResult, ClickHouseReader } from '.
  * statement text (docs snapshot 05, D-208).
  */
 
+/**
+ * A value as the text ClickHouse reads a `String` parameter from.
+ *
+ * That text is one tab-separated field, so a backslash starts an escape and a
+ * raw tab or newline ends the value. Unescaped, a filter on `"Brand"` lost the
+ * backslashes of its JSON, failed to parse and matched nothing.
+ */
+function escapeStringParameter(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\t/g, '\\t')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+}
+
 export interface HttpClickHouseOptions {
   readonly url: string
   readonly database: string
@@ -41,7 +56,14 @@ export function createHttpClickHouseReader(options: HttpClickHouseOptions): Clic
         url.searchParams.set(name, String(value))
       }
       for (const [name, value] of Object.entries(input.parameters)) {
-        url.searchParams.set(`param_${name}`, String(value))
+        // Only a `String` is escaped here. An array literal is built by
+        // `toClickHouseStringArray`, which escapes its own elements.
+        url.searchParams.set(
+          `param_${name}`,
+          typeof value === 'string' && input.sql.includes(`{${name}:String}`)
+            ? escapeStringParameter(value)
+            : String(value),
+        )
       }
 
       const response = await fetch(url, {

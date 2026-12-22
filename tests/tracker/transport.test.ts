@@ -52,6 +52,25 @@ describe('offline retry queue', () => {
     expect(queue.take(start + RETRY_TTL_MS)).toEqual([])
   })
 
+  it('measures age from the event, however often its send has failed', () => {
+    // The collector refuses a whole batch for one event past its line. A queue
+    // that restarted the clock at each failure kept such an event for good, and
+    // the first send that got through lost the fresh events beside it.
+    const queue = createRetryQueue(safeStorage(window.localStorage))
+    const start = Date.parse('2026-07-20T10:30:00.000Z')
+    const hour = 3_600_000
+    queue.push([event('id_old', 'stale')], start)
+    for (let at = start + hour; at < start + 23 * hour; at += hour) {
+      queue.push(queue.take(at), at)
+    }
+
+    const later = start + 25 * hour
+    const fresh = { ...event('id_new', 'fresh'), occurred_at: new Date(later).toISOString() }
+    queue.push([fresh], later)
+
+    expect(queue.take(later).map((entry) => entry.name)).toEqual(['fresh'])
+  })
+
   it('survives storage that throws, as in Safari private mode', () => {
     // An analytics script that throws on a customer's site is a far worse defect
     // than one that loses a queued event.

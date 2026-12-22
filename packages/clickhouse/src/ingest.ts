@@ -42,17 +42,25 @@ export class ClickHouseInsertError extends Error {
     this.ambiguous = options.ambiguous
     this.code = options.code
   }
+
+  /**
+   * True when no server answered at all, so the failure says nothing about the
+   * batch. A caller that gives up after so many attempts must not count it.
+   */
+  get unreachable(): boolean {
+    return UNREACHABLE_CODES.has(this.code)
+  }
 }
 
 /**
- * Errors that prove the request never reached execution.
+ * Network errors that prove the request never reached execution.
  *
  * Deliberately a short allowlist rather than a denylist of ambiguous cases: an
  * unrecognised error is treated as ambiguous, because the cost of a wrong
  * "definitely failed" is duplicated data and the cost of a wrong "unknown" is
  * one retry that deduplicates.
  */
-const DEFINITE_FAILURE_CODES = new Set([
+const UNREACHABLE_CODES = new Set([
   'ECONNREFUSED',
   'ENOTFOUND',
   'EAI_AGAIN',
@@ -80,7 +88,7 @@ function errorCodeOf(error: unknown): string {
 
 export function isAmbiguousInsertFailure(error: unknown): boolean {
   const code = errorCodeOf(error)
-  if (DEFINITE_FAILURE_CODES.has(code)) return false
+  if (UNREACHABLE_CODES.has(code)) return false
   if (DEFINITE_SERVER_ERROR_CODES.has(code)) return false
   return true
 }

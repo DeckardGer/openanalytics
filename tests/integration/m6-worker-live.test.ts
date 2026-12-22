@@ -926,6 +926,54 @@ describeIfLive('M6 batch worker against live stores', () => {
   // Retry, dead-letter and manual replay
   // -------------------------------------------------------------------------
 
+  it('waits out a ClickHouse that is down instead of dead-lettering', async () => {
+    const siteId = await createSite()
+    await enqueue([envelope({ site_id: siteId })])
+    const messages = await readAll()
+    const batchId = deriveBatchId({
+      streamName: streamKey,
+      consumerGroup: groupName,
+      messageIds: messages.map((message) => message.id),
+    })
+    const deadLettersBefore = await redis.xlen(dlqKey)
+
+    // The real client against a port nothing listens on.
+    const down: IngestDeps = {
+      ...deps,
+      clickhouse: createEventsIngest({
+        url: 'http://127.0.0.1:1',
+        username: 'x',
+        password: 'x',
+        database: 'x',
+      }),
+    }
+    await processMessages(down, messages)
+    for (let attempt = 0; attempt < policy.WORKER_BATCH_MAX_ATTEMPTS + 2; attempt += 1) {
+      await pool.query(`UPDATE ingest_batches SET next_attempt_at = NULL WHERE batch_id = $1`, [
+        batchId,
+      ])
+      await recoverManifests(down, 10)
+    }
+    await down.clickhouse.close()
+
+    const waiting = await getManifest(db, batchId)
+    expect(waiting?.state).toBe('pending')
+    expect(waiting?.attempts).toBe(0)
+    expect(waiting?.lastErrorCode).toBe('ECONNREFUSED')
+    expect(waiting?.nextAttemptAt?.getTime()).toBeGreaterThan(Date.now())
+    expect(await redis.xlen(dlqKey)).toBe(deadLettersBefore)
+    expect(await pendingCount()).toBe(1)
+
+    // Back up: the ordinary recovery pass writes it, once.
+    await pool.query(`UPDATE ingest_batches SET next_attempt_at = NULL WHERE batch_id = $1`, [
+      batchId,
+    ])
+    await recoverManifests(deps, 10)
+    expect(await rawCount(siteId)).toBe(1)
+    expect(await usageTotal(siteId)).toBe(1)
+    expect(await pendingCount()).toBe(0)
+  })
+
   it('dead-letters a batch after its attempts are exhausted, keeping the manifest', async () => {
     const siteId = await createSite()
     await enqueue([envelope({ site_id: siteId })])
