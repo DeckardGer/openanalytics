@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { runInThisContext } from 'node:vm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { classifyUserAgent } from '@openanalytics/domain'
 import { CONFIG_CACHE_TTL_MS } from '../../apps/tracker/src/config.ts'
 import { ROUTE_SETTLE_MS } from '../../apps/tracker/src/constants.ts'
@@ -112,13 +112,15 @@ async function boot(attributes: Record<string, string> = {}): Promise<void> {
 
 // Run synchronously so a test can navigate or change consent before the
 // config fetch resolves. One settle() lets that response reach the tracker.
-let bundle: string | undefined
+let bundle = ''
+// Built here, not inside the first test that needs it: on a busy machine the
+// build outlasts a test's time limit, and the late boot then fails the next one.
+beforeAll(() => {
+  execFileSync(process.execPath, ['scripts/build-tracker.mjs'])
+  bundle = readFileSync('apps/tracker/bundle/oa.js', 'utf8')
+}, 60_000)
 function bootBundle(attributes: Record<string, string> = {}): Tracker {
   snippet(attributes)
-  if (!bundle) {
-    execFileSync(process.execPath, ['scripts/build-tracker.mjs'])
-    bundle = readFileSync('apps/tracker/bundle/oa.js', 'utf8')
-  }
   runInThisContext(bundle)
   return installed()
 }
