@@ -36,7 +36,9 @@ import type {
   EnqueueInput,
   EventStreamQueue,
   ExcludedEnqueueInput,
+  LiveAction,
   PresenceTouchInput,
+  RecordActionsInput,
   RealtimeCache,
 } from '@openanalytics/redis'
 import { describe, expect, it } from 'vitest'
@@ -200,6 +202,11 @@ class FakeRealtime {
   async touchVisitor(input: PresenceTouchInput) {
     if (this.failTouch) throw this.failTouch
     this.touches.push(input)
+  }
+
+  readonly actions: LiveAction[] = []
+  async recordActions(input: RecordActionsInput) {
+    this.actions.push(...input.actions)
   }
 
   marked = 0

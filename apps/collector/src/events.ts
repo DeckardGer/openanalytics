@@ -36,7 +36,7 @@ import type { CollectorDeps } from './deps.ts'
 import { BotRequest, GpcOptOut, passIngestGate } from './ingest-gate.ts'
 import type { IngestLimiter } from './limiter.ts'
 import { COLLECTOR_METRICS } from './metrics.ts'
-import { lastPageViewOf, presencePageFrom } from './presence.ts'
+import { lastPageViewOf, liveActionsOf, presencePageFrom } from './presence.ts'
 
 /**
  * `POST /v1/events` — the historical batch (docs snapshot 02 §7.1, §7.3).
@@ -417,7 +417,8 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
     const countedIndexes = batch.events.flatMap((_, index) => (excluded(index) ? [] : [index]))
     if (countedIndexes.length === 0) return c.json({ accepted, duplicate }, 202)
     try {
-      // The feed stays pageview-only (ADR-0024 D3).
+      // The feed stays pageview-only (ADR-0024 D3). Events and goals have a list
+      // of their own, written below.
       const counted = lastPageViewOf({
         ...batch,
         events: countedIndexes.map((index) => batch.events[index] as ClientEvent),
@@ -485,6 +486,22 @@ export function createEventRoutes(deps: CollectorDeps, limiter: IngestLimiter) {
         os: visitor.os,
         ...(page ? { page } : {}),
         ...(feed ? { feed } : {}),
+      })
+      // After the touch, so a snapshot that shows an action already knows its
+      // visitor. Newly enqueued events only, for the feed's reason: a retry did
+      // not happen twice.
+      await deps.realtime.recordActions({
+        siteId: config.siteId,
+        at: acceptedAt,
+        actions: liveActionsOf(
+          countedIndexes.flatMap((index) => {
+            const event = envelopes[index]
+            return event && result.results[index]?.enqueued === true
+              ? [{ event, visitorId: visitor.anonymousId }]
+              : []
+          }),
+          acceptedAt,
+        ),
       })
     } catch {
       deps.metrics.increment(COLLECTOR_METRICS.realtimeDegraded, { site_id: config.siteId })

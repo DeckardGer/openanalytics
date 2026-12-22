@@ -1,5 +1,12 @@
 import { sanitizeUrl } from '@openanalytics/domain'
-import type { ClientEvent, EventBatch } from '@openanalytics/contracts'
+import {
+  DATAFAST_ALIAS_EVENT,
+  OUTBOUND_LINK_EVENT,
+  type ClientEvent,
+  type EventBatch,
+  type PersistedEvent,
+} from '@openanalytics/contracts'
+import { REALTIME_FEED_WINDOW_MS, type LiveAction } from '@openanalytics/redis'
 
 /**
  * Shared realtime-presence derivation for both ingest paths.
@@ -54,4 +61,50 @@ export function lastPageViewOf(batch: EventBatch): { event: ClientEvent; index: 
     }
   })
   return chosen
+}
+
+/** Actions one request may put on the live feed. A backfill of a hundred events
+ * is not a hundred things happening now. */
+const MAX_ACTIONS_PER_REQUEST = 10
+
+/**
+ * The live activity feed's entry for an event, or null when it has none.
+ *
+ * The site's own events and goals, and links that leave the site. The tracker's
+ * other events are measurements rather than something a person did (a scroll
+ * depth, a checkout reference), and the DataFast alias is plumbing.
+ *
+ * Built from the persisted envelope, so the name and page are the sanitized ones
+ * the reports show. Properties stay behind.
+ */
+function liveActionOf(event: PersistedEvent, visitorId: string): LiveAction | null {
+  const { name } = event
+  if ((event.type !== 'custom_event' && event.type !== 'conversion') || name === null) return null
+  if (name.startsWith('oa:') ? name !== OUTBOUND_LINK_EVENT : name === DATAFAST_ALIAS_EVENT) {
+    return null
+  }
+  return {
+    eventId: event.event_id,
+    occurredAt: new Date(event.occurred_at),
+    visitorId,
+    name,
+    path: event.page?.path ?? null,
+  }
+}
+
+/**
+ * The newest actions of a request, oldest first.
+ *
+ * Only what happened within the feed's own window: an offline tab's queue or a
+ * server's late batch is accepted for a day, and is not news.
+ */
+export function liveActionsOf(
+  events: readonly { readonly event: PersistedEvent; readonly visitorId: string }[],
+  at: Date,
+): LiveAction[] {
+  return events
+    .flatMap(({ event, visitorId }) => liveActionOf(event, visitorId) ?? [])
+    .filter((action) => at.getTime() - action.occurredAt.getTime() < REALTIME_FEED_WINDOW_MS)
+    .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime())
+    .slice(-MAX_ACTIONS_PER_REQUEST)
 }

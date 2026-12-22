@@ -37,7 +37,7 @@ import { countExclusions, noteGeoResolved } from './exclusions.ts'
 import type { CachedIngestConfig } from './ingest-config-store.ts'
 import type { IngestLimiter } from './limiter.ts'
 import { botRuleLabels, COLLECTOR_METRICS } from './metrics.ts'
-import { presencePageFrom } from './presence.ts'
+import { liveActionsOf, presencePageFrom } from './presence.ts'
 import { mintId, storedIdFor } from './server-ids.ts'
 
 /**
@@ -599,6 +599,18 @@ export function createServerIngestRoutes(deps: CollectorDeps, limiter: IngestLim
           },
         })
       }
+      await deps.realtime.recordActions({
+        siteId: config.siteId,
+        at: acceptedAt,
+        actions: liveActionsOf(
+          results.flatMap((entry, position) => {
+            const event = envelopes[position]
+            const visitorId = visitors[position]?.anonymousId
+            return entry.enqueued && event && visitorId ? [{ event, visitorId }] : []
+          }),
+          acceptedAt,
+        ),
+      })
     } catch {
       deps.metrics.increment(COLLECTOR_METRICS.realtimeDegraded, { site_id: config.siteId })
     }

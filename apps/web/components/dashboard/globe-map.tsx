@@ -6,13 +6,22 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { anonNames } from "@/components/dashboard/anon-identity";
-import { useRouter } from "next/navigation";
-import { profileHref } from "@/lib/visitor-profile";
+import {
+  ActivityLabel,
+  GlobeActivity,
+} from "@/components/dashboard/globe-activity";
+import { GlobeVisitorPreview } from "@/components/dashboard/globe-visitor-preview";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { useRealtime } from "@/hooks/use-realtime";
 import { countryCentroid } from "@/lib/country-centroids";
 import { countryName } from "@/lib/exclusions";
+import {
+  liveActivity,
+  newActivity,
+  type LiveActivity,
+} from "@/lib/live-activity";
 
 /**
  * OpenFreeMap globe (MapLibre GL, no API key). The canvas is transparent
@@ -33,7 +42,10 @@ import { countryName } from "@/lib/exclusions";
  * those visitors are neither dropped silently nor pinned somewhere invented:
  * they are counted on a ledge at the globe's edge instead.
  *
- * Clicking a marker opens that anonymous ID's profile.
+ * Clicking a marker opens a preview of that visitor over the globe; the full
+ * profile is one click further in. The activity feed beside the planet opens
+ * the same preview, and a marker answers with a ripple and a word when its
+ * visitor does something.
  */
 /**
  * The style pass that turns the stock Liberty style into our globe: English
@@ -103,6 +115,7 @@ export function startGlobeSpin(
   {
     speed = 0.1,
     pausable = true,
+    held = () => false,
   }: {
     speed?: number;
     /**
@@ -112,6 +125,11 @@ export function startGlobeSpin(
      * landing would freeze a scene nobody asked to control.
      */
     pausable?: boolean;
+    /**
+     * Whether something else needs the planet still, asked every frame. It
+     * overrides the spin without changing whether the reader paused it.
+     */
+    held?: () => boolean;
   } = {}
 ): () => void {
   let spinEnabled = true;
@@ -156,10 +174,10 @@ export function startGlobeSpin(
     map.stop();
   });
   map.on("click", () => {
-    if (!dragged) spinEnabled = !spinEnabled;
+    if (!dragged && !held()) spinEnabled = !spinEnabled;
   });
   const spin = () => {
-    if (spinEnabled && !pointerDown && !dragging) {
+    if (spinEnabled && !pointerDown && !dragging && !held()) {
       if (map.isMoving()) {
         // A zoom animation is running — jumpTo would cancel it (that read
         // as a hiccup), so rotate by writing straight to the transform,
@@ -188,6 +206,54 @@ export function startGlobeSpin(
 export function GlobeMap({ slug }: { slug: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
+  const { snapshot, status } = useRealtime(slug);
+  const [selected, setSelected] = useState<string | null>(null);
+  /** The spin runs outside React and asks this each frame. */
+  const selectedRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+
+  const present = React.useMemo(() => snapshot?.present ?? [], [snapshot]);
+  const activity = React.useMemo(() => liveActivity(snapshot), [snapshot]);
+  // One name per person across the planet, the feed and the preview. The feed
+  // holds people who have left, so both lists are named together.
+  const names = React.useMemo(
+    () =>
+      anonNames([
+        ...present.map((row) => row.visitor),
+        ...activity.map((item) => item.visitor),
+        ...(selected === null ? [] : [selected]),
+      ]),
+    [present, activity, selected]
+  );
+  const { visitors, unplottable } = React.useMemo(
+    () => placeVisitors(present, names),
+    [present, names]
+  );
+  const announced = useAnnouncements(activity, snapshot !== null);
+
+  const close = React.useCallback(() => setSelected(null), []);
+  useEffect(() => {
+    if (selected === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
+
+  const select = (visitor: string) => {
+    if (visitor === selected) {
+      close();
+      return;
+    }
+    setSelected(visitor);
+    const pin = visitors.find((entry) => entry.hash === visitor);
+    // Low enough that the preview, which opens above the marker, clears the
+    // header.
+    if (pin) map?.easeTo({ center: pin.lngLat, duration: 700, offset: [0, 140] });
+  };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -217,7 +283,12 @@ export function GlobeMap({ slug }: { slug: string }) {
       applyGlobeStyle(map);
     });
 
-    const stopSpin = startGlobeSpin(map);
+    const stopSpin = startGlobeSpin(map, {
+      held: () => selectedRef.current !== null,
+    });
+    // After the spin's own listener, which still sees the preview open and so
+    // leaves the spin as it was: this click closes the preview and nothing else.
+    map.on("click", () => setSelected(null));
 
     return () => {
       stopSpin();
@@ -226,11 +297,67 @@ export function GlobeMap({ slug }: { slug: string }) {
     };
   }, []);
 
+  const selectedPin = visitors.some((visitor) => visitor.hash === selected);
+  const preview =
+    selected === null ? null : (
+      <GlobeVisitorPreview
+        activity={activity}
+        key={selected}
+        name={names.get(selected) ?? ""}
+        onClose={close}
+        present={present.find((row) => row.visitor === selected) ?? null}
+        slug={slug}
+        visitor={selected}
+      />
+    );
+
   return (
     // Relative, so the unknown-location ledge can sit over the planet's edge.
     <div className="relative size-full">
       <div ref={containerRef} className="size-full" />
-      {map ? <VisitorMarkers map={map} slug={slug} /> : null}
+      {map ? (
+        <VisitorMarkers
+          announced={announced}
+          map={map}
+          onSelect={select}
+          preview={selectedPin ? preview : null}
+          selected={selected}
+          visitors={visitors}
+        />
+      ) : null}
+
+      {snapshot !== null ? (
+        <GlobeActivity
+          activity={activity}
+          names={names}
+          onSelect={select}
+          online={snapshot.active_visitors}
+          selected={selected}
+          status={status}
+        />
+      ) : null}
+
+      {/* Someone with no pin: they left, or their location is unknown. */}
+      {selected !== null && !selectedPin ? (
+        <div className="absolute bottom-24 left-1/2 z-30 -translate-x-1/2">
+          {preview}
+        </div>
+      ) : null}
+
+      {/* The ledge: present visitors whose row carries no country — a VPN, a
+          GeoLite2 miss — have no honest pin, so they are stated at the edge
+          of the map rather than dropped or invented (frontend_tasks §28). */}
+      {unplottable > 0 && selected === null ? (
+        <div className="pointer-events-none absolute bottom-20 left-1/2 z-10 -translate-x-1/2">
+          <span className="flex items-center gap-1.5 whitespace-nowrap rounded-full bg-card/90 px-3 py-1.5 text-xs text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-border backdrop-blur">
+            <span
+              aria-hidden="true"
+              className="bp-pulse size-1.5 rounded-full bg-primary"
+            />
+            {unplottable} online · location unknown
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -251,12 +378,14 @@ type GlobeVisitor = Pick<
   "visitor" | "country" | "city" | "lat" | "lng"
 >;
 
-export function placeVisitors(present: readonly GlobeVisitor[]) {
+export function placeVisitors(
+  present: readonly GlobeVisitor[],
+  // Two different visitors on the globe never wear one name.
+  names: ReadonlyMap<string, string> = anonNames(present.map((row) => row.visitor))
+) {
   const perLocation = new Map<string, number>();
   const pinned: PinnedVisitor[] = [];
   let unplottable = 0;
-  // Two different visitors on the globe never wear one name.
-  const names = anonNames(present.map((row) => row.visitor));
   for (const row of present) {
     const { country, city, lat, lng } = row;
     if (!country || country === "unknown") {
@@ -301,20 +430,22 @@ export function placeVisitors(present: readonly GlobeVisitor[]) {
  * no longer lists them, and not a moment before.
  */
 function VisitorMarkers({
+  announced,
   map,
-  slug,
+  onSelect,
+  preview,
+  selected,
+  visitors,
 }: {
+  /** What each visitor just did, while it is still news. */
+  announced: ReadonlyMap<string, LiveActivity>;
   map: maplibregl.Map;
-  slug: string;
+  onSelect: (visitor: string) => void;
+  /** Drawn over the selected marker, so it stays with its place on the planet. */
+  preview: React.ReactNode;
+  selected: string | null;
+  visitors: readonly PinnedVisitor[];
 }) {
-  const router = useRouter();
-  const { snapshot } = useRealtime(slug);
-
-  const { visitors, unplottable } = React.useMemo(
-    () => placeVisitors(snapshot?.present ?? []),
-    [snapshot]
-  );
-
   /**
    * MapLibre owns the marker containers; React owns their contents. The
    * effect reconciles markers to the visitor list, then a microtask-hopped
@@ -384,19 +515,33 @@ function VisitorMarkers({
       {portalTargets.map(({ hash, el }) => {
         const visitor = byHash.get(hash);
         if (!visitor) return null;
+        const news = announced.get(hash);
         return createPortal(
+          // Everything here is the marker's: a press, a scroll or a click on it
+          // is not a gesture on the planet underneath.
+          <div
+            className="relative"
+            // MapLibre stacks markers in the order they were added; the open
+            // preview and a marker with something to say belong on top.
+            ref={(node) => {
+              const layer = hash === selected ? "2" : news ? "1" : "";
+              node?.parentElement?.style.setProperty("z-index", layer);
+            }}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.stopPropagation()}
+            onTouchStart={(event) => event.stopPropagation()}
+            onWheel={(event) => event.stopPropagation()}
+          >
           <button
-            aria-label={`View profile for ${visitor.name} in ${visitor.location}`}
+            aria-expanded={hash === selected}
+            aria-label={`${visitor.name} in ${visitor.location}`}
             title={visitor.location}
             className="group relative block cursor-pointer rounded-full outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
-            onClick={(event) => {
-              // The map toggles its spin on plain clicks — an avatar pick
-              // should not also pause the planet.
-              event.stopPropagation();
-              router.push(profileHref(slug, visitor.hash));
-            }}
+            onClick={() => onSelect(hash)}
             type="button"
           >
+            {news ? <Ripple key={news.id} /> : null}
             <span className="block rounded-full border-2 border-white bg-white shadow-[0_2px_8px_rgba(0,0,0,0.25)]">
               <UserAvatar seed={visitor.hash} size={30} />
             </span>
@@ -406,26 +551,97 @@ function VisitorMarkers({
               aria-hidden="true"
               className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-white bg-primary"
             />
-          </button>,
+          </button>
+            <AnimatePresence>
+              {news && hash !== selected ? (
+                <motion.span
+                  animate={{ opacity: 1, x: "-50%", y: 0 }}
+                  className="pointer-events-none absolute left-1/2 top-full mt-1.5 flex max-w-40 rounded-full bg-card px-2 py-1 shadow-[0_2px_8px_rgba(0,0,0,0.18)] ring-1 ring-border"
+                  exit={{ opacity: 0, x: "-50%", y: 4 }}
+                  initial={{ opacity: 0, x: "-50%", y: -4 }}
+                  key={news.id}
+                >
+                  <ActivityLabel item={news} />
+                </motion.span>
+              ) : null}
+            </AnimatePresence>
+            {hash === selected && preview ? (
+              <div className="absolute bottom-full left-1/2 mb-2.5 -translate-x-1/2">
+                {preview}
+              </div>
+            ) : null}
+          </div>,
           el,
           hash
         );
       })}
-
-      {/* The ledge: present visitors whose row carries no country — a VPN, a
-          GeoLite2 miss — have no honest pin, so they are stated at the edge
-          of the map rather than dropped or invented (frontend_tasks §28). */}
-      {unplottable > 0 ? (
-        <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2">
-          <span className="flex items-center gap-1.5 whitespace-nowrap rounded-full bg-card/90 px-3 py-1.5 text-xs text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-border backdrop-blur">
-            <span
-              aria-hidden="true"
-              className="bp-pulse size-1.5 rounded-full bg-primary"
-            />
-            {unplottable} online · location unknown
-          </span>
-        </div>
-      ) : null}
     </>
   );
+}
+
+/** One ring out from a marker whose visitor just did something. */
+function Ripple() {
+  return (
+    <motion.span
+      animate={{ opacity: 0, scale: 2.4 }}
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 rounded-full border-2 border-primary"
+      initial={{ opacity: 0.8, scale: 1 }}
+      transition={{ duration: 1.1, ease: "easeOut" }}
+    />
+  );
+}
+
+/** How long a marker says what its visitor just did. */
+const ANNOUNCE_MS = 5_000;
+
+/**
+ * What each visitor did since the last snapshot, dropped again after a moment.
+ * Whatever was already on the feed when the globe opened is not announced.
+ */
+function useAnnouncements(
+  activity: readonly LiveActivity[],
+  loaded: boolean
+): ReadonlyMap<string, LiveActivity> {
+  const [announced, setAnnounced] = useState<ReadonlyMap<string, LiveActivity>>(
+    () => new Map()
+  );
+  const seenRef = useRef<ReadonlySet<string> | null>(null);
+  const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+
+  useEffect(() => {
+    if (!loaded) return;
+    const fresh = newActivity(activity, seenRef.current);
+    seenRef.current = new Set(activity.map((item) => item.id));
+    if (fresh.size === 0) return;
+
+    const timers = timersRef.current;
+    const after = (ms: number, run: () => void) => {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        run();
+      }, ms);
+      timers.add(timer);
+    };
+    after(0, () => setAnnounced((current) => new Map([...current, ...fresh])));
+    after(ANNOUNCE_MS, () =>
+      setAnnounced((current) => {
+        const next = new Map(current);
+        for (const [visitor, item] of fresh) {
+          if (next.get(visitor)?.id === item.id) next.delete(visitor);
+        }
+        return next;
+      })
+    );
+  }, [activity, loaded]);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  return announced;
 }

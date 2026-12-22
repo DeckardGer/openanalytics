@@ -495,6 +495,15 @@ export const realtimeSnapshotFixture: Schemas['RealtimeSnapshot'] = {
       os: null,
     },
   ],
+  actions: [
+    {
+      event_id: '5b7d1f20-2f0e-4d3c-8a55-0c6d9e1f4a10',
+      occurred_at: '2026-07-20T10:29:55.000Z',
+      visitor: 'b2d1f0c9a8e7',
+      name: 'signup',
+      path: '/pricing',
+    },
+  ],
 }
 
 export const publicRealtimeSnapshotFixture: Schemas['PublicRealtimeSnapshot'] = {

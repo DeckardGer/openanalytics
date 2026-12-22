@@ -6,8 +6,8 @@ export const metadata: Metadata = {
 };
 
 /**
- * Pure stage: no title, no badge — the planet and its visitors are the whole
- * screen. Each avatar opens the corresponding visitor profile.
+ * Pure stage: no title, no badge — the planet, its visitors and what they are
+ * doing are the whole screen. Each avatar opens a preview of its visitor.
  */
 export default async function GlobePage({
   params,

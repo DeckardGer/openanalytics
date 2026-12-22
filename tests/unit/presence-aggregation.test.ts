@@ -1,3 +1,4 @@
+import { REALTIME_ACTIONS_MAX } from '@openanalytics/contracts'
 import {
   MAX_HEARTBEAT_INTERVAL_SECONDS,
   MIN_HEARTBEAT_INTERVAL_SECONDS,
@@ -6,6 +7,7 @@ import {
 import {
   BUMP_EPOCH_SCRIPT,
   InvalidKeyComponentError,
+  PRESENCE_ACTIONS_MAX,
   PRESENCE_FEED_MAX,
   PRESENCE_PAGE_HISTORY_MAX,
   PRESENCE_PRESENT_MAX,
@@ -331,6 +333,20 @@ describe('rolling page-view feed (ADR-0024)', () => {
     })
 
     expect(snapshot.events).toHaveLength(PRESENCE_FEED_MAX)
+  })
+
+  it('reads the activity feed as leniently, and bounds it like the contract does', () => {
+    const action = (over: Record<string, unknown> = {}) =>
+      JSON.stringify({ eventId: 'a', visitorId: 'v', occurredAtMs: 1, name: 'signup', ...over })
+    const read = (actions: string[]) =>
+      aggregatePresenceSnapshot({ activeVisitors: 0, truncated: false, entries: [], actions })
+        .actions
+    expect(
+      read(['{', 'null', action({ name: '' }), action({ occurredAtMs: 'x' }), action()]),
+    ).toEqual([{ eventId: 'a', visitorId: 'v', occurredAtMs: 1, name: 'signup', path: null }])
+    expect(read(Array.from({ length: PRESENCE_ACTIONS_MAX + 5 }, () => action()))).toHaveLength(
+      REALTIME_ACTIONS_MAX,
+    )
   })
 
   it('has an empty feed when the caller supplies none', () => {

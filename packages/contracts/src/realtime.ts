@@ -164,6 +164,28 @@ export const realtimeFeedEventSchema = z.strictObject({
 
 export type RealtimeFeedEvent = z.infer<typeof realtimeFeedEventSchema>
 
+/** Actions the snapshot carries at most. Mirrors `PRESENCE_ACTIONS_MAX` in
+ * @openanalytics/redis, the way the feed's bound mirrors its own. */
+export const REALTIME_ACTIONS_MAX = 30
+
+/**
+ * Something a visitor did besides viewing a page: one of the site's own events
+ * or goals, or a click on a link that leaves the site.
+ *
+ * Its own list and not more rows on `events`, which stays page views: boards
+ * read a visitor's page history out of that one. Name and page only. An event's
+ * properties are the site's own data and never reach the stream.
+ */
+export const realtimeActionSchema = z.strictObject({
+  event_id: z.string().min(1),
+  occurred_at: utcInstantSchema,
+  visitor: z.string().min(1),
+  name: z.string().min(1),
+  path: z.string().nullable(),
+})
+
+export type RealtimeAction = z.infer<typeof realtimeActionSchema>
+
 /** Visitors the snapshot names individually (ADR-0035, D3). Mirrors
  * `PRESENCE_PRESENT_MAX` in @openanalytics/redis, the way
  * `REALTIME_FEED_MAX_EVENTS` mirrors `PRESENCE_FEED_MAX`. */
@@ -269,6 +291,8 @@ export const realtimeSnapshotSchema = z.strictObject({
    * Like `events`, it rides the snapshot and is **replaced, never accumulated**.
    */
   present: z.array(realtimePresentVisitorSchema).max(REALTIME_PRESENT_MAX_VISITORS),
+  /** Newest first, private surface only. Empty from a gateway without the field. */
+  actions: z.array(realtimeActionSchema).max(REALTIME_ACTIONS_MAX).default([]),
 })
 
 export type RealtimeSnapshot = z.infer<typeof realtimeSnapshotSchema>

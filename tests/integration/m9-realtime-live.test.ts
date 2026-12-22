@@ -820,6 +820,40 @@ describeIfValkey('M9 realtime gateway against a live Valkey', () => {
     expect(snapshot.events[0]?.referrer).toBe('news.ycombinator.com')
   })
 
+  it('streams events and goals to a private viewer as they are recorded', async () => {
+    const site = siteId()
+    const subject = userSubject()
+    const epoch = await testCache.ensureEpoch({ siteId: site, subject })
+    await seedVisitor(site, '/pricing')
+    const { reader } = await connect({
+      token: mintToken({ siteId: site, subject, scope: 'private', epoch }),
+    })
+    const read = async () =>
+      realtimeSnapshotSchema.parse(JSON.parse((await reader!.nextMatching(isSnapshot)).data!))
+    expect((await read()).actions).toEqual([])
+
+    const action = (name: string, path: string | null) => ({
+      eventId: `${name}-${RUN}`,
+      occurredAt: new Date(),
+      visitorId: 'abcdef0123456789',
+      name,
+      path,
+    })
+    await testCache.recordActions({
+      siteId: site,
+      at: new Date(),
+      actions: [action('signup', '/pricing'), action('first_bookmark_saved', null)],
+    })
+
+    // Pushed by the write itself, newest first, and nobody became present by it.
+    const snapshot = await read()
+    expect(snapshot.actions.map(({ name, path }) => [name, path])).toEqual([
+      ['first_bookmark_saved', null],
+      ['signup', '/pricing'],
+    ])
+    expect(snapshot.active_visitors).toBe(1)
+  })
+
   it('serves a public-scope token only the narrow public snapshot', async () => {
     const site = siteId()
     const epoch = await testCache.ensureEpoch({ siteId: site, subject: 'public' })

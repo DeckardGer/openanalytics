@@ -12378,6 +12378,40 @@ components:
             Replaced, never accumulated — the same rule `events` follows.
           items:
             $ref: '#/components/schemas/RealtimePresentVisitor'
+        actions:
+          type: array
+          maxItems: 30
+          description: |
+            What visitors did besides viewing pages, newest first: the site's own
+            events and goals, and clicks on links that leave the site. Private
+            surface only. Absent from a gateway older than this field.
+
+            A live feed like `events`, with the same rules: replaced by every
+            snapshot, and gone once nothing new has happened for 15 minutes.
+          items:
+            $ref: '#/components/schemas/RealtimeAction'
+
+    RealtimeAction:
+      type: object
+      additionalProperties: false
+      required: [event_id, occurred_at, visitor, name, path]
+      description: |
+        One event on the private stream's activity feed. The name and the page
+        only: an event's properties never reach the stream.
+      properties:
+        event_id:
+          type: string
+        occurred_at:
+          $ref: '#/components/schemas/UtcInstant'
+        visitor:
+          type: string
+          description: The same value `RealtimePresentVisitor.visitor` carries.
+        name:
+          type: string
+          description: The event name, or `oa:outbound_link` for a link that leaves the site.
+        path:
+          type: [string, 'null']
+          description: The page it happened on, or null when the event named none.
 
     RealtimePresentVisitor:
       type: object

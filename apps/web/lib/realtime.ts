@@ -17,6 +17,13 @@ import { REALTIME_BASE_URL } from "./api";
  * the transport is `fetch` with a streaming reader.
  */
 
+/**
+ * The private snapshot, less any field this build does not know. A tab stays
+ * open across a deploy, and a stricter reading would drop every snapshot from a
+ * newer gateway and freeze the board until somebody reloads it.
+ */
+const privateSnapshot = realtimeSnapshotSchema.strip();
+
 export const STREAM_URL = `${REALTIME_BASE_URL}/v1/realtime/stream`;
 
 /** The states the widget has to design for (realtime contract §States). */
@@ -120,7 +127,7 @@ export function toFrame(
   const snapshot =
     scope === "public"
       ? publicRealtimeSnapshotSchema.safeParse(parsed)
-      : realtimeSnapshotSchema.safeParse(parsed);
+      : privateSnapshot.safeParse(parsed);
   if (snapshot.success) {
     return { type: "snapshot", data: snapshot.data, id: record.id ?? null };
   }

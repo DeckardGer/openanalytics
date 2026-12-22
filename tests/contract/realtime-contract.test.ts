@@ -221,6 +221,7 @@ describe('gateway-emitted wire shapes satisfy the schemas exactly', () => {
   const presence: PresenceSnapshot = {
     activeVisitors: 42,
     truncated: false,
+    actions: [],
     pages: [{ path: '/', visitors: 20 }],
     countries: [
       { country: 'US', visitors: 15 },

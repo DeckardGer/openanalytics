@@ -10,6 +10,14 @@ Releases before 0.6.0 have their notes on the
 
 ## [Unreleased]
 
+### Added
+
+- The live globe has an activity feed: page views, your own events and goals,
+  and clicks on links that leave the site, as they happen. A visitor's marker
+  shows what they just did. Only an event's name and page reach the live
+  stream, never its properties. Reload dashboard tabs that were open during the
+  upgrade, or their live screens stay paused.
+
 ### Security
 
 - An OAuth client can no longer get a token without the consent page. The
@@ -64,6 +72,8 @@ Releases before 0.6.0 have their notes on the
 
 ### Changed
 
+- Clicking someone on the live globe opens a preview with their current page,
+  visits, goals, source and device. The full profile opens from there.
 - Identical dashboard reads that arrive together share one ClickHouse query.
 - Filtered revenue, funnels and lifetime value use about a third less database
   time on sites with a DataFast import. The numbers are the same. ClickHouse

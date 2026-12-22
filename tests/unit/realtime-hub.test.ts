@@ -18,6 +18,7 @@ import { HubManager, SiteHub, type HubClient } from '../../apps/realtime/src/hub
 const EMPTY: PresenceSnapshot = {
   activeVisitors: 0,
   truncated: false,
+  actions: [],
   pages: [],
   countries: [],
   devices: [],

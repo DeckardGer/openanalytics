@@ -45,6 +45,7 @@ function presenceOf(active: number): PresenceSnapshot {
   return {
     activeVisitors: active,
     truncated: false,
+    actions: [],
     pages: [{ path: '/', visitors: active }],
     countries: [{ country: 'US', visitors: active }],
     devices: [{ deviceType: 'desktop', visitors: active }],

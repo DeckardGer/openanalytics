@@ -36,7 +36,9 @@ import type {
   ExcludedEnqueueInput,
   IdentityEmailInbox,
   PendingIdentityEmail,
+  LiveAction,
   PresenceTouchInput,
+  RecordActionsInput,
   RealtimeCache,
   RecordTagSightingInput,
   TagSighting,
@@ -252,6 +254,12 @@ class FakeRealtime implements RealtimeCache {
     this.touches.push(input)
   }
 
+  readonly actions: LiveAction[] = []
+  async recordActions(input: RecordActionsInput) {
+    if (this.failTouch) throw this.failTouch
+    this.actions.push(...input.actions)
+  }
+
   async countBot(input: { siteId: string; signature: string; cost: number }) {
     this.bots.push(input)
   }
@@ -297,6 +305,7 @@ class FakeRealtime implements RealtimeCache {
     return {
       activeVisitors: 0,
       truncated: false,
+      actions: [],
       pages: [],
       countries: [],
       devices: [],
@@ -1384,6 +1393,36 @@ describe('POST /v1/events', () => {
       expect(tagged.realtime.touches[0]?.feed?.referrer).toBe('producthunt.com')
     })
 
+    it('puts events and goals on the activity feed: name and page, nothing else', async () => {
+      const event = (name: string, over: Record<string, unknown> = {}) => ({
+        event_id: uuidV7(),
+        type: 'custom_event',
+        name,
+        occurred_at: NOW.toISOString(),
+        page: { url: 'https://shop.example.com/pricing?email=a@b.test#x' },
+        ...over,
+      })
+      const signup = event('signup', { type: 'conversion', properties: { plan: 'secret-plan' } })
+      const stale = event('late', {
+        occurred_at: new Date(NOW.getTime() - 60 * 60_000).toISOString(),
+      })
+      await h.post('/v1/events', batchOf([event('datafast_alias'), stale, signup]))
+
+      expect(h.realtime.actions).toEqual([
+        {
+          eventId: signup.event_id,
+          occurredAt: NOW,
+          visitorId: h.realtime.touches[0]?.visitorId,
+          name: 'signup',
+          path: '/pricing',
+        },
+      ])
+
+      // A retry did not happen twice.
+      await h.post('/v1/events', batchOf([signup]))
+      expect(h.realtime.actions).toHaveLength(1)
+    })
+
     it('leaves the feed alone for a retry the queue recognised as a duplicate', async () => {
       // The visitor is still present — presence is liveness — but the page view
       // already happened once and is already on the feed.
@@ -1416,8 +1455,8 @@ describe('POST /v1/events', () => {
       // accepted event is now evidence the visitor is here.
       expect(h.realtime.touches).toHaveLength(1)
 
-      // The feed is still page-view-only (ADR-0024 D3): custom events on a live
-      // feed would need a billing-class-aware decision nobody has asked for.
+      // The page-view feed is still page views only (ADR-0024 D3). Events have a
+      // list of their own.
       const touch = h.realtime.touches[0]
       expect(touch?.feed).toBeUndefined()
       // And no page is claimed. `page` is omitted rather than blanked, so a

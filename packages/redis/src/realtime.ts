@@ -10,6 +10,7 @@ import {
   rateLimitIdentityKey,
   rateLimitIpKey,
   rateLimitSiteKey,
+  realtimeActionsKey,
   realtimeControlChannel,
   realtimeEpochKey,
   realtimeFeedKey,
@@ -155,6 +156,22 @@ export interface PresenceTouchInput {
   }
 }
 
+/** One event for the live activity feed. Sanitized by the caller; no properties. */
+export interface LiveAction {
+  readonly eventId: string
+  readonly occurredAt: Date
+  readonly visitorId: string
+  readonly name: string
+  readonly path: string | null
+}
+
+export interface RecordActionsInput {
+  readonly siteId: string
+  readonly at: Date
+  /** In the order they happened. */
+  readonly actions: readonly LiveAction[]
+}
+
 export interface PresenceSnapshotInput {
   readonly siteId: string
   readonly at: Date
@@ -214,6 +231,15 @@ export interface PresenceFeedEntry {
   readonly referrer: string | null
 }
 
+/** One stored `LiveAction`, as the snapshot reads it back. */
+export interface PresenceAction {
+  readonly eventId: string
+  readonly occurredAtMs: number
+  readonly visitorId: string
+  readonly name: string
+  readonly path: string | null
+}
+
 /**
  * One visitor who is present right now (ADR-0035, D3).
  *
@@ -255,6 +281,8 @@ export interface PresenceSnapshot {
   readonly cities: readonly PresenceCity[]
   /** Newest first. Private-surface only, for the same reason `cities` is. */
   readonly events: readonly PresenceFeedEntry[]
+  /** Events and goals, newest first. Private-surface only. */
+  readonly actions: readonly PresenceAction[]
   /**
    * Who is present, newest last-seen first, bounded by `PRESENCE_PRESENT_MAX`.
    *
@@ -310,6 +338,10 @@ export const PRESENCE_PAGE_HISTORY_MAX = 10
  */
 export const PRESENCE_FEED_MAX = 50
 
+/** How many events and goals the activity feed retains. Mirrored by
+ * `REALTIME_ACTIONS_MAX` in @openanalytics/contracts. */
+export const PRESENCE_ACTIONS_MAX = 30
+
 /**
  * How long the feed survives without a new page view.
  *
@@ -351,6 +383,8 @@ export function aggregatePresenceSnapshot(input: {
   entries: readonly (Record<string, string> | null)[]
   /** Raw feed entries, newest first, as stored. Omitted by callers with no feed. */
   feed?: readonly string[]
+  /** Raw activity entries, newest first, as stored. */
+  actions?: readonly string[]
   /**
    * Visitor ids paired with their metadata, **newest last-seen first**, for the
    * `present` list (ADR-0035, D3).
@@ -412,6 +446,7 @@ export function aggregatePresenceSnapshot(input: {
     })),
     cities: topN(cities, PRESENCE_TOP_N).map(([city, visitors]) => ({ city, visitors })),
     events: parseFeed(input.feed ?? []),
+    actions: parseActions(input.actions ?? []),
     present: presentVisitors(input.present ?? []),
   }
 }
@@ -531,6 +566,39 @@ function parseFeed(raw: readonly string[]): PresenceFeedEntry[] {
   return entries
 }
 
+/** Decodes stored activity entries, as leniently as `parseFeed` and for its reasons. */
+function parseActions(raw: readonly string[]): PresenceAction[] {
+  const actions: PresenceAction[] = []
+  for (const line of raw) {
+    if (actions.length >= PRESENCE_ACTIONS_MAX) break
+    let row: Record<string, unknown> | null
+    try {
+      row = JSON.parse(line) as Record<string, unknown> | null
+    } catch {
+      continue
+    }
+    const { eventId, occurredAtMs, visitorId, name, path } = row ?? {}
+    if (
+      typeof eventId !== 'string' ||
+      typeof visitorId !== 'string' ||
+      typeof name !== 'string' ||
+      name === '' ||
+      typeof occurredAtMs !== 'number' ||
+      !Number.isFinite(occurredAtMs)
+    ) {
+      continue
+    }
+    actions.push({
+      eventId,
+      occurredAtMs,
+      visitorId,
+      name,
+      path: typeof path === 'string' && path !== '' ? path : null,
+    })
+  }
+  return actions
+}
+
 /** Descending by count, then ascending by key, capped at `limit`. */
 function topN(counts: Map<string, number>, limit: number): [string, number][] {
   return [...counts.entries()]
@@ -611,6 +679,14 @@ export interface RealtimeCache {
    * string is accepted here (docs snapshot 02 §17).
    */
   touchVisitor(input: PresenceTouchInput): Promise<void>
+
+  /**
+   * Puts events and goals on the site's live activity feed.
+   *
+   * Apart from `touchVisitor`, because it says nothing about who is here: a goal
+   * sent from a server is not somebody present on the site.
+   */
+  recordActions(input: RecordActionsInput): Promise<void>
 
   /**
    * Computes the bounded active-visitor snapshot for a site (docs snapshot 02
@@ -1195,6 +1271,28 @@ export function createRealtimeCache(options: RealtimeCacheOptions): RealtimeCach
       )
     },
 
+    async recordActions(input: RecordActionsInput): Promise<void> {
+      if (input.actions.length === 0) return
+      const actionsKey = key(realtimeActionsKey(input.siteId))
+      const replies = await client
+        .multi()
+        // LPUSH prepends one at a time, so the last action ends up first.
+        .lpush(
+          actionsKey,
+          ...input.actions.map(({ occurredAt, ...action }) =>
+            JSON.stringify({ ...action, occurredAtMs: occurredAt.getTime() }),
+          ),
+        )
+        .ltrim(actionsKey, 0, PRESENCE_ACTIONS_MAX - 1)
+        .pexpire(actionsKey, REALTIME_FEED_WINDOW_MS)
+        .publish(
+          key(realtimeUpdatesChannel(input.siteId)),
+          JSON.stringify({ t: input.at.getTime() }),
+        )
+        .exec()
+      for (const [error] of replies ?? []) if (error) throw error
+    },
+
     async readPresenceSnapshot(input: PresenceSnapshotInput): Promise<PresenceSnapshot> {
       const presenceKey = key(visitorPresenceKey(input.siteId))
       const min = input.at.getTime() - VISITOR_PRESENCE_WINDOW_MS
@@ -1212,10 +1310,11 @@ export function createRealtimeCache(options: RealtimeCacheOptions): RealtimeCach
       // second pipeline of HGETALLs. It also makes the truncated *breakdowns*
       // the most recent visitors rather than the ones nearest to expiring, which
       // is the better sample for a surface that says "right now".
-      const [activeVisitors, members, feed] = await Promise.all([
+      const [activeVisitors, members, feed, actions] = await Promise.all([
         client.zcount(presenceKey, min, '+inf'),
         client.zrevrangebyscore(presenceKey, '+inf', min, 'LIMIT', 0, input.maxVisitors),
         client.lrange(key(realtimeFeedKey(input.siteId)), 0, PRESENCE_FEED_MAX - 1),
+        client.lrange(key(realtimeActionsKey(input.siteId)), 0, PRESENCE_ACTIONS_MAX - 1),
       ])
 
       const entries: (Record<string, string> | null)[] = []
@@ -1240,6 +1339,7 @@ export function createRealtimeCache(options: RealtimeCacheOptions): RealtimeCach
         truncated: activeVisitors > input.maxVisitors,
         entries,
         feed,
+        actions,
         // Paired here, where the pairing is knowable: `entries[i]` is the
         // metadata of `members[i]` by construction of the pipeline above. Only
         // the head of the range is needed, so the slice happens before the map

@@ -60,6 +60,13 @@ export function toPrivateSnapshot(presence: PresenceSnapshot, generatedAt: Date)
     cities: presence.cities.map((city) => ({ city: city.city, visitors: city.visitors })),
     events: presence.events.map(toFeedEvent),
     present: presence.present.map(toPresentVisitor),
+    actions: presence.actions.map((action) => ({
+      event_id: action.eventId,
+      occurred_at: new Date(action.occurredAtMs).toISOString(),
+      visitor: action.visitorId,
+      name: action.name,
+      path: action.path,
+    })),
   }
 }
 

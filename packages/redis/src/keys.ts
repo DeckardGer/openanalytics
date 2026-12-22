@@ -222,6 +222,7 @@ export const TAG_SIGHTING_PREFIX = 'tag_sighting'
 export const VISITOR_META_PREFIX = 'rt_meta'
 export const VISITOR_PAGES_PREFIX = 'rt_pages'
 export const REALTIME_FEED_PREFIX = 'rt_feed'
+export const REALTIME_ACTIONS_PREFIX = 'rt_actions'
 export const REALTIME_UPDATES_CHANNEL_PREFIX = 'rt_updates'
 export const REALTIME_CONTROL_CHANNEL_PREFIX = 'rt_control'
 export const REALTIME_EPOCH_PREFIX = 'rt_epoch'
@@ -306,6 +307,11 @@ export function visitorPagesKey(siteId: string, visitorId: string): string {
  */
 export function realtimeFeedKey(siteId: string): string {
   return `${REALTIME_FEED_PREFIX}:${assertSafe('siteId', siteId)}`
+}
+
+/** Per-site bounded LIST of recent events and goals, beside the page-view feed. */
+export function realtimeActionsKey(siteId: string): string {
+  return `${REALTIME_ACTIONS_PREFIX}:${assertSafe('siteId', siteId)}`
 }
 
 /** Pub/Sub channel: "a visitor in this site changed; recompute the snapshot". */

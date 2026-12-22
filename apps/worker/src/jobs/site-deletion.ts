@@ -32,6 +32,7 @@ import {
   dedupKey,
   identityEmailInboxKey,
   realtimeEpochKey,
+  realtimeActionsKey,
   realtimeFeedKey,
   siteQueueIndexKey,
   utcDayOffset,
@@ -578,7 +579,7 @@ async function purgeRedisTarget(
     }
 
     case 'realtime_feed': {
-      const removed = await realtime.del(realtimeFeedKey(siteId))
+      const removed = await realtime.del(realtimeFeedKey(siteId), realtimeActionsKey(siteId))
       return { feeds_deleted: removed }
     }
 

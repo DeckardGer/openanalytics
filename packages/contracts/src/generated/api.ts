@@ -15144,6 +15144,29 @@ export interface components {
              *     Replaced, never accumulated — the same rule `events` follows.
              */
             present: components["schemas"]["RealtimePresentVisitor"][];
+            /**
+             * @description What visitors did besides viewing pages, newest first: the site's own
+             *     events and goals, and clicks on links that leave the site. Private
+             *     surface only. Absent from a gateway older than this field.
+             *
+             *     A live feed like `events`, with the same rules: replaced by every
+             *     snapshot, and gone once nothing new has happened for 15 minutes.
+             */
+            actions?: components["schemas"]["RealtimeAction"][];
+        };
+        /**
+         * @description One event on the private stream's activity feed. The name and the page
+         *     only: an event's properties never reach the stream.
+         */
+        RealtimeAction: {
+            event_id: string;
+            occurred_at: components["schemas"]["UtcInstant"];
+            /** @description The same value `RealtimePresentVisitor.visitor` carries. */
+            visitor: string;
+            /** @description The event name, or `oa:outbound_link` for a link that leaves the site. */
+            name: string;
+            /** @description The page it happened on, or null when the event named none. */
+            path: string | null;
         };
         /**
          * @description One visitor who is on the site right now (ADR-0035).
