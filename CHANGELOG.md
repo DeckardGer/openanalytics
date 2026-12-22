@@ -8,7 +8,16 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
-## [Unreleased]
+## [0.23.0] - 2026-12-22
+
+**Upgrade notes for 0.23.0 (minor).** Take this one promptly: it closes a hole
+that let any website get an OAuth token from a signed-in user without the
+consent page. Then check Connected apps and pending owner invites, as described
+under Security.
+`upgrade.sh`, Coolify and Dokploy apply ClickHouse migration 0043 themselves.
+On manual deployments apply it at any point, since old and new gateways both
+work with it. Recreate `tracker-build`. Cached trackers can take an hour to
+update.
 
 ### Added
 
@@ -35,7 +44,6 @@ Releases before 0.6.0 have their notes on the
   include sign-in links, OAuth tokens and email addresses. The log line now
   names the database's error code instead. The login library's own messages go
   to the same redacted log, as `auth_library`.
-
 - An admin can no longer invite someone as owner, resend such an invite, or
   remove an owner. Only an owner can. If your sites have admins, check for
   pending owner invites you did not send, and revoke them.
