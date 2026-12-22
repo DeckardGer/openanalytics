@@ -52,12 +52,14 @@ export default function InstallOverviewPage() {
           revoke with <Code>oa.visitorConsent(false)</Code>.
         </p>
         <p>
-          When your consent manager already has permission, add this attribute
-          on each page for that visitor only. Keep personalised HTML out of
-          shared caches. See <DocLink slug="privacy">Privacy and consent</DocLink>.
+          When your consent manager already has permission, add{" "}
+          <Code>data-visitor-consent</Code> on each page for that visitor only.
+          <Code>data-visitor-id</Code> tells the tracker that the site uses the
+          cookie, so the first page view already has the visitor&apos;s ID. Keep
+          personalised HTML out of shared caches. See <DocLink slug="privacy">Privacy and consent</DocLink>.
         </p>
         <DocCode caption="Only with prior permission">{DOCS_SNIPPET.replace(
-          "<script", '<script data-visitor-consent="granted"'
+          "<script", '<script data-visitor-consent="granted" data-visitor-id="cookie"'
         )}</DocCode>
       </DocSection>
 

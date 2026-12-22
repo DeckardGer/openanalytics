@@ -294,7 +294,16 @@ it('runs the documented consent gate before loading the tracker and preserves va
       digest.slice(0, 32) +
       ';Path=/;SameSite=Lax;Max-Age=31536000;Domain=example.co.uk;Secure',
   )
-  expect(scripts).toMatchObject([{ dataset: { key: 'oa_pk_example', visitorConsent: 'granted' } }])
+  expect(scripts).toMatchObject([
+    {
+      dataset: {
+        key: 'oa_pk_example',
+        collector: 'https://c.example.org',
+        visitorConsent: 'granted',
+        visitorId: 'cookie',
+      },
+    },
+  ])
   const storage = memoryStorage()
   storage.set('oa_v_oa_pk_example', 'a'.repeat(32) + Date.now())
   expect(

@@ -156,7 +156,7 @@ export interface TrackerOptions {
    */
   readonly storage?: 'auto' | 'none' | undefined
   readonly privacyPolicy?: Partial<PrivacyPolicy>
-  readonly config?: TrackerConfigPatch
+  readonly config?: TrackerConfigPatch | undefined
   readonly now?: () => number
   readonly random?: () => number
   readonly schedule?: (task: () => void, delayMs: number) => void
@@ -728,6 +728,8 @@ export function createTracker(options: TrackerOptions): Tracker {
       config = {
         ...config,
         ...next,
+        // A failed request says nothing new about a mode the tag declared.
+        cookie: next.cookie === null && !options.config ? null : (next.cookie ?? config.cookie),
         features: { ...config.features, ...next.features },
       }
       if (config.cookie && !blocked()) {

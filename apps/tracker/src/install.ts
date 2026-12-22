@@ -29,12 +29,9 @@ interface StubFunction {
   q?: QueuedCall[]
 }
 
-export type InstallOutcome = 'installed' | 'drained_stub' | 'namespace_conflict'
-
 export interface InstallResult {
   readonly tracker: Tracker
   readonly namespace: 'oa' | 'openanalytics'
-  readonly outcome: InstallOutcome
 }
 
 function isOurStub(candidate: unknown): candidate is StubFunction {
@@ -64,18 +61,15 @@ export function installTracker(
   Object.defineProperty(tracker, BRAND, { value: true })
 
   let namespace: 'oa' | 'openanalytics' = 'oa'
-  let outcome: InstallOutcome = 'installed'
   if (isOurStub(existing)) {
     applyQueued(tracker, existing.q ?? [])
-    outcome = 'drained_stub'
   } else if (existing != null && (existing as Record<string, unknown>)[BRAND] !== true) {
     namespace = 'openanalytics'
-    outcome = 'namespace_conflict'
     win.console?.warn?.('[oa] window.oa busy, using window.openanalytics')
   }
 
   globals[namespace] = tracker
-  return { tracker, namespace, outcome }
+  return { tracker, namespace }
 }
 
 /**
@@ -86,6 +80,10 @@ export function installTracker(
  *         data-key="oa_pub_live_…"
  *         data-collector="https://collect.example.com"></script>
  * ```
+ *
+ * `data-visitor-id="cookie"` says up front that the site uses the first-party
+ * cookie, so a consenting visitor has their ID from the first event instead of
+ * after the settings request. The settings still overrule it.
  *
  * `data-storage="none"` puts the tracker in strict mode (ADR-0064): memory-only,
  * nothing written to the visitor's device.
@@ -104,6 +102,7 @@ export function optionsFromScript(
   | 'collectorUrl'
   | 'debug'
   | 'storage'
+  | 'config'
   | 'visitorConsent'
   | 'outboundLinks'
   | 'scrollDepth'
@@ -128,6 +127,7 @@ export function optionsFromScript(
 
   return {
     visitorConsent: attribute('visitor-consent') === 'granted',
+    config: attribute('visitor-id') === 'cookie' ? { cookie: true } : undefined,
     trackingKey: attribute('key') ?? '',
     collectorUrl: attribute('collector') ?? fallbackOrigin,
     debug: flag('debug'),

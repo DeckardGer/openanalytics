@@ -43,12 +43,7 @@ export {
   type ConfigLoaderDeps,
 } from './config.ts'
 
-export {
-  installTracker,
-  optionsFromScript,
-  type InstallOutcome,
-  type InstallResult,
-} from './install.ts'
+export { installTracker, optionsFromScript, type InstallResult } from './install.ts'
 
 export {
   DEFAULT_PRIVACY_POLICY,

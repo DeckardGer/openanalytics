@@ -961,7 +961,9 @@ async function startAnalytics() {
   const script = document.createElement('script')
   script.src = 'https://c.example.org/oa.js'
   script.dataset.key = key
+  script.dataset.collector = 'https://c.example.org'
   script.dataset.visitorConsent = 'granted'
+  script.dataset.visitorId = 'cookie'
   document.head.append(script)
 }
 startAnalytics()
@@ -972,8 +974,7 @@ bytes of the decoded, untrimmed cookie. The export assumes the same string
 is the DataFast visitor ID. The tracker takes a valid cookie first and
 does not renew it. Only if a cookie cannot be set does it try a separate,
 origin-local token in localStorage. That fallback cannot recreate the seed.
-A failed or late config, leaving before it arrives, offline retries and
-events sent before consent can all be cookieless.
+Offline retries and events sent before consent can be cookieless.
 
 For signed-in visitors, call `oa.identify` with the same external ID as
 DataFast. The import puts that account hash on identify events and session
@@ -1756,6 +1757,27 @@ retries stay cookieless.
 A later grant never relabels prior events.
 `oa.consent("granted")` alone does not grant visitor storage. A general denial
 also revokes visitor storage.
+
+If the site uses **First-party cookie**, say so on the tag too:
+
+```html
+<script
+  async
+  src="https://c.example.org/oa.js"
+  data-key="oa_pk_example"
+  data-collector="https://c.example.org"
+  data-visitor-id="cookie"
+></script>
+```
+
+The tracker then does not wait for site config to learn the mode. A visitor
+with permission has their ID from the first event, even if the page is hidden
+at once or config never loads. This is not permission: it changes nothing
+until `data-visitor-consent="granted"` or `oa.visitorConsent(true)`. Strict
+storage and honoured opt-out signals still block it. The site setting still
+decides. On a cookieless site the collector ignores the ID, and the tracker
+deletes the cookie when config arrives, on every page load. So remove the
+attribute when you switch a site back to **Cookieless**.
 
 By default the tracker honours Global Privacy Control (GPC) and Do Not Track
 (DNT). The collector also returns cookieless config and drops requests with

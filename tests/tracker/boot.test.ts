@@ -398,6 +398,103 @@ it('waits for site config on a pre-consented page so the landing view and first 
   expect(batches().flatMap(eventTypes)).toEqual(['page_view'])
 })
 
+describe('data-visitor-id="cookie"', () => {
+  const declared = { 'data-visitor-consent': 'granted', 'data-visitor-id': 'cookie' }
+  const cookieName = 'oa_v_' + TRACKING_KEY
+  const ids = () =>
+    sent
+      .filter((request) => request.payload)
+      .map(
+        (request) =>
+          (JSON.parse(String(request.payload)) as Record<string, unknown>)['client_visitor_id'],
+      )
+  /** Answers settings requests with `answer`, everything else with a 202. */
+  const settings = (answer: () => Promise<Response>) => {
+    const original = globalThis.fetch as unknown as (
+      u: string,
+      i?: RequestInit,
+    ) => Promise<Response>
+    ;(globalThis as unknown as Record<string, unknown>)['fetch'] = (
+      url: string,
+      init?: RequestInit,
+    ) => (url.includes('/v1/tracker/config') ? answer() : original(url, init))
+  }
+
+  it.each(['never answers', 'fails', 'is an error'])(
+    'identifies a new visitor from the first event when the settings request %s',
+    async (kind) => {
+      setCapabilities({ cookie: true })
+      settings(() =>
+        kind === 'fails'
+          ? Promise.reject(new Error('offline'))
+          : kind === 'is an error'
+            ? Promise.resolve(new Response(null, { status: 503 }))
+            : new Promise(() => undefined),
+      )
+      const tracker = bootBundle(declared)
+      // Sent at once, not held for the settings.
+      expect(batches().flatMap(eventTypes)).toEqual(['page_view'])
+      await settle()
+      tracker.track('signup')
+      window.dispatchEvent(new Event('pagehide'))
+      expect(batches().flatMap(eventTypes)).toContain('custom_event')
+      expect(ids()[0]).toMatch(/^[a-f0-9]{32}$/)
+      expect(new Set(ids()).size).toBe(1)
+      expect(document.cookie).toContain(cookieName + '=' + String(ids()[0]))
+    },
+  )
+
+  it('needs consent as well, and then uses the ID without waiting for settings', async () => {
+    settings(() => new Promise(() => undefined))
+    const tracker = bootBundle({ 'data-visitor-id': 'cookie' })
+    tracker.track('before')
+    tracker.flush()
+    expect(ids().every((id) => id === undefined)).toBe(true)
+    expect(document.cookie).toBe('')
+    tracker.visitorConsent(true)
+    tracker.track('after')
+    tracker.flush()
+    expect(ids().at(-1)).toMatch(/^[a-f0-9]{32}$/)
+  })
+
+  it('lets a cookieless site overrule the tag, and a later failure does not undo that', async () => {
+    setCapabilities({ cookie: false })
+    const tracker = bootBundle(declared)
+    await settle()
+    expect(document.cookie).toBe('')
+    tracker.applyConfig({ cookie: null })
+    tracker.track('after')
+    tracker.flush()
+    expect(ids().at(-1)).toBeUndefined()
+    expect(document.cookie).toBe('')
+  })
+
+  it.each([
+    ['strict storage', { 'data-storage': 'none' }],
+    ['another value', { 'data-visitor-id': 'cookieless' }],
+  ])('stays without an ID under %s', async (_name, extra) => {
+    settings(() => new Promise(() => undefined))
+    const tracker = bootBundle({ ...declared, ...extra })
+    tracker.track('signup')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(ids().length).toBeGreaterThan(0)
+    expect(ids().every((id) => id === undefined)).toBe(true)
+    expect(document.cookie).toBe('')
+  })
+
+  it('writes and sends nothing for a visitor whose opt-out signal is honoured', () => {
+    Object.defineProperty(navigator, 'globalPrivacyControl', { value: true, configurable: true })
+    try {
+      bootBundle(declared).track('signup')
+      window.dispatchEvent(new Event('pagehide'))
+      expect(ids()).toHaveLength(0)
+      expect(document.cookie).toBe('')
+    } finally {
+      delete (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl
+    }
+  })
+})
+
 const chrome =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'
 const tiktok =

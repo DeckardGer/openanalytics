@@ -46,6 +46,10 @@ export default function ScriptOptionsPage() {
               "Use only with prior permission on this page. Enables persistent identity only if the site also opted in. Strict storage and honoured opt-out signals still block it.",
             ],
             [
+              <Code key="visitor-id">data-visitor-id=&quot;cookie&quot;</Code>,
+              "Add when the site uses First-party cookie. Visitors with permission then have their ID from the first event, without waiting for configuration. It is not permission by itself. Remove it if you switch the site back to Cookieless.",
+            ],
+            [
               <Code key="f">data-storage=&quot;none&quot;</Code>,
               "Strict mode: the script neither writes to nor reads from localStorage and sessionStorage. The per-tab session hint, the offline queue and the consent state then last one page load, and #oa-ignore does not work.",
             ],
@@ -102,7 +106,8 @@ export default function ScriptOptionsPage() {
           <DocLink slug="realtime">realtime</DocLink> while the tab is
           visible. Pageviews and
           outbound clicks send immediately by default, because the page may be
-          gone a moment later. With advance cookie consent the first pageview
+          gone a moment later. With advance cookie consent but no{" "}
+          <Code>data-visitor-id</Code>, the first pageview
           waits up to 10 seconds for configuration. If the wait expires, the
           request fails or the tab becomes hidden first, the tracker sends
           the view cookieless. When configuration arrives later, a returning
