@@ -64,6 +64,10 @@ Releases before 0.6.0 have their notes on the
 ### Changed
 
 - Identical dashboard reads that arrive together share one ClickHouse query.
+- Filtered revenue, funnels and lifetime value use about a third less database
+  time on sites with a DataFast import. The numbers are the same. ClickHouse
+  migration 0043 replaces one view and moves no data. Old and new versions of
+  the query gateway both work with it.
 
 ## [0.22.1] - 2026-12-21
 
