@@ -20,6 +20,32 @@ Releases before 0.6.0 have their notes on the
   `/api/auth/oauth2/authorize`. After upgrading, check Connected apps for
   anything you do not recognise and revoke it. A client that remembers the old
   address gets a 404 until it reads discovery again. Reconnecting fixes it.
+- The API, collector and query gateway stop reading a request at its size
+  limit. They used to buffer all of it first, so one large anonymous upload
+  could use up the container's memory. The API accepts up to 2 MiB.
+- A failed database query no longer writes its values to the log. They could
+  include sign-in links, OAuth tokens and email addresses. The log line now
+  names the database's error code instead.
+
+### Fixed
+
+- A Postgres restart or a dropped connection no longer crashes the API, worker
+  and collector. They log `postgres_connection_lost` and reconnect.
+- Events are no longer moved to the dead-letter stream because ClickHouse was
+  unreachable for more than a minute. The batch waits and is written when
+  ClickHouse is back.
+- Two events about a second and a half apart, followed by silence, could stay
+  unwritten until the next event arrived, and could hang a worker's shutdown.
+- One queued event older than a day no longer makes the tracker lose every
+  other event it sends with it. Cached trackers can take an hour to update.
+- A filter value containing a double quote, backslash, tab or line break now
+  matches. It used to match nothing, or exclude nothing.
+- Redeploying with keys already generated no longer needs Alpine's package
+  server.
+
+### Changed
+
+- Identical dashboard reads that arrive together share one ClickHouse query.
 
 ## [0.22.1] - 2026-12-21
 

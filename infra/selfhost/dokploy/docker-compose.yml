@@ -180,19 +180,26 @@ services:
       - sh
       - -ec
       - |
-        apk add --no-cache openssl >/dev/null
+        # Fetched only when there is something to generate. Every service waits
+        # for this one, so a redeploy with its keys in place must not depend on
+        # Alpine's download server being up.
+        need_openssl() {
+          command -v openssl >/dev/null || apk add --no-cache openssl >/dev/null
+        }
         mkdir -p /keys/api /keys/gateway /keys/realtime /keyring
         for entry in "query gateway" "realtime realtime"; do
           set -- $$entry
           pair=$$1
           dest=$$2
           if [ ! -f "/keys/api/$$pair.private.pem" ]; then
+            need_openssl
             openssl genpkey -algorithm ed25519 -out "/keys/api/$$pair.private.pem"
             echo "$$pair: private half generated"
           else
             echo "$$pair: private half exists, left alone"
           fi
           if [ ! -f "/keys/$$dest/$$pair.public.pem" ]; then
+            need_openssl
             openssl pkey -in "/keys/api/$$pair.private.pem" -pubout \
               -out "/keys/$$dest/$$pair.public.pem"
             echo "$$pair: public half derived for $$dest"
@@ -203,6 +210,7 @@ services:
         # trusts. Written only when missing: rotating it on a redeploy would
         # strand every provider credential a customer had already connected.
         if [ ! -f /keyring/credential-keyring.json ]; then
+          need_openssl
           printf '{"active":"k1","keys":{"k1":"%s"}}' "$$(openssl rand -base64 32)" \
             > /keyring/credential-keyring.json
           echo "credential keyring: generated"

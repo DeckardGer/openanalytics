@@ -54,8 +54,12 @@ services:
         set -eu
         # `openssl` is not in the alpine base image, so this step needs outbound
         # network on its FIRST run only — afterwards the keys exist and the loop
-        # below short-circuits before anything is generated.
-        apk add --no-cache openssl >/dev/null
+        # below short-circuits before anything is generated. Fetched only when
+        # there is, because every service waits for this one: a redeploy with its
+        # keys in place must not depend on Alpine's download server being up.
+        need_openssl() {
+          command -v openssl >/dev/null || apk add --no-cache openssl >/dev/null
+        }
 
         # EVERY LITERAL DOLLAR IS DOUBLED, in the comments as much as the code.
         # Compose substitutes dollar-variables throughout a compose file before
@@ -85,12 +89,14 @@ services:
           pair=$$1
           dest=$$2
           if [ ! -f "/keys/api/$$pair.private.pem" ]; then
+            need_openssl
             openssl genpkey -algorithm ed25519 -out "/keys/api/$$pair.private.pem"
             echo "$$pair: private half generated"
           else
             echo "$$pair: private half exists, left alone"
           fi
           if [ ! -f "/keys/$$dest/$$pair.public.pem" ]; then
+            need_openssl
             openssl pkey -in "/keys/api/$$pair.private.pem" -pubout \
               -out "/keys/$$dest/$$pair.public.pem"
             echo "$$pair: public half derived for $$dest"
