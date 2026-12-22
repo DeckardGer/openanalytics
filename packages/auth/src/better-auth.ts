@@ -229,8 +229,9 @@ function oidcWithoutClientRegistration(
 }
 
 /**
- * The MCP plugin, with its duplicate consent endpoint removed (ADR-0043 D13,
- * second application) — and, since ADR-0047, its registration endpoint too.
+ * The MCP plugin, with every way it can answer an authorization removed: its
+ * duplicate consent endpoint (ADR-0043 D13, second application), its
+ * registration endpoint (ADR-0047), and its authorize endpoint and login hook.
  *
  * `mcp()` is not a companion to `oidcProvider()` — it **contains one**. It
  * builds its own provider from `options.oidcConfig` and re-exports that
@@ -245,14 +246,23 @@ function oidcWithoutClientRegistration(
  * (which is where the CLI's refresh grant lives), `/oauth2/userinfo`,
  * `/.well-known/openid-configuration`. `mcp` has RFC 9728's
  * `/.well-known/oauth-protected-resource`, RFC 8414's
- * `/.well-known/oauth-authorization-server`, `getMcpSession`, and the `after`
- * hook that completes an authorization interrupted by a login prompt.
+ * `/.well-known/oauth-authorization-server`, `getMcpSession`, and `/mcp/token`.
+ *
+ * **`mcpOAuthAuthorize` (`GET /mcp/authorize`) and the plugin's `hooks` are
+ * deleted because neither asks for consent.** The endpoint requires it only
+ * when the *client* sends `prompt=consent`, and the `after` hook finishes a
+ * login-interrupted `/oauth2/authorize` through that same code. With anonymous
+ * registration open, a signed-in user who followed one link handed any website
+ * a token for every scope it named. `oidcProvider` has its own authorize
+ * endpoint and its own login hook, and both stop at our consent page. The
+ * discovery document advertised `/mcp/authorize` too, so the caller overrides
+ * `authorization_endpoint`.
  *
  * So the consent endpoint is deleted from `mcp` and kept on `oidcProvider`,
  * whose options are the ones this file actually configures. Both are handed the
  * **same options object**, so the internal provider cannot drift from the
- * mounted one — without that, `/mcp/authorize` would run with library defaults
- * and would not know our own clients exist.
+ * mounted one — without that, `/mcp/token` would run with library defaults and
+ * would not know our own clients exist.
  *
  * `registerMcpClient` (`POST /mcp/register`) is deleted for a sharper reason
  * than duplication: the library mounts it **with no gate at all** — no session,
@@ -268,16 +278,17 @@ function oidcWithoutClientRegistration(
  * field: it is the only seam through which `registration_endpoint` and the
  * read scopes reach `/.well-known/oauth-authorization-server`.
  */
-function mcpWithoutConsentOrRegistration(
+function mcpWithoutAuthorizationOrRegistration(
   options: Parameters<typeof mcp>[0] & { metadata?: Record<string, unknown> },
 ): ReturnType<typeof mcp> {
-  const plugin = mcp(options)
+  const { hooks: _completesALoginWithoutConsent, ...plugin } = mcp(options)
   const {
+    mcpOAuthAuthorize: _issuesCodesWithoutConsent,
     oAuthConsent: _duplicateOfTheOidcProvidersOwn,
     registerMcpClient: _ungatedRegistrarWithoutOurRedirectPolicy,
     ...endpoints
   } = plugin.endpoints
-  return { ...plugin, endpoints } as ReturnType<typeof mcp>
+  return { ...plugin, endpoints } as unknown as ReturnType<typeof mcp>
 }
 
 /** The default OAuth page URLs, on Better Auth's own base (see the deps doc). */
@@ -301,7 +312,8 @@ export function buildAuthOptions(deps: BuildAuthOptionsDeps): BetterAuthOptions 
    * The registration endpoint, on the same base the pages use (ADR-0047 D1).
    * `apps/api` mounts it under `/v1` beside the device token exchange.
    */
-  const registrationEndpoint = `${(deps.baseURL ?? 'http://localhost:4000').replace(/\/$/u, '')}/v1/oauth/register`
+  const apiOrigin = (deps.baseURL ?? 'http://localhost:4000').replace(/\/$/u, '')
+  const registrationEndpoint = `${apiOrigin}/v1/oauth/register`
 
   /**
    * The metadata overrides both discovery documents must agree on (ADR-0047
@@ -466,16 +478,18 @@ export function buildAuthOptions(deps: BuildAuthOptionsDeps): BetterAuthOptions 
       // metadata, and `getMcpSession`. Handed the *same* options object as the
       // provider above, because it builds a provider of its own out of them and
       // two differently-configured providers on one surface is the failure mode
-      // `mcpWithoutConsentOrRegistration` exists to close. The top-level
+      // `mcpWithoutAuthorizationOrRegistration` exists to close. The top-level
       // `metadata` is the RFC 8414 document's override seam (ADR-0047 D7):
       // dynamic clients are public, so that document additionally narrows
       // `token_endpoint_auth_methods_supported` to what the token endpoint
       // will actually accept from them.
-      mcpWithoutConsentOrRegistration({
+      mcpWithoutAuthorizationOrRegistration({
         loginPage: pages.loginPage,
         oidcConfig: oidcOptions,
         metadata: {
           ...discoveryOverrides,
+          // The one authorize endpoint there is, and the one that asks.
+          authorization_endpoint: `${apiOrigin}/api/auth/oauth2/authorize`,
           token_endpoint_auth_methods_supported: ['none'],
         },
       }),

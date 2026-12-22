@@ -344,7 +344,7 @@ describe('the authorization server', () => {
 
   it('hands the MCP plugin the same options as the mounted provider', () => {
     // It builds a provider out of them, and library defaults there would mean
-    // `/mcp/authorize` did not know our own clients exist.
+    // `/mcp/token` did not know our own clients exist.
     // One build, and identity on the values rather than on the containers: the
     // provider stores its own defaults merged over ours, so the two option
     // objects are never the same object even when nothing has drifted. What is

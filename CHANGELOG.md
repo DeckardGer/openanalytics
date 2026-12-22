@@ -8,6 +8,19 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [Unreleased]
+
+### Security
+
+- An OAuth client can no longer get a token without the consent page. The
+  login library's `/api/auth/mcp/authorize` endpoint, and the hook that resumes
+  an authorization after login, both skipped it. Any website could register a
+  client and take every scope it named from a signed-in user who followed one
+  link. The endpoint is gone, and discovery now names
+  `/api/auth/oauth2/authorize`. After upgrading, check Connected apps for
+  anything you do not recognise and revoke it. A client that remembers the old
+  address gets a 404 until it reads discovery again. Reconnecting fixes it.
+
 ## [0.22.1] - 2026-12-21
 
 ### Changed
