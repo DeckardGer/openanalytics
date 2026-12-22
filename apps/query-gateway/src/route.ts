@@ -8,7 +8,8 @@ import {
   queryRequestSchema,
   type AdmissionClass,
 } from './operations.ts'
-import { queryCacheKey, type QueryCache } from './query-cache.ts'
+import { queryCacheKey, type CachedQueryResult, type QueryCache } from './query-cache.ts'
+import { SharedReads } from './shared-reads.ts'
 
 /**
  * `POST /v1/query` — the entire read surface of the gateway.
@@ -46,6 +47,7 @@ function parseBody(rawBody: string): unknown {
 
 export function createQueryRoute(deps: QueryRouteDeps): Hono<{ Variables: DoorVariables }> {
   const route = new Hono<{ Variables: DoorVariables }>()
+  const sharedReads = new SharedReads<CachedQueryResult>()
 
   route.post('/query', async (c) => {
     const parsed = queryRequestSchema.safeParse(parseBody(c.get('rawBody')))
@@ -94,10 +96,8 @@ export function createQueryRoute(deps: QueryRouteDeps): Hono<{ Variables: DoorVa
     // a site whose `config_version` moved cannot read an entry computed under the
     // previous one. Absent behaves as 0, which is what every caller sent before
     // the field existed.
-    const cacheKey =
-      deps.cache && operation.cacheable
-        ? `${parsed.data.cache_epoch ?? 0}\u0000${queryCacheKey(operation.id, parameters)}`
-        : undefined
+    const readKey = `${parsed.data.cache_epoch ?? 0}\u0000${queryCacheKey(operation.id, parameters)}`
+    const cacheKey = deps.cache && operation.cacheable ? readKey : undefined
     if (cacheKey !== undefined && deps.cache) {
       const hit = deps.cache.get(cacheKey)
       if (hit !== undefined) {
@@ -150,16 +150,41 @@ export function createQueryRoute(deps: QueryRouteDeps): Hono<{ Variables: DoorVa
       )
     }
 
-    let result
-    try {
-      result =
+    const read = async (): Promise<CachedQueryResult> => {
+      // Time already spent behind an identical read whose caller then left.
+      const spentMs = performance.now() - startedAt
+      const result =
         admission === undefined
-          ? await execute(0)
-          : await admission.run(deps.timeoutMs, execute, {
-              signal: caller,
-              // Optional only for a route mounted without the door, in a test.
-              ...(c.get('doorSlot') ? { doorSlot: c.get('doorSlot') } : {}),
-            })
+          ? await execute(spentMs)
+          : await admission.run(
+              deps.timeoutMs - spentMs,
+              (waitedMs) => execute(spentMs + waitedMs),
+              {
+                signal: caller,
+                // Optional only for a route mounted without the door, in a test.
+                ...(c.get('doorSlot') ? { doorSlot: c.get('doorSlot') } : {}),
+              },
+            )
+      const truncated = result.rows.length > operation.maxRows
+      const rows = truncated ? result.rows.slice(0, operation.maxRows) : result.rows
+      // Stored before the read counts as finished, so a request arriving then
+      // finds one or the other.
+      if (cacheKey !== undefined && deps.cache) {
+        // A finalized-range operation earns the long TTL; everything else gets
+        // the cache's short default (ADR-0011's finalized-range refinement).
+        const ttlMs = operation.cacheProfile === 'finalized' ? deps.finalizedCacheTtlMs : undefined
+        deps.cache.set(cacheKey, { rows, truncated }, ttlMs)
+      }
+      return { rows, truncated }
+    }
+
+    let rows: CachedQueryResult['rows']
+    let truncated: boolean
+    let shared: boolean
+    try {
+      const answer = await sharedReads.run(readKey, caller, read)
+      ;({ rows, truncated } = answer.value)
+      shared = answer.shared
     } catch (error) {
       if (caller.aborted) {
         // Nobody is listening for this answer, so it is neither a failure
@@ -191,21 +216,14 @@ export function createQueryRoute(deps: QueryRouteDeps): Hono<{ Variables: DoorVa
     }
 
     const elapsedMs = Math.round(performance.now() - startedAt)
-    const truncated = result.rows.length > operation.maxRows
-    const rows = truncated ? result.rows.slice(0, operation.maxRows) : result.rows
-
-    if (cacheKey !== undefined && deps.cache) {
-      // A finalized-range operation earns the long TTL; everything else gets the
-      // cache's short default (ADR-0011's finalized-range refinement).
-      const ttlMs = operation.cacheProfile === 'finalized' ? deps.finalizedCacheTtlMs : undefined
-      deps.cache.set(cacheKey, { rows, truncated }, ttlMs)
-    }
 
     logger.info('query_served', {
       operation: operation.id,
       row_count: rows.length,
       truncated,
       cached: false,
+      // Answered by an identical read already running, not by its own.
+      shared,
       duration_ms: elapsedMs,
     })
 
