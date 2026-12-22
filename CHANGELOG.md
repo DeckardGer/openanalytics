@@ -8,6 +8,23 @@ taking.
 Releases before 0.6.0 have their notes on the
 [GitHub releases page](https://github.com/OpenLabs-so/openanalytics/releases).
 
+## [0.24.0] - 2026-12-22
+
+**Upgrade notes for 0.24.0 (minor).** No migrations and no configuration. This
+is a minor because the tracker (`oa.js`) changed. `upgrade.sh`, Coolify and
+Dokploy need no manual steps. On manual deployments recreate `tracker-build`.
+Cached trackers can take an hour to update.
+
+### Fixed
+
+- In cookie mode with advance consent, a returning visitor is no longer
+  recorded as a new one for as long as a tab stays open. It happened when the
+  tab was hidden before the site's settings arrived, or the settings failed to
+  load or took over 10 seconds. The page now goes back to the browser's existing
+  ID once the settings arrive. Views sent before that stay cookieless. A new
+  visitor still keeps one identity for the whole page and gets an ID on the next
+  page load. Visits already split this way are not merged.
+
 ## [0.23.0] - 2026-12-22
 
 **Upgrade notes for 0.23.0 (minor).** Take this one promptly: it closes a hole
