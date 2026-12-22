@@ -27,6 +27,13 @@ Releases before 0.6.0 have their notes on the
   include sign-in links, OAuth tokens and email addresses. The log line now
   names the database's error code instead.
 
+- An admin can no longer invite someone as owner, resend such an invite, or
+  remove an owner. Only an owner can. If your sites have admins, check for
+  pending owner invites you did not send, and revoke them.
+- An invite takes one plain email address of at most 254 characters. A very
+  long one could stall the worker for minutes, and a list reached every address
+  on it.
+
 ### Fixed
 
 - A Postgres restart or a dropped connection no longer crashes the API, worker
@@ -40,6 +47,17 @@ Releases before 0.6.0 have their notes on the
   other event it sends with it. Cached trackers can take an hour to update.
 - A filter value containing a double quote, backslash, tab or line break now
   matches. It used to match nothing, or exclude nothing.
+- A full event queue no longer stops tracking for days. Above 70% of its memory
+  the worker drops the oldest payloads it has already stored, which shortens the
+  disaster-replay window. `QUEUE_EARLY_TRIM_MEMORY_RATIO` changes the threshold,
+  and `1` turns it off.
+- A worker restarted while the queue is full or unavailable keeps retrying. It
+  used to exit, so nothing emptied the queue.
+- Queue cleanup never deletes an event the worker has not read yet.
+- The hourly cleanup removes every expired batch record, not 500 of them.
+- `snapshot.sh` and `rollback.sh` accept absolute paths, and check every archive
+  before stopping the stack or replacing any data. An absolute path used to
+  empty the Postgres volume. `OA_BACKUP_DIR` can be an absolute path too.
 - Redeploying with keys already generated no longer needs Alpine's package
   server.
 

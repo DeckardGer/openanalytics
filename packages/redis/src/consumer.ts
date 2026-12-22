@@ -157,9 +157,39 @@ export function parsePendingSummary(raw: unknown): PendingSummary {
   }
 }
 
+/**
+ * `last-delivered-id` of one group out of an `XINFO GROUPS` reply, or null when
+ * the group is not in it.
+ *
+ * The reply is a list of flat `[field, value, …]` arrays, with strings arriving
+ * as Buffers on some client configurations — the same shape quirks
+ * `parsePendingSummary` absorbs for `XPENDING`.
+ */
+export function lastDeliveredIdFor(reply: unknown, groupName: string): string | null {
+  if (!Array.isArray(reply)) return null
+  for (const group of reply) {
+    if (!Array.isArray(group)) continue
+    let name: string | null = null
+    let lastDeliveredId: string | null = null
+    for (let index = 0; index + 1 < group.length; index += 2) {
+      const field = String(group[index])
+      const value = group[index + 1]
+      if (field === 'name') name = String(value)
+      if (field === 'last-delivered-id') lastDeliveredId = String(value)
+    }
+    if (name === groupName) return lastDeliveredId
+  }
+  return null
+}
+
 /** `XGROUP CREATE` on an existing group is a `BUSYGROUP` error, not a failure. */
 export function isBusyGroupError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('BUSYGROUP')
+}
+
+/** The reply to a write once `maxmemory` is reached under `noeviction`. */
+export function isOutOfMemoryError(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith('OOM ')
 }
 
 export interface EventStreamConsumerOptions {
@@ -177,6 +207,15 @@ export function createEventStreamConsumer(
   const streamKey = options.streamKey ?? EVENT_STREAM_KEY
   const groupName = options.groupName ?? EVENT_STREAM_GROUP
 
+  const groupExists = async (): Promise<boolean> =>
+    client
+      .call('XINFO', 'GROUPS', streamKey)
+      // No stream at all is an error here, and means no group.
+      .then(
+        (reply) => lastDeliveredIdFor(reply, groupName) !== null,
+        () => false,
+      )
+
   return {
     async ensureGroup(): Promise<boolean> {
       try {
@@ -188,6 +227,10 @@ export function createEventStreamConsumer(
         return true
       } catch (error) {
         if (isBusyGroupError(error)) return false
+        // A full instance refuses every write before looking at it, including
+        // this one for a group that already exists. Reading and trimming still
+        // work, and they are what empties the queue again.
+        if (isOutOfMemoryError(error) && (await groupExists())) return false
         throw error
       }
     },

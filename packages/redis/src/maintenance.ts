@@ -1,6 +1,6 @@
 import type { Redis } from 'ioredis'
 import { EVENT_STREAM_DLQ_KEY, EVENT_STREAM_GROUP, EVENT_STREAM_KEY } from './keys.ts'
-import { parsePendingSummary } from './consumer.ts'
+import { lastDeliveredIdFor, parsePendingSummary } from './consumer.ts'
 import type { QueueMaintenance } from './queue.ts'
 
 /**
@@ -30,38 +30,13 @@ export function minIdFor(before: Date): string {
   return `${before.getTime()}-0`
 }
 
-/** Picks the earlier of the retention cutoff and the oldest pending entry. */
-export function safeTrimMinId(retentionMinId: string, oldestPendingId: string | null): string {
-  if (oldestPendingId === null) return retentionMinId
+/** Picks the earlier of the retention cutoff and the oldest unfinished entry. */
+export function safeTrimMinId(retentionMinId: string, oldestUnfinishedId: string | null): string {
+  if (oldestUnfinishedId === null) return retentionMinId
   const retention = streamIdTimestampMs(retentionMinId)
-  const pending = streamIdTimestampMs(oldestPendingId)
-  if (retention === null || pending === null) return oldestPendingId
-  return pending < retention ? oldestPendingId : retentionMinId
-}
-
-/**
- * `last-delivered-id` of one group out of an `XINFO GROUPS` reply, or null when
- * the group is not in it.
- *
- * The reply is a list of flat `[field, value, …]` arrays, with strings arriving
- * as Buffers on some client configurations — the same shape quirks
- * `parsePendingSummary` absorbs for `XPENDING`.
- */
-export function lastDeliveredIdFor(reply: unknown, groupName: string): string | null {
-  if (!Array.isArray(reply)) return null
-  for (const group of reply) {
-    if (!Array.isArray(group)) continue
-    let name: string | null = null
-    let lastDeliveredId: string | null = null
-    for (let index = 0; index + 1 < group.length; index += 2) {
-      const field = String(group[index])
-      const value = group[index + 1]
-      if (field === 'name') name = String(value)
-      if (field === 'last-delivered-id') lastDeliveredId = String(value)
-    }
-    if (name === groupName) return lastDeliveredId
-  }
-  return null
+  const unfinished = streamIdTimestampMs(oldestUnfinishedId)
+  if (retention === null || unfinished === null) return oldestUnfinishedId
+  return unfinished < retention ? oldestUnfinishedId : retentionMinId
 }
 
 /**
@@ -154,7 +129,11 @@ export function createQueueMaintenance(options: QueueMaintenanceOptions): QueueM
 
     async trimAcked({ before }): Promise<{ trimmed: number; minId: string }> {
       const summary = parsePendingSummary(await client.call('XPENDING', streamKey, groupName))
-      const minId = safeTrimMinId(minIdFor(before), summary.minId)
+      // Unfinished is pending *or* never read. An entry no worker has taken yet
+      // is in nobody's pending list, and trimming by age alone deleted it. Ids
+      // are delivered in order, so anything pending is older than anything
+      // undelivered.
+      const minId = safeTrimMinId(minIdFor(before), summary.minId ?? (await oldestUndeliveredId()))
 
       // MINID rather than MAXLEN: retention here is an age, and a length cap
       // would discard by volume — so a traffic spike would silently shorten the

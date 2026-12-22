@@ -127,6 +127,8 @@ export type OwnershipViolation =
    * unfunded caller may hold a site, but only one.
    */
   | 'unfunded_site_limit'
+  /** Granting or removing the `owner` role takes an owner. */
+  | 'owner_required'
   /** The requested public slug is already in use by another site. */
   | 'slug_taken'
 
@@ -708,6 +710,26 @@ export async function addMember(
  * (`OwnershipError('last_owner')`) or the billing owner
  * (`OwnershipError('billing_owner')`); a non-billing member is removed cleanly.
  */
+/**
+ * Refuses an actor who is not an owner of the site.
+ *
+ * `team:manage` is an admin's too, so on its own it let an admin invite a second
+ * address of theirs as owner, or remove the owners above them. Read inside the
+ * caller's transaction, so the role judged is the one in force at the write.
+ */
+export async function requireOwnerActor(
+  tx: Executor,
+  input: { siteId: string; actorUserId: string },
+): Promise<void> {
+  const [actor] = await tx
+    .select({ role: siteMembers.role })
+    .from(siteMembers)
+    .where(and(eq(siteMembers.siteId, input.siteId), eq(siteMembers.userId, input.actorUserId)))
+  if (actor?.role !== 'owner') {
+    throw new OwnershipError('owner_required', 'only an owner can grant or remove the owner role')
+  }
+}
+
 export async function removeMember(
   db: Database,
   input: { siteId: string; userId: string; actorUserId?: string },
@@ -716,6 +738,14 @@ export async function removeMember(
     await db.transaction(async (tx) => {
       // Serialize ownership changes for this site.
       await tx.execute(sql`SELECT 1 FROM ${sites} WHERE id = ${input.siteId} FOR UPDATE`)
+
+      const [target] = await tx
+        .select({ role: siteMembers.role })
+        .from(siteMembers)
+        .where(and(eq(siteMembers.siteId, input.siteId), eq(siteMembers.userId, input.userId)))
+      if (target?.role === 'owner' && input.actorUserId !== undefined) {
+        await requireOwnerActor(tx, { siteId: input.siteId, actorUserId: input.actorUserId })
+      }
 
       const deleted = await tx
         .delete(siteMembers)

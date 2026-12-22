@@ -26,6 +26,7 @@ import {
   type IngestExclusions,
   type SiteTrackerSettings,
 } from '@openanalytics/domain'
+import { isSingleEmailAddress } from '@openanalytics/domain'
 import {
   EMAIL_OUTBOX_TOPIC,
   buildInviteEmailPayload,
@@ -546,7 +547,7 @@ function inviteToApiError(error: unknown): never {
     }
     throw new ApiError('NOT_FOUND', 'The invitation is invalid, used or expired')
   }
-  throw error
+  ownershipToApiError(error)
 }
 
 async function readJson(c: {
@@ -1500,6 +1501,9 @@ export function createBusinessRoutes(deps: RoutesDeps): Hono<Env> {
       const role = body['role']
       if (typeof email !== 'string' || email.length === 0) {
         throw new ApiError('VALIDATION_FAILED', 'An email is required')
+      }
+      if (!isSingleEmailAddress(email)) {
+        validationFailed('The email is not a valid address', [{ field: 'email', code: 'invalid' }])
       }
       if (!isSiteRole(role)) {
         throw new ApiError('VALIDATION_FAILED', 'A valid role is required')

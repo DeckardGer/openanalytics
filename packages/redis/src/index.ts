@@ -180,12 +180,12 @@ export {
   parseReadGroupReply,
   parseStreamEntries,
   type EventStreamConsumerOptions,
+  lastDeliveredIdFor,
 } from './consumer.ts'
 
 export {
   createQueueMaintenance,
   infoFieldValue,
-  lastDeliveredIdFor,
   minIdFor,
   safeTrimMinId,
   streamIdTimestampMs,

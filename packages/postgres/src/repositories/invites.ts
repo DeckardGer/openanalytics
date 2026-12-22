@@ -4,6 +4,7 @@ import type { Database } from '../client.ts'
 import { writeAudit } from './audit.ts'
 import { users } from '../schema/auth.ts'
 import { siteInvites, siteMembers, type SiteRole } from '../schema/sites.ts'
+import { requireOwnerActor } from './sites.ts'
 
 /**
  * Site invitations.
@@ -148,6 +149,10 @@ export async function createInvite(db: Database, input: CreateInviteInput): Prom
 
   try {
     return await db.transaction(async (tx) => {
+      if (input.role === 'owner' && input.invitedByUserId !== undefined) {
+        await requireOwnerActor(tx, { siteId: input.siteId, actorUserId: input.invitedByUserId })
+      }
+
       // Refused up front rather than at acceptance. Without this the invite is
       // created, the email is sent, and the failure only surfaces when the
       // recipient clicks — at which point the row also occupies the pending slot
@@ -404,6 +409,10 @@ export async function resendInvite(db: Database, input: ResendInviteInput): Prom
 
       if (!invite || (invite.status !== 'pending' && invite.status !== 'expired')) {
         throw new InviteError('invalid_or_expired', 'no resendable invite with this id')
+      }
+      // A resend mints a new key to the same door, so it takes the same right.
+      if (invite.role === 'owner' && input.actorUserId !== undefined) {
+        await requireOwnerActor(tx, { siteId: input.siteId, actorUserId: input.actorUserId })
       }
       if (await emailIsAlreadyMember(tx, { siteId: input.siteId, email: invite.email })) {
         throw new InviteError('already_member', 'that address already belongs to a member')

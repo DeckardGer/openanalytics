@@ -150,6 +150,21 @@ describe('SMTP transport', () => {
     expect(recorder.sent).toHaveLength(2)
   })
 
+  it('never hands the mail client more than one plain address', async () => {
+    // Its address parser takes minutes over a long hostile one, on the worker
+    // that also runs ingest, and reads a comma as a second recipient.
+    const recorder = recordingMailerFactory()
+    const transport = createSmtpTransport(config, recorder.factory)
+    for (const to of ['a@x.test,b@x.test', `${'('.repeat(70_000)}a@x.test`]) {
+      expect(await transport.send({ ...message, to })).toMatchObject({
+        ok: false,
+        // Terminal, so the outbox does not try it again.
+        reason: 'invalid',
+      })
+    }
+    expect(recorder.sent).toEqual([])
+  })
+
   it('authenticates only with a complete credential', async () => {
     const recorder = recordingMailerFactory()
     await createSmtpTransport({ ...config, user: 'someone' }, recorder.factory).send(message)

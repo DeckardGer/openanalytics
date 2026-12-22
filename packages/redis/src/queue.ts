@@ -216,8 +216,8 @@ export interface QueueMaintenance {
   /**
    * Trim ACKed entries older than the retention horizon.
    *
-   * Never trims past the oldest still-pending entry, whatever the horizon says:
-   * a pending entry is an event that has not been stored yet, and the retention
+   * Never trims past the oldest pending or undelivered entry, whatever the
+   * horizon says: either is an event that has not been stored yet, and the retention
    * rule is about how long *ACKed* payloads are kept for disaster replay
    * (docs snapshot 05, D-216), not a licence to discard unfinished work.
    */

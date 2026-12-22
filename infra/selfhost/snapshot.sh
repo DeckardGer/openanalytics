@@ -71,6 +71,13 @@ command -v docker >/dev/null 2>&1 || die "docker is required and was not found o
 
 compose() { docker compose "$@"; }
 
+# A bind mount needs an absolute path. `$PWD/$1` was not one when the caller gave
+# an absolute path already: Docker created the nonsense directory it named, empty,
+# and a restore from it emptied the volume and then found no archive.
+absolute() {
+	(cd "$1" 2>/dev/null && pwd) || die "$1 is not a directory"
+}
+
 # Everything below the `compose stop` in either subcommand runs with the
 # deployment down. A failure there — no disk, a volume that will not mount, an
 # interrupted archive — must not end with a stopped stack and a stack trace: the
@@ -196,6 +203,15 @@ archive_volume() {
 			chmod 600 '/out/$name'"
 }
 
+# Reads an archive to its end, through the mount the restore will use, so a
+# missing, truncated or corrupt one is found while the current data still exists.
+verify_archive() {
+	local in_dir="$1" name="$2"
+	docker run --rm -v "$in_dir:/in:ro" "$HELPER_IMAGE" \
+		sh -c 'tar tzf "/in/'"$name"'" >/dev/null' ||
+		die "$in_dir/$name cannot be read. Nothing has been changed."
+}
+
 restore_volume() {
 	local volume="$1" in_dir="$2" name="$3"
 	# Emptied first, and not with `tar --overwrite`: a file the snapshot does not
@@ -276,6 +292,8 @@ do_create() {
 	[ -e "$dir" ] && die "$dir already exists"
 	mkdir -p "$dir"
 	chmod 700 "$dir"
+	local out_dir
+	out_dir="$(absolute "$dir")"
 
 	echo "snapshot: stopping the stack — this is downtime, and it is what makes the copy consistent"
 	STACK_STOPPED=1
@@ -285,14 +303,14 @@ do_create() {
 
 	if [ "$pg_mode" = volume ]; then
 		echo "snapshot: archiving $pg_volume ($(human "$pg_bytes"))"
-		archive_volume "$pg_volume" "$PWD/$dir" pg-data.tar.gz
+		archive_volume "$pg_volume" "$out_dir" pg-data.tar.gz
 	else
 		echo "snapshot: Postgres is not part of this stack — it is NOT in this snapshot"
 		echo "          nothing writes to it from now until the stack starts again;"
 		echo "          to go back, restore your provider's Postgres to $stopped_at"
 	fi
 	echo "snapshot: archiving $ch_volume ($(human "$ch_bytes"))"
-	archive_volume "$ch_volume" "$PWD/$dir" ch-data.tar.gz
+	archive_volume "$ch_volume" "$out_dir" ch-data.tar.gz
 
 	# The configuration, without which the archives above are unreadable.
 	mkdir -p "$dir/env"
@@ -373,16 +391,22 @@ do_restore() {
 	[ "$pg_mode" = volume ] && pg_volume="$(volume_at postgres /var/lib/postgresql/data)"
 	ch_volume="$(volume_at clickhouse /var/lib/clickhouse)"
 
+	local from_dir
+	from_dir="$(absolute "$from")"
+	echo "snapshot: checking the archives before touching anything"
+	[ "$pg_mode" = external ] || verify_archive "$from_dir" pg-data.tar.gz
+	verify_archive "$from_dir" ch-data.tar.gz
+
 	echo "snapshot: stopping the stack"
 	STACK_STOPPED=1
 	compose stop
 
 	if [ "$pg_mode" = volume ]; then
 		echo "snapshot: replacing the contents of $pg_volume"
-		restore_volume "$pg_volume" "$PWD/$from" pg-data.tar.gz
+		restore_volume "$pg_volume" "$from_dir" pg-data.tar.gz
 	fi
 	echo "snapshot: replacing the contents of $ch_volume"
-	restore_volume "$ch_volume" "$PWD/$from" ch-data.tar.gz
+	restore_volume "$ch_volume" "$from_dir" ch-data.tar.gz
 
 	if [ "$pg_mode" = external ]; then
 		# Not an error, so the exit trap must not say "FAILED" — the stack is

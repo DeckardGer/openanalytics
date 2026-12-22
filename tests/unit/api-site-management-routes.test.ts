@@ -157,6 +157,9 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
     }),
     listSitesForUser: async () => [siteRow.value],
     createInvite: async (_db: unknown, input: { email: string; role: SiteRole }) => {
+      if (inviteViolation.create === 'owner_required') {
+        throw new actual.OwnershipError('owner_required', 'refused by the repository')
+      }
       if (inviteViolation.create !== null) {
         throw new actual.InviteError(
           inviteViolation.create as 'already_invited',
@@ -544,6 +547,40 @@ describe('site invites over HTTP', () => {
     })
     // No email for a resend that did not happen.
     expect(calls.outbox).toEqual([])
+  })
+
+  it('answers 403 when the repository says the invite takes an owner', async () => {
+    inviteViolation.create = 'owner_required'
+    const res = await send('POST', `/v1/sites/${SITE}/invites`, ADMIN, {
+      email: 'someone@example.com',
+      role: 'owner',
+    })
+    expect(res.status).toBe(403)
+    expect(await res.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
+    expect(calls.outbox).toEqual([])
+  })
+
+  it('refuses anything but one plain address, before it is stored or queued', async () => {
+    for (const email of [
+      'a@example.com,b@example.com',
+      'a@example.com; b@example.com',
+      '"Name" <a@example.com>',
+      'a@example.com (note)',
+      'a b@example.com',
+      'nobody',
+      `${'a'.repeat(250)}@example.com`,
+      `${'('.repeat(70_000)}a@example.com`,
+    ]) {
+      const res = await send('POST', `/v1/sites/${SITE}/invites`, ADMIN, { email, role: 'viewer' })
+      expect(res.status, email.slice(0, 40)).toBe(400)
+    }
+    expect(calls.createInvite).toEqual([])
+    expect(calls.outbox).toEqual([])
+
+    for (const email of ['a.b+tag@mail.example.co.uk', "o'brien@example.com", 'ü@exämple.de']) {
+      const res = await send('POST', `/v1/sites/${SITE}/invites`, ADMIN, { email, role: 'viewer' })
+      expect(res.status, email).toBe(201)
+    }
   })
 
   it('gives the two invite 409s their own codes', async () => {

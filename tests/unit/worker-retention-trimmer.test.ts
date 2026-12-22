@@ -28,6 +28,8 @@ import { vi } from 'vitest'
  */
 
 const world = {
+  /** Completed manifests past their horizon. */
+  manifests: 0,
   swept: [] as { completedBefore: Date; claimedBefore: Date; limit: number }[],
   removed: 0,
   readCostSweeps: 0,
@@ -42,7 +44,11 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
   const actual = await importOriginal<typeof PostgresModule>()
   return {
     ...actual,
-    deleteManifestsCompletedBefore: async () => 0,
+    deleteManifestsCompletedBefore: async (_db: unknown, input: { limit: number }) => {
+      const removed = Math.min(input.limit, world.manifests)
+      world.manifests -= removed
+      return removed
+    },
     sweepIdempotencyKeys: async (
       _db: unknown,
       input: { completedBefore: Date; claimedBefore: Date; limit: number },
@@ -73,7 +79,8 @@ vi.mock('@openanalytics/postgres', async (importOriginal) => {
   }
 })
 
-const { runRetentionTrim } = await import('../../apps/worker/src/ingest/trimmer.ts')
+const { runMemoryPressureTrim, runRetentionTrim, startRetentionTrimmer } =
+  await import('../../apps/worker/src/ingest/trimmer.ts')
 
 const NOW = new Date('2026-08-06T12:00:00.000Z')
 const HOUR = 60 * 60 * 1000
@@ -203,5 +210,77 @@ describe('retention trimmer — idempotency ledger', () => {
     const { input, find } = deps()
     await runRetentionTrim(input)
     expect(find('ingest_retention_trimmed')).toHaveLength(0)
+  })
+})
+
+describe('retention trimmer — manifests', () => {
+  it('removes a whole backlog in one tick, not 500 of it', async () => {
+    // A worker flushing every 1.5 s writes 2,400 an hour.
+    world.manifests = 2_400
+    const result = await runRetentionTrim(deps().input)
+    expect(result.manifestsRemoved).toBe(2_400)
+    expect(world.manifests).toBe(0)
+  })
+})
+
+describe('retention trimmer — memory pressure', () => {
+  /** A queue whose memory is `perHour` for each hour of replay window it holds. */
+  function filledQueue(heldHours: number, perHour: number) {
+    const state = { held: heldHours, cutoffs: [] as number[] }
+    return {
+      state,
+      maintenance: {
+        memoryUsageRatio: async () => state.held * perHour,
+        trimAcked: async ({ before }: { before: Date }) => {
+          const hours = (NOW.getTime() - before.getTime()) / HOUR
+          state.cutoffs.push(hours)
+          const trimmed = Math.max(0, state.held - hours)
+          state.held = Math.min(state.held, hours)
+          return { trimmed, minId: '0-0' }
+        },
+      },
+    }
+  }
+
+  it('leaves the replay window alone while there is room', async () => {
+    const queue = filledQueue(168, 0.6 / 168)
+    expect(await runMemoryPressureTrim(deps({ maintenance: queue.maintenance }).input)).toBe(0)
+    expect(queue.state.cutoffs).toEqual([])
+  })
+
+  it('shortens the window only as far as it has to', async () => {
+    const queue = filledQueue(168, 1 / 168)
+    const { input, find } = deps({ maintenance: queue.maintenance })
+    await runMemoryPressureTrim(input)
+    expect(queue.state.cutoffs).toEqual([84])
+    expect(find('ingest_queue_memory_pressure')[0]).toMatchObject({
+      memory_ratio_before: 1,
+      memory_ratio_after: 0.5,
+      replay_window_hours: 84,
+    })
+  })
+
+  it('keeps an hour, and says so when even that is not enough', async () => {
+    const queue = filledQueue(168, 1)
+    const { input, find } = deps({ maintenance: queue.maintenance })
+    await runMemoryPressureTrim(input)
+    expect(queue.state.held).toBe(1)
+    expect(find('ingest_queue_memory_pressure')[0]?.['retryable']).toBe(true)
+  })
+
+  it('does nothing without a memory limit, or when switched off', async () => {
+    const queue = filledQueue(168, 1)
+    const unlimited = { ...queue.maintenance, memoryUsageRatio: async () => null }
+    await runMemoryPressureTrim(deps({ maintenance: unlimited }).input)
+    const policy = loadPolicy({ QUEUE_EARLY_TRIM_MEMORY_RATIO: '1' })
+    await runMemoryPressureTrim(deps({ maintenance: queue.maintenance, policy }).input)
+    expect(queue.state.cutoffs).toEqual([])
+  })
+
+  it('checks as soon as it starts, not an hour later', async () => {
+    const queue = filledQueue(168, 1 / 168)
+    const trimmer = startRetentionTrimmer(deps({ maintenance: queue.maintenance }).input)
+    await vi.waitFor(() => expect(queue.state.cutoffs).toEqual([84]))
+    await trimmer.stop()
   })
 })

@@ -51,6 +51,9 @@ export function ownershipToApiError(error: unknown): never {
     if (error.violation === 'site_not_found') {
       throw new ApiError('SITE_NOT_FOUND', 'No such site')
     }
+    if (error.violation === 'owner_required') {
+      throw new ApiError('FORBIDDEN', 'Only an owner can grant or revoke the owner role')
+    }
     if (error.violation === 'not_an_owner') {
       throw new ApiError('FORBIDDEN', 'Only an owner can take over billing')
     }

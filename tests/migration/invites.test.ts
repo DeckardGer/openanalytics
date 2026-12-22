@@ -1,6 +1,7 @@
 import {
   InviteError,
   acceptInvite,
+  addMember,
   createDatabase,
   createInvite,
   createPool,
@@ -666,5 +667,40 @@ describeIfPostgres('site invites', () => {
       resendInvite(db, { siteId: revokeSiteId, inviteId: invite.inviteId, actorUserId: ownerId }),
     ).rejects.toMatchObject({ violation: 'invalid_or_expired' })
     expect(await listSiteInvites(db, revokeSiteId)).toEqual([])
+  })
+
+  it('lets only an owner invite, or re-invite, an owner', async () => {
+    const guardedSite = await freshSite()
+    const adminId = await makeUser(`admin-${newId()}@example.com`)
+    await addMember(db, { siteId: guardedSite, userId: adminId, role: 'admin' })
+    const invite = (invitedByUserId: string, role: 'owner' | 'admin') =>
+      createInvite(db, {
+        siteId: guardedSite,
+        email: `second-${newId()}@example.com`,
+        role,
+        invitedByUserId,
+      })
+
+    await expect(invite(adminId, 'owner')).rejects.toMatchObject({ violation: 'owner_required' })
+    expect(await listSiteInvites(db, guardedSite)).toEqual([])
+
+    // A resend mints a new link to the same role, so it takes the same right.
+    const byOwner = await invite(ownerId, 'owner')
+    const resend = (actorUserId: string) =>
+      resendInvite(db, { siteId: guardedSite, inviteId: byOwner.inviteId, actorUserId })
+    await expect(resend(adminId)).rejects.toMatchObject({ violation: 'owner_required' })
+    expect((await resend(ownerId)).role).toBe('owner')
+
+    // Every other role is an admin's to give, as before.
+    const byAdmin = await invite(adminId, 'admin')
+    expect(
+      (
+        await resendInvite(db, {
+          siteId: guardedSite,
+          inviteId: byAdmin.inviteId,
+          actorUserId: adminId,
+        })
+      ).role,
+    ).toBe('admin')
   })
 })

@@ -295,7 +295,10 @@ export function createIngestLoop(options: IngestLoopOptions): IngestLoop {
       running = true
 
       finished = (async () => {
-        await deps.consumer.ensureGroup()
+        // Created inside the loop's own retry: this runs detached from any
+        // caller, so a rejection here ended the process, and a queue that was
+        // merely unavailable at boot became a worker that never came up.
+        let grouped = false
         // Consecutive failing iterations, reset on the first success. This is
         // what turns a persistent error into a backoff rather than a hot loop:
         // a healthy `tick()` paces itself on the blocking XREADGROUP, but a
@@ -306,6 +309,10 @@ export function createIngestLoop(options: IngestLoopOptions): IngestLoop {
         let consecutiveFailures = 0
         while (!shuttingDown || !batch.isEmpty) {
           try {
+            if (!grouped) {
+              await deps.consumer.ensureGroup()
+              grouped = true
+            }
             await tick()
             consecutiveFailures = 0
           } catch (err) {

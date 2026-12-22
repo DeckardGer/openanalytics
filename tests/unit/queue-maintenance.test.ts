@@ -1,4 +1,5 @@
 import {
+  createEventStreamConsumer,
   createQueueMaintenance,
   infoFieldValue,
   lastDeliveredIdFor,
@@ -43,6 +44,7 @@ function stubClient(replies: {
       if (command[0] === 'XPENDING') return Promise.resolve(replies.pending)
       if (command[0] === 'XINFO') return Promise.resolve(replies.groups ?? null)
       if (command[0] === 'XRANGE') return Promise.resolve(replies.range ?? null)
+      if (command[0] === 'XTRIM') return Promise.resolve(1)
       if (command[0] === 'INFO') return Promise.resolve(replies.info ?? null)
       return Promise.reject(new Error(`unexpected command ${command[0]}`))
     },
@@ -139,6 +141,57 @@ describe('oldestPendingAgeMs', () => {
     const maintenance = createQueueMaintenance({ client })
 
     expect(await maintenance.oldestPendingAgeMs(NOW)).toBeNull()
+  })
+})
+
+describe('trimAcked', () => {
+  const at = (msAgo: number): string => `${NOW.getTime() - msAgo}-0`
+  const trimmedTo = async (replies: Parameters<typeof stubClient>[0]): Promise<string> => {
+    const { client, calls } = stubClient(replies)
+    await createQueueMaintenance({ client }).trimAcked({ before: new Date(NOW.getTime() - 1_000) })
+    return calls.find((call) => call[0] === 'XTRIM')?.[3] ?? 'never trimmed'
+  }
+
+  it('trims to the horizon when everything has been processed', async () => {
+    expect(
+      await trimmedTo({ pending: pendingReply(null), groups: groupsReply(at(5_000)), range: [] }),
+    ).toBe(at(1_000))
+  })
+
+  it('stops at the oldest pending entry', async () => {
+    expect(await trimmedTo({ pending: pendingReply(at(9_000)) })).toBe(at(9_000))
+  })
+
+  it('stops at the oldest entry no worker has read yet', async () => {
+    // Nothing is pending, because nothing was ever delivered. By age alone these
+    // were deleted unread.
+    expect(
+      await trimmedTo({
+        pending: pendingReply(null),
+        groups: groupsReply(at(9_000)),
+        range: [[at(8_000), ['payload', '{}']]],
+      }),
+    ).toBe(at(8_000))
+  })
+})
+
+describe('ensureGroup on a full instance', () => {
+  const consumerOn = (groups: unknown) =>
+    createEventStreamConsumer({
+      consumerName: 'w',
+      client: {
+        xgroup: () =>
+          Promise.reject(new Error("OOM command not allowed when used memory > 'maxmemory'.")),
+        call: () => Promise.resolve(groups),
+      } as unknown as ClientStub,
+    })
+
+  it('carries on when the group already exists, so the queue can be drained', async () => {
+    expect(await consumerOn(groupsReply('1-0')).ensureGroup()).toBe(false)
+  })
+
+  it('still fails when there is no group to read from', async () => {
+    await expect(consumerOn([]).ensureGroup()).rejects.toThrow('OOM')
   })
 })
 

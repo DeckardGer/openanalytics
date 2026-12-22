@@ -340,6 +340,7 @@ export {
   type IdentityEmailSource,
 } from './customer-email.ts'
 
+export { EMAIL_ADDRESS_MAX_LENGTH, isSingleEmailAddress } from './email-address.ts'
 export {
   DEFAULT_TRACKER_SETTINGS,
   InvalidHeartbeatIntervalError,

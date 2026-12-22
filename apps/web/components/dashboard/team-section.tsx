@@ -411,7 +411,7 @@ export function TeamSection({ site }: { site: SiteSummary }) {
                 </span>
               )}
 
-              {canManage && !isSelf ? (
+              {canManage && !isSelf && (isOwner || member.role !== "owner") ? (
                 <button
                   aria-label={`Remove ${memberLabel(member)}`}
                   className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground/0 outline-none transition-colors hover:bg-destructive/10 hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-ring group-hover:text-muted-foreground"

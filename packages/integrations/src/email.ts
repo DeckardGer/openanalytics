@@ -29,6 +29,7 @@
  * production mail through a host nobody meant to send from.
  */
 
+import { isSingleEmailAddress } from '@openanalytics/domain'
 import { createTransport } from 'nodemailer'
 
 /** A structured log sink, narrowed to what a transport needs, so this package
@@ -92,6 +93,16 @@ export interface ResendTransportConfig {
   readonly defaultFrom: string
 }
 
+/**
+ * A recipient refused before the provider library sees it, whatever queued it.
+ * `invalid` is terminal: the same address fails the same way every time.
+ */
+const NOT_ONE_ADDRESS = {
+  ok: false,
+  reason: 'invalid',
+  detail: 'the recipient is not a single email address',
+} as const
+
 const RESEND_ENDPOINT = 'https://api.resend.com/emails'
 
 /**
@@ -106,6 +117,7 @@ export function createResendTransport(
   return {
     id: 'resend',
     async send(message, options) {
+      if (!isSingleEmailAddress(message.to)) return NOT_ONE_ADDRESS
       let response: Response
       try {
         response = await fetchImpl(RESEND_ENDPOINT, {
@@ -288,6 +300,7 @@ export function createSmtpTransport(
   return {
     id: 'smtp',
     async send(message) {
+      if (!isSingleEmailAddress(message.to)) return NOT_ONE_ADDRESS
       try {
         mailer ??= mailerFactory(config)
         const info = await mailer.sendMail({

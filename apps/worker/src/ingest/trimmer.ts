@@ -45,6 +45,49 @@ export interface TrimResult {
   readonly minId: string
 }
 
+/** 500 at a time: 100,000 manifests an hour, many times what one worker writes. */
+const MANIFEST_MAX_PASSES = 200
+
+const HOUR_MS = 60 * 60 * 1000
+
+/**
+ * Drops finished payloads early when the queue is running out of memory.
+ *
+ * The instance runs `noeviction`, so at `maxmemory` the collector answers 503
+ * for every site until enough entries age out, which can take days. Payloads
+ * that are already stored are the only thing here that can be spared, so their
+ * window is halved until the instance is back under the line. An hour of it is
+ * always left, and `trimAcked` never passes unfinished work.
+ */
+export async function runMemoryPressureTrim(deps: IngestDeps): Promise<number> {
+  const limit = deps.policy.QUEUE_EARLY_TRIM_MEMORY_RATIO
+  if (limit >= 1) return 0
+  const before = await deps.maintenance.memoryUsageRatio()
+  if (before === null || before < limit) return 0
+
+  let ratio = before
+  let trimmed = 0
+  let windowMs = deps.policy.ACKED_QUEUE_RETENTION_DAYS * 24 * HOUR_MS
+  while (ratio >= limit && windowMs > HOUR_MS) {
+    windowMs = Math.max(HOUR_MS, windowMs / 2)
+    const result = await deps.maintenance.trimAcked({
+      before: new Date(deps.now().getTime() - windowMs),
+    })
+    trimmed += result.trimmed
+    ratio = (await deps.maintenance.memoryUsageRatio()) ?? 0
+  }
+
+  if (trimmed > 0) deps.metrics.increment(WORKER_METRICS.queueTrimmed, {}, trimmed)
+  deps.logger.warn('ingest_queue_memory_pressure', {
+    memory_ratio_before: before,
+    memory_ratio_after: ratio,
+    stream_trimmed: trimmed,
+    replay_window_hours: Math.round(windowMs / HOUR_MS),
+    retryable: ratio >= limit,
+  })
+  return trimmed
+}
+
 export async function runRetentionTrim(
   deps: IngestDeps,
   options: { readonly manifestLimit?: number; readonly idempotencyLimit?: number } = {},
@@ -58,10 +101,18 @@ export async function runRetentionTrim(
   // Strictly after the stream trim. A manifest removed while its entries were
   // still replayable would leave payloads that D-216's selection cannot classify
   // — and an unclassifiable payload is one a replay either skips or duplicates.
-  const manifestsRemoved = await deleteManifestsCompletedBefore(deps.db, {
-    before,
-    limit: options.manifestLimit ?? 500,
-  })
+  //
+  // Several small deletes rather than one: each is a short transaction, and one
+  // pass an hour was fewer than a busy install creates, so its manifests were
+  // never all removed. Capped, so a first run over a long backlog does not hold
+  // up the rest of the tick.
+  const manifestLimit = options.manifestLimit ?? 500
+  let manifestsRemoved = 0
+  for (let pass = 0; pass < MANIFEST_MAX_PASSES; pass += 1) {
+    const removed = await deleteManifestsCompletedBefore(deps.db, { before, limit: manifestLimit })
+    manifestsRemoved += removed
+    if (removed < manifestLimit) break
+  }
 
   // Independent of the queue horizon above, and deliberately not inside the
   // `trimmed > 0` guard: the ledger fills from the management API, which is
@@ -135,14 +186,34 @@ export interface TrimmerHandle {
  *
  * Hourly by default rather than continuously: retention is measured in days, so
  * a trim that ran every second would spend its time proving there is nothing to
- * do. The interval is unref'd so it never keeps the process alive on its own.
+ * do. The intervals are unref'd so they never keep the process alive.
+ *
+ * Memory is checked every minute and once at start: a queue can fill between two
+ * hourly trims, and a worker restarted because the queue was full must not wait
+ * an hour to empty it.
  */
 export function startRetentionTrimmer(
   deps: IngestDeps,
-  options: { readonly intervalMs?: number } = {},
+  options: { readonly intervalMs?: number; readonly memoryIntervalMs?: number } = {},
 ): TrimmerHandle {
-  const intervalMs = options.intervalMs ?? 60 * 60 * 1000
+  const intervalMs = options.intervalMs ?? HOUR_MS
   let stopped = false
+
+  let checking = false
+  const checkMemory = (): void => {
+    if (stopped || checking) return
+    checking = true
+    void runMemoryPressureTrim(deps)
+      .catch((err: unknown) => {
+        deps.logger.error('ingest_memory_trim_failed', { err, retryable: true })
+      })
+      .finally(() => {
+        checking = false
+      })
+  }
+  checkMemory()
+  const memoryTimer = setInterval(checkMemory, options.memoryIntervalMs ?? 60_000)
+  memoryTimer.unref?.()
 
   const timer = setInterval(() => {
     if (stopped) return
@@ -156,6 +227,7 @@ export function startRetentionTrimmer(
     async stop(): Promise<void> {
       stopped = true
       clearInterval(timer)
+      clearInterval(memoryTimer)
     },
   }
 }

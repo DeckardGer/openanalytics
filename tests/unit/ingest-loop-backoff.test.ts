@@ -195,4 +195,38 @@ describe('ingest loop backoff', () => {
 
     expect(lines.some((line) => line['msg'] === 'ingest_loop_stopped')).toBe(true)
   })
+
+  it('retries a queue that is unavailable at boot instead of ending the process', async () => {
+    let attempts = 0
+    let ticks = 0
+    const base = buildDeps({ db: emptyDb() })
+    const deps = buildDeps({
+      db: emptyDb(),
+      consumer: {
+        ...base.consumer,
+        ensureGroup: () => {
+          attempts += 1
+          return attempts < 3 ? Promise.reject(new Error('LOADING')) : Promise.resolve(false)
+        },
+        read: async () => {
+          ticks += 1
+          await new Promise((resolve) => setTimeout(resolve, 1_000))
+          return []
+        },
+      },
+    })
+
+    const loop = createIngestLoop({ deps, recoveryLimit: 1 })
+    const running = loop.run()
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    // Created once and not asked for again on every pass.
+    expect(attempts).toBe(3)
+    expect(ticks).toBeGreaterThan(1)
+
+    const stopping = loop.stop()
+    await vi.advanceTimersByTimeAsync(2_000)
+    await stopping
+    await running
+  })
 })

@@ -239,4 +239,25 @@ describeIfPostgres('ownership invariants', () => {
     expect(actions).toContain('site.member.added')
     expect(actions).toContain('site.member.removed')
   })
+
+  it('lets only an owner remove an owner', async () => {
+    const created = await createSiteWithOwner(db, {
+      slug: `s-${newId()}`,
+      name: 'Site',
+      ownerUserId: userA,
+    })
+    const siteId = created.siteId
+    await addMember(db, { siteId, userId: userB, role: 'owner' })
+    await addMember(db, { siteId, userId: userC, role: 'admin' })
+
+    await expect(
+      removeMember(db, { siteId, userId: userB, actorUserId: userC }),
+    ).rejects.toMatchObject({ violation: 'owner_required' })
+    expect(await countOwners(db, siteId)).toBe(2)
+
+    // An admin still removes anyone else, themselves included, and an owner may.
+    await removeMember(db, { siteId, userId: userC, actorUserId: userC })
+    await removeMember(db, { siteId, userId: userB, actorUserId: userA })
+    expect(await countOwners(db, siteId)).toBe(1)
+  })
 })

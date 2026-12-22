@@ -3075,6 +3075,9 @@ paths:
         The last owner and the billing owner cannot be removed
         (`VALIDATION_FAILED` / `BILLING_OWNER_SUCCESSOR_REQUIRED`); the
         billing-owner cutover is Milestone 3.
+
+        Only an owner can remove an owner. An `admin` attempting it answers
+        `403 FORBIDDEN`.
       responses:
         '204':
           description: The member is removed.
@@ -3158,6 +3161,10 @@ paths:
 
         An invitation that has lapsed no longer blocks a new one: the server
         settles expired invitations before inserting.
+
+        Only an owner can invite someone as `owner`. An `admin` attempting it
+        answers `403 FORBIDDEN`. `email` is one plain address of at most 254
+        characters; anything else answers `400 VALIDATION_FAILED`.
       requestBody:
         required: true
         content:
@@ -3250,6 +3257,8 @@ paths:
         The previous link stops working the moment this succeeds: an invitation
         has exactly one live token, so resending replaces it rather than issuing
         a second key to the same door.
+
+        Only an owner can resend an invitation to be `owner`.
 
         Not a replay of the original send: each resend enqueues its own
         notification, so a manager who clicks twice sends two emails, each

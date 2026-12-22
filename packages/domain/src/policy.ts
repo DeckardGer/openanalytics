@@ -26,6 +26,13 @@ export const policySchema = z
     /** Docs snapshot 05, D-209. */
     INGEST_DEDUP_TTL_DAYS: z.coerce.number().int().min(1).default(7),
     ACKED_QUEUE_RETENTION_DAYS: z.coerce.number().int().min(1).default(7),
+    /**
+     * Share of the queue's `maxmemory` past which finished payloads are dropped
+     * before `ACKED_QUEUE_RETENTION_DAYS` is up. They are kept only for disaster
+     * replay, and a full queue refuses every new event for every site, so the
+     * replay window is what gives way. 1 turns this off.
+     */
+    QUEUE_EARLY_TRIM_MEMORY_RATIO: z.coerce.number().gt(0).max(1).default(0.7),
     SITE_QUEUE_INDEX_TTL_DAYS: z.coerce.number().int().min(1).default(8),
 
     /**
