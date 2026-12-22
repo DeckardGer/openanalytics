@@ -1,6 +1,13 @@
 import { hex } from './uuid.ts'
 import type { SafeStorage } from './storage.ts'
 
+export interface VisitorPage {
+  id?: string | undefined
+  expiresAt: number
+  /** Only find an ID this browser already has. Never create one. */
+  lookupOnly?: boolean
+}
+
 // Let the browser enforce its own public suffix list. Try the widest
 // candidate first (co.uk will be refused, example.co.uk will stick).
 // No extra probe cookie, and no refresh on read: one year is a hard limit.
@@ -10,15 +17,15 @@ export function visitorToken(
   key: string,
   now: number,
   clear = false,
-  page = { id: undefined as string | undefined, expires: 0 },
+  page: VisitorPage = { expiresAt: 0 },
 ): string | undefined {
   // Cookie headers expose neither scope nor creation time. Keep the first
   // valid token observed, even if duplicate cookies swap order or storage
   // availability changes. Withdrawal and an explicit site switch clear it.
   // A cookieless landing also stays cookieless if storage recovers later.
-  if (!clear && now < page.expires) return page.id
+  if (!clear && now < page.expiresAt) return page.id
   page.id = undefined
-  page.expires = clear ? 0 : now + 31536000000
+  page.expiresAt = clear ? 0 : now + 31536000000
   const name = 'oa_v_' + encodeURIComponent(key)
   const prefix = name + '='
   const valid = (id: string) => /^[a-f0-9]{32}$/.test(id)
@@ -30,13 +37,13 @@ export function visitorToken(
       doc.cookie
         .split('; ')
         .find((c) => c.startsWith(prefix) && (clear || valid(c.slice(prefix.length))))
-        ?.slice(prefix.length) ?? ''
+        ?.slice(prefix.length)
     const current = read()
-    if (clear && !current) return
-    if (!clear && current) return (page.id = current)
+    if (clear ? !current : current) return (page.id = current)
     const id = clear ? '' : mint()
     const host = win.location.hostname
-    const labels = /\.\d+$/.test(host) ? [host] : host.split('.')
+    // No labels, no cookie writes: a lookup goes on to the storage fallback.
+    const labels = page.lookupOnly ? [] : /\.\d+$/.test(host) ? [host] : host.split('.')
     for (let i = 2; i <= labels.length + 1; i++) {
       const domain = i > labels.length ? '' : ';Domain=' + labels.slice(-i).join('.')
       doc.cookie =
@@ -60,9 +67,10 @@ export function visitorToken(
     const saved = raw.slice(0, 32)
     const age = now - +raw.slice(32)
     if (valid(saved) && age >= 0 && age < 31536000000) {
-      page.expires -= age
+      page.expiresAt -= age
       return (page.id = saved)
     }
+    if (page.lookupOnly) return
     const id = mint()
     storage.set(name, id + now)
     if (storage.get(name) === id + now) return (page.id = id)

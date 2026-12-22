@@ -1749,8 +1749,10 @@ caching a granted tag in shared HTML. The tracker waits up to 10 seconds for
 site config before sending the landing view and first heartbeat. If config
 fails or times out, the tracker sends the view cookieless. Hiding or leaving
 the page during the wait sends it immediately by beacon, also cookieless.
-A late response alone cannot switch that page to a cookie ID. The next page
-load can use the cookie with permission. Offline retries stay cookieless.
+When a late response confirms cookie mode, a browser that already has an ID
+goes back to it for the rest of that page. A new visitor stays cookieless until
+the next page load, so one visit is not split between two identities. Offline
+retries stay cookieless.
 A later grant never relabels prior events.
 `oa.consent("granted")` alone does not grant visitor storage. A general denial
 also revokes visitor storage.

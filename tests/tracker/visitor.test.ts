@@ -4,6 +4,16 @@ import { createHarness, resetBrowser, settle, TRACKING_KEY } from './harness.ts'
 
 const opted = { config: { cookie: true }, visitorConsent: true }
 const name = 'oa_v_' + TRACKING_KEY
+const returning = 'a'.repeat(32)
+const remember = () => {
+  document.cookie = name + '=' + returning + ';Domain=example.com;Path=/;Max-Age=31536000'
+}
+const retire = (h: ReturnType<typeof createHarness>, fallback: string) => {
+  if (fallback === 'pagehide') window.dispatchEvent(new Event('pagehide'))
+  else if (fallback === 'network failure') h.tracker.applyConfig({ cookie: null })
+  else vi.advanceTimersByTime(10_000)
+}
+
 beforeEach(() => resetBrowser())
 afterEach(() => {
   vi.useRealTimers()
@@ -43,13 +53,11 @@ it('keeps the landing view, signup, identify and presence together when config t
 })
 
 it.each(['timeout', 'pagehide', 'network failure'])(
-  'sends the landing view once and stays cookieless after %s even if config arrives later',
+  'sends a new visitor landing view once and stays cookieless after %s even if config arrives later',
   (fallback) => {
     vi.useFakeTimers()
     const h = createHarness({ visitorConsent: true })
-    if (fallback === 'pagehide') window.dispatchEvent(new Event('pagehide'))
-    else if (fallback === 'network failure') h.tracker.applyConfig({ cookie: null })
-    else vi.advanceTimersByTime(10_000)
+    retire(h, fallback)
     expect(h.batches()[0]?.via).toBe(fallback === 'pagehide' ? 'beacon' : 'fetch')
     expect(h.eventsOfType('page_view')).toHaveLength(1)
     h.tracker.applyConfig({ cookie: true })
@@ -64,6 +72,85 @@ it.each(['timeout', 'pagehide', 'network failure'])(
     h.stop()
   },
 )
+
+it.each(['timeout', 'pagehide', 'network failure'])(
+  'returns to the ID the browser already has when config arrives after %s',
+  (fallback) => {
+    vi.useFakeTimers()
+    remember()
+    const h = createHarness({ visitorConsent: true })
+    retire(h, fallback)
+    // Until the site confirms cookie mode, nothing carries the ID.
+    expect(h.eventsOfType('page_view')).toHaveLength(1)
+    expect(h.sent.every((request) => !request.body['client_visitor_id'])).toBe(true)
+    h.tracker.applyConfig({ cookie: null })
+    h.fireHeartbeatInterval()
+    expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBeUndefined()
+
+    h.tracker.applyConfig({ cookie: true })
+    h.tracker.track('signup')
+    h.tracker.flush()
+    h.fireHeartbeatInterval()
+    expect(h.eventsOfType('page_view')).toHaveLength(1)
+    expect(h.batches().at(-1)?.body['client_visitor_id']).toBe(returning)
+    expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBe(returning)
+    h.stop()
+  },
+)
+
+it('returns to an ID kept in the storage fallback when cookies throw', () => {
+  vi.spyOn(document, 'cookie', 'get').mockImplementation(() => {
+    throw new Error('blocked')
+  })
+  window.localStorage.setItem(name, returning + Date.parse('2026-07-20T10:00:00Z'))
+  const h = createHarness({ visitorConsent: true })
+  window.dispatchEvent(new Event('pagehide'))
+  h.tracker.applyConfig({ cookie: true })
+  h.fireHeartbeatInterval()
+  expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBe(returning)
+  h.stop()
+})
+
+it.each(['withdrawal', 'denial', 'GPC', 'cookieless config'])(
+  'never returns to an existing ID on a late config after %s',
+  (reason) => {
+    remember()
+    const h = createHarness({ visitorConsent: true })
+    window.dispatchEvent(new Event('pagehide'))
+    if (reason === 'withdrawal') h.tracker.visitorConsent(false)
+    else if (reason === 'denial') h.tracker.consent('denied')
+    else if (reason === 'cookieless config') h.tracker.applyConfig({ cookie: false })
+    else
+      Object.defineProperty(window.navigator, 'globalPrivacyControl', {
+        value: true,
+        configurable: true,
+      })
+    // Even an ID another tab writes back is not this page's to pick up.
+    if (reason === 'withdrawal') remember()
+    h.tracker.applyConfig({ cookie: true })
+    h.tracker.track('signup')
+    h.tracker.flush()
+    h.fireHeartbeatInterval()
+    expect(h.sent.every((request) => !request.body['client_visitor_id'])).toBe(true)
+    h.stop()
+  },
+)
+
+it('keeps a new visitor on one identity even if another tab creates an ID later', () => {
+  const h = createHarness({ visitorConsent: true })
+  window.dispatchEvent(new Event('pagehide'))
+  h.tracker.applyConfig({ cookie: true })
+  remember()
+  h.tracker.applyConfig({ cookie: true })
+  h.tracker.track('signup')
+  h.tracker.flush()
+  expect(h.sent.every((request) => !request.body['client_visitor_id'])).toBe(true)
+  // An explicit grant is a new instruction, and still applies.
+  h.tracker.visitorConsent(true)
+  h.fireHeartbeatInterval()
+  expect(h.heartbeats().at(-1)?.body['client_visitor_id']).toBe(returning)
+  h.stop()
+})
 
 it('requires both permission and site opt-in, never retroactively linking pre-consent events', () => {
   const off = createHarness({ ...opted, config: { cookie: false } })

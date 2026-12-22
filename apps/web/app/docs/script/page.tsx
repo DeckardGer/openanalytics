@@ -105,8 +105,9 @@ export default function ScriptOptionsPage() {
           gone a moment later. With advance cookie consent the first pageview
           waits up to 10 seconds for configuration. If the wait expires, the
           request fails or the tab becomes hidden first, the tracker sends
-          the view cookieless and ignores late cookie permission for that
-          page load. Other events batch for
+          the view cookieless. When configuration arrives later, a returning
+          browser goes back to its cookie ID and a new visitor stays
+          cookieless until the next page load. Other events batch for
           about a second. The tracker uses sendBeacon to send pending events
           each time a tab hides or the page closes, including after a return.
         </p>

@@ -40,7 +40,7 @@ import type {
   TrackerPage,
   WebVitalPayload,
 } from './types.ts'
-import { visitorToken } from './visitor.ts'
+import { type VisitorPage, visitorToken } from './visitor.ts'
 import { uuidV7 } from './uuid.ts'
 import { createWebVitals, type ObserverHost } from './vitals.ts'
 
@@ -268,14 +268,18 @@ export function createTracker(options: TrackerOptions): Tracker {
     sdk_version: TRACKER_VERSION,
   }
 
-  let granted = options.visitorConsent === true
+  // `null` is an advance grant whose landing view left cookieless.
+  let granted: boolean | null = options.visitorConsent === true
   // Only pages with advance consent wait for the first config. Once the view
   // leaves cookieless, retire that page's advance grant so a late response
-  // cannot split its events. This never deletes a returning visitor's token.
+  // cannot split a new visitor's events between two identities. A browser that
+  // already has an ID returns to it: staying cookieless would record someone
+  // known as a stranger until the next page load, which a single-page app may
+  // not have for days. This never deletes a returning visitor's token.
   let waiting = granted && !options.config && !strict
-  const visitor = { id: undefined as string | undefined, expires: 0 }
-  const token = (clear = false) =>
-    strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear, visitor)
+  const visitor: VisitorPage = { expiresAt: 0 }
+  const token = (clear = false, page = visitor) =>
+    strict ? undefined : visitorToken(win, localStore, options.trackingKey, now(), clear, page)
   // Keep the public API installed for automated page tests. The browser's
   // explicit signal stays local and suppresses events, retries and presence.
   const automated =
@@ -608,10 +612,8 @@ export function createTracker(options: TrackerOptions): Tracker {
     settle(true)
     if (!reported) {
       reported = true
-      if (waiting) {
-        granted = false
-        waiting = false
-      }
+      if (waiting) granted = null
+      waiting = false
 
       if (config.features.web_vitals) vitals.report()
       collectEngagement()
@@ -621,12 +623,13 @@ export function createTracker(options: TrackerOptions): Tracker {
   }
 
   const visitorConsent = (allow: boolean) => {
-    // Drain older events without attaching the new permission to them.
-    if (!granted && allow === true) transport.flush()
-    granted = allow === true
-    if (granted) visitorId()
-    else {
-      waiting = false
+    if (allow === true) {
+      // Drain older events without attaching the new permission to them.
+      if (!granted) transport.flush()
+      granted = true
+      visitorId()
+    } else {
+      granted = waiting = false
       token(true)
       transport.flush()
     }
@@ -635,7 +638,7 @@ export function createTracker(options: TrackerOptions): Tracker {
   const resume = () => {
     if (!waiting) return
     waiting = false
-    if (!config.cookie) granted = false
+    if (!config.cookie) granted = null
     transport.flush()
     heartbeat.ping()
   }
@@ -726,6 +729,9 @@ export function createTracker(options: TrackerOptions): Tracker {
         ...config,
         ...next,
         features: { ...config.features, ...next.features },
+      }
+      if (config.cookie && !blocked()) {
+        granted = granted ?? !!token(false, { expiresAt: 0, lookupOnly: true })
       }
       if (!config.features.heartbeat || config.disabled) heartbeat.stop()
       else if (config.heartbeatIntervalSeconds !== previousInterval) heartbeat.restart()
